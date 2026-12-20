@@ -4,17 +4,18 @@ Start with the [website and backend guide](product/website-and-backend-guide.md)
 
 ## Find the right guide
 
-| I want to…                              | Reading path                                                                                                                                                     |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use the dashboard                       | [Website tour](product/website-and-backend-guide.md) → [product guides](product/README.md)                                                                       |
-| Understand the architecture             | [Architecture](architecture/README.md) → [Novu compatibility](architecture/novu-gaps.md)                                                                         |
-| Change code or add tests                | [Development](development/README.md) → [test-writing guide](development/testing.md) → [product evals](development/evals.md)                                      |
-| Integrate with Flare                    | [API contract](api/README.md) → [SDK, CLI and MCP](development/developer-tools.md)                                                                               |
-| Arrange staging accounts                | [Owner checklist](operations/staging/staging-owner-checklist.md) → [dated shopping proposal](operations/staging/staging-shopping-list.md)                        |
-| Deploy the dashboard or backend         | [Operations](operations/README.md) → [staging runbook](operations/staging/staging.md) → [Vercel split hosting](operations/staging/vercel.md)                     |
-| Operate sending safely                  | [Sender approval and reputation controls](product/sender-reputation.md) → [reliability](operations/reliability.md) → [alerts](operations/monitoring/alerting.md) |
-| Recover or upgrade a deployment         | [Deployment and upgrades](operations/deployment.md) → [encrypted backup and isolated restore](operations/recovery/backup-recovery.md)                            |
-| See the next work or previous decisions | [Plans](planning/README.md) → [current progress](../PROGRESS.md) → [history](archive/README.md)                                                                  |
+| I want to…                                | Reading path                                                                                                                                                     |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use the dashboard                         | [Website tour](product/website-and-backend-guide.md) → [product guides](product/README.md)                                                                       |
+| Understand the architecture               | [Architecture](architecture/README.md) → [Novu compatibility](architecture/novu-gaps.md)                                                                         |
+| Change code or add tests                  | [Development](development/README.md) → [test-writing guide](development/testing.md) → [product evals](development/evals.md)                                      |
+| Integrate with Flare                      | [API contract](api/README.md) → [SDK, CLI and MCP](development/developer-tools.md)                                                                               |
+| Send, test and watch email as a developer | [Rust email platform](product/rust-email-platform.md) → [SDK, CLI and MCP](development/developer-tools.md)                                                       |
+| Arrange staging accounts                  | [Owner checklist](operations/staging/staging-owner-checklist.md) → [dated shopping proposal](operations/staging/staging-shopping-list.md)                        |
+| Deploy the dashboard or backend           | [Operations](operations/README.md) → [staging runbook](operations/staging/staging.md) → [Vercel split hosting](operations/staging/vercel.md)                     |
+| Operate sending safely                    | [Sender approval and reputation controls](product/sender-reputation.md) → [reliability](operations/reliability.md) → [alerts](operations/monitoring/alerting.md) |
+| Recover or upgrade a deployment           | [Deployment and upgrades](operations/deployment.md) → [encrypted backup and isolated restore](operations/recovery/backup-recovery.md)                            |
+| See the next work or previous decisions   | [Plans](planning/README.md) → [current progress](../PROGRESS.md) → [history](archive/README.md)                                                                  |
 
 ## Documentation groups
 

@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 B="${FLARE_PG_BIN:-$PWD/.tools/pg17/bin}"
+[ -x "$B/initdb" ] || B="$(dirname "$(command -v initdb || echo "$B/initdb")")"
+[ -x "$B/initdb" ] || { echo "Install PostgreSQL 17, or set FLARE_PG_BIN to the folder that holds initdb" >&2; exit 1; }
+mkdir -p .tools
 DATA="$PWD/.tools/pgdata"
 PORT="${FLARE_PG_PORT:-55440}"
 export PGPASSWORD=flare_dev
