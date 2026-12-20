@@ -209,13 +209,17 @@ pub async fn check(app: &App, domain: &Domain, requested: bool) -> Result<Option
 
 pub async fn check_due(app: App) -> anyhow::Result<u64> {
     let mut query = QueryBuilder::new(
-        "update domains set next_check_at = now() + interval '2 minutes' where id in (
+        "with due as materialized (
             select id from domains where next_check_at <= now() and deleted_at is null and records <> '[]'
             order by next_check_at limit ",
     );
     query
         .push_bind(BATCH)
-        .push(" for update skip locked) returning ")
+        .push(
+            " for update skip locked)
+             update domains set next_check_at = now() + interval '2 minutes'
+             where id in (select id from due) returning ",
+        )
         .push(COLUMNS);
     let due: Vec<Domain> = query.build_query_as().fetch_all(&app.db).await?;
     join_all(due.iter().map(|domain| async {
