@@ -53,7 +53,7 @@ const loginSchema = z
 
 export async function authenticateApiKey(token: string) {
   const [key] =
-    await sql`select k.*, e.name as environment_name from api_keys k join environments e on e.id = k.environment_id and e.org_id = k.org_id where token_hash = ${hashToken(token)} and revoked_at is null`;
+    await sql`select k.*, e.name as environment_name from api_keys k join environments e on e.id = k.environment_id and e.org_id = k.org_id where token_hash = ${hashToken(token)} and revoked_at is null and (expires_at is null or expires_at > now())`;
   if (!key) throw new UnauthorizedException('Invalid API key');
   await sql`update api_keys set last_used_at = now() where id = ${key.id}`;
   return {

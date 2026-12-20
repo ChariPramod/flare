@@ -26,7 +26,7 @@ const smtp = createRelay({
   async authenticate(token): Promise<Principal> {
     if (!token.startsWith('fl_')) throw new MailError(401, 'Invalid API key');
     const [key] =
-      await sql`select k.*,e.name as environment_name from api_keys k join environments e on e.id=k.environment_id and e.org_id=k.org_id where k.token_hash=${hashToken(token)} and k.revoked_at is null`;
+      await sql`select k.*,e.name as environment_name from api_keys k join environments e on e.id=k.environment_id and e.org_id=k.org_id where k.token_hash=${hashToken(token)} and k.revoked_at is null and (k.expires_at is null or k.expires_at>now())`;
     if (!key) throw new MailError(401, 'Invalid API key');
     await sql`update api_keys set last_used_at=now() where id=${key.id}`;
     return {
