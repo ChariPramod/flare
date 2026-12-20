@@ -12,14 +12,21 @@ use reqwest::{
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, USER_AGENT},
 };
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 use tokio::sync::Notify;
 use url::Url;
 use uuid::Uuid;
 
 pub const RETRY_SECONDS: [i32; 8] = [0, 5, 300, 1800, 7200, 18000, 36000, 36000];
 pub const MAX_IN_FLIGHT: i64 = 10;
+const FAILING_DAYS: i32 = 5;
+const MAX_BATCHES: i64 = 2;
 const WORKERS: usize = 32;
+const ORGANIZATION_SHARE: i64 = 8;
 const CANDIDATES: i64 = 16;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const DEADLINE: Duration = Duration::from_secs(25);
@@ -65,7 +72,44 @@ pub struct Outcome {
     pub latency_ms: i32,
 }
 
+#[derive(Default)]
+struct Busy(Mutex<HashMap<Uuid, i64>>);
+
+struct Slot<'a> {
+    busy: &'a Busy,
+    org_id: Uuid,
+}
+
+impl Busy {
+    fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, i64>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn enter(&self, org_id: Uuid) -> Option<Slot<'_>> {
+        let mut organizations = self.lock();
+        let workers = organizations.entry(org_id).or_default();
+        if *workers >= ORGANIZATION_SHARE {
+            return None;
+        }
+        *workers += 1;
+        Some(Slot { busy: self, org_id })
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut organizations = self.busy.lock();
+        if let Some(workers) = organizations.get_mut(&self.org_id) {
+            *workers -= 1;
+            if *workers == 0 {
+                organizations.remove(&self.org_id);
+            }
+        }
+    }
+}
+
 pub fn jobs(app: &App) -> Vec<Job> {
+    let busy = Arc::new(Busy::default());
     let ready = Arc::new(Notify::new());
     let wake = ready.clone();
     let dispatch = Job::new("webhook-dispatch", Duration::from_secs(1), move |app| {
@@ -79,26 +123,37 @@ pub fn jobs(app: &App) -> Vec<Job> {
     })
     .woken_by(app.events_ready.clone());
     let workers = (0..WORKERS).map(|_| {
-        let wake = ready.clone();
+        let (wake, busy) = (ready.clone(), busy.clone());
         Job::new("webhook-delivery", Duration::from_secs(30), move |app| {
-            let wake = wake.clone();
-            async move { work(&app, &wake).await }
+            let (wake, busy) = (wake.clone(), busy.clone());
+            async move { work(&app, &wake, &busy).await }
         })
         .woken_by(ready.clone())
     });
     std::iter::once(dispatch).chain(workers).collect()
 }
 
-async fn work(app: &App, wake: &Notify) -> Result<u64> {
+async fn work(app: &App, wake: &Notify, busy: &Busy) -> Result<u64> {
+    let (organizations, workers): (Vec<Uuid>, Vec<i64>) = busy.lock().clone().into_iter().unzip();
     let candidates: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "select e.id, e.org_id, e.environment_id from webhook_endpoints e
-         cross join lateral (select from webhook_deliveries d
-            where d.endpoint_id = e.id and d.status = 'pending' and d.next_attempt_at <= now() limit 1) due
-         where e.enabled and (select count(*) from webhook_deliveries b
-            where b.endpoint_id = e.id and b.status = 'delivering') < $1
-         order by random() limit $2",
+        "with due as (
+            select e.id, e.org_id, e.environment_id, coalesce(b.workers, 0)
+                + row_number() over (partition by e.org_id order by random()) as place
+            from webhook_endpoints e
+            cross join lateral (select from webhook_deliveries d
+                where d.endpoint_id = e.id and d.status = 'pending' and d.next_attempt_at <= now() limit 1) d
+            cross join lateral (select count(*) as requests, count(distinct claim_id) as batches
+                from webhook_deliveries where endpoint_id = e.id and status = 'delivering') f
+            left join unnest($4::uuid[], $5::bigint[]) as b(org_id, workers) on b.org_id = e.org_id
+            where e.enabled and f.requests < $1 and f.batches < $2
+         )
+         select id, org_id, environment_id from due where place <= $3 order by place, random() limit $6",
     )
     .bind(MAX_IN_FLIGHT)
+    .bind(MAX_BATCHES)
+    .bind(ORGANIZATION_SHARE)
+    .bind(&organizations)
+    .bind(&workers)
     .bind(CANDIDATES)
     .fetch_all(&app.db)
     .await?;
@@ -106,6 +161,9 @@ async fn work(app: &App, wake: &Notify) -> Result<u64> {
         let tenant = Tenant {
             org_id,
             environment_id,
+        };
+        let Some(_slot) = busy.enter(org_id) else {
+            continue;
         };
         let attempts = claim(app, tenant, id).await?;
         if attempts.is_empty() {
@@ -130,12 +188,16 @@ pub async fn claim(app: &App, tenant: Tenant, endpoint_id: Uuid) -> sqlx::Result
     let Some(target) = target.filter(|target| target.enabled) else {
         return Ok(Vec::new());
     };
-    let in_flight: i64 = sqlx::query_scalar(
-        "select count(*) from webhook_deliveries where endpoint_id = $1 and status = 'delivering'",
+    let (requests, batches): (i64, i64) = sqlx::query_as(
+        "select count(*), count(distinct claim_id) from webhook_deliveries
+         where endpoint_id = $1 and status = 'delivering'",
     )
     .bind(endpoint_id)
     .fetch_one(&mut *tx)
     .await?;
+    if requests >= MAX_IN_FLIGHT || batches >= MAX_BATCHES {
+        return Ok(Vec::new());
+    }
     let claim_id = Uuid::new_v4();
     let claimed: Vec<(Uuid, Uuid, String, i32, i32)> = sqlx::query_as(
         "with due as materialized (select id from webhook_deliveries
@@ -149,7 +211,7 @@ pub async fn claim(app: &App, tenant: Tenant, endpoint_id: Uuid) -> sqlx::Result
     )
     .bind(endpoint_id)
     .bind(claim_id)
-    .bind((MAX_IN_FLIGHT - in_flight).max(0))
+    .bind(MAX_IN_FLIGHT - requests)
     .fetch_all(&mut *tx)
     .await?;
     let attempts: Vec<Attempt> = claimed
@@ -352,6 +414,14 @@ fn explain(error: &anyhow::Error) -> String {
 
 pub async fn finish(app: &App, attempt: &Attempt, outcome: &Outcome) -> sqlx::Result<()> {
     let mut tx = app.tenant(attempt.tenant).await?;
+    sqlx::query(
+        "update webhook_endpoints set failing_since = case when $2 then now() end
+         where id = $1 and (failing_since is null) = $2",
+    )
+    .bind(attempt.target.id)
+    .bind(outcome.error.is_some())
+    .execute(&mut *tx)
+    .await?;
     let held: Option<(bool, Option<DateTime<Utc>>)> = sqlx::query_as(
         "select replaying, resume_at from webhook_deliveries
          where id = $1 and claim_id = $2 and status = 'delivering' for update",
@@ -397,33 +467,40 @@ pub async fn finish(app: &App, attempt: &Attempt, outcome: &Outcome) -> sqlx::Re
     .execute(&mut *tx)
     .await?;
     if exhausted {
-        disable_endpoint(&mut tx, attempt.tenant, attempt.target.id).await?;
+        disable_if_failing(&mut tx, attempt.tenant, attempt.target.id).await?;
     }
     tx.commit().await
 }
 
-pub async fn disable_endpoint(tx: &mut Tx, tenant: Tenant, id: Uuid) -> sqlx::Result<()> {
-    let disabled = sqlx::query(
-        "update webhook_endpoints set enabled = false, updated_at = now(),
-            disabled_reason = 'Eight delivery attempts failed'
-         where id = $1 and enabled",
+pub async fn disable_if_failing(tx: &mut Tx, tenant: Tenant, id: Uuid) -> sqlx::Result<()> {
+    let reason: Option<String> = sqlx::query_scalar(
+        "update webhook_endpoints set enabled = false, failing_since = null, updated_at = now(),
+            disabled_reason = format('Flare turned this webhook off because every delivery has failed since %s UTC.',
+                to_char(failing_since at time zone 'UTC', 'YYYY-MM-DD HH24:MI'))
+         where id = $1 and enabled and failing_since <= now() - make_interval(days => $2)
+         returning disabled_reason",
     )
     .bind(id)
-    .execute(&mut **tx)
+    .bind(FAILING_DAYS)
+    .fetch_optional(&mut **tx)
     .await?;
-    if disabled.rows_affected() == 0 {
+    let Some(reason) = reason else {
         return Ok(());
-    }
+    };
     sqlx::query(
         "insert into operation_alerts(org_id, environment_id, kind, resource_id, message)
-         values ($1, $2, 'webhook.disabled', $3, 'Webhook disabled after eight unsuccessful delivery attempts. Inspect delivery logs, fix the endpoint, then re-enable and replay.')",
+         values ($1, $2, 'webhook.disabled', $3, $4)",
     )
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
     .bind(id)
+    .bind(format!(
+        "{reason} Fix the endpoint, enable the webhook, then replay what it missed."
+    ))
     .execute(&mut **tx)
     .await?;
-    outbox::emit(tx, tenant, "webhook.disabled", json!({"endpoint_id": id})).await?;
+    let data = json!({"endpoint_id": id, "reason": reason});
+    outbox::emit(tx, tenant, "webhook.disabled", data).await?;
     Ok(())
 }
 

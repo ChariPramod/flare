@@ -1,3 +1,4 @@
+mod fairness;
 mod health;
 mod logs;
 mod metrics;

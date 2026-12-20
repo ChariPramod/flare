@@ -142,6 +142,8 @@ Never run both engines at once: leave `FLARE_MAIL_ENGINE=typescript` until the R
 
 - The request limit counts per server process. Two servers allow twice the rate.
 - Webhook events can arrive out of order. Use their `created_at`.
+- An environment can have 25 webhooks. One is turned off only when an event runs out of attempts and nothing has succeeded for five days.
+- Webhooks filtered by domain or tag do not receive broadcast events, which have neither.
 - `DELETE /test-inbox` hides captured mail; it does not erase it. Retention does.
 - Keep the old DKIM record for a few days after a rotation, until mail signed with it has arrived.
 - Settings that only the Rust API has for an automation are lost when someone publishes it from the dashboard.

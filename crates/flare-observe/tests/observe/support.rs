@@ -1,6 +1,6 @@
 use axum::{Router, body::Bytes, extract::State, http::HeaderMap, http::StatusCode, routing::post};
 use chrono::Utc;
-use flare_core::{Principal, Tenant, testing::TestApp};
+use flare_core::{Principal, Tenant, crypto::new_webhook_secret, testing::TestApp};
 use flare_delivery::{
     Submission,
     events::{DeliveryEvent, EventKind, record},
@@ -156,6 +156,45 @@ impl Bench {
         }
     }
 
+    pub async fn customer(&self) -> Tenant {
+        let (org_id, environment_id) = sqlx::query_as(
+            "with customer as (insert into organizations(name, slug)
+                values ('Another customer', gen_random_uuid()::text) returning id)
+             insert into environments(org_id, name) select id, 'Production' from customer
+             returning org_id, id",
+        )
+        .fetch_one(&self.test.app.db)
+        .await
+        .unwrap();
+        Tenant {
+            org_id,
+            environment_id,
+        }
+    }
+
+    pub async fn endpoints(&self, tenant: Tenant, url: &str, count: usize) {
+        let (ids, secrets): (Vec<Uuid>, Vec<String>) = (0..count)
+            .map(|_| {
+                let id = Uuid::new_v4();
+                let scope = format!("{}/{}/webhook/{id}", tenant.org_id, tenant.environment_id);
+                let secret = new_webhook_secret();
+                (id, self.test.app.cipher.encrypt(&secret, &scope).unwrap())
+            })
+            .unzip();
+        sqlx::query(
+            "insert into webhook_endpoints(id, org_id, environment_id, name, url, secret_cipher)
+             select e.id, $1, $2, 'Bulk', $3, e.secret from unnest($4::uuid[], $5::text[]) as e(id, secret)",
+        )
+        .bind(tenant.org_id)
+        .bind(tenant.environment_id)
+        .bind(url)
+        .bind(ids)
+        .bind(secrets)
+        .execute(&self.test.app.db)
+        .await
+        .unwrap();
+    }
+
     pub async fn emit(&self, kind: &str, data: Value) -> Uuid {
         self.emit_as(self.test.tenant(), kind, data).await
     }
@@ -212,6 +251,16 @@ impl Bench {
 
     pub async fn deliver(&self) {
         while self.job("webhook-dispatch").await + self.job("webhook-delivery").await > 0 {}
+    }
+
+    pub async fn exhaust(&self) {
+        for _ in 0..8 {
+            self.sql(
+                "update webhook_deliveries set next_attempt_at = now() where status = 'pending'",
+            )
+            .await;
+            self.deliver().await;
+        }
     }
 
     pub async fn sql(&self, statement: &'static str) {

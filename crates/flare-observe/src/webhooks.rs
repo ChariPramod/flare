@@ -24,7 +24,7 @@ use std::{collections::BTreeMap, net::IpAddr};
 use url::{Host, Url};
 use uuid::Uuid;
 
-const MAX_ENDPOINTS: i64 = 100;
+const MAX_ENDPOINTS: i64 = 25;
 const MAX_URL: usize = 2000;
 const MAX_NAME: usize = 120;
 const MAX_TAGS: usize = 10;
@@ -360,6 +360,7 @@ async fn update(
     sqlx::query(
         "update webhook_endpoints set name = $2, url = $3, events = $4, enabled = $5,
             disabled_reason = case when $5 then null else disabled_reason end,
+            failing_since = case when url = $3 then failing_since end,
             domain_ids = $6, tags = $7, updated_at = now()
          where id = $1",
     )

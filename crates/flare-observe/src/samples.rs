@@ -28,6 +28,14 @@ const KINDS: &[&str] = &[
     "suppression.added",
     "suppression.updated",
     "suppression.removed",
+    "broadcast.created",
+    "broadcast.scheduled",
+    "broadcast.started",
+    "broadcast.winner_chosen",
+    "broadcast.sent",
+    "broadcast.canceled",
+    "automation.completed",
+    "automation.failed",
     "automation.canceled",
     "topic.created",
     "topic.updated",
@@ -74,11 +82,15 @@ pub fn sample(kind: &str) -> Option<Value> {
         "domain" => lifecycle(action, domain()),
         "contact" => contact(action),
         "suppression" => matches!(action, "added" | "updated" | "removed").then(suppression),
-        "automation" => (action == "canceled").then(|| json!({"id": id()})),
+        "broadcast" => broadcast(action),
+        "automation" => automation(action),
         "topic" => lifecycle(action, topic(action == "deleted")),
         "inbox" => inbox(action),
         "webhook" => match action {
-            "disabled" => Some(json!({"endpoint_id": id()})),
+            "disabled" => Some(json!({
+                "endpoint_id": id(),
+                "reason": "Flare turned this webhook off because every delivery has failed since 2026-01-01 09:00 UTC.",
+            })),
             "test" => Some(json!({"message": "Flare webhook connection test"})),
             _ => None,
         },
@@ -222,6 +234,30 @@ fn suppression() -> Value {
         "source_id": id(),
         "created_at": iso(Utc::now()),
     })
+}
+
+fn broadcast(action: &str) -> Option<Value> {
+    let named = json!({"id": id(), "name": "Monthly update"});
+    match action {
+        "created" | "started" | "sent" => Some(named),
+        "winner_chosen" => Some(with(named, json!({"winner": "A"}))),
+        "scheduled" => Some(json!({"id": id(), "scheduled_at": iso(Utc::now())})),
+        "canceled" => Some(json!({"id": id()})),
+        _ => None,
+    }
+}
+
+fn automation(action: &str) -> Option<Value> {
+    match action {
+        "completed" | "canceled" => Some(json!({"id": id()})),
+        "failed" => Some(json!({
+            "id": id(),
+            "automation_id": id(),
+            "error": "The topic no longer exists.",
+            "code": "topic_not_found",
+        })),
+        _ => None,
+    }
 }
 
 fn topic(deleted: bool) -> Value {

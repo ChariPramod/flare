@@ -492,12 +492,14 @@ struct LastError {
 
 async fn health(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
-    let (enabled, disabled_reason): (bool, Option<String>) =
-        sqlx::query_as("select enabled, disabled_reason from webhook_endpoints where id = $1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(not_found)?;
+    let (enabled, disabled_reason, failing_since): (bool, Option<String>, Option<DateTime<Utc>>) =
+        sqlx::query_as(
+            "select enabled, disabled_reason, failing_since from webhook_endpoints where id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(not_found)?;
     let recent: Health = sqlx::query_as(
         "select count(*) as attempts, count(*) filter (where a.error is null) as succeeded,
             percentile_cont(0.5) within group (order by a.latency_ms) as p50,
@@ -545,6 +547,7 @@ async fn health(State(app): State<App>, principal: Principal, Id(id): Id) -> Res
         "webhook_id": id,
         "status": status,
         "disabled_reason": disabled_reason,
+        "failing_since": failing_since,
         "window_hours": 24,
         "attempts": recent.attempts,
         "success_rate": rate,

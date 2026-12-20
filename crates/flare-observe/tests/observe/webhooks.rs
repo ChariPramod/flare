@@ -155,7 +155,7 @@ async fn a_crash_between_claim_and_completion_is_recovered() {
 }
 
 #[tokio::test]
-async fn failures_retry_then_disable_the_endpoint_and_can_be_replayed() {
+async fn failures_retry_then_give_up_and_can_be_replayed() {
     let receiver = Receiver::start().await;
     let bench = Bench::with(&[&receiver]).await;
     let (id, _) = bench.webhook(&receiver.url, &["contact.created"]).await;
@@ -183,17 +183,27 @@ async fn failures_retry_then_disable_the_endpoint_and_can_be_replayed() {
             .unwrap();
     assert_eq!(state, (1, "pending".into()));
 
-    for _ in 0..7 {
-        bench
-            .sql("update webhook_deliveries set next_attempt_at = now() where status = 'pending'")
-            .await;
-        bench.deliver().await;
-    }
+    let failing_for_five_days =
+        "update webhook_endpoints set failing_since = now() - interval '5 days 1 minute'";
+    bench.sql(failing_for_five_days).await;
+    bench.exhaust().await;
     assert_eq!(receiver.take().len(), 9);
     assert_eq!(bench.get(&path).await["status"], "failed");
     assert_eq!(bench.get(&path).await["next_attempt_at"], Value::Null);
     let webhook = bench.get(&format!("/webhooks/{id}")).await;
     assert_eq!(webhook["status"], "disabled");
+    let reason = webhook["disabled_reason"].as_str().unwrap();
+    assert!(
+        reason.contains("every delivery has failed since 20"),
+        "{reason}"
+    );
+    let told: (String, String) = sqlx::query_as(
+        "select a.message, o.data->>'reason' from operation_alerts a, event_outbox o where o.type = 'webhook.disabled'",
+    )
+    .fetch_one(&bench.test.app.db)
+    .await
+    .unwrap();
+    assert!(told.0.starts_with(reason) && told.1 == reason, "{told:?}");
     let open = "select count(*) from operation_alerts where kind = 'webhook.disabled' and resolved_at is null";
     assert_eq!(bench.count(open).await, 1);
     assert_eq!(
@@ -375,6 +385,9 @@ async fn webhook_input_is_checked() {
     let body = json!({"endpoint": endpoint, "events": ["email.delivred"]});
     let created = bench.ok("POST", "/webhooks", body).await;
     assert_eq!(created["warnings"].as_array().unwrap().len(), 1);
+    bench.endpoints(bench.test.tenant(), endpoint, 24).await;
+    let body = json!({"endpoint": endpoint, "events": ["*"]});
+    bench.fails("POST", "/webhooks", body, 422).await;
 }
 
 #[tokio::test]
