@@ -64,10 +64,14 @@ pub fn message_id(id: Uuid, envelope_from: &str) -> String {
     format!("<{id}@{}>", domain_of(envelope_from))
 }
 
-pub fn public_event(status: &str) -> &str {
+pub fn public_event<'a>(status: &'a str, last_event: Option<&'a str>) -> &'a str {
     match status {
+        "canceled" | "failed" | "suppressed" | "bounced" | "complained" => status,
         "held" => "queued",
-        other => other,
+        _ => match last_event.unwrap_or(status) {
+            "held" => "queued",
+            event => event,
+        },
     }
 }
 
@@ -87,7 +91,7 @@ impl From<Row> for Summary {
             subject: row.subject,
             created_at: row.created_at,
             scheduled_at: Some(row.scheduled_at).filter(|at| *at != row.created_at),
-            last_event: public_event(row.last_event.as_deref().unwrap_or(&row.status)).to_owned(),
+            last_event: public_event(&row.status, row.last_event.as_deref()).to_owned(),
             status: row.status,
             tags: row.request["tags"].clone(),
         }

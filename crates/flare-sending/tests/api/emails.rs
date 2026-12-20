@@ -487,3 +487,37 @@ async fn limited_keys_and_other_tenants_see_nothing() {
     .await
     .expect(403);
 }
+
+#[tokio::test]
+async fn emails_canceled_by_the_existing_engine_are_reported_and_finished() {
+    let api = Api::new().await;
+    let id = api
+        .send(json!({"scheduled_at": "in 1 hour"}))
+        .await
+        .to_string();
+    sqlx::query("update messages set status = 'canceled' where id = $1::uuid")
+        .bind(&id)
+        .execute(&api.test.app.db)
+        .await
+        .unwrap();
+    let email = api.get(&format!("/emails/{id}")).await;
+    assert_eq!(email["last_event"], "canceled");
+    assert!(ids(&api.get("/emails?status=scheduled").await).is_empty());
+    let finished: bool = sqlx::query_scalar(
+        "select delivery_finished_at is not null from messages where id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&api.test.app.db)
+    .await
+    .unwrap();
+    assert!(finished);
+    sqlx::query("update messages set status = 'failed', last_event = 'sent' where id = $1::uuid")
+        .bind(&id)
+        .execute(&api.test.app.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        api.get(&format!("/emails/{id}")).await["last_event"],
+        "failed"
+    );
+}
