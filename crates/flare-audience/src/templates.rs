@@ -1,4 +1,5 @@
 use crate::{audit, input};
+use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -16,12 +17,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{QueryBuilder, types::Json as Stored};
 use std::collections::{BTreeSet, HashSet};
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 const MAX_VARIABLES: usize = 50;
 pub const MAX_SUBJECT: usize = 998;
-pub const MAX_HTML: usize = 2_000_000;
-pub const MAX_TEXT: usize = 500_000;
+pub const MAX_HTML: usize = template::MAX_SOURCE;
+pub const MAX_TEXT: usize = template::MAX_SOURCE;
 const RESERVED: &[&str] = &[
     "FIRST_NAME",
     "LAST_NAME",
@@ -723,12 +725,17 @@ async fn preview(
             variables.get(root).is_none_or(Value::is_null)
         })
         .collect();
-    let (subject, html, text) = render_parts(
-        content.subject.as_deref().unwrap_or_default(),
-        &content.html,
-        content.text.as_deref(),
-        &variables,
-    )?;
+    let missing = json!(missing);
+    let (subject, html, text) = spawn_blocking(move || {
+        render_parts(
+            content.subject.as_deref().unwrap_or_default(),
+            &content.html,
+            content.text.as_deref(),
+            &variables,
+        )
+    })
+    .await
+    .context("rendering stopped")??;
     Ok(Json(json!({
         "object": "template_preview",
         "subject": subject,

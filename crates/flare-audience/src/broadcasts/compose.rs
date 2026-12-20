@@ -3,12 +3,17 @@ use crate::{
     properties::Definitions,
     token::{Identity, page_url},
 };
+use anyhow::Context;
 use chrono::Utc;
 use flare_core::{App, Principal, Result, Role, Tenant, auth::Actor, db::Tx};
 use flare_delivery::{Campaign, Prepared, Submission, prepare, submit::render_parts};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::{borrow::Cow, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    sync::{Arc, LazyLock},
+};
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 static BODY: LazyLock<Regex> =
@@ -126,7 +131,14 @@ impl Composer {
         values
     }
 
-    pub fn render(&self, person: &Person, unsubscribe_url: &str) -> Result<Email> {
+    pub async fn render(self: &Arc<Self>, person: Person, unsubscribe_url: &str) -> Result<Email> {
+        let (composer, url) = (Arc::clone(self), unsubscribe_url.to_owned());
+        spawn_blocking(move || composer.render_now(&person, &url))
+            .await
+            .context("rendering stopped")?
+    }
+
+    fn render_now(&self, person: &Person, unsubscribe_url: &str) -> Result<Email> {
         let variant = person
             .variant
             .and_then(|index| self.broadcast.variants.get(index as usize));
@@ -162,38 +174,40 @@ impl Composer {
         })
     }
 
+    pub async fn compose(
+        self: &Arc<Self>,
+        app: &App,
+        tenant: Tenant,
+        person: Person,
+    ) -> Result<Value> {
+        let identity = Identity::new(tenant, person.contact_id, self.broadcast.id, Utc::now());
+        let url = page_url(app, &identity.sign(&app.config.jwt_secret)?);
+        let address = person.email.clone();
+        let email = self.render(person, &url).await?;
+        let mut request = self.request(&address, email, &url);
+        request["topic_id"] = json!(self.broadcast.topic_id);
+        request["tags"] = json!([{"name": "broadcast", "value": self.broadcast.id}]);
+        Ok(request)
+    }
+
     pub async fn prepare(
         &self,
         app: &App,
         principal: &Principal,
-        person: &Person,
+        contact_id: Uuid,
+        request: Value,
     ) -> Result<Prepared> {
-        let identity = Identity::new(
-            principal.tenant,
-            person.contact_id,
-            self.broadcast.id,
-            Utc::now(),
-        );
-        let url = page_url(app, &identity.sign(&app.config.jwt_secret)?);
-        let email = self.render(person, &url)?;
-        let mut request = self.request(&person.email, email, &url);
-        request["topic_id"] = json!(self.broadcast.topic_id);
-        request["tags"] = json!([{"name": "broadcast", "value": self.broadcast.id}]);
-        let campaign = Campaign {
-            broadcast_id: Some(self.broadcast.id),
-            automation_run_id: None,
-            contact_id: person.contact_id,
-            topic_id: self.broadcast.topic_id,
+        let (app, principal) = (app.clone(), principal.clone());
+        let submission = Submission {
+            campaign: Some(Campaign {
+                broadcast_id: Some(self.broadcast.id),
+                automation_run_id: None,
+                contact_id,
+                topic_id: self.broadcast.topic_id,
+            }),
+            ..Submission::default()
         };
-        prepare(
-            app,
-            principal,
-            vec![request],
-            Submission {
-                campaign: Some(campaign),
-                ..Submission::default()
-            },
-        )
-        .await
+        let prepared = async move { prepare(&app, &principal, vec![request], submission).await };
+        tokio::spawn(prepared).await.context("preparing stopped")?
     }
 }

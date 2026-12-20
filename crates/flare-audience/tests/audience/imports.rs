@@ -1,6 +1,7 @@
-use crate::support::{Audience, job};
+use crate::support::{Audience, emails, id, job};
 use serde_json::json;
 use std::fmt::Write;
+use uuid::Uuid;
 
 #[tokio::test]
 async fn a_mapped_import_reports_every_row() {
@@ -85,6 +86,14 @@ async fn skipping_leaves_existing_contacts_alone_and_bad_files_leave_nothing() {
         app.get("/contacts/old@example.org").await["first_name"],
         "Old"
     );
+    let rows = |broken: usize| {
+        (2..1002).fold(String::from("email,name\n"), |csv, line| {
+            let quote = if line == broken { "\"" } else { "" };
+            format!("{csv}p{line}@example.org,{quote}Ada\n")
+        })
+    };
+    let unclosed = rows(22);
+    let reopened = rows(2).replace("p9@example.org,Ada", "p9@example.org,\"Ada\"");
     for (parts, expected) in [
         (vec![("file", "")], "empty"),
         (vec![("file", "email\n")], "no rows"),
@@ -101,6 +110,18 @@ async fn skipping_leaves_existing_contacts_alone_and_bad_files_leave_nothing() {
             "`upsert` or `skip`",
         ),
         (vec![("on_conflict", "skip")], "Missing `file`"),
+        (
+            vec![("file", &unclosed)],
+            "opened at line 22 is never closed",
+        ),
+        (
+            vec![("file", &reopened)],
+            "opened at line 2 is never closed",
+        ),
+        (
+            vec![("file", "email,\"name\na@example.org,Ada")],
+            "opened at line 1 is never closed",
+        ),
     ] {
         let (status, body) = app.upload(&parts).await;
         assert_eq!(status, 422);
@@ -159,4 +180,105 @@ async fn a_large_import_is_split_and_shared_by_two_workers() {
             .await["first_name"],
         format!("First,{}", rows - 1)
     );
+}
+
+#[tokio::test]
+async fn skipped_contacts_still_join_the_chosen_segments_and_topics() {
+    let app = Audience::new().await;
+    let vip = app.segment("VIP").await;
+    let topic = id(&app
+        .post(
+            "/topics",
+            json!({"name": "Offers", "default_subscription": "opt_out"}),
+        )
+        .await);
+    app.contact("old@example.org", json!({"first_name": "Old"}))
+        .await;
+    app.contact(
+        "left@example.org",
+        json!({"topics": [{"id": topic, "subscription": "opt_out"}]}),
+    )
+    .await;
+    app.contact("gone@example.org", json!({})).await;
+    app.request("DELETE", "/contacts/gone@example.org", None, 200)
+        .await;
+    let segments = json!([{"id": vip}]).to_string();
+    let topics = json!([{"id": topic, "subscription": "opt_in"}]).to_string();
+    let csv = "email,first name\nold@example.org,New\nleft@example.org,New\ngone@example.org,New";
+    let (status, body) = app
+        .upload(&[("file", csv), ("segments", &segments), ("topics", &topics)])
+        .await;
+    assert_eq!(status, 201, "{body}");
+    app.settle("contact-imports").await;
+    let import = app
+        .get(&format!(
+            "/contacts/imports/{}",
+            body["id"].as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(
+        import["counts"],
+        json!({"total": 3, "created": 1, "updated": 0, "skipped": 2, "failed": 0})
+    );
+    let members = app.get(&format!("/segments/{vip}/contacts")).await;
+    assert_eq!(
+        emails(&members),
+        ["gone@example.org", "left@example.org", "old@example.org"]
+    );
+    for (email, first_name, subscription) in [
+        ("old@example.org", "Old", "opt_in"),
+        ("left@example.org", "", "opt_out"),
+    ] {
+        let contact = app.get(&format!("/contacts/{email}")).await;
+        assert_eq!(
+            contact["first_name"].as_str().unwrap_or_default(),
+            first_name
+        );
+        let topics = app.get(&format!("/contacts/{email}/topics")).await;
+        assert_eq!(topics["data"][0]["subscription"], subscription, "{email}");
+    }
+}
+
+#[tokio::test]
+async fn one_organization_cannot_delay_the_imports_of_another() {
+    let app = Audience::new().await;
+    let (other, environment) = (Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query("insert into organizations(id, name, slug) values ($1, 'Other', 'other-org')")
+        .bind(other)
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+    sqlx::query("insert into environments(id, org_id, name) values ($1, $2, 'Development')")
+        .bind(environment)
+        .bind(other)
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+    let plan = json!({"delimiter": 44, "columns": [], "skip_existing": true, "segments": [], "topics": {}});
+    for (org, environment, count, age) in [
+        (app.org_id, app.development, 30, 60),
+        (other, environment, 1, 0),
+    ] {
+        sqlx::query(
+            "insert into contact_imports(org_id, environment_id, status, plan, created_at)
+             select $1, $2, 'queued', $3, now() - $4 * interval '1 second' from generate_series(1, $5)",
+        )
+        .bind(org)
+        .bind(environment)
+        .bind(&plan)
+        .bind(f64::from(age))
+        .bind(count)
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+    }
+    app.run("contact-imports").await;
+    let completed: Vec<(Uuid, i64)> = sqlx::query_as(
+        "select org_id, count(*) from contact_imports where status = 'completed' group by 1",
+    )
+    .fetch_all(&app.app.db)
+    .await
+    .unwrap();
+    assert_eq!(completed.len(), 2);
+    assert!(completed.iter().all(|(_, count)| *count == 1));
 }

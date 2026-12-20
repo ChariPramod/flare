@@ -1,9 +1,16 @@
 use crate::support::{Audience, emails, id, job};
+use axum::Router;
+use chrono::{DateTime, Utc};
+use flare_core::{config::StorageConfig, store::Store};
 use serde_json::{Value, json};
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
+use tokio::{net::TcpListener, sync::Barrier};
 use uuid::Uuid;
 
 async fn sent(app: &Audience, broadcast: Uuid) -> Vec<(String, Value)> {
@@ -26,6 +33,27 @@ async fn outcomes(app: &Audience, broadcast: Uuid) -> Vec<(String, String, Optio
     .fetch_all(&app.app.db)
     .await
     .unwrap()
+}
+
+async fn due(app: &Audience) {
+    sqlx::query("update broadcasts set next_dispatch_at = now()")
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+}
+
+async fn started(app: &Audience) {
+    sqlx::query("update messages set delivery_started_at = now()")
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+}
+
+async fn decision(app: &Audience) -> (Option<DateTime<Utc>>, Option<i16>) {
+    sqlx::query_as("select decide_at, winner from broadcasts")
+        .fetch_one(&app.app.db)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -328,11 +356,12 @@ async fn the_winning_variant_goes_to_the_rest() {
         .await;
     for _ in 0..3 {
         app.run("broadcasts").await;
-        sqlx::query("update broadcasts set next_dispatch_at = now() where decide_at is null")
-            .execute(&app.app.db)
-            .await
-            .unwrap();
+        due(&app).await;
     }
+    assert_eq!(decision(&app).await, (None, None));
+    started(&app).await;
+    app.run("broadcasts").await;
+    assert!(decision(&app).await.0.is_some());
     let subjects = |messages: Vec<(String, Value)>| {
         let count = |name: &str| {
             messages
@@ -363,6 +392,225 @@ async fn the_winning_variant_goes_to_the_rest() {
     assert_eq!(statistics["variants"][1]["recipients"], 16);
     assert_eq!(statistics["variants"][1]["winner"], true);
     assert_eq!(statistics["variants"][0]["clicked"], 0);
+}
+
+#[tokio::test]
+async fn without_a_result_the_first_variant_is_sent_after_a_longer_wait() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.people(news, 10).await;
+    let broadcast = app
+        .broadcast(news, json!({
+            "variants": [{"name": "A", "subject": "Subject A"}, {"name": "B", "subject": "Subject B"}],
+            "test_percent": 40, "winner_metric": "open", "decide_after": "1 hour", "send": true,
+        }))
+        .await;
+    app.run("broadcasts").await;
+    started(&app).await;
+    due(&app).await;
+    app.run("broadcasts").await;
+    let path = format!("/broadcasts/{broadcast}");
+    for (passed, sent_then) in [("90 minutes", 4), ("121 minutes", 10)] {
+        sqlx::query("update broadcasts set decide_at = now() + interval '1 hour' - $1::interval, next_dispatch_at = now()")
+            .bind(passed)
+            .execute(&app.app.db)
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            app.run("broadcasts").await;
+        }
+        assert_eq!(sent(&app, broadcast).await.len(), sent_then, "{passed}");
+    }
+    app.drain().await;
+    let found = app.get(&path).await;
+    assert_eq!(
+        (found["status"].as_str(), &found["winner"]),
+        (Some("sent"), &Value::Null)
+    );
+    let events = app.events("broadcast.winner_chosen").await;
+    assert_eq!(
+        events,
+        [json!({"id": broadcast, "name": found["name"], "winner": null, "sent": "A"})]
+    );
+}
+
+#[tokio::test]
+async fn a_large_new_audience_starts_quickly() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.crowd(news, 20_000).await;
+    let broadcast = app.broadcast(news, json!({
+        "variants": [{"name": "A", "subject": "a", "weight": 3}, {"name": "B", "subject": "b"}],
+        "test_percent": 10, "winner_metric": "open", "decide_after": "1 hour", "rate_per_second": 1, "send": true,
+    }))
+    .await;
+    let quickly = Duration::from_secs(15);
+    let path = format!("/broadcasts/{broadcast}/preflight");
+    let preflight = tokio::time::timeout(quickly, app.get(&path)).await.unwrap();
+    assert_eq!(preflight["audience"]["eligible"], 20_000);
+    assert_eq!(preflight["estimated_seconds"], 20_000 + 3600);
+    let run = tokio::time::timeout(quickly, app.run("broadcasts"));
+    assert_eq!(run.await.unwrap(), 1);
+    let groups: Vec<(Option<i16>, i64)> = sqlx::query_as(
+        "select variant, count(*) from broadcast_recipients group by 1 order by 1 nulls last",
+    )
+    .fetch_all(&app.app.db)
+    .await
+    .unwrap();
+    assert_eq!(groups, [(Some(0), 1500), (Some(1), 500), (None, 18_000)]);
+}
+
+#[tokio::test]
+async fn a_broadcast_can_be_canceled_while_its_audience_is_collected() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.people(news, 3).await;
+    let broadcast = app.broadcast(news, json!({"send": true})).await;
+    let mut blocker = app.app.db.begin().await.unwrap();
+    sqlx::query("select 1 from contacts for update")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let collect = app.run("broadcasts");
+    let cancel = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let path = format!("/broadcasts/{broadcast}/cancel");
+        let canceled = app.post(&path, json!({}));
+        let canceled = tokio::time::timeout(Duration::from_secs(5), canceled).await;
+        blocker.rollback().await.unwrap();
+        canceled.unwrap();
+    };
+    tokio::join!(collect, cancel);
+    assert_eq!(outcomes(&app, broadcast).await, []);
+    let found = app.get(&format!("/broadcasts/{broadcast}")).await;
+    assert_eq!(found["status"], "canceled");
+    assert!(app.events("broadcast.started").await.is_empty());
+}
+
+#[tokio::test]
+async fn emails_are_prepared_in_small_groups() {
+    let mut app = Audience::new().await;
+    let folder = std::env::temp_dir().join(format!("flare-audience-{}", Uuid::new_v4()));
+    app.test.app.store = Store::new(&StorageConfig::Files(folder.clone())).unwrap();
+    let news = app.segment("News").await;
+    app.crowd(news, 60).await;
+    app.live().await;
+    sqlx::query("update sending_policies set marketing_enabled = false")
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+    app.broadcast(news, json!({"rate_per_second": 60, "send": true}))
+        .await;
+    app.run("broadcasts").await;
+    let prepared: i64 = sqlx::query_scalar("select count(*) from object_uploads")
+        .fetch_one(&app.app.db)
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(prepared, 25);
+}
+
+#[tokio::test]
+async fn a_group_is_stored_all_at_once() {
+    let mut app = Audience::new().await;
+    let group = Arc::new(Barrier::new(25));
+    let storage = Router::new().fallback(move || {
+        let group = Arc::clone(&group);
+        async move {
+            group.wait().await;
+            [("etag", "\"stored\"")]
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, storage).await.unwrap() });
+    app.test.app.store = Store::new(&StorageConfig::S3 {
+        endpoint: Some(endpoint),
+        region: "us-east-1".into(),
+        bucket: "mail".into(),
+        access_key: "key".into(),
+        secret_key: "secret".into(),
+    })
+    .unwrap();
+    let news = app.segment("News").await;
+    app.crowd(news, 25).await;
+    let broadcast = app.broadcast(news, json!({"send": true})).await;
+    let run = tokio::time::timeout(Duration::from_secs(10), app.run("broadcasts"));
+    assert_eq!(run.await.unwrap(), 1);
+    assert_eq!(sent(&app, broadcast).await.len(), 25);
+}
+
+#[tokio::test]
+async fn a_slow_broadcast_ends_its_turn_early() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.crowd(news, 60).await;
+    let turns = "{% for a in turns %}{% for b in turns %}{% if 0 in list %}{% endif %}{% endfor %}{% endfor %}";
+    let broadcast = app
+        .broadcast(
+            news,
+            json!({"html": turns, "text": turns, "rate_per_second": 60, "send": true}),
+        )
+        .await;
+    sqlx::query("update template_versions set variables = $1")
+        .bind(json!({"turns": vec![1; 45], "list": vec![1; 3500]}))
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+    app.run("broadcasts").await;
+    let first = sent(&app, broadcast).await.len();
+    assert!((1..60).contains(&first), "{first}");
+    let due: bool = sqlx::query_scalar("select next_dispatch_at <= now() from broadcasts")
+        .fetch_one(&app.app.db)
+        .await
+        .unwrap();
+    assert!(due);
+}
+
+#[tokio::test]
+async fn a_draft_with_a_deleted_segment_or_topic_is_not_sent() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    let other = app.segment("Other").await;
+    app.people(news, 1).await;
+    let topic = id(&app
+        .post(
+            "/topics",
+            json!({"name": "Offers", "default_subscription": "opt_in"}),
+        )
+        .await);
+    let without_segment = app.broadcast(other, json!({})).await;
+    let without_topic = app.broadcast(news, json!({"topic_id": topic})).await;
+    app.request("DELETE", &format!("/segments/{other}"), None, 200)
+        .await;
+    app.request("DELETE", &format!("/topics/{topic}"), None, 200)
+        .await;
+    for (broadcast, expected) in [
+        (without_segment, "segment of this broadcast was deleted"),
+        (without_topic, "topic of this broadcast was deleted"),
+    ] {
+        let path = format!("/broadcasts/{broadcast}");
+        let error = app
+            .request("POST", &format!("{path}/send"), Some(json!({})), 422)
+            .await;
+        assert!(
+            error["message"].as_str().unwrap().contains(expected),
+            "{error}"
+        );
+        let preflight = app.get(&format!("{path}/preflight")).await;
+        assert_eq!(preflight["ready"], false);
+        assert_eq!(preflight["findings"][0]["title"], error["message"]);
+        assert_eq!(app.get(&path).await["status"], "draft");
+    }
+    app.request(
+        "PATCH",
+        &format!("/broadcasts/{without_topic}"),
+        Some(json!({"topic_id": null})),
+        200,
+    )
+    .await;
+    app.post(&format!("/broadcasts/{without_topic}/send"), json!({}))
+        .await;
 }
 
 #[tokio::test]
@@ -397,8 +645,7 @@ async fn policy_problems_pause_and_content_problems_fail() {
     let app = Audience::new().await;
     let news = app.segment("News").await;
     app.people(news, 2).await;
-    sqlx::query("insert into environment_settings(org_id, environment_id, delivery_mode) values ($1, $2, 'live') on conflict (org_id, environment_id) do update set delivery_mode = 'live'")
-        .bind(app.org_id).bind(app.development).execute(&app.app.db).await.unwrap();
+    app.live().await;
     sqlx::query("update sending_policies set marketing_enabled = false")
         .execute(&app.app.db)
         .await

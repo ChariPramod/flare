@@ -1,5 +1,5 @@
 import { withTenant } from '@flare/db';
-import type { Sql } from '@flare/db';
+import type { Sql, Transaction } from '@flare/db';
 import {
   canSend,
   preferenceToken,
@@ -55,6 +55,16 @@ export function checkBroadcastOrigins(transports?: TransportAdapter[]) {
   }
   throw new MailError(503, 'Production broadcasts require HTTPS PUBLIC_API_URL and WEB_ORIGIN');
 }
+async function fillAudience(
+  tx: Transaction,
+  broadcast: Parameters<typeof campaignAudienceMatch>[1],
+  id: string,
+) {
+  const { match } = await campaignAudienceMatch(tx, broadcast);
+  await tx`delete from broadcast_recipients where broadcast_id=${id}`;
+  await tx`insert into broadcast_recipients(org_id,environment_id,broadcast_id,contact_id) select c.org_id,c.environment_id,${id},c.id from contacts c where c.deleted_at is null and ${match}`;
+  await tx`update broadcasts set audience_pending=false where id=${id}`;
+}
 export async function scheduleBroadcast(sql: Sql, p: Principal, id: string, at?: string) {
   checkBroadcastOrigins();
   return withTenant(sql, p, async (tx) => {
@@ -72,11 +82,9 @@ export async function scheduleBroadcast(sql: Sql, p: Principal, id: string, at?:
     if (!domain) throw new MailError(403, `Sender domain ${domainName} is not verified`);
     if (!canSend(p, String(domain.id)))
       throw new MailError(403, 'API key cannot send from this domain');
-    const { match } = await campaignAudienceMatch(tx, row);
     const due = schedule(at);
     // Freeze audience membership atomically when scheduled; preferences are checked again before every delivery.
-    await tx`delete from broadcast_recipients where broadcast_id=${id}`;
-    await tx`insert into broadcast_recipients(org_id,environment_id,broadcast_id,contact_id) select c.org_id,c.environment_id,${id},c.id from contacts c where c.deleted_at is null and ${match}`;
+    await fillAudience(tx, row, id);
     const audience = await campaignAudienceSummary(tx, row, id);
     if (!audience.eligible)
       throw new MailError(
@@ -126,6 +134,8 @@ export async function dispatchBroadcast(
       // must survive until its failure and retry deadline are committed.
       const value = await tx.savepoint(async (tx) => {
         checkBroadcastOrigins(options.transports);
+        if (broadcast.variants.length)
+          throw new MailError(409, 'This A/B test continues when the Rust server runs again');
         const [version] =
           await tx`select * from template_versions where template_id=${broadcast.template_id} and version=${broadcast.template_version}`;
         if (!version) throw new MailError(422, 'Pinned template missing');
@@ -137,6 +147,7 @@ export async function dispatchBroadcast(
             variables: version.variables,
           }),
         );
+        if (broadcast.audience_pending) await fillAudience(tx, broadcast, id);
         if (broadcast.status === 'scheduled') await outbox(tx, tenant, 'broadcast.started', { id });
         await tx`update broadcasts set status='sending',started_at=coalesce(started_at,clock_timestamp()),error=null where id=${id}`;
         const definitions = await tx`select name,fallback from contact_properties`;

@@ -345,6 +345,9 @@ async fn launch(
             "The broadcast has no content. Add `html` or `text` before sending it.",
         ));
     }
+    if let Some(message) = audience::deleted_choice(tx, &broadcast).await? {
+        return Err(ApiError::validation(message));
+    }
     require_sender(app, tx, principal, &broadcast.sender).await?;
     let at: DateTime<Utc> = sqlx::query_scalar(
         "update broadcasts set status = 'scheduled', scheduled_at = coalesce($2, now()), next_dispatch_at = coalesce($2, now()),

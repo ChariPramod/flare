@@ -251,7 +251,7 @@ fn broadcast(action: &str) -> Option<Value> {
     let named = json!({"id": id(), "name": "Monthly update"});
     match action {
         "created" | "started" | "sent" => Some(named),
-        "winner_chosen" => Some(with(named, json!({"winner": "A"}))),
+        "winner_chosen" => Some(with(named, json!({"winner": "A", "sent": "A"}))),
         "scheduled" => Some(json!({"id": id(), "scheduled_at": iso(Utc::now())})),
         "canceled" => Some(json!({"id": id()})),
         _ => None,

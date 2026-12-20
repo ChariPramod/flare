@@ -68,6 +68,7 @@ pub struct Broadcast {
     pub finished_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 pub fn public_status(status: &str, scheduled_at: Option<DateTime<Utc>>) -> &str {
@@ -84,7 +85,7 @@ impl Broadcast {
     }
 
     pub async fn lock(tx: &mut Tx, id: Uuid) -> Result<Self> {
-        Self::load(tx, id, " for update of b").await
+        Self::load(tx, id, " for no key update of b").await
     }
 
     async fn load(tx: &mut Tx, id: Uuid, lock: &str) -> Result<Self> {

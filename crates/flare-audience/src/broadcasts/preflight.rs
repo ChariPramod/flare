@@ -18,7 +18,10 @@ use flare_mail::lint;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::QueryBuilder;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 const MAX_TESTS: usize = 10;
@@ -80,17 +83,20 @@ pub async fn test(
                 .ok_or_else(|| ApiError::not_found("Variant"))? as i16,
         ),
     };
-    let composer = Composer::load(&mut tx, broadcast).await?;
+    let composer = Arc::new(Composer::load(&mut tx, broadcast).await?);
     let url = token::page_url(&app, token::PREVIEW);
-    let mut requests = Vec::new();
+    let mut people = Vec::new();
     for address in &to {
-        let address = input::email(address)?;
-        let person = person(&mut tx, &address, variant).await?;
-        let mut email = composer.render(&person, &url)?;
+        people.push(person(&mut tx, &input::email(address)?, variant).await?);
+    }
+    tx.commit().await?;
+    let mut requests = Vec::new();
+    for person in people {
+        let address = person.email.clone();
+        let mut email = composer.render(person, &url).await?;
         email.subject = format!("[Test] {}", email.subject);
         requests.push(composer.request(&address, email, &url));
     }
-    tx.commit().await?;
     let submission = Submission {
         batch: true,
         ..Submission::default()
@@ -126,7 +132,15 @@ pub async fn check(
     let eligible = count("");
     let mut blocking = Vec::new();
     let mut findings = Vec::new();
-    if eligible == 0 {
+    let deleted = audience::deleted_choice(&mut tx, &broadcast).await?;
+    if let Some(message) = deleted {
+        blocking.push(Finding {
+            id: "deleted_audience",
+            severity: "high",
+            title: message.into(),
+            fix: "Update the broadcast before sending it.",
+        });
+    } else if eligible == 0 {
         blocking.push(Finding {
             id: "empty_audience",
             severity: "high",
@@ -155,6 +169,7 @@ pub async fn check(
     )
     .await?;
     let rate = i64::from(broadcast.rate_per_second);
+    let test_seconds = i64::from(broadcast.decide_after_seconds.unwrap_or_default());
     let variants: Vec<Option<i16>> = if broadcast.variants.is_empty() {
         vec![None]
     } else {
@@ -162,7 +177,7 @@ pub async fn check(
     };
     let sender = broadcast.sender.clone();
     let used = used_variables(&broadcast)?;
-    let composer = Composer::load(&mut tx, broadcast).await?;
+    let composer = Arc::new(Composer::load(&mut tx, broadcast).await?);
     tx.commit().await?;
     let url = token::page_url(&app, token::PREVIEW);
     let headers: BTreeMap<String, String> = parse_value(unsubscribe_headers(&url))?;
@@ -182,7 +197,10 @@ pub async fn check(
     let mut score = 100;
     let mut linted = Vec::new();
     for variant in variants {
-        let email = match composer.render(&sample("ada@example.com", variant), &url) {
+        let email = match composer
+            .render(sample("ada@example.com", variant), &url)
+            .await
+        {
             Ok(email) => email,
             Err(error) => {
                 blocking.push(Finding {
@@ -237,13 +255,14 @@ pub async fn check(
             "opted_out": count(OPTED_OUT),
             "suppressed": count(SUPPRESSED),
         },
-        "estimated_seconds": (eligible + rate - 1) / rate,
+        "estimated_seconds": (eligible + rate - 1) / rate + test_seconds,
         "score": score,
         "findings": findings,
     })))
 }
 
 async fn audience_counts(tx: &mut Tx, broadcast: &Broadcast) -> Result<HashMap<String, i64>> {
+    audience::plan_for_many(tx).await?;
     let mut query = QueryBuilder::new(concat!(
         "select coalesce(reason, ''), count(*) from (select ",
         refusal!(),

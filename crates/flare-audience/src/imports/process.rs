@@ -17,12 +17,12 @@ pub async fn run(app: &App) -> anyhow::Result<u64> {
     .execute(&app.db)
     .await?;
     let open: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "select id, org_id, environment_id from contact_imports
-         where status in ('queued', 'in_progress') order by created_at limit 20",
+        "select distinct on (org_id) id, org_id, environment_id from contact_imports
+         where status in ('queued', 'in_progress') order by org_id, created_at, id",
     )
     .fetch_all(&app.db)
     .await?;
-    let mut done = 0;
+    let (mut done, mut problem) = (0, None);
     for (id, org_id, environment_id) in open {
         let tenant = Tenant {
             org_id,
@@ -34,10 +34,16 @@ pub async fn run(app: &App) -> anyhow::Result<u64> {
                 tracing::error!(import = %id, %error, "contact import failed");
                 fail(app, tenant, id).await?;
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                tracing::error!(import = %id, %error, "contact import will be retried");
+                problem = Some(error);
+            }
         }
     }
-    Ok(done)
+    match problem {
+        Some(error) if done == 0 => Err(error.into()),
+        _ => Ok(done),
+    }
 }
 
 fn is_permanent(error: &sqlx::Error) -> bool {
@@ -317,13 +323,20 @@ async fn store(
     .bind(plan.skip_existing)
     .fetch_all(&mut **tx)
     .await?;
-    let ids: Vec<Uuid> = saved.iter().map(|(id, _)| *id).collect();
+    let members: Vec<Uuid> = if plan.skip_existing {
+        sqlx::query_scalar("select id from contacts where email = any($1) and deleted_at is null")
+            .bind(&emails)
+            .fetch_all(&mut **tx)
+            .await?
+    } else {
+        saved.iter().map(|(id, _)| *id).collect()
+    };
+    counts.skipped += batch.len() - saved.len();
     let (created, updated): (Vec<_>, Vec<_>) = saved
         .into_iter()
         .partition(|(id, inserted)| *inserted || deleted.contains(id));
     counts.created += created.len();
     counts.updated += updated.len();
-    counts.skipped += batch.len() - ids.len();
     sqlx::query(
         "insert into contact_list_members(org_id, environment_id, list_id, contact_id)
          select $1, $2, l.id, c.id from contact_lists l cross join unnest($3::uuid[]) as c(id)
@@ -331,7 +344,7 @@ async fn store(
     )
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
-    .bind(&ids)
+    .bind(&members)
     .bind(&plan.segments)
     .execute(&mut **tx)
     .await?;
@@ -345,7 +358,7 @@ async fn store(
         )
         .bind(tenant.org_id)
         .bind(tenant.environment_id)
-        .bind(&ids)
+        .bind(&members)
         .bind(topic)
         .bind(enabled)
         .execute(&mut **tx)

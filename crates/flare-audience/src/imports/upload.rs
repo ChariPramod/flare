@@ -53,6 +53,43 @@ fn delimiter(data: &[u8]) -> u8 {
         .unwrap_or(b',')
 }
 
+fn unclosed_quote(data: &[u8], delimiter: u8) -> Option<u64> {
+    let mut bytes = data.iter().copied().peekable();
+    let ends_field = |byte: u8| [delimiter, b'\r', b'\n'].contains(&byte);
+    let (mut line, mut opened, mut field_start) = (0, None, true);
+    while let Some(byte) = bytes.next() {
+        line += u64::from(byte == b'\n');
+        match opened {
+            None => {
+                if field_start && byte == b'"' {
+                    opened = Some(line);
+                }
+                field_start = ends_field(byte);
+            }
+            Some(start) if byte == b'"' && bytes.next_if_eq(&b'"').is_none() => {
+                let closed = bytes.peek().is_none_or(|next| ends_field(*next));
+                if !closed && line > start {
+                    return Some(start);
+                }
+                opened = None;
+            }
+            Some(_) => {}
+        }
+    }
+    opened
+}
+
+fn check_quotes(data: &[u8], delimiter: u8, first_line: u64) -> Result<()> {
+    match unclosed_quote(data, delimiter) {
+        Some(line) => Err(ApiError::validation(format!(
+            "The quote opened at line {} is never closed.",
+            first_line + line
+        ))
+        .hint("Close it, or write a quote inside a quoted value twice.")),
+        None => Ok(()),
+    }
+}
+
 fn unreadable(error: csv::Error) -> ApiError {
     ApiError::validation(format!("The file is not valid CSV: {error}"))
 }
@@ -89,6 +126,7 @@ impl Intake<'_> {
             .map(|name| String::from_utf8_lossy(name).trim().to_owned())
             .collect();
         let (end, line) = (reader.position().byte() as usize, reader.position().line());
+        check_quotes(&self.pending[..end], delimiter, 1)?;
         self.pending.drain(..end);
         self.line = line;
         self.header = Some((names, delimiter));
@@ -138,6 +176,7 @@ impl Intake<'_> {
                 Ok(false)
             };
         }
+        check_quotes(&self.pending[..cut], delimiter, self.line)?;
         let rest = self.pending.split_off(cut);
         let data = std::mem::replace(&mut self.pending, rest);
         let mut tx = self.app.tenant(self.tenant).await?;

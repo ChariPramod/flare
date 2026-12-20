@@ -18,14 +18,18 @@ use std::{
     },
 };
 
-const FUEL: u64 = 100_000;
-const MAX_SOURCE: usize = 2_000_000;
-const MAX_VARIABLES: usize = 1024 * 1024;
+pub const MAX_SOURCE: usize = 500_000;
+const FUEL: u64 = 30_000;
+const MAX_TAG: usize = 500;
+const MAX_BRACKETS: usize = 20;
+const MAX_DEPTH: usize = 50;
+const MAX_VARIABLES: usize = 256 * 1024;
 const MAX_OUTPUT: usize = 5 * 1024 * 1024;
-const MAX_FILTERED: usize = 20 * 1024 * 1024;
-const STATEMENTS: &[&str] = &[
-    "if", "elif", "else", "endif", "for", "endfor", "raw", "endraw",
-];
+const MAX_FILTERED: usize = 5 * 1024 * 1024;
+const MAX_DATE_FORMAT: usize = 100;
+const MAX_NUMBER: usize = 100;
+const VALUE_COST: usize = 64;
+const STATEMENTS: &[&str] = &["if", "elif", "else", "endif", "for", "endfor"];
 const FILTERS: &[&str] = &[
     "abs",
     "capitalize",
@@ -110,6 +114,17 @@ static TRIPLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\{\{\s*([A-Za-z][\w.]*)\s*(?:\|([^{}]*))?\}\}\}").expect("valid pattern")
 });
 
+fn prepare(source: &str) -> Result<String, TemplateError> {
+    if source.len() > MAX_SOURCE {
+        return Err(TemplateError::new(format!(
+            "A template can have at most {MAX_SOURCE} bytes."
+        )));
+    }
+    let source = translate(source);
+    guard(&source)?;
+    Ok(source)
+}
+
 fn translate(source: &str) -> String {
     TRIPLE
         .replace_all(source, |found: &Captures<'_>| {
@@ -161,21 +176,17 @@ fn tag_end(rest: &str, close: &str) -> usize {
 }
 
 fn guard(source: &str) -> Result<(), TemplateError> {
-    if source.len() > MAX_SOURCE {
-        return Err(TemplateError::new(format!(
-            "A template can have at most {MAX_SOURCE} bytes."
-        )));
-    }
+    let mut blocks = Vec::new();
     let mut position = 0;
-    while let Some(start) = source[position..].find('{') {
-        let start = position + start;
+    while let Some(found) = source[position..].find('{') {
+        let start = position + found;
         let (close, statement) = match source[start..].get(..2) {
             Some("{{") => ("}}", false),
             Some("{%") => ("%}", true),
             Some("{#") => {
-                position = source[start..]
+                position = source[start + 2..]
                     .find("#}")
-                    .map_or(source.len(), |end| start + end + 2);
+                    .map_or(source.len(), |end| start + end + 4);
                 continue;
             }
             _ => {
@@ -186,7 +197,7 @@ fn guard(source: &str) -> Result<(), TemplateError> {
         let body = &source[start + 2..];
         let end = tag_end(body, close);
         let code = without_strings(&body[..end]);
-        check_tag(&code, statement).map_err(|message| {
+        check_tag(&code, statement.then_some(&mut blocks)).map_err(|message| {
             TemplateError::at(source[..start].matches('\n').count() + 1, message)
         })?;
         position = (start + 2 + end + close.len()).min(source.len());
@@ -194,19 +205,55 @@ fn guard(source: &str) -> Result<(), TemplateError> {
     Ok(())
 }
 
-fn check_tag(code: &str, statement: bool) -> Result<(), String> {
-    if statement {
-        let name = code
-            .trim_start_matches(['-', '+'])
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(['-', '+']);
-        if !STATEMENTS.contains(&name) {
-            return Err(format!(
-                "`{{% {name} %}}` is not available. Use `if` and `for` blocks."
-            ));
+fn identifier(code: &str) -> &str {
+    let code = code.trim_start();
+    let end = code
+        .find(|c: char| !c.is_alphanumeric() && c != '_')
+        .unwrap_or(code.len());
+    &code[..end]
+}
+
+fn check_statement(code: &str, blocks: &mut Vec<usize>) -> Result<(), String> {
+    let name = identifier(code.trim_start_matches(['-', '+']));
+    if !STATEMENTS.contains(&name) {
+        return Err(format!(
+            "`{{% {name} %}}` is not available. Use `if` and `for` blocks."
+        ));
+    }
+    match name {
+        "if" | "for" => blocks.push(1),
+        "elif" => {
+            if let Some(branches) = blocks.last_mut() {
+                *branches += 1;
+            }
         }
+        "endif" | "endfor" => {
+            blocks.pop();
+        }
+        _ => {}
+    }
+    if blocks.iter().sum::<usize>() > MAX_DEPTH {
+        return Err(format!(
+            "Use at most {MAX_DEPTH} nested blocks and `elif` branches."
+        ));
+    }
+    Ok(())
+}
+
+fn check_tag(code: &str, blocks: Option<&mut Vec<usize>>) -> Result<(), String> {
+    if code.len() > MAX_TAG {
+        return Err(format!(
+            "This tag is too long or not closed. Use at most {MAX_TAG} characters outside quotes."
+        ));
+    }
+    if code.matches(['(', '[']).count() > MAX_BRACKETS {
+        return Err(format!("Use at most {MAX_BRACKETS} brackets in one tag."));
+    }
+    if code.contains(['{', '}']) {
+        return Err("A tag cannot contain `{` or `}`. Close it with `}}` or `%}`.".into());
+    }
+    if let Some(blocks) = blocks {
+        check_statement(code, blocks)?;
     }
     let expression = code
         .trim_start_matches(['-', '+'])
@@ -215,6 +262,7 @@ fn check_tag(code: &str, statement: bool) -> Result<(), String> {
         ("~", "Put the values next to each other"),
         ("*", "Use the `times` filter: {{ price|times(quantity) }}"),
         ("+", "Use the `plus` filter: {{ total|plus(shipping) }}"),
+        (":", "Use the `truncate` filter, or `loop.index` in a loop"),
     ] {
         if expression.contains(operator) {
             return Err(format!(
@@ -223,12 +271,8 @@ fn check_tag(code: &str, statement: bool) -> Result<(), String> {
         }
     }
     for filter in expression.split('|').skip(1) {
-        let name: String = filter
-            .trim_start()
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        if !name.is_empty() && !FILTERS.contains(&name.as_str()) {
+        let name = identifier(filter);
+        if !name.is_empty() && !FILTERS.contains(&name) {
             return Err(format!(
                 "Unknown filter `{name}`. Available filters: {}.",
                 FILTERS.join(", ")
@@ -243,7 +287,8 @@ struct Budget(Arc<AtomicUsize>);
 
 impl Budget {
     fn spend(&self, bytes: usize) -> Result<(), Error> {
-        if self.0.fetch_add(bytes, Ordering::Relaxed) + bytes > MAX_FILTERED {
+        let cost = bytes + VALUE_COST;
+        if self.0.fetch_add(cost, Ordering::Relaxed) + cost > MAX_FILTERED {
             return Err(Error::new(
                 ErrorKind::InvalidOperation,
                 "the template filters too much text",
@@ -267,6 +312,10 @@ impl Budget {
 
 fn invalid(message: String) -> Error {
     Error::new(ErrorKind::InvalidOperation, message)
+}
+
+fn shortened(value: &Dynamic) -> String {
+    value.to_string().chars().take(40).collect()
 }
 
 fn is_blank(value: &Dynamic) -> bool {
@@ -305,9 +354,12 @@ fn title(text: &str) -> String {
 fn number_of(value: &Dynamic) -> Result<f64, Error> {
     f64::try_from(value.clone())
         .ok()
-        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+        .or_else(|| {
+            let text = value.as_str().filter(|text| text.len() <= MAX_NUMBER)?;
+            text.trim().parse().ok()
+        })
         .filter(|number| number.is_finite())
-        .ok_or_else(|| invalid(format!("`{value:.40}` is not a number")))
+        .ok_or_else(|| invalid(format!("`{}` is not a number", shortened(value))))
 }
 
 fn arithmetic(environment: &mut Environment<'_>, name: &'static str, apply: fn(f64, f64) -> f64) {
@@ -436,15 +488,16 @@ fn format_date(value: Dynamic, format: Option<String>) -> Result<String, Error> 
         return Ok(String::new());
     }
     let format = format.unwrap_or_else(|| "%B %-d, %Y".into());
-    let items: Vec<Item<'_>> = StrftimeItems::new(&format).collect();
-    if items.iter().any(|item| matches!(item, Item::Error)) {
+    let items: Vec<Item<'_>> = StrftimeItems::new(&format).take(MAX_DATE_FORMAT).collect();
+    if format.len() > MAX_DATE_FORMAT || items.iter().any(|item| matches!(item, Item::Error)) {
         return Err(invalid(format!(
             "`{format:.40}` is not a date format such as `%B %-d, %Y`"
         )));
     }
     let date = read_date(&value).ok_or_else(|| {
         invalid(format!(
-            "`{value:.40}` is not a date such as 2026-12-31 or 2026-12-31T09:00:00Z"
+            "`{}` is not a date such as 2026-12-31 or 2026-12-31T09:00:00Z",
+            shortened(&value)
         ))
     })?;
     Ok(date.format_with_items(items.iter()).to_string())
@@ -591,17 +644,20 @@ impl io::Write for Bounded {
 }
 
 fn weight(value: &Value) -> usize {
-    match value {
-        Value::String(text) => text.len(),
-        Value::Array(items) => 8 + items.iter().map(weight).sum::<usize>(),
-        Value::Object(fields) => {
-            8 + fields
-                .iter()
-                .map(|(name, value)| name.len() + weight(value))
-                .sum::<usize>()
+    VALUE_COST
+        + match value {
+            Value::String(text) => text.len(),
+            Value::Array(items) => items.iter().map(weight).sum(),
+            Value::Object(fields) => total_weight(fields),
+            _ => 0,
         }
-        _ => 8,
-    }
+}
+
+fn total_weight(fields: &Map<String, Value>) -> usize {
+    fields
+        .iter()
+        .map(|(name, value)| name.len() + weight(value))
+        .sum()
 }
 
 pub fn render(
@@ -612,17 +668,12 @@ pub fn render(
     if !source.contains('{') {
         return Ok(source.to_owned());
     }
-    let size: usize = variables
-        .iter()
-        .map(|(name, value)| name.len() + weight(value))
-        .sum();
-    if size > MAX_VARIABLES {
+    if total_weight(variables) > MAX_VARIABLES {
         return Err(TemplateError::new(format!(
-            "Template variables can total at most {MAX_VARIABLES} bytes."
+            "Template variables can total at most {MAX_VARIABLES} bytes, counting {VALUE_COST} extra for each value."
         )));
     }
-    let source = translate(source);
-    guard(&source)?;
+    let source = prepare(source)?;
     let environment = environment(format);
     let template = environment.template_from_str(&source)?;
     let mut output = Bounded(Vec::with_capacity(source.len()));
@@ -631,8 +682,7 @@ pub fn render(
 }
 
 pub fn variables(source: &str) -> Result<Vec<String>, TemplateError> {
-    let source = translate(source);
-    guard(&source)?;
+    let source = prepare(source)?;
     let environment = environment(Format::Html);
     let template = environment.template_from_str(&source)?;
     let mut names: Vec<String> = template.undeclared_variables(true).into_iter().collect();
@@ -716,7 +766,7 @@ mod unit {
             assert_eq!(error.line, Some(line), "{source}: {error}");
             assert!(error.message.contains(expected), "{source}: {error}");
         }
-        assert!(html("{{ '~ * + %}' }}", json!({})).is_ok());
+        assert!(html("{{ '~ * + : %}' }}", json!({})).is_ok());
     }
 
     #[test]
@@ -740,6 +790,125 @@ mod unit {
         }
         let heavy = json!({"a": "x".repeat(MAX_VARIABLES)});
         assert!(html("{{ a }}", heavy).is_err());
+    }
+
+    #[test]
+    fn a_large_table_renders() {
+        let row = json!({"id": 1, "name": "Ada", "plan": "pro", "total": 12.5});
+        let source = "{% for r in rows %}<tr><td>{{ r.id }}</td><td>{{ r.name }}</td><td>{{ r.plan }}</td><td>{{ r.total|currency }}</td></tr>{% endfor %}";
+        let table = html(source, json!({"rows": vec![row; 700]})).unwrap();
+        assert_eq!(table.matches("$12.50").count(), 700);
+    }
+
+    #[test]
+    fn costly_operations_are_limited() {
+        let list: Vec<u32> = (0..500).collect();
+        let around = |body: &str| {
+            format!("{{% for a in x %}}{{% for b in x %}}{body}{{% endfor %}}{{% endfor %}}")
+        };
+        for (body, value, expected) in [
+            ("{{ 1|date(v) }}", json!("%c".repeat(50_000)), "date format"),
+            ("{{ v|number }}", json!("1".repeat(100_000)), "not a number"),
+            ("{{ v|join }}", json!(vec![""; 2_000]), "filters too much"),
+            ("{{ v[1:] }}", json!("x".repeat(100_000)), "not available"),
+            ("{{ a }}", json!(vec![1; 5_000]), "can total at most"),
+        ] {
+            let error = html(&around(body), json!({"x": list, "v": value})).unwrap_err();
+            assert!(error.message.contains(expected), "{body}: {error}");
+            assert!(error.message.len() < 200, "{body}");
+        }
+        let long = "{{ a }}".repeat(MAX_SOURCE / 7 + 1);
+        assert!(variables(&long).unwrap_err().message.contains("at most"));
+    }
+
+    #[test]
+    fn no_tag_hides_from_the_checks() {
+        for source in [
+            "{% raw %}{#{% endraw %}{% set x = x ~ x %}",
+            "{%- raw -%}{{ '{% endraw %}{% set x = x ~ x %}' }}",
+            "{#} {{ ' #}{% set x = x ~ x %}' }}",
+            "{{ {'a': {}} ~ x ~ x }}",
+            "{% if {'a': {'b': {}}} ~ x %}{% endif %}",
+            "{{ '\\'' ~ x }}",
+            "{{ \"'\" ~ x }}",
+            "{{- x ~ x -}}",
+        ] {
+            let error = guard(source).unwrap_err().message;
+            assert!(
+                error.contains("not available") || error.contains("cannot contain"),
+                "{source}: {error}"
+            );
+        }
+        for (source, expected) in [
+            ("{#-#}{#+ {{ ' #}{{ x }}", "1"),
+            ("{% if(x) %}{{- x -}}{%endif%}", "1"),
+            ("{{ '\\'}}' }}{{ \"{% set %}\" }}", "&#39;}}{% set %}"),
+        ] {
+            assert_eq!(html(source, json!({"x": 1})).unwrap(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn deep_templates_fit_the_stack_and_deeper_ones_are_refused() {
+        let tag = |code: String| format!("{{{{ {code} }}}}");
+        let nested = |depth: usize, inner: &str| {
+            format!(
+                "{}{inner}{}",
+                "{% if a %}".repeat(depth),
+                "{% endif %}".repeat(depth)
+            )
+        };
+        let branches =
+            |count: usize| format!("{{% if a %}}{}{{% endif %}}", "{% elif a %}".repeat(count));
+        let brackets = |count: usize, inner: &str| {
+            tag(format!(
+                "{}{inner}a{}",
+                "(".repeat(count),
+                ")".repeat(count)
+            ))
+        };
+        let chains = |bytes: usize| {
+            ["a-", "a/", "a and ", "a or ", "not ", "-"]
+                .map(|unit| tag(format!("{}a", unit.repeat(bytes / unit.len()))))
+                .into_iter()
+                .chain(
+                    [".a", "|upper", " if a", " is odd"]
+                        .map(|unit| tag(format!("a{}", unit.repeat(bytes / unit.len())))),
+                )
+        };
+        let mut allowed: Vec<String> = chains(MAX_TAG - 10).collect();
+        allowed.extend([
+            branches(MAX_DEPTH - 1),
+            nested(
+                MAX_DEPTH,
+                &brackets(MAX_BRACKETS, &"-".repeat(MAX_TAG - 2 * MAX_BRACKETS - 10)),
+            ),
+        ]);
+        let mut refused: Vec<String> = chains(40_000).collect();
+        refused.extend([
+            tag("a-".repeat(40_000)),
+            branches(MAX_DEPTH),
+            branches(40_000),
+            nested(MAX_DEPTH + 1, ""),
+            brackets(MAX_BRACKETS + 1, ""),
+        ]);
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let values = json!({"a": 1});
+                for source in allowed {
+                    let error = variables(&source).err();
+                    assert_eq!(error, None, "{source}");
+                    let _ = html(&source, values.clone());
+                }
+                for source in refused {
+                    let error = html(&source, values.clone()).unwrap_err().message;
+                    assert!(error.contains("at most"), "{source:.40}: {error}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

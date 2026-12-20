@@ -130,6 +130,33 @@ impl Audience {
         }
     }
 
+    pub async fn crowd(&self, segment: Uuid, count: i32) {
+        let tenant = (self.org_id, self.development);
+        sqlx::query(
+            "with people as (
+                insert into contacts(org_id, environment_id, email)
+                select $1, $2, 'p' || n || '@example.org' from generate_series(1, $3) n returning id)
+             insert into contact_list_members(org_id, environment_id, list_id, contact_id)
+             select $1, $2, $4, id from people",
+        )
+        .bind(tenant.0)
+        .bind(tenant.1)
+        .bind(count)
+        .bind(segment)
+        .execute(&self.app.db)
+        .await
+        .unwrap();
+    }
+
+    pub async fn live(&self) {
+        sqlx::query("insert into environment_settings(org_id, environment_id, delivery_mode) values ($1, $2, 'live') on conflict (org_id, environment_id) do update set delivery_mode = 'live'")
+            .bind(self.org_id)
+            .bind(self.development)
+            .execute(&self.app.db)
+            .await
+            .unwrap();
+    }
+
     pub async fn events(&self, kind: &str) -> Vec<Value> {
         sqlx::query_scalar("select data from event_outbox where type = $1 order by created_at, id")
             .bind(kind)
