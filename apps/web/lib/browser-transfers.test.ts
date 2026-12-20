@@ -192,3 +192,14 @@ it('treats truncated successful JSON as a recoverable failure and preserves legi
     status: 403,
   });
 });
+
+it('adds the hint of a refused request to its message', async () => {
+  const refuse = (body: Record<string, unknown>) =>
+    client.responseJson(Response.json(body, { status: 422 }));
+  await expect(
+    refuse({ message: 'Missing `redirect_to` field.', hint: 'Add an address.' }),
+  ).rejects.toMatchObject({ status: 422, message: 'Missing `redirect_to` field. Add an address.' });
+  await expect(refuse({ message: 'Invalid input' })).rejects.toMatchObject({
+    message: 'Invalid input',
+  });
+});

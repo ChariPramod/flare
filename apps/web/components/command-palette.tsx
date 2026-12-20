@@ -70,6 +70,18 @@ const details: Record<string, { description: string; keywords: string }> = {
     description: 'Review addresses blocked from sending',
     keywords: 'bounce complaint unsubscribe restrictions',
   },
+  monitoring: {
+    description: 'See delivery, bounces and usage as they happen',
+    keywords: 'live deliverability latency providers links limits',
+  },
+  'test-inbox': {
+    description: 'Read emails your application sent while testing',
+    keywords: 'capture sandbox preview codes links',
+  },
+  alerts: {
+    description: 'Get told when bounces, delays or limits need you',
+    keywords: 'rules thresholds notify incidents',
+  },
   webhooks: {
     description: 'Deliver events to your applications',
     keywords: 'callbacks endpoints replay signature',
@@ -104,7 +116,7 @@ const details: Record<string, { description: string; keywords: string }> = {
   },
   settings: {
     description: 'Your profile, security and audit history',
-    keywords: 'account mfa password authenticator two factor',
+    keywords: 'account mfa password authenticator two factor delivery mode',
   },
 };
 

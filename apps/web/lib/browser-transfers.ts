@@ -31,7 +31,7 @@ export async function responseJson<T>(response: Response): Promise<T> {
       data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : {};
     throw new ApiError(
       typeof failure.message === 'string'
-        ? failure.message
+        ? [failure.message, failure.hint].filter((part) => typeof part === 'string').join(' ')
         : JSON.stringify(failure.message ?? failure.errors ?? 'Request failed'),
       response.status,
     );

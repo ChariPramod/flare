@@ -1,7 +1,7 @@
 'use client';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
-import { browserTransfer, responseJson } from './browser-transfers';
+import { ApiError, browserTransfer, responseJson } from './browser-transfers';
 export { ApiError } from './browser-transfers';
 export const AUTHENTICATION_REQUIRED = 'flare:authentication-required';
 /** Ask the shell to verify the session; a service rejection alone does not sign the user out. */
@@ -54,11 +54,14 @@ async function apiSerialized<T>(
     throw error;
   }
 }
-export function useApi<T>(path: string, interval?: number) {
+export const isMissing = (error: unknown) => error instanceof ApiError && error.status === 404;
+export function useApi<T>(path: string, interval?: number, keepPrevious = false) {
   return useQuery({
     queryKey: ['api', path],
     queryFn: ({ signal }) => api<T>(path, 'GET', undefined, undefined, signal),
-    refetchInterval: interval,
+    refetchInterval: (query) =>
+      path.startsWith('platform/') && isMissing(query.state.error) ? false : interval,
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
     retry: false,
   });
 }
@@ -142,3 +145,9 @@ export const date = (value: unknown) =>
       })
     : '—';
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2);
+export function duration(ms: number) {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60000) return `${(ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} s`;
+  if (ms < 5400000) return `${Math.round(ms / 60000)} min`;
+  return `${(ms / 3600000).toLocaleString(undefined, { maximumFractionDigits: 1 })} h`;
+}
