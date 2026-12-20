@@ -148,7 +148,7 @@ async fn find(tx: &mut Tx, id: Uuid, lock: bool) -> Result<Endpoint> {
 fn check_url(app: &App, value: &str) -> Result<()> {
     let invalid = |message: &str| {
         ApiError::validation(format!("Invalid `endpoint` field: {message}")).hint(
-            "Use a public HTTPS URL. To test on your own machine, expose it with a tunnel first.",
+            "Use a public HTTPS URL. To get the events on your own machine, run `flare listen --forward-to http://localhost:3000`.",
         )
     };
     if value.len() > MAX_URL {
