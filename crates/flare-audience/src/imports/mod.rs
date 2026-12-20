@@ -1,0 +1,193 @@
+mod process;
+mod upload;
+
+pub use process::run;
+
+use crate::{input, properties::Kind};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::header,
+    response::IntoResponse,
+    routing::get,
+};
+use chrono::{DateTime, Utc};
+use flare_core::{ApiError, App, Id, Listing, Params, Principal, Result, db::Tx, page::PageQuery};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::QueryBuilder;
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+const STATUSES: &[&str] = &["queued", "in_progress", "completed", "failed"];
+
+pub fn router() -> Router<App> {
+    Router::new()
+        .route(
+            "/contacts/imports",
+            get(list)
+                .post(upload::create)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route("/contacts/imports/{id}", get(retrieve))
+        .route("/contacts/imports/{id}/errors", get(errors))
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Plan {
+    delimiter: u8,
+    columns: Vec<Column>,
+    skip_existing: bool,
+    segments: Vec<Uuid>,
+    topics: BTreeMap<Uuid, bool>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Column {
+    index: usize,
+    target: Target,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Target {
+    Email,
+    FirstName,
+    LastName,
+    Unsubscribed,
+    Property { key: String, kind: Kind },
+}
+
+#[derive(sqlx::FromRow)]
+struct Import {
+    id: Uuid,
+    status: String,
+    total: i32,
+    created: i32,
+    updated: i32,
+    skipped: i32,
+    failed: i32,
+    error: Option<String>,
+    created_at: DateTime<Utc>,
+    completed_at: Option<DateTime<Utc>>,
+}
+
+impl Import {
+    fn json(self) -> Value {
+        let mut value = json!({
+            "object": "contact_import",
+            "id": self.id,
+            "status": self.status,
+            "created_at": self.created_at,
+            "completed_at": self.completed_at,
+            "counts": {
+                "total": self.total,
+                "created": self.created,
+                "updated": self.updated,
+                "skipped": self.skipped,
+                "failed": self.failed,
+            },
+        });
+        if let Some(error) = self.error {
+            value["error"] = error.into();
+        }
+        value
+    }
+}
+
+#[derive(Deserialize)]
+struct Filter {
+    status: Option<String>,
+}
+
+async fn list(
+    State(app): State<App>,
+    principal: Principal,
+    Params(page): Params<PageQuery>,
+    Params(filter): Params<Filter>,
+) -> Result<Json<Listing<Value>>> {
+    let page = input::page(page, 10)?;
+    let mut tx = app.tenant(principal.tenant).await?;
+    let mut query = QueryBuilder::new(
+        "select id, status, total, created, updated, skipped, failed, error, created_at, completed_at
+         from contact_imports where status <> 'uploading'",
+    );
+    if let Some(status) = filter.status {
+        if !STATUSES.contains(&status.as_str()) {
+            return Err(ApiError::validation(format!(
+                "The `status` must be one of {}.",
+                STATUSES.join(", ")
+            )));
+        }
+        query.push(" and status = ");
+        query.push_bind(status);
+    }
+    page.push(&mut query, "contact_imports");
+    let rows: Vec<Import> = query.build_query_as().fetch_all(&mut *tx).await?;
+    Ok(Json(page.finish(rows).map(Import::json)))
+}
+
+async fn find(tx: &mut Tx, id: Uuid) -> Result<Import> {
+    sqlx::query_as(
+        "select id, status, total, created, updated, skipped, failed, error, created_at, completed_at
+         from contact_imports where id = $1 and status <> 'uploading'",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Contact import"))
+}
+
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    find(&mut tx, id).await.map(|import| Json(import.json()))
+}
+
+fn inert(cell: &str) -> String {
+    if cell.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{cell}")
+    } else {
+        cell.to_owned()
+    }
+}
+
+async fn errors(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+) -> Result<impl IntoResponse> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    find(&mut tx, id).await?;
+    let rows: Vec<(i64, Option<String>, String)> = sqlx::query_as(
+        "select line, email, message from contact_import_errors where import_id = $1 order by line",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut writer = csv::Writer::from_writer(Vec::new());
+    writer
+        .write_record(["line", "email", "error"])
+        .map_err(anyhow::Error::from)?;
+    for (line, email, message) in rows {
+        writer
+            .write_record([
+                line.to_string(),
+                inert(&email.unwrap_or_default()),
+                inert(&message),
+            ])
+            .map_err(anyhow::Error::from)?;
+    }
+    let body = writer
+        .into_inner()
+        .map_err(|error| anyhow::anyhow!("could not write the error report: {error}"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"import-errors-{id}.csv\""),
+            ),
+        ],
+        body,
+    ))
+}

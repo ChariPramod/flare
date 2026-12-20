@@ -1,0 +1,330 @@
+use super::{
+    audience::{self, DELETED, OPTED_OUT, SUPPRESSED, UNSUBSCRIBED, refusal},
+    compose::{Composer, Person, unsubscribe_headers},
+    model::Broadcast,
+    require_sender,
+};
+use crate::{input, templates::variables_in, token};
+use axum::{Json, extract::State};
+use flare_core::{
+    ApiError, App, Body, Id, Principal, Result, config::DeliveryMode, db::Tx, extract::parse_value,
+};
+use flare_delivery::{
+    EnvironmentSettings, Submission,
+    policy::{load_policy, recipients_used},
+    submit,
+};
+use flare_mail::lint;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::QueryBuilder;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use uuid::Uuid;
+
+const MAX_TESTS: usize = 10;
+
+fn sample(email: &str, variant: Option<i16>) -> Person {
+    Person {
+        contact_id: Uuid::nil(),
+        email: email.into(),
+        first_name: String::new(),
+        last_name: String::new(),
+        properties: json!({}),
+        variant,
+    }
+}
+
+async fn person(tx: &mut Tx, email: &str, variant: Option<i16>) -> Result<Person> {
+    let found: Option<Person> = sqlx::query_as(
+        "select id as contact_id, email, first_name, last_name, properties, $2::smallint as variant
+         from contacts where email = $1 and deleted_at is null",
+    )
+    .bind(email)
+    .bind(variant)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(found.unwrap_or_else(|| sample(email, variant)))
+}
+
+#[derive(Deserialize)]
+pub struct Test {
+    #[serde(default, deserialize_with = "input::addresses")]
+    to: Option<Vec<String>>,
+    variant: Option<String>,
+}
+
+pub async fn test(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+    Body(body): Body<Test>,
+) -> Result<Json<Value>> {
+    let to = body.to.unwrap_or_default();
+    if to.is_empty() {
+        return Err(ApiError::missing_field("to"));
+    }
+    if to.len() > MAX_TESTS {
+        return Err(ApiError::validation(format!(
+            "Send a test to at most {MAX_TESTS} addresses."
+        )));
+    }
+    let mut tx = app.tenant(principal.tenant).await?;
+    let broadcast = Broadcast::find(&mut tx, id).await?;
+    let variant = match &body.variant {
+        None => (!broadcast.variants.is_empty()).then_some(0),
+        Some(name) => Some(
+            broadcast
+                .variants
+                .iter()
+                .position(|variant| variant.name == *name)
+                .ok_or_else(|| ApiError::not_found("Variant"))? as i16,
+        ),
+    };
+    let composer = Composer::load(&mut tx, broadcast).await?;
+    let url = token::page_url(&app, token::PREVIEW);
+    let mut requests = Vec::new();
+    for address in &to {
+        let address = input::email(address)?;
+        let person = person(&mut tx, &address, variant).await?;
+        let mut email = composer.render(&person, &url)?;
+        email.subject = format!("[Test] {}", email.subject);
+        requests.push(composer.request(&address, email, &url));
+    }
+    tx.commit().await?;
+    let submission = Submission {
+        batch: true,
+        ..Submission::default()
+    };
+    let outcome = submit(&app, &principal, requests, submission).await?;
+    Ok(Json(
+        json!({"object": "broadcast_test", "data": outcome.data}),
+    ))
+}
+
+struct Finding {
+    id: &'static str,
+    severity: &'static str,
+    title: String,
+    fix: &'static str,
+}
+
+impl Finding {
+    fn json(self) -> Value {
+        json!({"id": self.id, "severity": self.severity, "title": self.title, "detail": self.title, "fix": self.fix})
+    }
+}
+
+pub async fn check(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    let broadcast = Broadcast::find(&mut tx, id).await?;
+    let counts = audience_counts(&mut tx, &broadcast).await?;
+    let count = |reason: &str| counts.get(reason).copied().unwrap_or_default();
+    let eligible = count("");
+    let mut blocking = Vec::new();
+    let mut findings = Vec::new();
+    if eligible == 0 {
+        blocking.push(Finding {
+            id: "empty_audience",
+            severity: "high",
+            title: "Nobody would receive this broadcast.".into(),
+            fix: "Add contacts to the segment or choose another one.",
+        });
+    }
+    if let Err(error) = require_sender(&app, &mut tx, &principal, &broadcast.sender).await {
+        if error.is_internal() {
+            return Err(error);
+        }
+        blocking.push(Finding {
+            id: "unverified_domain",
+            severity: "high",
+            title: error.message,
+            fix: "Verify the domain before sending.",
+        });
+    }
+    policy_findings(
+        &app,
+        &mut tx,
+        &principal,
+        eligible,
+        &mut blocking,
+        &mut findings,
+    )
+    .await?;
+    let rate = i64::from(broadcast.rate_per_second);
+    let variants: Vec<Option<i16>> = if broadcast.variants.is_empty() {
+        vec![None]
+    } else {
+        (0..broadcast.variants.len() as i16).map(Some).collect()
+    };
+    let sender = broadcast.sender.clone();
+    let used = used_variables(&broadcast)?;
+    let composer = Composer::load(&mut tx, broadcast).await?;
+    tx.commit().await?;
+    let url = token::page_url(&app, token::PREVIEW);
+    let headers: BTreeMap<String, String> = parse_value(unsubscribe_headers(&url))?;
+    let known = composer.values(&sample("ada@example.com", None), &url);
+    let unknown: Vec<String> = used
+        .into_iter()
+        .filter(|name| !known.contains_key(name.split('.').next().unwrap_or(name)))
+        .collect();
+    if !unknown.is_empty() {
+        findings.push(Finding {
+            id: "unknown_variables",
+            severity: "medium",
+            title: format!("These variables have no value: {}.", unknown.join(", ")),
+            fix: "Create the contact properties, or remove the variables.",
+        });
+    }
+    let mut score = 100;
+    let mut linted = Vec::new();
+    for variant in variants {
+        let email = match composer.render(&sample("ada@example.com", variant), &url) {
+            Ok(email) => email,
+            Err(error) => {
+                blocking.push(Finding {
+                    id: "rendering_failed",
+                    severity: "high",
+                    title: error.message,
+                    fix: "Correct the template.",
+                });
+                continue;
+            }
+        };
+        let body = [email.html.as_deref(), email.text.as_deref()];
+        if !body.into_iter().flatten().any(|part| part.contains(&url)) {
+            findings.push(Finding {
+                id: "missing_unsubscribe_link",
+                severity: "medium",
+                title: "The email has no visible unsubscribe link.".into(),
+                fix: "Add a link to {{{RESEND_UNSUBSCRIBE_URL}}}.",
+            });
+        }
+        let report = lint::check(&lint::Input {
+            from: &sender,
+            subject: &email.subject,
+            html: email.html.as_deref(),
+            text: email.text.as_deref(),
+            headers: &headers,
+            marketing: true,
+            tracking_domain: None,
+        });
+        score = score.min(report.score);
+        for finding in report.findings {
+            let finding = serde_json::to_value(finding)?;
+            if !linted.contains(&finding) {
+                linted.push(finding);
+            }
+        }
+    }
+    let ready = blocking.is_empty();
+    let findings: Vec<Value> = blocking
+        .into_iter()
+        .chain(findings)
+        .map(Finding::json)
+        .chain(linted)
+        .collect();
+    Ok(Json(json!({
+        "object": "broadcast_preflight",
+        "ready": ready,
+        "audience": {
+            "total": counts.values().sum::<i64>(),
+            "eligible": eligible,
+            "unsubscribed": count(UNSUBSCRIBED),
+            "opted_out": count(OPTED_OUT),
+            "suppressed": count(SUPPRESSED),
+        },
+        "estimated_seconds": (eligible + rate - 1) / rate,
+        "score": score,
+        "findings": findings,
+    })))
+}
+
+async fn audience_counts(tx: &mut Tx, broadcast: &Broadcast) -> Result<HashMap<String, i64>> {
+    let mut query = QueryBuilder::new(concat!(
+        "select coalesce(reason, ''), count(*) from (select ",
+        refusal!(),
+        " as reason from broadcasts b cross join contacts where b.id = "
+    ));
+    query.push_bind(broadcast.id);
+    query.push(" and contacts.deleted_at is null and ");
+    audience::push(tx, &mut query, broadcast).await?;
+    query.push(") audience group by 1");
+    let mut counts: HashMap<String, i64> = query
+        .build_query_as()
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .collect();
+    counts.remove(DELETED);
+    Ok(counts)
+}
+
+async fn policy_findings(
+    app: &App,
+    tx: &mut Tx,
+    principal: &Principal,
+    eligible: i64,
+    blocking: &mut Vec<Finding>,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
+    let settings = EnvironmentSettings::load(app, tx, principal.tenant).await?;
+    if settings.delivery_mode == DeliveryMode::Capture || app.config.mail_sandbox {
+        findings.push(Finding {
+            id: "captured",
+            severity: "low",
+            title: "This environment captures emails instead of delivering them.".into(),
+            fix: "Change the delivery mode to `live` to reach real inboxes.",
+        });
+        return Ok(());
+    }
+    let policy = load_policy(tx, principal.tenant)
+        .await?
+        .filter(|policy| policy.state == "approved" && policy.marketing_enabled);
+    let Some(policy) = policy else {
+        blocking.push(Finding {
+            id: "marketing_not_approved",
+            severity: "high",
+            title: "Marketing email is not approved for this organization.".into(),
+            fix: "Ask the operator of this server for approval.",
+        });
+        return Ok(());
+    };
+    let left =
+        (i64::from(policy.daily_limit) - recipients_used(tx, principal.tenant).await?).max(0);
+    if eligible > left {
+        findings.push(Finding {
+            id: "daily_limit",
+            severity: "medium",
+            title: format!(
+                "The daily limit leaves room for {left} of {eligible} emails. The broadcast pauses and continues when there is room."
+            ),
+            fix: "Send to a smaller segment or ask for a higher limit.",
+        });
+    }
+    Ok(())
+}
+
+fn used_variables(broadcast: &Broadcast) -> Result<BTreeSet<String>> {
+    let mut sources = vec![
+        Some(broadcast.subject.as_str()),
+        broadcast.html(),
+        broadcast.text_body.as_deref(),
+        broadcast.preview_text.as_deref(),
+    ];
+    for variant in broadcast.variants.iter() {
+        sources.extend([
+            Some(variant.subject.as_str()),
+            variant.html.as_deref(),
+            variant.text.as_deref(),
+        ]);
+    }
+    let mut used = BTreeSet::new();
+    for source in sources.into_iter().flatten() {
+        used.extend(variables_in("content", source)?);
+    }
+    Ok(used)
+}
