@@ -218,7 +218,8 @@ async fn authenticate_key(app: &App, token: &str) -> Result<Authenticated> {
         "select k.id, k.org_id, k.environment_id, k.permission, k.domain_id, k.can_manage_keys,
             e.name = 'Production' as production, k.rate_limit, k.rate_burst
          from api_keys k join environments e on e.id = k.environment_id and e.org_id = k.org_id
-         where k.token_hash = $1 and k.revoked_at is null",
+         where k.token_hash = $1 and k.revoked_at is null
+            and (k.expires_at is null or k.expires_at > now())",
     )
     .bind(sha256_hex(token))
     .fetch_optional(&app.db)

@@ -1,0 +1,113 @@
+use crate::support::Running;
+use axum::{Router, routing::get};
+use flare_core::testing::TestApp;
+use reqwest::{Client, Method};
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn unknown_paths_and_methods_answer_in_json() {
+    let server = Running::start(&[]).await;
+    let http = Client::new();
+    let missing = http.get(server.url("/nope")).send().await.unwrap();
+    assert_eq!(missing.status(), 404);
+    assert!(missing.headers().contains_key("x-request-id"));
+    assert_eq!(
+        missing.json::<Value>().await.unwrap(),
+        json!({"statusCode": 404, "name": "not_found", "message": "The requested endpoint does not exist."})
+    );
+    assert_eq!(
+        http.get(server.url("/v1/emails"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let wrong = http.delete(server.url("/livez")).send().await.unwrap();
+    assert_eq!(wrong.status(), 405);
+    assert_eq!(
+        wrong.json::<Value>().await.unwrap()["name"],
+        "method_not_allowed"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn readiness_reports_pending_migrations() {
+    let server = Running::start(&[]).await;
+    let http = Client::new();
+    let live = http.get(server.url("/livez")).send().await.unwrap();
+    assert_eq!(live.status(), 200);
+    let ready = http.get(server.url("/readyz")).send().await.unwrap();
+    assert_eq!(ready.status(), 200);
+    sqlx::query("delete from flare_migrations where name like '0000%'")
+        .execute(&server.test.app.db)
+        .await
+        .unwrap();
+    let pending = http.get(server.url("/readyz")).send().await.unwrap();
+    assert_eq!(pending.status(), 503);
+    assert_eq!(
+        pending.json::<Value>().await.unwrap()["checks"],
+        json!({"database": "ok", "storage": "ok", "migrations": "1 pending"})
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn only_the_dashboard_origin_may_call_from_a_browser() {
+    let server = Running::start(&[("WEB_ORIGIN", "https://app.example.com")]).await;
+    let preflight = |origin: &'static str| {
+        Client::new()
+            .request(Method::OPTIONS, server.url("/emails"))
+            .header("origin", origin)
+            .header("access-control-request-method", "POST")
+            .header(
+                "access-control-request-headers",
+                "authorization,idempotency-key",
+            )
+            .send()
+    };
+    let allowed = preflight("https://app.example.com").await.unwrap();
+    assert_eq!(allowed.status(), 200);
+    let headers = allowed.headers();
+    assert_eq!(
+        headers["access-control-allow-origin"],
+        "https://app.example.com"
+    );
+    assert_eq!(
+        headers["access-control-allow-headers"],
+        "authorization,idempotency-key"
+    );
+    let refused = preflight("https://evil.example.com").await.unwrap();
+    assert!(
+        !refused
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+    server.stop().await;
+}
+
+async fn boom() -> &'static str {
+    panic!("boom")
+}
+
+#[tokio::test]
+async fn panics_and_slow_handlers_become_json_errors() {
+    let test = TestApp::new().await;
+    let stop = tokio_util::sync::CancellationToken::new();
+    let router = flare_server::router::guarded(
+        Router::new().route("/panic", get(boom)).route(
+            "/stream",
+            get(|| async { std::future::pending::<()>().await }),
+        ),
+        &stop,
+    )
+    .with_state(test.app.clone());
+    let failed = test.call(&router, "GET", "/panic", None).await.expect(500);
+    assert_eq!(failed["name"], "internal_server_error");
+    assert!(!failed.to_string().contains("boom"));
+    stop.cancel();
+    let stopped = test.call(&router, "GET", "/stream", None).await;
+    assert_eq!(stopped.headers["retry-after"], "1");
+    stopped.expect(503);
+}

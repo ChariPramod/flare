@@ -20,6 +20,9 @@ pub trait Dns: Send + Sync {
     async fn mx(&self, name: &str) -> Result<Vec<Mx>>;
     async fn cname(&self, name: &str) -> Result<Option<String>>;
     async fn ips(&self, name: &str) -> Result<Vec<IpAddr>>;
+    async fn ns(&self, _name: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
 
 pub fn fqdn(name: &str) -> String {
@@ -134,6 +137,18 @@ impl Dns for HickoryDns {
             Err(error) => Err(error).with_context(|| format!("address lookup for {name} failed")),
         }
     }
+
+    async fn ns(&self, name: &str) -> Result<Vec<String>> {
+        Ok(self
+            .records(name, RecordType::NS)
+            .await?
+            .into_iter()
+            .filter_map(|data| match data {
+                RData::NS(host) => Some(bare(host.0)),
+                _ => None,
+            })
+            .collect())
+    }
 }
 
 #[derive(Default)]
@@ -142,6 +157,7 @@ pub struct FakeDns {
     mx: Mutex<HashMap<String, Vec<Mx>>>,
     cname: Mutex<HashMap<String, String>>,
     ips: Mutex<HashMap<String, Vec<IpAddr>>>,
+    ns: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl FakeDns {
@@ -167,6 +183,11 @@ impl FakeDns {
 
     pub fn set_ips(&self, name: &str, ips: &[IpAddr]) {
         self.ips.lock().unwrap().insert(bare(name), ips.to_vec());
+    }
+
+    pub fn set_ns(&self, name: &str, hosts: &[&str]) {
+        let hosts = hosts.iter().map(bare).collect();
+        self.ns.lock().unwrap().insert(bare(name), hosts);
     }
 }
 
@@ -199,6 +220,16 @@ impl Dns for FakeDns {
     async fn ips(&self, name: &str) -> Result<Vec<IpAddr>> {
         Ok(self
             .ips
+            .lock()
+            .unwrap()
+            .get(&bare(name))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    async fn ns(&self, name: &str) -> Result<Vec<String>> {
+        Ok(self
+            .ns
             .lock()
             .unwrap()
             .get(&bare(name))

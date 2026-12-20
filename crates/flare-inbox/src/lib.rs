@@ -1,3 +1,9 @@
+mod authentication;
+mod limits;
+mod message;
+mod reply_text;
+mod resolver;
+
 use axum::Router;
 use flare_core::{App, Job};
 

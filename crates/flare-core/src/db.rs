@@ -108,3 +108,21 @@ pub async fn advisory_lock(tx: &mut Tx, key: &str) -> sqlx::Result<()> {
         .await?;
     Ok(())
 }
+
+pub async fn pending_migrations(pool: &PgPool) -> Result<Vec<String>> {
+    let known: bool = sqlx::query_scalar("select to_regclass('flare_migrations') is not null")
+        .fetch_one(pool)
+        .await?;
+    let applied: Vec<String> = if known {
+        sqlx::query_scalar("select name from flare_migrations")
+            .fetch_all(pool)
+            .await?
+    } else {
+        Vec::new()
+    };
+    Ok(migrations()?
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| !applied.contains(name))
+        .collect())
+}
