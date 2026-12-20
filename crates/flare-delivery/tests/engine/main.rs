@@ -1,3 +1,4 @@
+mod approval;
 mod bounces;
 mod dispatch;
 mod events;

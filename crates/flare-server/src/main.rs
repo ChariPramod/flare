@@ -1,8 +1,15 @@
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use flare_core::{App, config::Config, db};
-use flare_server::{Options, Server, dev, startup};
-use std::{net::Ipv4Addr, process::ExitCode};
+use flare_delivery::{
+    approval::{self, Approval},
+    request::TrafficClass,
+};
+use flare_server::{Options, Server, dev, health, startup};
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    process::ExitCode,
+};
 
 #[derive(Parser)]
 #[command(
@@ -26,8 +33,53 @@ enum Command {
     Worker,
     #[command(about = "Apply the database migrations")]
     Migrate,
+    #[command(about = "Let an organization send real mail through the configured transports")]
+    Approve(Approve),
+    #[command(about = "Fail unless the server on this machine is ready")]
+    Healthcheck {
+        #[arg(long, env = "PORT", default_value_t = 4000)]
+        port: u16,
+    },
     #[command(about = "Run everything locally with generated secrets and captured mail")]
     Dev,
+}
+
+#[derive(Args)]
+struct Approve {
+    #[arg(long, value_name = "SLUG", help = "The organization to approve")]
+    org: String,
+    #[arg(
+        long,
+        default_value = "transactional",
+        value_parser = traffic_class,
+        help = "`transactional` or `marketing`"
+    )]
+    traffic: TrafficClass,
+    #[arg(
+        long = "transport",
+        value_name = "ID",
+        help = "A transport of MAIL_TRANSPORTS, in order of preference [default: all of them]"
+    )]
+    transports: Vec<String>,
+    #[arg(
+        long = "ip",
+        value_name = "ADDRESS",
+        help = "A public address the transports send from [default: the source addresses of `direct` transports]"
+    )]
+    ips: Vec<IpAddr>,
+    #[arg(
+        long,
+        help = "How you checked reverse DNS, port 25 and the reputation of the addresses"
+    )]
+    evidence: String,
+    #[arg(long, value_name = "RECIPIENTS")]
+    daily_limit: Option<i32>,
+    #[arg(long, value_name = "RECIPIENTS")]
+    per_minute_limit: Option<i32>,
+}
+
+fn traffic_class(value: &str) -> Result<TrafficClass, String> {
+    TrafficClass::parse(value).ok_or_else(|| "use `transactional` or `marketing`".into())
 }
 
 #[tokio::main]
@@ -47,6 +99,8 @@ async fn run(command: Command) -> Result<()> {
         Command::Serve { no_worker } => serve(true, !no_worker).await,
         Command::Worker => serve(false, true).await,
         Command::Migrate => migrate().await,
+        Command::Approve(arguments) => approve(arguments).await,
+        Command::Healthcheck { port } => health::probe(port).await,
         Command::Dev => dev::run().await,
     }
 }
@@ -77,5 +131,32 @@ async fn migrate() -> Result<()> {
     for name in applied {
         println!("Applied {name}");
     }
+    Ok(())
+}
+
+async fn approve(arguments: Approve) -> Result<()> {
+    let app = App::connect(Config::from_env()?).await?;
+    let organization = arguments.org.clone();
+    let approval = Approval {
+        organization: arguments.org,
+        traffic_class: arguments.traffic,
+        transports: arguments.transports,
+        ips: arguments.ips,
+        evidence: arguments.evidence,
+        daily_limit: arguments.daily_limit,
+        per_minute_limit: arguments.per_minute_limit,
+    };
+    let approved = approval::approve(&app, &approval).await?;
+    println!(
+        "{organization} can send {} mail through {} from {}.",
+        arguments.traffic.as_str(),
+        approved.transports.join(", "),
+        approved.ips.join(", ")
+    );
+    println!(
+        "Limits: {} recipients a day, {} a minute.",
+        approved.daily_limit, approved.per_minute_limit
+    );
+    println!("Verify a domain, then set the environment's delivery mode to `live`.");
     Ok(())
 }

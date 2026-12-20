@@ -249,6 +249,13 @@ impl Transports {
         Ok(Self(instances))
     }
 
+    pub fn ids(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|instance| instance.identity.id.clone())
+            .collect()
+    }
+
     pub fn find(&self, id: &str) -> Option<&Arc<Instance>> {
         self.0.iter().find(|instance| instance.identity.id == id)
     }
