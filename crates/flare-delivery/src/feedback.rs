@@ -11,6 +11,8 @@ use uuid::Uuid;
 const DOMAIN: &[u8] = b"flare-return-path-v1.";
 const LOCAL_PART: &str = "bounce+";
 const SIGNATURE_BYTES: usize = 8;
+const SIGNED_PART: usize = 32 + 1 + 2 * SIGNATURE_BYTES;
+const MAX_CANDIDATES: usize = 50;
 
 pub fn return_path(app: &App, message_id: Uuid, host: &str) -> String {
     let signature = signature(app, message_id);
@@ -39,36 +41,32 @@ pub fn parse_return_path(app: &App, address: &str) -> Option<Uuid> {
     hmac_matches(DOMAIN, &[&code], &seal(expected)).then_some(id)
 }
 
-pub async fn from_dsn(app: &App, raw: &[u8]) -> Result<usize> {
-    match parse(raw).filter(|report| report.kind == Kind::Delivery) {
-        Some(report) => absorb(app, None, report, raw).await,
-        None => Ok(0),
-    }
+fn signed_message(app: &App, raw: &[u8]) -> Option<Uuid> {
+    let text = String::from_utf8_lossy(raw);
+    text.match_indices(LOCAL_PART)
+        .take(MAX_CANDIDATES)
+        .find_map(|(start, _)| {
+            let local = text.get(start..start + LOCAL_PART.len() + SIGNED_PART)?;
+            parse_return_path(app, &format!("{local}@"))
+        })
 }
 
 pub async fn from_complaint(app: &App, raw: &[u8]) -> Result<usize> {
-    match parse(raw).filter(|report| report.kind == Kind::Complaint) {
-        Some(report) => absorb(app, None, report, raw).await,
-        None => Ok(0),
+    let report = parse(raw).filter(|report| report.kind == Kind::Complaint);
+    match (signed_message(app, raw), report) {
+        (Some(id), Some(report)) => absorb(app, id, report, raw).await,
+        _ => Ok(0),
     }
 }
 
 pub async fn from_return_path(app: &App, address: &str, raw: &[u8]) -> Result<usize> {
     match (parse_return_path(app, address), parse(raw)) {
-        (Some(id), Some(report)) => absorb(app, Some(id), report, raw).await,
+        (Some(id), Some(report)) => absorb(app, id, report, raw).await,
         _ => Ok(0),
     }
 }
 
-fn message_id(report: &Report) -> Option<Uuid> {
-    let id = report.original_message_id.as_deref()?;
-    Uuid::try_parse(id.trim_matches(['<', '>']).split_once('@')?.0).ok()
-}
-
-async fn absorb(app: &App, known: Option<Uuid>, report: Report, raw: &[u8]) -> Result<usize> {
-    let Some(id) = known.or_else(|| message_id(&report)) else {
-        return Ok(0);
-    };
+async fn absorb(app: &App, id: Uuid, report: Report, raw: &[u8]) -> Result<usize> {
     let found: Option<(Uuid, Uuid, Vec<String>)> = sqlx::query_as(
         "select m.org_id, m.environment_id, array(select r.address from message_recipients r
             where r.org_id = m.org_id and r.environment_id = m.environment_id and r.message_id = m.id

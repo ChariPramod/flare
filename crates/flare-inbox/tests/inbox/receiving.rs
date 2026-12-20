@@ -429,7 +429,7 @@ async fn bounces_and_complaints_do_not_become_mail() {
 }
 
 #[tokio::test]
-async fn reports_sent_to_an_ordinary_address_update_the_sent_email() {
+async fn only_a_signed_report_updates_the_sent_email() {
     let fixture = Fixture::new().await;
     let app = &fixture.test.app;
     let request = json!({
@@ -449,31 +449,33 @@ async fn reports_sent_to_an_ordinary_address_update_the_sent_email() {
         .execute(&app.db)
         .await
         .unwrap();
-    let report = |kind: &str, fields: &str, message_id: Uuid| {
+    let report = |kind: &str, fields: &str| {
         format!(
-            "From: postmaster@example.org\nTo: support@example.com\nSubject: Report\nMIME-Version: 1.0\nContent-Type: multipart/report;\n report-type={kind}; boundary=b\n\n--b\nContent-Type: text/plain\n\nReport\n--b\nContent-Type: message/{kind}\n\n{fields}\n--b\nContent-Type: message/rfc822\n\nMessage-ID: <{message_id}@example.com>\nTo: gone@example.org\nSubject: Hi\n\nHello\n--b--\n"
+            "From: postmaster@example.org\nTo: support@example.com\nSubject: Report\nMIME-Version: 1.0\nContent-Type: multipart/report;\n report-type={kind}; boundary=b\n\n--b\nContent-Type: text/plain\n\nReport\n--b\nContent-Type: message/{kind}\n\n{fields}\n--b\nContent-Type: message/rfc822\n\nMessage-ID: <{sent}@example.com>\nTo: gone@example.org\nSubject: Hi\n\nHello\n--b--\n"
         )
     };
     let failed = "Reporting-MTA: dns; mx.example.org\n\nFinal-Recipient: rfc822; gone@example.org\nAction: failed\nStatus: 5.1.1\nDiagnostic-Code: smtp; 550 5.1.1 No such user\n";
     let abuse = "Feedback-Type: abuse\nUser-Agent: Loop/1.0\nVersion: 1\nOriginal-Rcpt-To: gone@example.org\n";
-    let bounce = report("delivery-status", failed, sent);
-    fixture.receive("", "support@example.com", &bounce).await;
-    let complaint = report("feedback-report", abuse, sent);
+    for unsigned in [
+        report("delivery-status", failed),
+        report("feedback-report", abuse),
+    ] {
+        fixture.receive("", "support@example.com", &unsigned).await;
+    }
+    let stored = "select count(*) from inbound_messages";
+    assert_eq!(fixture.count(stored).await, 2);
+    assert!(fixture.events("email.bounced").await.is_empty());
+    assert!(fixture.events("email.complained").await.is_empty());
+    let signed = flare_delivery::feedback::return_path(app, sent, "send.example.com");
+    let complaint = report(
+        "feedback-report",
+        &format!("{abuse}Original-Mail-From: <{signed}>\n"),
+    );
     fixture
         .receive("fbl@example.org", "support@example.com", &complaint)
         .await;
-    assert_eq!(
-        fixture.count("select count(*) from inbound_messages").await,
-        0
-    );
-    assert_eq!(fixture.events("email.bounced").await.len(), 1);
+    assert_eq!(fixture.count(stored).await, 2);
     assert_eq!(fixture.events("email.complained").await.len(), 1);
-    let unrelated = report("delivery-status", failed, Uuid::new_v4());
-    fixture.receive("", "support@example.com", &unrelated).await;
-    assert_eq!(
-        fixture.count("select count(*) from inbound_messages").await,
-        1
-    );
 }
 
 #[tokio::test]

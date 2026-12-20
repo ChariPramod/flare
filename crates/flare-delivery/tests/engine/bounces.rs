@@ -2,10 +2,7 @@ use crate::{
     live::{directly, dispatch, publish_dns, through_relay},
     support::{emitted_kinds, recipient, send, status, suppression},
 };
-use flare_delivery::feedback::{
-    from_complaint, from_dsn, from_return_path, parse_return_path, return_path,
-};
-use uuid::Uuid;
+use flare_delivery::feedback::{from_complaint, from_return_path, parse_return_path, return_path};
 
 fn dsn(message_id: &str, recipient: &str, action: &str, status: &str) -> Vec<u8> {
     format!(
@@ -20,12 +17,12 @@ fn dsn(message_id: &str, recipient: &str, action: &str, status: &str) -> Vec<u8>
     .into_bytes()
 }
 
-fn complaint(message_id: &str, recipient: &str) -> Vec<u8> {
+fn complaint(return_path: &str, message_id: &str, recipient: &str) -> Vec<u8> {
     format!(
         "From: fbl@example.org\r\nTo: abuse@example.com\r\nSubject: Complaint\r\nMIME-Version: 1.0\r\n\
          Content-Type: multipart/report; report-type=feedback-report; boundary=\"b\"\r\n\r\n\
          --b\r\nContent-Type: message/feedback-report\r\n\r\nFeedback-Type: abuse\r\nUser-Agent: x/1\r\n\
-         Version: 1\r\nOriginal-Rcpt-To: {recipient}\r\n\r\n\
+         Version: 1\r\nOriginal-Mail-From: <{return_path}>\r\nOriginal-Rcpt-To: {recipient}\r\n\r\n\
          --b\r\nContent-Type: message/rfc822\r\n\r\nMessage-ID: <{message_id}>\r\nSubject: Hi\r\n\r\nHi\r\n--b--\r\n"
     )
     .into_bytes()
@@ -38,8 +35,10 @@ async fn a_returned_email_bounces_its_recipient() {
     dispatch(&test).await;
     let message_id = format!("{id}@example.com");
     let raw = dsn(&message_id, "b@example.org", "failed", "5.1.1");
-    assert_eq!(from_dsn(&test.app, &raw).await.unwrap(), 1);
-    assert_eq!(from_dsn(&test.app, &raw).await.unwrap(), 0);
+    let address = return_path(&test.app, id, "send.example.com");
+    let returned = async |raw: &[u8]| from_return_path(&test.app, &address, raw).await.unwrap();
+    assert_eq!(returned(&raw).await, 1);
+    assert_eq!(returned(&raw).await, 0);
     assert_eq!(from_complaint(&test.app, &raw).await.unwrap(), 0);
     assert_eq!(
         recipient(&test.app, id, "a@example.org").await["status"],
@@ -53,14 +52,7 @@ async fn a_returned_email_bounces_its_recipient() {
     assert_eq!(reason.as_deref(), Some("hard_bounce"));
 
     let stranger = dsn(&message_id, "stranger@example.org", "failed", "5.1.1");
-    assert_eq!(from_dsn(&test.app, &stranger).await.unwrap(), 0);
-    let unknown = dsn(
-        &format!("{}@example.com", Uuid::new_v4()),
-        "a@example.org",
-        "failed",
-        "5.1.1",
-    );
-    assert_eq!(from_dsn(&test.app, &unknown).await.unwrap(), 0);
+    assert_eq!(returned(&stranger).await, 0);
 }
 
 #[tokio::test]
@@ -68,7 +60,14 @@ async fn complaints_suspend_the_organization() {
     let (test, _server) = through_relay().await;
     let id = send(&test, &["a@example.org"]).await;
     dispatch(&test).await;
-    let raw = complaint(&format!("{id}@example.com"), "a@example.org");
+    let message_id = format!("{id}@example.com");
+    let signed = return_path(&test.app, id, "send.example.com");
+    for forged in ["team@example.com", &signed.replace('.', ".0")] {
+        let raw = complaint(forged, &message_id, "a@example.org");
+        assert_eq!(from_complaint(&test.app, &raw).await.unwrap(), 0);
+    }
+    assert_eq!(status(&test.app, id).await, "sent");
+    let raw = complaint(&signed, &message_id, "a@example.org");
     assert_eq!(from_complaint(&test.app, &raw).await.unwrap(), 1);
     assert_eq!(status(&test.app, id).await, "complained");
     let policy: (String, Option<String>) =

@@ -81,6 +81,7 @@ impl MailServer {
             max_message_bytes: 1_000_000,
             max_recipients: 100,
             max_connections: 200,
+            max_connections_per_ip: 200,
         };
         tokio::spawn(serve(listener, options, mailbox.clone(), stop.clone()));
         Self {

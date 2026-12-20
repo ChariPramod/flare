@@ -60,16 +60,13 @@ impl Receiver {
         Ok(places)
     }
 
-    async fn is_absorbed_report(&self, from: &str, raw: &Bytes) -> Result<bool, Reply> {
+    async fn is_absorbed_complaint(&self, raw: &Bytes) -> Result<bool, Reply> {
         let headers = String::from_utf8_lossy(&raw[..header_size(raw)]).to_ascii_lowercase();
-        let absorbed = if headers.contains("feedback-report") {
-            feedback::from_complaint(&self.0, raw).await
-        } else if from.is_empty() && headers.contains("delivery-status") {
-            feedback::from_dsn(&self.0, raw).await
-        } else {
-            Ok(0)
-        };
-        absorbed
+        if !headers.contains("feedback-report") {
+            return Ok(false);
+        }
+        feedback::from_complaint(&self.0, raw)
+            .await
             .map(|absorbed| absorbed > 0)
             .map_err(|error| try_again(&error.into()))
     }
@@ -128,7 +125,7 @@ impl Handler for Receiver {
                 .await
                 .map_err(|error| try_again(&error.into()))?;
         }
-        if deliveries.is_empty() || self.is_absorbed_report(from, &raw).await? {
+        if deliveries.is_empty() || self.is_absorbed_complaint(&raw).await? {
             return Ok(Uuid::new_v4().to_string());
         }
         let remote_ip = session.peer.ip().to_canonical().to_string();
