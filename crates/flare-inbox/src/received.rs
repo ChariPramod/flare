@@ -57,6 +57,7 @@ pub struct Attachment {
     pub filename: String,
     pub size: i32,
     pub content_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub content_id: Option<String>,
     pub content_disposition: Option<String>,
     #[serde(skip_serializing)]
