@@ -1,5 +1,9 @@
 use super::Engine;
-use crate::{policy::release_unused_quota, retention, state::{State, summarize}};
+use crate::{
+    policy::release_unused_quota,
+    retention,
+    state::{State, summarize},
+};
 use anyhow::Result;
 use flare_core::{App, Tenant, db::Tx};
 use std::{collections::HashMap, time::Duration};
@@ -31,6 +35,9 @@ impl Engine {
         running: &HashMap<Uuid, usize>,
         free: usize,
     ) -> Result<Vec<Claim>> {
+        if free == 0 {
+            return Ok(Vec::new());
+        }
         let share = (self.concurrency * 4).div_ceil(5);
         let mut rooms: HashMap<Uuid, i64> = running
             .iter()
@@ -115,7 +122,7 @@ impl Claim {
     pub async fn postpone(&self, app: &App, wait: Duration) -> Result<()> {
         sqlx::query(
             "update messages set claim_id = null, lease_until = null,
-                next_attempt_at = greatest(next_attempt_at, now() + $3 * interval '1 second')
+                next_attempt_at = case when $3 > 0 then now() + $3 * interval '1 second' else next_attempt_at end
              where id = $1 and claim_id = $2",
         )
         .bind(self.id)

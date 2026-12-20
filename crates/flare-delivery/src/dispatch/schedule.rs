@@ -1,9 +1,7 @@
 use flare_core::crypto::random_bytes;
 use std::time::Duration;
 
-const RETRIES: [u64; 9] = [
-    60, 300, 900, 3_600, 10_800, 21_600, 43_200, 43_200, 43_200,
-];
+const RETRIES: [u64; 9] = [60, 300, 900, 3_600, 10_800, 21_600, 43_200, 43_200, 43_200];
 const ATTEMPTS_BEFORE_FAILOVER: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

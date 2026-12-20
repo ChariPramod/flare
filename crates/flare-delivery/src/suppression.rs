@@ -56,12 +56,14 @@ pub(crate) fn classify(change: &Change) -> Option<&'static str> {
         EventKind::Complained => Some("complaint"),
         EventKind::Bounced => {
             let bounce = &change.data["bounce"];
-            Some(match (bounce["category"].as_str(), bounce["type"].as_str()) {
-                (Some("block" | "policy"), _) => "blocked",
-                (Some("hard"), _) | (None, Some("Permanent")) => "hard_bounce",
-                (Some("soft"), _) | (None, Some("Transient" | "Temporary")) => "soft_bounce",
-                _ => "unknown",
-            })
+            Some(
+                match (bounce["category"].as_str(), bounce["type"].as_str()) {
+                    (Some("block" | "policy"), _) => "blocked",
+                    (Some("hard"), _) | (None, Some("Permanent")) => "hard_bounce",
+                    (Some("soft"), _) | (None, Some("Transient" | "Temporary")) => "soft_bounce",
+                    _ => "unknown",
+                },
+            )
         }
         _ => None,
     }

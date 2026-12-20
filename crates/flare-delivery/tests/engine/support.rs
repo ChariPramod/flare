@@ -1,6 +1,7 @@
-use flare_core::{App, Tenant, testing::TestApp};
+use flare_core::{App, Tenant, config::StorageConfig, testing::TestApp};
 use flare_delivery::{Submission, submit};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 pub fn email(to: &[&str]) -> Value {
@@ -72,4 +73,30 @@ pub async fn suppression(app: &App, tenant: Tenant, address: &str) -> Option<Str
         .fetch_optional(&app.db)
         .await
         .unwrap()
+}
+
+pub async fn run_job(app: &App, name: &str) -> u64 {
+    let jobs = flare_delivery::jobs(app);
+    let job = jobs.iter().find(|job| job.name == name).unwrap();
+    job.run_once(app).await.unwrap()
+}
+
+pub struct Files(PathBuf);
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub async fn with_files(test: &mut TestApp) -> Files {
+    let directory = std::env::temp_dir().join(format!("flare-bench-{}", Uuid::new_v4()));
+    let mut config = (*test.app.config).clone();
+    config.storage = StorageConfig::Files(directory.clone());
+    config.database_pool = 20;
+    let db = flare_core::db::connect(&config.database_url, 20)
+        .await
+        .unwrap();
+    test.app = App::assemble(config, db, test.dns.clone()).unwrap();
+    Files(directory)
 }

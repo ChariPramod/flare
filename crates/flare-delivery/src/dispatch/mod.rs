@@ -1,4 +1,5 @@
 mod admission;
+mod audience;
 mod capture;
 mod claim;
 mod destinations;
@@ -16,10 +17,12 @@ use claim::Claim;
 use destinations::Destinations;
 use evidence::DnsEvidence;
 use flare_core::{App, config::Config};
-use futures::{StreamExt, stream::FuturesUnordered};
+use futures::{FutureExt, future::join_all};
+use outcome::Outcome;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    panic::AssertUnwindSafe,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -34,7 +37,10 @@ const MAX_CONCURRENCY: usize = 1_000;
 const POLL: Duration = Duration::from_secs(1);
 const REFILL_WAIT: Duration = Duration::from_millis(50);
 const DESTINATION_WAIT: Duration = Duration::from_secs(5);
+const LEFTOVER_WAIT: Duration = Duration::from_secs(1);
 const MAX_NEEDS: usize = 6;
+
+type Gate = Arc<tokio::sync::Mutex<()>>;
 
 pub(crate) struct Engine {
     transports: Transports,
@@ -42,6 +48,7 @@ pub(crate) struct Engine {
     destinations: Destinations,
     evidence: DnsEvidence,
     paced: Mutex<HashMap<Uuid, Instant>>,
+    gates: Mutex<HashMap<Uuid, Gate>>,
     concurrency: usize,
 }
 
@@ -82,6 +89,7 @@ impl Engine {
             destinations: Destinations::default(),
             evidence: DnsEvidence::default(),
             paced: Mutex::default(),
+            gates: Mutex::default(),
             concurrency: concurrency(config)?,
         })
     }
@@ -97,7 +105,14 @@ impl Engine {
             tokio::pin!(ready);
             ready.as_mut().enable();
             let free = self.concurrency - running.tasks.len();
-            let claims = self.claim(&app, &running.by_organization, free).await?;
+            let claims = match self.claim(&app, &running.by_organization, free).await {
+                Ok(claims) => claims,
+                Err(error) if running.tasks.is_empty() => return Err(error),
+                Err(error) => {
+                    tracing::error!(error = %format!("{error:#}"), "could not claim messages");
+                    Vec::new()
+                }
+            };
             let full = claims.len() == free;
             delivered += claims.len() as u64;
             for claim in claims {
@@ -105,7 +120,10 @@ impl Engine {
                 *running.by_organization.entry(org_id).or_default() += 1;
                 let (engine, app) = (self.clone(), app.clone());
                 running.tasks.spawn(async move {
-                    engine.handle(&app, &claim).await;
+                    let work = AssertUnwindSafe(engine.handle(&app, &claim));
+                    if work.catch_unwind().await.is_err() {
+                        tracing::error!(message_id = %claim.id, "delivery panicked");
+                    }
                     org_id
                 });
             }
@@ -148,33 +166,48 @@ impl Engine {
             return capture::deliver(app, claim).await;
         }
         for _ in 0..MAX_NEEDS {
-            if self.pause_left(claim.tenant.org_id).is_some() {
-                return claim.postpone(app, Duration::ZERO).await;
-            }
-            match admission::admit(self, app, claim).await? {
+            match self.admit(app, claim).await? {
                 Decision::Settled => return Ok(()),
-                Decision::Paced(wait) => {
-                    self.pace(claim.tenant.org_id, wait);
-                    return Ok(());
-                }
+                Decision::Paced(wait) => return claim.postpone(app, wait).await,
                 Decision::Needs(Need::TlsAnswer(instance)) => {
                     self.client.ask_tls_support(&instance).await;
                 }
                 Decision::Needs(Need::DnsEvidence(question)) => {
-                    self.evidence.look_up(app, question).await;
+                    self.evidence.look_up(app, *question).await;
                 }
                 Decision::Needs(Need::Destination(domain)) => {
                     if !self.destinations.wait(&domain, DESTINATION_WAIT).await {
                         break;
                     }
                 }
-                Decision::Send(plan) => return self.send(app, claim, plan).await,
+                Decision::Send(plan) => return self.send(app, claim, &plan).await,
             }
         }
         claim.postpone(app, schedule::jittered(10)).await
     }
 
-    async fn send(&self, app: &App, claim: &Claim, plan: Plan) -> Result<()> {
+    async fn admit(&self, app: &App, claim: &Claim) -> Result<Decision> {
+        let org_id = claim.tenant.org_id;
+        let gate = self.gate(org_id);
+        let _turn = gate.lock().await;
+        if self.is_paced(org_id) {
+            return Ok(Decision::Paced(Duration::ZERO));
+        }
+        let decision = admission::admit(self, app, claim).await?;
+        if let Decision::Paced(wait) = &decision {
+            self.pace(org_id, *wait);
+            return Ok(Decision::Settled);
+        }
+        Ok(decision)
+    }
+
+    fn gate(&self, org_id: Uuid) -> Gate {
+        let mut gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
+        gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+        gates.entry(org_id).or_default().clone()
+    }
+
+    async fn send(&self, app: &App, claim: &Claim, plan: &Plan) -> Result<()> {
         let raw = match &plan.mime_key {
             Some(key) => app.store.get(key, app.config.mime_max_bytes).await,
             None => Err(anyhow::anyhow!("the message content is gone")),
@@ -183,25 +216,35 @@ impl Engine {
             tracing::error!(message_id = %claim.id, error = %format!("{error:#}"), "stored message unavailable");
         });
         let raw = raw.as_deref().ok();
-        let mut sending: FuturesUnordered<_> = plan
-            .groups
-            .iter()
-            .map(|group| async move { (group, group.send(self, app, raw, &plan).await) })
-            .collect();
-        let mut wait = plan.leftover.then_some(Duration::from_secs(1));
-        while let Some((group, report)) = sending.next().await {
-            let last = sending.is_empty();
-            wait = outcome::finish(app, claim, &plan, group, &report, wait, last).await?;
+        let alone = plan.groups.len() == 1;
+        let deliveries = plan.groups.iter().map(|group| async move {
+            let report = group.send(self, app, raw, plan).await;
+            let outcome = Outcome::of(claim, plan, group, &report);
+            let wait = if plan.leftover {
+                LEFTOVER_WAIT
+            } else {
+                outcome.wait
+            };
+            let settle = alone.then_some(wait);
+            outcome.record(app, claim, group, &report, settle).await?;
+            anyhow::Ok(wait)
+        });
+        let waits: Vec<Duration> = join_all(deliveries)
+            .await
+            .into_iter()
+            .collect::<Result<_>>()?;
+        if !alone {
+            let mut tx = app.tenant(claim.tenant).await?;
+            let wait = waits.into_iter().max().unwrap_or_default();
+            let settled = claim.settle(&mut tx, wait).await?;
+            tx.commit().await?;
+            settled.clean_up(app, claim.id).await;
         }
         Ok(())
     }
 
-    fn pause_left(&self, org_id: Uuid) -> Option<Duration> {
-        let paced = self.paced.lock().ok()?;
-        paced
-            .get(&org_id)?
-            .checked_duration_since(Instant::now())
-            .filter(|left| !left.is_zero())
+    fn is_paced(&self, org_id: Uuid) -> bool {
+        self.paced_organizations().contains(&org_id)
     }
 
     fn pace(&self, org_id: Uuid, wait: Duration) {

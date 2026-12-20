@@ -147,10 +147,16 @@ mod tests {
     async fn follows_includes_addresses_and_redirects() {
         let dns = FakeDns::default();
         dns.set_txt("example.com", &["v=spf1 include:spf.flare.test mx ~all"]);
-        dns.set_txt("spf.flare.test", &["v=spf1 ip4:203.0.113.0/28 ip6:2001:db8::/32 -all"]);
+        dns.set_txt(
+            "spf.flare.test",
+            &["v=spf1 ip4:203.0.113.0/28 ip6:2001:db8::/32 -all"],
+        );
         dns.set_mx("example.com", &[(10, "mx.example.com")]);
         dns.set_ips("mx.example.com", &["198.51.100.7".parse().unwrap()]);
-        dns.set_txt("moved.example", &["unrelated", "v=spf1 redirect=example.com"]);
+        dns.set_txt(
+            "moved.example",
+            &["unrelated", "v=spf1 redirect=example.com"],
+        );
         dns.set_txt("twice.example", &["v=spf1 +all", "v=spf1 +all"]);
         dns.set_txt("loop.example", &["v=spf1 include:loop.example -all"]);
         for (domain, source, expected) in [

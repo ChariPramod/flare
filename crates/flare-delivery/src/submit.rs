@@ -637,7 +637,9 @@ pub async fn commit(
         mut errors,
         created_at,
     } = prepared;
-    lock_policy(tx, tenant).await?;
+    if items.iter().any(|(_, item)| !item.draft.sandbox) {
+        lock_policy(tx, tenant).await?;
+    }
     let operation = operation(&submission);
     if let Some(key) = &submission.idempotency_key {
         let lock = format!(
@@ -910,7 +912,7 @@ async fn insert(
     })
 }
 
-async fn suppressed_recipients(
+pub(crate) async fn suppressed_recipients(
     tx: &mut Tx,
     addresses: &[String],
     topic_id: Option<Uuid>,

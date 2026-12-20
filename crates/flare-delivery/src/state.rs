@@ -73,10 +73,15 @@ pub fn summarize(recipients: &[State], retrying: bool) -> State {
             State::Queued
         };
     }
-    [State::Sent, State::Failed, State::Delivered, State::Canceled]
-        .into_iter()
-        .find(|state| any(*state))
-        .unwrap_or(State::Suppressed)
+    [
+        State::Sent,
+        State::Failed,
+        State::Delivered,
+        State::Canceled,
+    ]
+    .into_iter()
+    .find(|state| any(*state))
+    .unwrap_or(State::Suppressed)
 }
 
 #[cfg(test)]

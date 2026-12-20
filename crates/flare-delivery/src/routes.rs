@@ -178,7 +178,11 @@ pub async fn resolve(
     admission: &Admission,
 ) -> Result<PinnedRoute> {
     let class = admission.traffic_class.as_str();
-    let purpose = if admission.critical { "critical" } else { class };
+    let purpose = if admission.critical {
+        "critical"
+    } else {
+        class
+    };
     let binding = binding(&admission.policy, purpose).ok_or(REQUIRED)?;
     let snapshot = Registered::load(tx, binding.id, binding.revision)
         .await?

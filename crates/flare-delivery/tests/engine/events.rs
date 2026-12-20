@@ -107,11 +107,12 @@ async fn hard_bounces_and_complaints_suppress_for_the_whole_organization() {
     assert!(hit(&test, id, EventKind::Complained, "3", json!({})).await);
     let reason = suppression(&test.app, test.tenant(), "a@example.org").await;
     assert_eq!(reason.as_deref(), Some("complaint"));
-    let kinds: Vec<String> =
-        sqlx::query_scalar("select type from event_outbox where type like 'suppression.%' order by created_at")
-            .fetch_all(&test.app.db)
-            .await
-            .unwrap();
+    let kinds: Vec<String> = sqlx::query_scalar(
+        "select type from event_outbox where type like 'suppression.%' order by created_at",
+    )
+    .fetch_all(&test.app.db)
+    .await
+    .unwrap();
     assert_eq!(kinds, ["suppression.added", "suppression.updated"]);
     let blocked = send(&test, &["a@example.org"]).await;
     assert_eq!(status(&test.app, blocked).await, "suppressed");
@@ -173,17 +174,17 @@ async fn a_message_with_several_recipients_shows_its_worst_outcome() {
     .await
     .unwrap();
     assert_eq!(status(&test.app, id).await, "bounced");
-    record(&test.app, event(&test, id, EventKind::Opened, "3", json!({})))
-        .await
-        .unwrap();
+    record(
+        &test.app,
+        event(&test, id, EventKind::Opened, "3", json!({})),
+    )
+    .await
+    .unwrap();
     let row = recipient(&test.app, id, "a@example.org").await;
     assert_eq!(row["status"], "delivered");
     assert_eq!(row["open_count"], 0);
     let stranger = to("c@example.org", EventKind::Delivered, "4", json!({}));
-    assert_eq!(
-        record(&test.app, stranger).await.unwrap_err().status,
-        422
-    );
+    assert_eq!(record(&test.app, stranger).await.unwrap_err().status, 422);
 }
 
 #[tokio::test]
@@ -230,15 +231,19 @@ async fn complaints_suspend_sending_until_an_operator_reviews_them() {
         policy_state(&test).await,
         ("suspended".into(), Some("complaint_threshold".into()))
     );
-    let audits: i64 = sqlx::query_scalar("select count(*) from audit_logs where action = 'operator.sending_policy.auto_suspended'")
-        .fetch_one(&test.app.db)
-        .await
-        .unwrap();
+    let audits: i64 = sqlx::query_scalar(
+        "select count(*) from audit_logs where action = 'operator.sending_policy.auto_suspended'",
+    )
+    .fetch_one(&test.app.db)
+    .await
+    .unwrap();
     assert_eq!(audits, 1);
-    sqlx::query("update sending_policies set state = 'approved', feedback_reviewed_at = clock_timestamp()")
-        .execute(&test.app.db)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update sending_policies set state = 'approved', feedback_reviewed_at = clock_timestamp()",
+    )
+    .execute(&test.app.db)
+    .await
+    .unwrap();
     hit(&test, id, EventKind::Complained, "2", json!({})).await;
     assert_eq!(policy_state(&test).await.0, "approved");
 }
@@ -251,7 +256,10 @@ async fn the_hard_bounce_rate_suspends_only_past_its_minimum_volume() {
         .await
         .unwrap();
     let now = Utc::now();
-    for (index, address) in ["a@x.org", "b@x.org", "c@x.org", "d@x.org"].iter().enumerate() {
+    for (index, address) in ["a@x.org", "b@x.org", "c@x.org", "d@x.org"]
+        .iter()
+        .enumerate()
+    {
         let id = started(&test, &[address]).await;
         consume(&test, id, address, now - Duration::minutes(5)).await;
         if index % 2 == 1 {

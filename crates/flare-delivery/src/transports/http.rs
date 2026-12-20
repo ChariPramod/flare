@@ -16,7 +16,10 @@ pub struct Answer {
 pub async fn exchange(request: reqwest::RequestBuilder) -> Result<Answer, (Verdict, String)> {
     let response = request.send().await.map_err(|error| {
         if error.is_connect() {
-            (Verdict::Transient, "The provider could not be reached.".to_owned())
+            (
+                Verdict::Transient,
+                "The provider could not be reached.".to_owned(),
+            )
         } else {
             (
                 Verdict::Ambiguous,

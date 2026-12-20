@@ -174,3 +174,45 @@ impl Client {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flare_mail::smtp::Step;
+
+    fn refusal(code: u16, steps: &[&str]) -> Verdict {
+        let exchange = Exchange {
+            destination: "relay.example.test".into(),
+            host: None,
+            remote_ip: None,
+            tls_version: None,
+            tls_cipher: None,
+            recipients: vec![RecipientResult {
+                address: "a@example.org".into(),
+                verdict: Verdict::Permanent,
+                code: Some(code),
+                enhanced_code: None,
+                reply: "refused".into(),
+            }],
+            steps: steps
+                .iter()
+                .map(|name| Step {
+                    name: (*name).to_owned(),
+                    code: None,
+                    reply: None,
+                    ms: 0,
+                })
+                .collect(),
+            duration_ms: 0,
+        };
+        Report::from_exchanges(vec![exchange]).recipients[0].verdict
+    }
+
+    #[test]
+    fn a_rejected_login_does_not_fail_the_email() {
+        let login = ["connect", "ehlo", "starttls", "auth"];
+        assert_eq!(refusal(535, &login), Verdict::Transient);
+        let transaction = ["connect", "ehlo", "mail_from", "rcpt_to"];
+        assert_eq!(refusal(550, &transaction), Verdict::Permanent);
+    }
+}

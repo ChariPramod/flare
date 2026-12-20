@@ -119,13 +119,11 @@ impl Domain {
     }
 
     fn has_record(&self, matches: impl Fn(&Value) -> bool) -> bool {
-        self.records
-            .as_array()
-            .is_some_and(|records| {
-                records
-                    .iter()
-                    .any(|record| record["status"] == "verified" && matches(record))
-            })
+        self.records.as_array().is_some_and(|records| {
+            records
+                .iter()
+                .any(|record| record["status"] == "verified" && matches(record))
+        })
     }
 }
 
@@ -304,9 +302,15 @@ fn provider_dns_blocker(
     match kind {
         "postal" => {
             let expected = format!("{}.{name}", setting(&["POSTAL_RETURN_PATH_PREFIX"], "psrp"));
-            let target = setting(&["POSTAL_RETURN_PATH", "POSTAL_HOSTNAME"], "postal.localhost");
-            let text = |record: &Value, field: &str| normal(record[field].as_str().unwrap_or_default());
-            if !domain.has_record(|record| record["purpose"] == "spf" && text(record, "name") == name) {
+            let target = setting(
+                &["POSTAL_RETURN_PATH", "POSTAL_HOSTNAME"],
+                "postal.localhost",
+            );
+            let text =
+                |record: &Value, field: &str| normal(record[field].as_str().unwrap_or_default());
+            if !domain
+                .has_record(|record| record["purpose"] == "spf" && text(record, "name") == name)
+            {
                 return Some("postal_spf_unverified");
             }
             if normal(&evidence.mail_from_domain) != expected {
@@ -354,7 +358,8 @@ pub async fn dns_blocker(
 ) -> anyhow::Result<Option<&'static str>> {
     let name = format!("{}._domainkey.{}", domain.dkim_selector, domain.name);
     let published = dns.txt(&name).await?.iter().any(|record| {
-        tag(record, "p").is_some_and(|key| key.split_whitespace().collect::<String>() == domain.dkim_public)
+        tag(record, "p")
+            .is_some_and(|key| key.split_whitespace().collect::<String>() == domain.dkim_public)
     });
     if !published {
         return Ok(Some("dkim_dns_unverified"));

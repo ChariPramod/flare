@@ -20,18 +20,32 @@ pub async fn send(
     };
     let verdict = http::verdict(answer.status, false);
     if verdict != Verdict::Accepted {
-        let reply = format!("Postal answered with HTTP status {}.", answer.status.as_u16());
+        let reply = format!(
+            "Postal answered with HTTP status {}.",
+            answer.status.as_u16()
+        );
         return http::refused(envelope, &answer, verdict, &reply);
     }
-    if answer.body["status"].as_str().is_some_and(|status| status != "success") {
-        return http::refused(envelope, &answer, Verdict::Permanent, "Postal rejected the message.");
+    if answer.body["status"]
+        .as_str()
+        .is_some_and(|status| status != "success")
+    {
+        return http::refused(
+            envelope,
+            &answer,
+            Verdict::Permanent,
+            "Postal rejected the message.",
+        );
     }
     let ids: BTreeMap<String, String> = answer.body["data"]["messages"]
         .as_object()
         .into_iter()
         .flatten()
         .filter_map(|(address, info)| {
-            Some((address.to_ascii_lowercase(), info["token"].as_str()?.to_owned()))
+            Some((
+                address.to_ascii_lowercase(),
+                info["token"].as_str()?.to_owned(),
+            ))
         })
         .collect();
     if envelope.to.iter().any(|address| !ids.contains_key(address)) {

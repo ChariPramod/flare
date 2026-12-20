@@ -75,7 +75,10 @@ fn request(
     let now = Utc::now();
     let date = now.format("%Y%m%dT%H%M%SZ").to_string();
     let host = endpoint.split("://").last().unwrap_or(endpoint);
-    let token = ses.session_token_env.as_deref().map(|name| instance.secret(name));
+    let token = ses
+        .session_token_env
+        .as_deref()
+        .map(|name| instance.secret(name));
     let mut headers = vec![
         ("content-type", "application/json"),
         ("host", host),
@@ -105,11 +108,23 @@ pub async fn requires_tls(
     ses: &Ses,
 ) -> Result<bool> {
     let path = format!("/v2/email/configuration-sets/{}", ses.configuration_set);
-    let request = request(client, endpoint, instance, ses, Method::GET, &path, Vec::new());
+    let request = request(
+        client,
+        endpoint,
+        instance,
+        ses,
+        Method::GET,
+        &path,
+        Vec::new(),
+    );
     let answer = http::exchange(request)
         .await
         .map_err(|(_, reply)| anyhow::anyhow!(reply))?;
-    ensure!(answer.status.is_success(), "SES answered with {}", answer.status);
+    ensure!(
+        answer.status.is_success(),
+        "SES answered with {}",
+        answer.status
+    );
     Ok(answer.body["DeliveryOptions"]["TlsPolicy"] == "REQUIRE")
 }
 
@@ -128,7 +143,15 @@ pub async fn send(
     })
     .to_string()
     .into_bytes();
-    let request = request(client, endpoint, instance, ses, Method::POST, SEND_PATH, body);
+    let request = request(
+        client,
+        endpoint,
+        instance,
+        ses,
+        Method::POST,
+        SEND_PATH,
+        body,
+    );
     let answer = match http::exchange(request).await {
         Ok(answer) => answer,
         Err((verdict, reply)) => return Report::uniform(envelope.to, verdict, &reply),
@@ -140,7 +163,10 @@ pub async fn send(
     let throttled = answer.status.as_u16() == 429 || problem.contains("rate exceeded");
     let verdict = http::verdict(answer.status, throttled);
     if verdict != Verdict::Accepted {
-        let reply = format!("SES answered with HTTP status {}. {problem}", answer.status.as_u16());
+        let reply = format!(
+            "SES answered with HTTP status {}. {problem}",
+            answer.status.as_u16()
+        );
         return http::refused(envelope, &answer, verdict, reply.trim());
     }
     let Some(id) = answer.body["MessageId"].as_str() else {
@@ -154,5 +180,61 @@ pub async fn send(
             .map(|address| (address.clone(), id.to_owned()))
             .collect(),
         ..http::refused(envelope, &answer, Verdict::Accepted, "Accepted by SES.")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+    use serde_json::Value;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn signatures_match_the_published_vector() {
+        let signer = Signer {
+            access_key: "AKIDEXAMPLE",
+            secret_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+            region: "us-east-1",
+            service: "service",
+        };
+        let now = DateTime::parse_from_rfc3339("2015-08-30T12:36:00Z")
+            .unwrap()
+            .to_utc();
+        let headers = [
+            ("host", "example.amazonaws.com"),
+            ("x-amz-date", "20150830T123600Z"),
+        ];
+        assert_eq!(
+            signer.authorization("GET", "/", &headers, b"", now),
+            "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_accepted_email_returns_its_identifier() {
+        let accept = |headers: HeaderMap, Json(body): Json<Value>| async move {
+            let signed = headers["authorization"].to_str().unwrap();
+            assert!(signed.contains("content-type;host;x-amz-date"));
+            assert_eq!(body["ConfigurationSetName"], "flare");
+            assert_eq!(body["Content"]["Raw"]["Data"], STANDARD.encode("raw"));
+            Json(json!({"MessageId": "0100"}))
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().route(SEND_PATH, post(accept));
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let (instance, ses) = crate::transports::config::sample_ses();
+        let to = ["a@example.org".to_owned()];
+        let envelope = Envelope {
+            from: "team@example.com",
+            to: &to,
+            raw: b"raw",
+            require_tls: false,
+        };
+        let client = reqwest::Client::new();
+        let report = send(&client, &endpoint, &instance, &ses, &envelope).await;
+        assert_eq!(report.recipients[0].verdict, Verdict::Accepted);
+        assert_eq!(report.ids["a@example.org"], "0100");
     }
 }

@@ -146,7 +146,8 @@ impl Instance {
     }
 
     fn parse(value: &Value, key: &[u8], env: &HashMap<String, String>) -> Result<Self> {
-        let canonical: BTreeMap<&String, &Value> = value.as_object().context(INVALID)?.iter().collect();
+        let canonical: BTreeMap<&String, &Value> =
+            value.as_object().context(INVALID)?.iter().collect();
         let mut fields = value.as_object().cloned().unwrap_or_default();
         let mut take = |name: &str| {
             fields
@@ -211,8 +212,9 @@ impl Transports {
         let Some(raw) = &config.mail_transports else {
             return Ok(Self::default());
         };
-        let definitions: Vec<Value> =
-            serde_json::from_str(raw).ok().context("MAIL_TRANSPORTS must contain a JSON array")?;
+        let definitions: Vec<Value> = serde_json::from_str(raw)
+            .ok()
+            .context("MAIL_TRANSPORTS must contain a JSON array")?;
         ensure!(
             (1..=MAX_INSTANCES).contains(&definitions.len()),
             "MAIL_TRANSPORTS must contain between 1 and {MAX_INSTANCES} transports"
@@ -230,7 +232,10 @@ impl Transports {
         let mut topics = HashSet::new();
         for instance in &instances {
             let id = instance.identity.id.as_str();
-            ensure!(ids.insert(id), "MAIL_TRANSPORTS instance IDs must be unique");
+            ensure!(
+                ids.insert(id),
+                "MAIL_TRANSPORTS instance IDs must be unique"
+            );
             if RESERVED_IDS.contains(&id) {
                 bail!("MAIL_TRANSPORTS instance IDs must not reuse reserved legacy provider names");
             }
@@ -250,10 +255,20 @@ impl Transports {
 }
 
 #[cfg(test)]
+pub(crate) fn sample_ses() -> (Arc<Instance>, Ses) {
+    let transports = tests::config(&json!([tests::all_kinds()[1].0])).unwrap();
+    let instance = transports.find("ses-main").unwrap().clone();
+    let Settings::Ses(ses) = instance.settings.clone() else {
+        panic!("the sample is an SES transport");
+    };
+    (instance, ses)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn config(transports: &Value) -> Result<Transports> {
+    pub fn config(transports: &Value) -> Result<Transports> {
         let env = [
             ("DATABASE_URL", "postgres://localhost/flare"),
             ("JWT_SECRET", "01234567890123456789012345678901"),
@@ -283,27 +298,43 @@ mod tests {
         definition
     }
 
-    fn all_kinds() -> [(Value, &'static str); 4] {
+    pub fn all_kinds() -> [(Value, &'static str); 4] {
         [
             (
-                definition("postal-main", "postal", json!({"url": "https://postal.example.test/",
-                    "api_key_env": "POSTAL_KEY", "webhook_public_key_env": "POSTAL_PUBLIC"})),
+                definition(
+                    "postal-main",
+                    "postal",
+                    json!({"url": "https://postal.example.test/",
+                    "api_key_env": "POSTAL_KEY", "webhook_public_key_env": "POSTAL_PUBLIC"}),
+                ),
                 "e2465f3a4209da9898ce32a600f1d27293bc0537449589c7fff3b3a39979dbfb",
             ),
             (
-                definition("ses-main", "ses", json!({"region": "eu-west-1", "configuration_set": "flare",
+                definition(
+                    "ses-main",
+                    "ses",
+                    json!({"region": "eu-west-1", "configuration_set": "flare",
                     "access_key_id_env": "SES_ID", "secret_access_key_env": "SES_SECRET",
-                    "session_token_env": "SES_TOKEN", "sns_topic_arn": "arn:aws:sns:eu-west-1:1:flare"})),
+                    "session_token_env": "SES_TOKEN", "sns_topic_arn": "arn:aws:sns:eu-west-1:1:flare"}),
+                ),
                 "f4a019405b0405a93dc1ff4f572d03c6249e0bb192aa7b3e169a5e6d1155fae8",
             ),
             (
-                definition("smtp-main", "smtp", json!({"host": "relay.example.test", "port": 587, "secure": false,
-                    "delivery_tls_required": true, "username_env": "SMTP_USER_NAME", "password_env": "SMTP_PASS"})),
+                definition(
+                    "smtp-main",
+                    "smtp",
+                    json!({"host": "relay.example.test", "port": 587, "secure": false,
+                    "delivery_tls_required": true, "username_env": "SMTP_USER_NAME", "password_env": "SMTP_PASS"}),
+                ),
                 "c4c4ce1433511561efd9aa66448ff0c061244ddea43eaea80ff726d174812b9b",
             ),
             (
-                definition("direct-main", "direct", json!({"helo_name": "mx1.flare.test",
-                    "source_ips": ["8.8.8.8", "2606:4700::1111"]})),
+                definition(
+                    "direct-main",
+                    "direct",
+                    json!({"helo_name": "mx1.flare.test",
+                    "source_ips": ["8.8.8.8", "2606:4700::1111"]}),
+                ),
                 "b1347788e28ca49446d01cb109998fee824cf2184d5ae70c6e474d288e651d83",
             ),
         ]
@@ -333,7 +364,11 @@ mod tests {
             json!({}),
             json!([valid()[0], valid()[0]]),
             change(0, "api_key", json!("plaintext-secret")),
-            change(0, "url", json!("https://user:plaintext-secret@postal.example.test")),
+            change(
+                0,
+                "url",
+                json!("https://user:plaintext-secret@postal.example.test"),
+            ),
             change(0, "id", json!("postal")),
             change(0, "api_key_env", json!("plaintext-secret")),
             change(0, "api_key_env", json!("NOT_SET")),

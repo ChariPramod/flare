@@ -29,7 +29,7 @@ pub async fn send(app: &App, instance: &Instance, smtp: &Smtp, envelope: &Envelo
         ips,
         port: smtp.port,
         implicit_tls: smtp.secure,
-        tls: if envelope.require_tls {
+        tls: if envelope.require_tls || credentials.is_some() {
             TlsPolicy::Required
         } else {
             TlsPolicy::Opportunistic
