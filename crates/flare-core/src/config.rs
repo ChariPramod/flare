@@ -170,7 +170,8 @@ impl Config {
         Self::from_map(std::env::vars().collect())
     }
 
-    pub fn from_map(env: HashMap<String, String>) -> Result<Self> {
+    pub fn from_map(mut env: HashMap<String, String>) -> Result<Self> {
+        env.retain(|_, value| !value.trim().is_empty());
         let vars = Vars(env.clone());
         let production = vars.get("NODE_ENV").as_deref() == Some("production");
         let public_api_url = vars
@@ -300,6 +301,16 @@ mod tests {
         assert_eq!(config.default_delivery_mode, DeliveryMode::Live);
         assert_eq!(config.body_limit_bytes, 40 * 1024 * 1024);
         assert!(!config.mail_sandbox);
+    }
+
+    #[test]
+    fn blank_settings_count_as_unset() {
+        let mut env = minimal();
+        env.insert("MAIL_DISPATCH_CONCURRENCY".into(), " ".into());
+        env.insert("INBOUND_SMTP_PORT".into(), String::new());
+        let config = Config::from_map(env).unwrap();
+        assert!(!config.env.contains_key("MAIL_DISPATCH_CONCURRENCY"));
+        assert_eq!(config.inbound_smtp_port, None);
     }
 
     #[test]
