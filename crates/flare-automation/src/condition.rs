@@ -102,7 +102,9 @@ impl Condition {
             }
             Self::JsonLogic { expression } => json_logic::is_supported(expression)
                 .then_some(())
-                .ok_or_else(|| "The `expression` is too large or uses an unsupported operator.".into()),
+                .ok_or_else(|| {
+                    "The `expression` is too large or uses an unsupported operator.".into()
+                }),
         }
     }
 
@@ -260,10 +262,21 @@ mod tests {
             ("wait_events.order.paid.order_id", "eq", json!(7), true),
             ("steps.welcome.opened", "eq", json!(true), true),
             ("event.amount", "eq", json!({"var": "event.amount"}), true),
-            ("event.amount", "neq", json!({"var": "event.missing"}), false),
+            (
+                "event.amount",
+                "neq",
+                json!({"var": "event.missing"}),
+                false,
+            ),
         ] {
-            let rule = condition(json!({"type": "rule", "field": field, "operator": operator, "value": value}));
-            assert_eq!(rule.matches(&scope, &scope), expected, "{field} {operator} {value}");
+            let rule = condition(
+                json!({"type": "rule", "field": field, "operator": operator, "value": value}),
+            );
+            assert_eq!(
+                rule.matches(&scope, &scope),
+                expected,
+                "{field} {operator} {value}"
+            );
         }
         for (field, operator, expected) in [
             ("event.plan", "exists", true),
@@ -288,8 +301,13 @@ mod tests {
             ]}
         ]}));
         assert!(nested.matches(&scope(), &scope()));
-        let filter = condition(json!({"type": "rule", "field": "event.order", "operator": "eq", "value": {"var": "event.order"}}));
-        let incoming = |order: u32| Scope { event: json!({ "order": order }), ..Scope::default() };
+        let filter = condition(
+            json!({"type": "rule", "field": "event.order", "operator": "eq", "value": {"var": "event.order"}}),
+        );
+        let incoming = |order: u32| Scope {
+            event: json!({ "order": order }),
+            ..Scope::default()
+        };
         assert!(filter.matches(&incoming(1), &incoming(1)));
         assert!(!filter.matches(&incoming(2), &incoming(1)));
     }
@@ -310,7 +328,9 @@ mod tests {
             deep = json!({"type": "and", "rules": [deep]});
         }
         assert!(condition(deep).check().is_err());
-        let typo = serde_json::from_value::<Condition>(json!({"type": "rule", "field": "a", "operator": "equals"}));
+        let typo = serde_json::from_value::<Condition>(
+            json!({"type": "rule", "field": "a", "operator": "equals"}),
+        );
         assert!(typo.is_err());
     }
 }

@@ -14,7 +14,6 @@ CREATE TABLE event_definitions (
 ALTER TABLE automations ADD COLUMN graph jsonb;
 ALTER TABLE automations ADD COLUMN settings jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE automations ADD COLUMN draining boolean NOT NULL DEFAULT false;
-ALTER TABLE automations ADD COLUMN webhook_secret_cipher text;
 CREATE INDEX automations_tenant_created ON automations(org_id,environment_id,created_at DESC,id DESC);
 CREATE INDEX automations_trigger ON automations(org_id,environment_id,(definition->>'trigger')) WHERE enabled;
 

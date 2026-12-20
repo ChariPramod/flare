@@ -25,3 +25,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 flare-core = { workspace = true, features = ["testing"] }
+futures.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

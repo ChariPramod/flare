@@ -4,9 +4,7 @@ use crate::{
     graph::{Branch, Connection, Graph},
     json_logic,
     scope::reference,
-    step::{
-        Action, DelayConfig, EmailConfig, Step, TemplateConfig, TriggerConfig, WaitConfig,
-    },
+    step::{Action, DelayConfig, EmailConfig, Step, TemplateConfig, TriggerConfig, WaitConfig},
 };
 use anyhow::Context;
 use serde::Deserialize;
@@ -14,7 +12,14 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-pub type Pins = HashMap<String, (Uuid, i32)>;
+#[derive(Clone, Debug)]
+pub struct Pin {
+    pub template_id: Uuid,
+    pub version: i32,
+    pub sender: Option<String>,
+}
+
+pub type Pins = HashMap<String, Pin>;
 
 #[derive(Deserialize)]
 struct Stored {
@@ -142,6 +147,13 @@ pub fn read(definition: &Value) -> anyhow::Result<Graph> {
     Ok(Graph { steps, connections })
 }
 
+pub fn kind(action: &Action) -> &'static str {
+    match action {
+        Action::Delay(_) => "wait",
+        action => action.kind(),
+    }
+}
+
 pub fn write(graph: &Graph, pins: &Pins) -> Value {
     let steps: Vec<Value> = graph
         .in_order()
@@ -162,9 +174,12 @@ fn write_step(graph: &Graph, step: &Step, pins: &Pins) -> Map<String, Value> {
         Action::SendEmail(config) => {
             let mut fields = object(json!(config));
             fields.remove("template");
-            if let Some((id, version)) = pins.get(&step.key) {
-                fields.insert("template_id".into(), json!(id));
-                fields.insert("template_version".into(), json!(version));
+            if let Some(pin) = pins.get(&step.key) {
+                fields.insert("template_id".into(), json!(pin.template_id));
+                fields.insert("template_version".into(), json!(pin.version));
+                if config.from.is_none() && pin.sender.is_some() {
+                    fields.insert("from".into(), json!(pin.sender));
+                }
             }
             if config.template.bindings().next().is_some() {
                 fields.insert("variables".into(), json!(config.template.variables));
@@ -195,11 +210,10 @@ fn write_step(graph: &Graph, step: &Step, pins: &Pins) -> Map<String, Value> {
             stored.remove("config").map(object).unwrap_or_default()
         }
     };
-    let (kind, after) = match &step.action {
-        Action::Delay(_) => ("wait", Some(Branch::Default)),
-        Action::WaitForEvent(_) => ("wait_for_event", Some(Branch::EventReceived)),
-        Action::Condition(_) => ("condition", None),
-        action => (action.kind(), Some(Branch::Default)),
+    let after = match &step.action {
+        Action::WaitForEvent(_) => Some(Branch::EventReceived),
+        Action::Condition(_) => None,
+        _ => Some(Branch::Default),
     };
     if let Some(branch) = after {
         fields.insert("next".into(), next(branch));
@@ -207,7 +221,7 @@ fn write_step(graph: &Graph, step: &Step, pins: &Pins) -> Map<String, Value> {
     let name = step.name.as_deref().filter(|name| !name.is_empty());
     fields.insert("id".into(), json!(step.key));
     fields.insert("name".into(), json!(name.unwrap_or(&step.key)));
-    fields.insert("type".into(), json!(kind));
+    fields.insert("type".into(), json!(kind(&step.action)));
     fields
 }
 
@@ -257,7 +271,10 @@ fn simple_condition(expression: &Value) -> Option<Condition> {
     let (operator, arguments) = expression.as_object()?.iter().next()?;
     let arguments = arguments.as_array()?;
     if matches!(operator.as_str(), "and" | "or") {
-        let rules = arguments.iter().map(simple_condition).collect::<Option<_>>()?;
+        let rules = arguments
+            .iter()
+            .map(simple_condition)
+            .collect::<Option<_>>()?;
         return Some(match operator.as_str() {
             "and" => Condition::And { rules },
             _ => Condition::Or { rules },
@@ -286,6 +303,14 @@ fn simple_condition(expression: &Value) -> Option<Condition> {
 mod tests {
     use super::*;
     use crate::scope::Scope;
+
+    fn pin(template_id: Uuid, version: i32, sender: Option<&str>) -> Pin {
+        Pin {
+            template_id,
+            version,
+            sender: sender.map(str::to_owned),
+        }
+    }
 
     fn parse(steps: Value, connections: Value) -> Graph {
         Graph::parse(
@@ -316,10 +341,18 @@ mod tests {
         let graph = read(&definition).unwrap();
         assert_eq!(graph.trigger(), Some(("trigger", "user.created")));
         assert_eq!(graph.next("paid", Branch::Timeout), None);
-        assert_eq!(graph.next("big", Branch::ConditionNotMet), Some("hello_again"));
-        let pins = [("hello".to_owned(), (template, 2))].into();
+        assert_eq!(
+            graph.next("big", Branch::ConditionNotMet),
+            Some("hello_again")
+        );
+        let pins = [("hello".to_owned(), pin(template, 2, None))].into();
         assert_eq!(write(&graph, &pins), definition);
-        assert!(read(&json!({"trigger": "x", "entry": "a", "steps": [{"id": "a", "type": "teleport"}]})).is_err());
+        assert!(
+            read(
+                &json!({"trigger": "x", "entry": "a", "steps": [{"id": "a", "type": "teleport"}]})
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -336,7 +369,11 @@ mod tests {
                 {"from": "check", "to": "mail", "type": "condition_met"}
             ]),
         );
-        let pins = [("mail".to_owned(), (Uuid::nil(), 1))].into();
+        let pins = [(
+            "mail".to_owned(),
+            pin(Uuid::nil(), 1, Some("hi@example.com")),
+        )]
+        .into();
         assert_eq!(
             write(&graph, &pins),
             json!({"trigger": "user.created", "entry": "list", "steps": [
@@ -344,7 +381,7 @@ mod tests {
                 {"id": "check", "name": "check", "type": "condition",
                  "condition": {"type": "rule", "field": "contact.email", "operator": "ends_with", "value": "@example.org"},
                  "then": "mail", "else": null},
-                {"id": "mail", "name": "mail", "type": "send_email", "template_id": Uuid::nil(), "template_version": 1,
+                {"id": "mail", "name": "mail", "type": "send_email", "from": "hi@example.com", "template_id": Uuid::nil(), "template_version": 1,
                  "variables": {"plan": {"var": "event.plan"}}, "next": null}
             ]})
         );
@@ -352,7 +389,11 @@ mod tests {
 
     #[test]
     fn translated_conditions_mean_the_same() {
-        let scopes = [json!({}), json!({"plan": "pro"}), json!({"plan": "pro plus", "total": 5})];
+        let scopes = [
+            json!({}),
+            json!({"plan": "pro"}),
+            json!({"plan": "pro plus", "total": 5}),
+        ];
         for expression in [
             json!({"==": [{"var": "event.plan"}, "pro"]}),
             json!({"!=": [{"var": "event.plan"}, "pro"]}),

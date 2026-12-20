@@ -1,6 +1,6 @@
 use crate::{
-    schema::{FieldType, Schema},
-    scope::{Root, parse_path, split_key},
+    schema::{FieldType, Schema, check_text},
+    scope::{Root, parse_path, reference, split_key},
     step::{Action, Reads, Step},
 };
 use flare_core::{ApiError, Result};
@@ -115,7 +115,9 @@ impl Graph {
                         error
                     },
                 )?;
-                action.check().map_err(|message| step_error(&key, message))?;
+                action
+                    .check()
+                    .map_err(|message| step_error(&key, message))?;
                 Ok(Step {
                     key,
                     name: step.name,
@@ -125,6 +127,7 @@ impl Graph {
             .collect::<Result<_>>()?;
         let graph = Self { steps, connections };
         graph.check_shape()?;
+        check_text(&graph)?;
         Ok(graph)
     }
 
@@ -296,7 +299,10 @@ impl Graph {
         }
         for step in &self.steps {
             let dangling = matches!(step.action, Action::Condition(_))
-                && !self.connections.iter().any(|connection| connection.from == step.key);
+                && !self
+                    .connections
+                    .iter()
+                    .any(|connection| connection.from == step.key);
             if dangling {
                 return Err(step_error(
                     &step.key,
@@ -308,7 +314,11 @@ impl Graph {
     }
 
     fn describe_cycle(&self) -> ApiError {
-        let placed: HashSet<&str> = self.in_order().iter().map(|step| step.key.as_str()).collect();
+        let placed: HashSet<&str> = self
+            .in_order()
+            .iter()
+            .map(|step| step.key.as_str())
+            .collect();
         let stuck = self
             .steps
             .iter()
@@ -324,7 +334,9 @@ impl Graph {
         while let Some(next) = self
             .connections
             .iter()
-            .filter(|connection| connection.from == current && !placed.contains(connection.to.as_str()))
+            .filter(|connection| {
+                connection.from == current && !placed.contains(connection.to.as_str())
+            })
             .map(|connection| connection.to.as_str())
             .find(|next| self.reachable(next).contains(stuck))
         {
@@ -342,18 +354,16 @@ impl Graph {
 
     pub fn check_references(&self, known: &Known) -> Result<()> {
         for step in &self.steps {
-            let references = step.action.references();
-            if references.is_empty() {
-                continue;
-            }
             let before = self.ancestors(&step.key);
-            for (reads, path) in references {
+            for (reads, path) in step.action.references() {
                 self.check_reference(step, &before, reads, path, known)
                     .map_err(|message| step_error(&step.key, message))?;
             }
             if let Action::ContactUpdate(config) = &step.action {
-                for name in config.properties.keys() {
-                    check_property(name, known).map_err(|message| step_error(&step.key, message))?;
+                for (name, value) in &config.properties {
+                    check_property(name, known)
+                        .and_then(|kind| check_value(name, kind, value))
+                        .map_err(|message| step_error(&step.key, message))?;
                 }
             }
         }
@@ -414,7 +424,9 @@ impl Graph {
         rest: &str,
     ) -> Result<(), String> {
         let Some((key, field)) = split_key(rest, before.iter().copied()) else {
-            return Err(format!("\"{path}\" reads a step that does not run earlier."));
+            return Err(format!(
+                "\"{path}\" reads a step that does not run earlier."
+            ));
         };
         let field = field.split('.').next().unwrap_or_default();
         let fields: &[&str] = match self.step(key).map(|step| &step.action) {
@@ -436,18 +448,25 @@ impl Graph {
     }
 }
 
-fn check_property(name: &str, known: &Known) -> Result<(), String> {
-    if known.properties.contains_key(name) {
+fn check_property(name: &str, known: &Known) -> Result<FieldType, String> {
+    known.properties.get(name).copied().ok_or_else(|| {
+        format!("the contact property \"{name}\" does not exist. Create it with POST /contact-properties.")
+    })
+}
+
+fn check_value(name: &str, kind: FieldType, value: &Value) -> Result<(), String> {
+    if reference(value).is_some() || kind.coerce(value).is_some() {
         return Ok(());
     }
     Err(format!(
-        "the contact property \"{name}\" does not exist. Create it with POST /contact-properties."
+        "the value of the contact property \"{name}\" must be {}.",
+        kind.described()
     ))
 }
 
 fn check_contact_field(rest: &str, known: &Known) -> Result<(), String> {
     match rest.strip_prefix("properties.") {
-        Some(name) => check_property(name, known),
+        Some(name) => check_property(name, known).map(|_| ()),
         None if CONTACT_FIELDS.contains(&rest) => Ok(()),
         None if known.properties.contains_key(rest) => Err(format!(
             "\"contact.{rest}\" is a custom property. Use \"contact.properties.{rest}\"."
@@ -512,7 +531,11 @@ mod tests {
                 json!([]),
                 "Step \"again\": an automation can have only one",
             ),
-            (json!([trigger(), trigger()]), json!([]), "Step \"start\": another step"),
+            (
+                json!([trigger(), trigger()]),
+                json!([]),
+                "Step \"start\": another step",
+            ),
             (
                 json!([trigger(), delay("a"), delay("b")]),
                 json!([{"from": "start", "to": "a"}]),
@@ -565,7 +588,10 @@ mod tests {
             ),
         ] {
             let found = message(steps, connections);
-            assert!(found.contains(expected), "{found} should contain {expected}");
+            assert!(
+                found.contains(expected),
+                "{found} should contain {expected}"
+            );
         }
     }
 
@@ -589,7 +615,11 @@ mod tests {
         assert_eq!(graph.next("c", Branch::ConditionMet), Some("yes"));
         assert_eq!(graph.next("w", Branch::Timeout), Some("end"));
         assert_eq!(graph.next("end", Branch::Default), None);
-        let order: Vec<_> = graph.in_order().iter().map(|step| step.key.as_str()).collect();
+        let order: Vec<_> = graph
+            .in_order()
+            .iter()
+            .map(|step| step.key.as_str())
+            .collect();
         assert_eq!(order, ["start", "c", "yes", "w", "end"]);
         assert!(!graph.reachable("yes").contains("w"));
     }
@@ -635,18 +665,32 @@ mod tests {
         for (field, expected) in [
             ("plan", "Did you mean \"event.plan\"?"),
             ("payload.plan", "Did you mean \"event.plan\"?"),
-            ("event.tier", "not in the schema of \"user.created\", which has plan"),
+            (
+                "event.tier",
+                "not in the schema of \"user.created\", which has plan",
+            ),
             ("contact.company", "Use \"contact.properties.company\""),
             ("contact.properties.size", "\"size\" does not exist"),
             ("contact.age", "is unknown"),
-            ("wait_events.order.shipped.id", "no earlier `wait_for_event`"),
+            (
+                "wait_events.order.shipped.id",
+                "no earlier `wait_for_event`",
+            ),
             ("steps.late.status", "does not run earlier"),
             ("steps.w.status", "only `send_email` and `webhook`"),
             ("steps.hook.body", "has status, response"),
         ] {
             let error = with_field(field).unwrap_err();
-            assert!(error.message.starts_with("Step \"c\": "), "{}", error.message);
-            assert!(error.message.contains(expected), "{} / {expected}", error.message);
+            assert!(
+                error.message.starts_with("Step \"c\": "),
+                "{}",
+                error.message
+            );
+            assert!(
+                error.message.contains(expected),
+                "{} / {expected}",
+                error.message
+            );
         }
     }
 

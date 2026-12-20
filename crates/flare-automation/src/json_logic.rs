@@ -37,15 +37,15 @@ pub fn variables(value: &Value) -> Vec<&str> {
         Value::Array(items) => items.iter().flat_map(variables).collect(),
         Value::Object(fields) => fields
             .iter()
-            .flat_map(|(operator, arguments)| match (operator.as_str(), arguments) {
-                ("var", Value::String(path)) => vec![path.as_str()],
-                ("var", Value::Array(items)) => items
-                    .first()
-                    .and_then(Value::as_str)
-                    .into_iter()
-                    .collect(),
-                (_, arguments) => variables(arguments),
-            })
+            .flat_map(
+                |(operator, arguments)| match (operator.as_str(), arguments) {
+                    ("var", Value::String(path)) => vec![path.as_str()],
+                    ("var", Value::Array(items)) => {
+                        items.first().and_then(Value::as_str).into_iter().collect()
+                    }
+                    (_, arguments) => variables(arguments),
+                },
+            )
             .collect(),
         _ => Vec::new(),
     }
@@ -193,7 +193,10 @@ mod tests {
             (json!({"!!": [{"var": "event.missing"}]}), false),
             (json!({"==": [{"var": "event.missing"}, null]}), true),
             (json!({"==": [{"var": ["event.missing", "x"]}, "x"]}), true),
-            (json!({"and": [true, {"var": "contact.unsubscribed"}]}), false),
+            (
+                json!({"and": [true, {"var": "contact.unsubscribed"}]}),
+                false,
+            ),
             (json!({"or": [false, {"!=": [1, 2]}]}), true),
             (json!(null), true),
         ] {
@@ -203,10 +206,13 @@ mod tests {
 
     #[test]
     fn refuses_unknown_operators_and_finds_variables() {
-        assert!(is_supported(&json!({"and": [{"var": "event.a"}, {">": [1, 2]}]})));
+        assert!(is_supported(
+            &json!({"and": [{"var": "event.a"}, {">": [1, 2]}]})
+        ));
         assert!(!is_supported(&json!({"log": "x"})));
         assert!(!is_supported(&json!({"==": [1, 1], "!=": [1, 2]})));
-        let expression = json!({"and": [{"==": [{"var": "event.a"}, 1]}, {"!": {"var": ["contact.b", 2]}}]});
+        let expression =
+            json!({"and": [{"==": [{"var": "event.a"}, 1]}, {"!": {"var": ["contact.b", 2]}}]});
         assert_eq!(variables(&expression), ["event.a", "contact.b"]);
     }
 }

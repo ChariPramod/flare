@@ -82,20 +82,28 @@ impl Settings {
             }
             (_, None) => {}
         }
-        if self.quiet_hours.as_ref().is_some_and(|quiet| quiet.start == quiet.end) {
+        if self
+            .quiet_hours
+            .as_ref()
+            .is_some_and(|quiet| quiet.start == quiet.end)
+        {
             return Err(ApiError::validation(
                 "`settings.quiet_hours` must start and end at different times.",
             ));
         }
-        for (field, events) in [("goal_events", &self.goal_events), ("exit_events", &self.exit_events)] {
+        for (field, events) in [
+            ("goal_events", &self.goal_events),
+            ("exit_events", &self.exit_events),
+        ] {
             if events.len() > MAX_EVENTS {
                 return Err(ApiError::validation(format!(
                     "`settings.{field}` can have at most {MAX_EVENTS} events."
                 )));
             }
             for event in events {
-                check_event_name(event)
-                    .map_err(|error| ApiError::validation(format!("`settings.{field}`: {error}")))?;
+                check_event_name(event).map_err(|error| {
+                    ApiError::validation(format!("`settings.{field}`: {error}"))
+                })?;
             }
         }
         Ok(())
@@ -149,26 +157,44 @@ mod tests {
     fn quiet_hours_end_at_the_next_local_opening() {
         let night = quiet("22:00", "08:00", "America/New_York");
         assert_eq!(night.ends_at(at("2026-01-10T17:00:00Z")), None);
-        assert_eq!(night.ends_at(at("2026-01-11T04:30:00Z")), Some(at("2026-01-11T13:00:00Z")));
-        assert_eq!(night.ends_at(at("2026-01-11T06:00:00Z")), Some(at("2026-01-11T13:00:00Z")));
+        assert_eq!(
+            night.ends_at(at("2026-01-11T04:30:00Z")),
+            Some(at("2026-01-11T13:00:00Z"))
+        );
+        assert_eq!(
+            night.ends_at(at("2026-01-11T06:00:00Z")),
+            Some(at("2026-01-11T13:00:00Z"))
+        );
         assert_eq!(night.ends_at(at("2026-01-11T13:00:00Z")), None);
         let lunch = quiet("12:00", "14:00", "Africa/Abidjan");
-        assert_eq!(lunch.ends_at(at("2026-01-11T12:00:00Z")), Some(at("2026-01-11T14:00:00Z")));
+        assert_eq!(
+            lunch.ends_at(at("2026-01-11T12:00:00Z")),
+            Some(at("2026-01-11T14:00:00Z"))
+        );
         assert_eq!(lunch.ends_at(at("2026-01-11T11:59:00Z")), None);
     }
 
     #[test]
     fn clock_changes_do_not_trap_a_run() {
         let skipped = quiet("22:00", "02:30", "America/New_York");
-        assert_eq!(skipped.ends_at(at("2026-03-08T05:00:00Z")), Some(at("2026-03-08T07:00:00Z")));
+        assert_eq!(
+            skipped.ends_at(at("2026-03-08T05:00:00Z")),
+            Some(at("2026-03-08T07:00:00Z"))
+        );
         let repeated = quiet("22:00", "01:30", "America/New_York");
-        assert_eq!(repeated.ends_at(at("2026-11-01T06:10:00Z")), Some(at("2026-11-01T06:30:00Z")));
+        assert_eq!(
+            repeated.ends_at(at("2026-11-01T06:10:00Z")),
+            Some(at("2026-11-01T06:30:00Z"))
+        );
     }
 
     #[test]
     fn settings_are_checked() {
-        let check = |value| serde_json::from_value::<Settings>(value).map_err(|e| e.to_string())
-            .and_then(|settings| settings.check().map_err(|e| e.message));
+        let check = |value| {
+            serde_json::from_value::<Settings>(value)
+                .map_err(|e| e.to_string())
+                .and_then(|settings| settings.check().map_err(|e| e.message))
+        };
         check(json!({})).unwrap();
         check(json!({"re_entry": {"rule": "once_per_interval", "interval": "7 days"}, "goal_events": ["order.paid"]})).unwrap();
         for bad in [

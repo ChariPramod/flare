@@ -22,11 +22,12 @@ pub enum FieldType {
 pub struct Schema(pub BTreeMap<String, FieldType>);
 
 fn is_date(text: &str) -> bool {
-    DateTime::parse_from_rfc3339(text).is_ok() || NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
+    DateTime::parse_from_rfc3339(text).is_ok()
+        || NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
 }
 
 impl FieldType {
-    fn described(self) -> &'static str {
+    pub fn described(self) -> &'static str {
         match self {
             Self::String => "a string",
             Self::Number => "a number",
@@ -52,7 +53,9 @@ impl FieldType {
                     .filter(|number| number.is_finite())
                     .map(|number| json!(number)),
             },
-            (Self::Boolean, Value::String(text)) => text.trim().parse::<bool>().ok().map(Value::Bool),
+            (Self::Boolean, Value::String(text)) => {
+                text.trim().parse::<bool>().ok().map(Value::Bool)
+            }
             _ => None,
         }
     }
@@ -114,8 +117,21 @@ impl Schema {
     }
 }
 
+pub fn check_text(value: &impl Serialize) -> Result<usize> {
+    let text = serde_json::to_string(value)?;
+    if text.contains("\\u0000") {
+        return Err(ApiError::validation(
+            "The request contains a null character, which can't be stored.",
+        ));
+    }
+    Ok(text.len())
+}
+
 pub fn check_event_name(name: &str) -> Result<(), String> {
-    if name.trim().is_empty() || name.chars().count() > MAX_EVENT_NAME || name.contains(char::is_control) {
+    if name.trim().is_empty()
+        || name.chars().count() > MAX_EVENT_NAME
+        || name.contains(char::is_control)
+    {
         return Err(format!(
             "An event name must have between 1 and {MAX_EVENT_NAME} printable characters."
         ));
@@ -139,16 +155,23 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let mut payload = json!({"plan": 5, "amount": "49.5", "vip": "true", "due": "2026-12-20", "extra": [1]});
-        schema.coerce("order", payload.as_object_mut().unwrap()).unwrap();
+        let mut payload =
+            json!({"plan": 5, "amount": "49.5", "vip": "true", "due": "2026-12-20", "extra": [1]});
+        schema
+            .coerce("order", payload.as_object_mut().unwrap())
+            .unwrap();
         assert_eq!(
             payload,
             json!({"plan": "5", "amount": 49.5, "vip": true, "due": "2026-12-20", "extra": [1]})
         );
         let mut partial = json!({"amount": null});
-        schema.coerce("order", partial.as_object_mut().unwrap()).unwrap();
+        schema
+            .coerce("order", partial.as_object_mut().unwrap())
+            .unwrap();
         let mut wrong = json!({"plan": {}, "amount": "many", "due": "soon"});
-        let error = schema.coerce("order", wrong.as_object_mut().unwrap()).unwrap_err();
+        let error = schema
+            .coerce("order", wrong.as_object_mut().unwrap())
+            .unwrap_err();
         assert_eq!(
             error.message,
             "The payload does not match the schema of \"order\": `payload.amount` must be a number, `payload.due` must be an ISO 8601 date, `payload.plan` must be a string."
@@ -158,7 +181,12 @@ mod tests {
     #[test]
     fn schemas_are_flat_and_typed() {
         assert_eq!(Schema::parse(&Value::Null).unwrap(), None);
-        for bad in [json!([]), json!({"a": "text"}), json!({"a": {"b": "string"}}), json!({"a.b": "string"})] {
+        for bad in [
+            json!([]),
+            json!({"a": "text"}),
+            json!({"a": {"b": "string"}}),
+            json!({"a.b": "string"}),
+        ] {
             assert!(Schema::parse(&bad).is_err(), "{bad}");
         }
         assert!(check_event_name("user.created").is_ok());

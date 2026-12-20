@@ -186,7 +186,11 @@ impl ContactConfig {
         ]
         .into_iter()
         .filter_map(|(name, value)| Some((name, value.as_ref()?)))
-        .chain(self.properties.iter().map(|(name, value)| (name.as_str(), value)))
+        .chain(
+            self.properties
+                .iter()
+                .map(|(name, value)| (name.as_str(), value)),
+        )
     }
 }
 
@@ -310,7 +314,9 @@ impl EmailConfig {
             }
         }
         if let Some(subject) = &self.subject
-            && (subject.is_empty() || subject.len() > MAX_LINE || subject.contains(char::is_control))
+            && (subject.is_empty()
+                || subject.len() > MAX_LINE
+                || subject.contains(char::is_control))
         {
             return Err(format!(
                 "The `subject` must be one line of 1 to {MAX_LINE} bytes."
@@ -325,7 +331,10 @@ impl EmailConfig {
 impl ContactConfig {
     fn check(&self) -> Result<(), String> {
         if self.bindings().next().is_none() {
-            return Err("Set at least one of `first_name`, `last_name`, `unsubscribed` or `properties`.".into());
+            return Err(
+                "Set at least one of `first_name`, `last_name`, `unsubscribed` or `properties`."
+                    .into(),
+            );
         }
         for (name, value) in self.bindings() {
             check_binding(name, value)?;
@@ -348,7 +357,10 @@ impl ContactConfig {
 }
 
 fn check_binding(name: &str, value: &Value) -> Result<(), String> {
-    let Some(fields) = value.as_object().filter(|fields| fields.contains_key("var")) else {
+    let Some(fields) = value
+        .as_object()
+        .filter(|fields| fields.contains_key("var"))
+    else {
         return Ok(());
     };
     if fields.len() == 1 && reference(value).is_some() {

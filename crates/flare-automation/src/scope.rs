@@ -29,7 +29,10 @@ pub fn parse_path(path: &str) -> Option<(Root, &str)> {
     (!rest.split('.').any(str::is_empty)).then_some((root, rest))
 }
 
-pub fn split_key<'a>(path: &'a str, keys: impl Iterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
+pub fn split_key<'a>(
+    path: &'a str,
+    keys: impl Iterator<Item = &'a str>,
+) -> Option<(&'a str, &'a str)> {
     keys.filter_map(|key| {
         let rest = path.strip_prefix(key)?.strip_prefix('.')?;
         Some((key, rest))
