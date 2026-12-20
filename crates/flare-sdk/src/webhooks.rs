@@ -6,7 +6,7 @@ use crate::{
     page::{Created, Deleted, List, Page},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct NewWebhook {
@@ -84,6 +84,17 @@ impl std::fmt::Debug for Webhook {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct WebhookTest {
+    pub delivered: bool,
+    #[serde(default)]
+    pub http_status_code: Option<u16>,
+    #[serde(default)]
+    pub latency_ms: Option<u64>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct WebhookEvent {
     #[serde(rename = "type")]
     pub kind: String,
@@ -116,5 +127,13 @@ impl Webhooks<'_> {
 
     pub async fn delete(&self, id: &str) -> Result<Deleted> {
         self.0.delete(format!("/webhooks/{id}")).send().await
+    }
+
+    pub async fn test(&self, id: &str, event: &str) -> Result<WebhookTest> {
+        self.0
+            .post(format!("/webhooks/{id}/test"))
+            .json(&json!({"type": event}))?
+            .send()
+            .await
     }
 }

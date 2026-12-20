@@ -1,0 +1,1125 @@
+use crate::{
+    journey::receiver,
+    reference::{description, documented},
+    support::Running,
+};
+use flare_core::auth::Tenant;
+use jsonschema::Validator;
+use reqwest::{Client, Method};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, time::Duration};
+use uuid::Uuid;
+
+const NOT_CALLED: &[&str] = &["GET /metrics", "GET /stream", "GET /t/{token}"];
+const JSON: &str = "application/json";
+const FORM: &str = "application/x-www-form-urlencoded";
+
+struct Api {
+    server: Running,
+    http: Client,
+    description: Value,
+    called: BTreeSet<String>,
+    problems: Vec<String>,
+}
+
+fn strict(value: &mut Value) {
+    if let Value::Object(schema) = value {
+        if schema.get("type").is_some_and(|kind| kind == "object")
+            && schema.contains_key("properties")
+        {
+            schema.insert("additionalProperties".into(), false.into());
+        }
+        schema.values_mut().for_each(strict);
+    } else if let Value::Array(items) = value {
+        items.iter_mut().for_each(strict);
+    }
+}
+
+fn validator(description: &Value, schema: &Value) -> Validator {
+    let mut schema = schema.clone();
+    schema["components"] = description["components"].clone();
+    jsonschema::options()
+        .should_validate_formats(true)
+        .build(&schema)
+        .unwrap()
+}
+
+fn mismatch(description: &Value, schema: &Value, body: &Value, what: &str) -> Option<String> {
+    let errors: Vec<_> = validator(description, schema)
+        .iter_errors(body)
+        .map(|error| format!("{}: {error}", error.instance_path()))
+        .collect();
+    (!errors.is_empty()).then(|| format!("{what}\n{errors:#?}\n{body:#}"))
+}
+
+fn id(body: &Value) -> String {
+    body["id"].as_str().unwrap().to_owned()
+}
+
+fn last_segment(url: &Value) -> String {
+    url.as_str().unwrap().rsplit('/').next().unwrap().to_owned()
+}
+
+impl Api {
+    async fn start(settings: &[(&str, &str)]) -> Self {
+        let mut description = description();
+        strict(&mut description);
+        Self {
+            server: Running::start(settings).await,
+            http: Client::new(),
+            description,
+            called: BTreeSet::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    async fn get(&mut self, route: &str, params: &[&str]) -> Value {
+        self.call(&format!("GET {route}"), params, Value::Null)
+            .await
+    }
+
+    async fn call(&mut self, route: &str, params: &[&str], body: Value) -> Value {
+        let sent = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let (path, method) = self.operation(route);
+        let expected = &self.description["paths"][&path][&method]["requestBody"];
+        if body.is_null() {
+            assert!(expected["required"].is_null(), "{route} needs a body");
+        } else {
+            let schema = &expected["content"][JSON]["schema"];
+            assert!(
+                !schema.is_null(),
+                "{route} has a body that is not described"
+            );
+            let what = format!("{route} was sent");
+            self.problems
+                .extend(mismatch(&self.description, schema, &body, &what));
+        }
+        self.send(route, params, JSON, sent).await
+    }
+
+    fn operation(&self, route: &str) -> (String, String) {
+        let (method, target) = route.split_once(' ').unwrap();
+        let path = target.split('?').next().unwrap();
+        (path.to_owned(), method.to_lowercase())
+    }
+
+    async fn send(&mut self, route: &str, params: &[&str], kind: &str, body: String) -> Value {
+        let (path, method) = self.operation(route);
+        let operation = self.description["paths"][&path][&method].clone();
+        assert!(operation.is_object(), "{route} is not described");
+        let mut url = self.server.url(route.split_once(' ').unwrap().1);
+        for param in params {
+            let (before, rest) = url.split_once('{').unwrap();
+            let (_, after) = rest.split_once('}').unwrap();
+            url = format!("{before}{param}{after}");
+        }
+        assert!(!url.contains('{'), "{route} needs more parameters");
+        self.check_query(&operation, &url, route);
+        let mut request = self
+            .http
+            .request(method.to_uppercase().parse::<Method>().unwrap(), &url);
+        if operation["security"].is_null() {
+            request = request.bearer_auth(&self.server.test.key);
+        }
+        if !body.is_empty() {
+            let described = &operation["requestBody"]["content"];
+            let media = kind.split(';').next().unwrap();
+            assert!(
+                described[media].is_object(),
+                "{route} does not take {media}"
+            );
+            request = request.header("content-type", kind).body(body);
+        }
+        let response = request.send().await.unwrap();
+        self.called
+            .insert(format!("{} {path}", method.to_uppercase()));
+        let status = response.status();
+        let media = response
+            .headers()
+            .get("content-type")
+            .map_or(String::new(), |value| {
+                let value = value.to_str().unwrap();
+                value.split(';').next().unwrap().to_owned()
+            });
+        let text = response.text().await.unwrap();
+        let answer = &operation["responses"][status.as_str()];
+        assert!(answer.is_object(), "{route} answered {status}: {text}");
+        let schema = &answer["content"][&media]["schema"];
+        if media != JSON {
+            let binary = answer["content"]["application/octet-stream"].is_object();
+            assert!(binary || schema.is_object(), "{route} answered as {media}");
+            return text.into();
+        }
+        let body: Value = serde_json::from_str(&text).unwrap();
+        let what = format!("{route} answered {status}");
+        self.problems
+            .extend(mismatch(&self.description, schema, &body, &what));
+        body
+    }
+
+    fn check_query(&self, operation: &Value, url: &str, route: &str) {
+        let Some((_, query)) = url.split_once('?') else {
+            return;
+        };
+        let parameters = operation["parameters"].as_array().unwrap();
+        for name in query.split('&').map(|pair| pair.split('=').next().unwrap()) {
+            let known = parameters.iter().any(|parameter| {
+                let shared = parameter["$ref"]
+                    .as_str()
+                    .map(|path| path.trim_start_matches('#'));
+                let parameter = shared
+                    .and_then(|path| self.description.pointer(path))
+                    .unwrap_or(parameter);
+                parameter["name"] == name
+            });
+            assert!(known, "{route} does not describe `{name}`");
+        }
+    }
+
+    async fn until(
+        &mut self,
+        route: &str,
+        params: &[&str],
+        done: impl Fn(&Value) -> bool,
+    ) -> Value {
+        for _ in 0..200 {
+            let body = self.get(route, params).await;
+            if done(&body) {
+                return body;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{route} did not reach the expected state");
+    }
+}
+
+#[test]
+fn every_example_fits_its_schema() {
+    let mut description = description();
+    strict(&mut description);
+    let mut examples = 0;
+    for (path, methods) in description["paths"].as_object().unwrap() {
+        for (method, operation) in methods.as_object().unwrap() {
+            let body = &operation["requestBody"]["content"][JSON];
+            if !body["example"].is_null() {
+                let what = format!("{method} {path}");
+                let problem = mismatch(&description, &body["schema"], &body["example"], &what);
+                assert_eq!(problem, None);
+                examples += 1;
+            }
+        }
+    }
+    assert!(examples > 20);
+}
+
+#[tokio::test]
+async fn every_operation_works_as_described() {
+    let (origin, hooks) = receiver().await;
+    let mut api = Api::start(&[("WEBHOOK_ALLOWED_ORIGINS", &origin)]).await;
+    sqlx::query("update api_keys set can_manage_keys = true")
+        .execute(&api.server.test.app.db)
+        .await
+        .unwrap();
+    let hook = webhooks(&mut api, &format!("{origin}/hook")).await;
+    emails(&mut api).await;
+    domains(&mut api).await;
+    keys_suppressions_and_settings(&mut api).await;
+    let template = templates(&mut api).await;
+    contacts(&mut api).await;
+    broadcasts(&mut api).await;
+    automations(&mut api, &template).await;
+    every_step(&mut api, &template).await;
+    receiving(&mut api).await;
+    inboxes(&mut api).await;
+    reports(&mut api).await;
+    webhook_events(&mut api, &hook).await;
+    for route in ["/livez", "/readyz", "/openapi.json", "/reference"] {
+        api.get(route, &[]).await;
+    }
+    api.call("DELETE /test-inbox", &[], Value::Null).await;
+    let called = std::mem::take(&mut api.called);
+    let left: Vec<_> = documented(&api.description)
+        .into_iter()
+        .filter(|route| !called.contains(route) && !NOT_CALLED.contains(&route.as_str()))
+        .collect();
+    assert!(api.problems.is_empty(), "{}", api.problems.join("\n"));
+    assert!(left.is_empty(), "not called: {left:#?}");
+    drop(hooks);
+    api.server.stop().await;
+}
+
+async fn webhooks(api: &mut Api, url: &str) -> String {
+    let kinds = api.description["components"]["schemas"]["EventType"]["enum"].clone();
+    let body = json!({"endpoint": url, "events": kinds, "name": "All", "tags": {"team": "a"}});
+    let hook = api.call("POST /webhooks", &[], body).await;
+    assert_eq!(hook["warnings"], Value::Null);
+    let hook = id(&hook);
+    api.get("/webhooks?limit=5", &[]).await;
+    api.get("/webhooks/{id}", &[&hook]).await;
+    api.call(
+        "PATCH /webhooks/{id}",
+        &[&hook],
+        json!({"tags": {}, "status": "enabled"}),
+    )
+    .await;
+    api.call(
+        "POST /webhooks/{id}/signing-secret/rotate",
+        &[&hook],
+        Value::Null,
+    )
+    .await;
+    for kind in kinds.as_array().unwrap() {
+        let test = api
+            .call("POST /webhooks/{id}/test", &[&hook], json!({"type": kind}))
+            .await;
+        assert_eq!(test["delivered"], true);
+    }
+    let other = json!({"endpoint": url, "events": ["*"]});
+    let other = id(&api.call("POST /webhooks", &[], other).await);
+    api.call("DELETE /webhooks/{id}", &[&other], Value::Null)
+        .await;
+    hook
+}
+
+async fn webhook_events(api: &mut Api, hook: &str) {
+    let events = api
+        .until(
+            "/webhooks/{id}/events?status=success&type=email.delivered",
+            &[hook],
+            |body| body["data"] != json!([]),
+        )
+        .await;
+    let event = id(&events["data"][0]);
+    api.get("/webhooks/{id}/events/{event_id}", &[hook, &event])
+        .await;
+    let attempts = api
+        .get("/webhooks/{id}/events/{event_id}/attempts", &[hook, &event])
+        .await;
+    assert_eq!(attempts["data"][0]["http_status_code"], 200);
+    api.call(
+        "POST /webhooks/{id}/events/{event_id}/replay",
+        &[hook, &event],
+        Value::Null,
+    )
+    .await;
+    let all = json!({"status": "all", "from": "2020-01-01", "events": ["email.*"]});
+    api.call("POST /webhooks/{id}/replay", &[hook], all).await;
+    api.get("/webhooks/{id}/health", &[hook]).await;
+}
+
+fn email() -> Value {
+    json!({
+        "from": "Acme <team@example.com>", "to": ["ann@example.org"], "cc": "bob@example.org",
+        "reply_to": ["help@example.com"], "subject": "Your code", "headers": {"X-Order": "7"},
+        "html": "<p>Your verification code is 493021. <a href=\"https://example.com/start\">Start</a></p>",
+        "tags": [{"name": "category", "value": "code"}],
+    })
+}
+
+async fn emails(api: &mut Api) {
+    let mut full = email();
+    full["attachments"] =
+        json!([{"filename": "a.txt", "content": "bnVtYmVycw==", "content_type": "text/plain"}]);
+    api.call("POST /emails?dry_run=true", &[], full.clone())
+        .await;
+    let sent = id(&api.call("POST /emails", &[], full.clone()).await);
+    api.call("POST /emails/check", &[], full).await;
+    api.call("POST /emails/batch", &[], json!([email()])).await;
+    let test = api
+        .get("/test-inbox/wait?to=ann@example.org&timeout=20", &[])
+        .await;
+    assert_eq!(test["codes"], json!(["493021"]));
+    api.get("/test-inbox?subject=code", &[]).await;
+    api.get("/test-inbox/{id}", &[&sent]).await;
+    api.until("/emails/{id}", &[&sent], |body| {
+        body["last_event"] == "delivered"
+    })
+    .await;
+    api.get(
+        "/emails?limit=1&status=delivered&tag=category:code&q=ann",
+        &[],
+    )
+    .await;
+    api.get("/emails/{id}/content", &[&sent]).await;
+    api.get("/emails/{id}/timeline", &[&sent]).await;
+    let files = api.get("/emails/{id}/attachments", &[&sent]).await;
+    let file = &files["data"][0];
+    api.get(
+        "/emails/{id}/attachments/{attachment_id}",
+        &[&sent, &id(file)],
+    )
+    .await;
+    let bytes = api
+        .get(
+            "/attachments/{token}",
+            &[&last_segment(&file["download_url"])],
+        )
+        .await;
+    assert_eq!(bytes, "numbers");
+    let shared = api
+        .call(
+            "POST /emails/{id}/share",
+            &[&sent],
+            json!({"expires_in": "1 hour"}),
+        )
+        .await;
+    let token = last_segment(&shared["url"]);
+    api.get("/shared/{token}", &[&token]).await;
+    api.get("/shared/{token}/content", &[&token]).await;
+    api.call(
+        "POST /emails/{id}/resend",
+        &[&sent],
+        json!({"to": "eve@example.org"}),
+    )
+    .await;
+    let mut later = email();
+    later["scheduled_at"] = "in 1 hour".into();
+    let later = id(&api.call("POST /emails", &[], later).await);
+    api.call(
+        "PATCH /emails/{id}",
+        &[&later],
+        json!({"scheduled_at": "in 2 hours"}),
+    )
+    .await;
+    api.call("POST /emails/{id}/cancel", &[&later], Value::Null)
+        .await;
+    api.get("/emails/{id}", &[&later]).await;
+}
+
+async fn domains(api: &mut Api) {
+    let new = json!({"name": "mail.example.net", "capabilities": {"receiving": "enabled"}, "click_tracking": true, "tracking_subdomain": "links"});
+    let domain = id(&api.call("POST /domains", &[], new).await);
+    api.get("/domains", &[]).await;
+    api.get("/domains/{id}", &[&domain]).await;
+    api.call(
+        "PATCH /domains/{id}",
+        &[&domain],
+        json!({"tls": "enforced"}),
+    )
+    .await;
+    api.call("POST /domains/{id}/verify", &[&domain], Value::Null)
+        .await;
+    api.get("/domains/{id}/dns", &[&domain]).await;
+    api.get("/domains/{id}/health", &[&domain]).await;
+    api.call("POST /domains/{id}/forge", &[&domain], Value::Null)
+        .await;
+    api.get("/domains/{id}/connect-link", &[&domain]).await;
+    api.call("DELETE /domains/{id}", &[&domain], Value::Null)
+        .await;
+    let verified = api.server.test.domain_id.to_string();
+    api.call("POST /domains/{id}/dkim/rotate", &[&verified], Value::Null)
+        .await;
+    let test = &api.server.test;
+    let (org_id, environment_id): (Uuid, Uuid) = sqlx::query_as(
+        "with other as (insert into organizations(name, slug) values ('Other', 'other') returning id)
+         insert into environments(org_id, name) select id, 'Development' from other returning org_id, id",
+    )
+    .fetch_one(&test.app.db)
+    .await
+    .unwrap();
+    let other = Tenant {
+        org_id,
+        environment_id,
+    };
+    test.create_domain(other, "taken.example.net").await;
+    let name = json!({"name": "taken.example.net"});
+    let claim = api.call("POST /domains/claim", &[], name.clone()).await;
+    api.call("POST /domains/claim", &[], name).await;
+    let domain = claim["domain_id"].as_str().unwrap();
+    api.get("/domains/{id}/claim", &[domain]).await;
+    api.call("POST /domains/{id}/claim/verify", &[domain], Value::Null)
+        .await;
+}
+
+async fn keys_suppressions_and_settings(api: &mut Api) {
+    let body = json!({"name": "sender", "permission": "sending_access", "rate_limit": 5});
+    let key = id(&api.call("POST /api-keys", &[], body).await);
+    api.get("/api-keys", &[]).await;
+    api.call("PATCH /api-keys/{id}", &[&key], json!({"rate_burst": 20}))
+        .await;
+    let rotated = api
+        .call(
+            "POST /api-keys/{id}/rotate",
+            &[&key],
+            json!({"overlap": "1 hour"}),
+        )
+        .await;
+    api.get("/api-keys/{id}", &[&id(&rotated)]).await;
+    api.call("DELETE /api-keys/{id}", &[&id(&rotated)], Value::Null)
+        .await;
+
+    api.call(
+        "POST /suppressions",
+        &[],
+        json!({"email": "no@example.org"}),
+    )
+    .await;
+    api.get("/suppressions?origin=manual", &[]).await;
+    api.get("/suppressions/{suppression}", &["no@example.org"])
+        .await;
+    api.call(
+        "DELETE /suppressions/{suppression}",
+        &["no@example.org"],
+        Value::Null,
+    )
+    .await;
+    let many = json!({"emails": ["one@example.org", "two@example.org"]});
+    api.call("POST /suppressions/batch/add", &[], many.clone())
+        .await;
+    api.call("POST /suppressions/batch/remove", &[], many).await;
+
+    api.get("/settings", &[]).await;
+    api.call(
+        "PATCH /settings",
+        &[],
+        json!({"content_retention_days": 30}),
+    )
+    .await;
+}
+
+async fn templates(api: &mut Api) -> String {
+    let body = json!({
+        "name": "Welcome", "alias": "welcome", "from": "team@example.com", "subject": "Hi {{{NAME}}}",
+        "html": "<p>Hello {{{NAME}}}</p>",
+        "variables": [{"key": "NAME", "type": "string", "fallback_value": "friend"}],
+    });
+    let template = id(&api.call("POST /templates", &[], body).await);
+    api.call(
+        "POST /templates/{template}/publish",
+        &["welcome"],
+        Value::Null,
+    )
+    .await;
+    api.call(
+        "PATCH /templates/{template}",
+        &["welcome"],
+        json!({"text": "Hello {{{NAME}}}"}),
+    )
+    .await;
+    api.get("/templates", &[]).await;
+    api.get("/templates/{template}", &["welcome"]).await;
+    let variables = json!({"variables": {"NAME": "Ann"}});
+    api.call(
+        "POST /templates/{template}/preview",
+        &["welcome"],
+        variables,
+    )
+    .await;
+    let versions = api
+        .get("/templates/{template}/versions", &["welcome"])
+        .await;
+    let version = versions["data"][0]["version"].to_string();
+    let route = "POST /templates/{template}/versions/{version}/restore";
+    api.call(route, &["welcome", &version], Value::Null).await;
+    let copy = id(&api
+        .call(
+            "POST /templates/{template}/duplicate",
+            &["welcome"],
+            Value::Null,
+        )
+        .await);
+    api.call("DELETE /templates/{template}", &[&copy], Value::Null)
+        .await;
+    template
+}
+
+async fn contacts(api: &mut Api) {
+    let property = json!({"key": "plan", "type": "string", "fallback_value": "free"});
+    let property = id(&api.call("POST /contact-properties", &[], property).await);
+    api.get("/contact-properties", &[]).await;
+    api.get("/contact-properties/{id}", &[&property]).await;
+    api.call(
+        "PATCH /contact-properties/{id}",
+        &[&property],
+        json!({"fallback_value": "none"}),
+    )
+    .await;
+
+    let topic = json!({"name": "News", "default_subscription": "opt_in", "visibility": "public"});
+    let topic = id(&api.call("POST /topics", &[], topic).await);
+    api.get("/topics", &[]).await;
+    api.get("/topics/{id}", &[&topic]).await;
+    api.call(
+        "PATCH /topics/{id}",
+        &[&topic],
+        json!({"description": "What is new"}),
+    )
+    .await;
+
+    let rule = json!({"field": "properties.plan", "op": "eq", "value": "pro"});
+    let filter = json!({"mode": "all", "rules": [rule]});
+    let body = json!({"name": "Pro", "filter": filter});
+    let segment = id(&api.call("POST /segments", &[], body.clone()).await);
+    let list = id(&api
+        .call("POST /segments", &[], json!({"name": "By hand"}))
+        .await);
+    api.get("/segments", &[]).await;
+    api.get("/segments/{id}", &[&segment]).await;
+    api.call("PATCH /segments/{id}", &[&segment], body).await;
+
+    let ann = json!({
+        "email": "ann@example.org", "first_name": "Ann", "properties": {"plan": "pro"},
+        "segments": [{"id": list}], "topics": [{"id": topic, "subscription": "opt_in"}],
+    });
+    let ann = id(&api.call("POST /contacts", &[], ann).await);
+    api.get("/contacts?search=ann&unsubscribed=false", &[])
+        .await;
+    api.get("/contacts/{contact}", &["ann@example.org"]).await;
+    api.call(
+        "PATCH /contacts/{contact}",
+        &[&ann],
+        json!({"last_name": "Lee"}),
+    )
+    .await;
+    api.get("/segments/{id}/contacts", &[&segment]).await;
+    api.get("/contacts/{contact}/segments", &[&ann]).await;
+    let member = "/contacts/{contact}/segments/{segment}";
+    api.call(&format!("DELETE {member}"), &[&ann, &list], Value::Null)
+        .await;
+    api.call(&format!("POST {member}"), &[&ann, &list], Value::Null)
+        .await;
+    api.get("/contacts/{contact}/topics", &[&ann]).await;
+    let choice = json!([{"id": topic, "subscription": "opt_out"}]);
+    api.call("PATCH /contacts/{contact}/topics", &[&ann], choice)
+        .await;
+    api.call("DELETE /segments/{id}", &[&list], Value::Null)
+        .await;
+
+    let audience = id(&api
+        .call("POST /audiences", &[], json!({"name": "Readers"}))
+        .await);
+    api.get("/audiences", &[]).await;
+    api.get("/audiences/{id}", &[&audience]).await;
+    api.call(
+        "PATCH /audiences/{id}",
+        &[&audience],
+        json!({"name": "Subscribers"}),
+    )
+    .await;
+    let new = json!({"email": "bob@example.org"});
+    let bob = id(&api
+        .call("POST /audiences/{audience}/contacts", &[&audience], new)
+        .await);
+    api.get("/audiences/{audience}/contacts", &[&audience])
+        .await;
+    let member = "/audiences/{audience}/contacts/{contact}";
+    api.get(member, &[&audience, &bob]).await;
+    let change = json!({"first_name": "Bob"});
+    api.call(&format!("PATCH {member}"), &[&audience, &bob], change)
+        .await;
+    api.call(&format!("DELETE {member}"), &[&audience, &bob], Value::Null)
+        .await;
+    api.call("DELETE /audiences/{id}", &[&audience], Value::Null)
+        .await;
+
+    let file = "--edge\r\nContent-Disposition: form-data; name=\"file\"; filename=\"people.csv\"\r\n\r\n\
+        email,first_name\nzoe@example.org,Zoe\nnot an address,Nobody\n\r\n--edge--\r\n";
+    let kind = "multipart/form-data; boundary=edge";
+    let import = id(&api
+        .send("POST /contacts/imports", &[], kind, file.into())
+        .await);
+    let done = api
+        .until("/contacts/imports/{id}", &[&import], |body| {
+            body["status"] == "completed"
+        })
+        .await;
+    assert_eq!(done["counts"]["failed"], 1);
+    api.get("/contacts/imports?status=completed", &[]).await;
+    api.get("/contacts/imports/{id}/errors", &[&import]).await;
+    api.call(
+        "DELETE /contacts/{contact}",
+        &["zoe@example.org"],
+        Value::Null,
+    )
+    .await;
+
+    api.call("DELETE /segments/{id}", &[&segment], Value::Null)
+        .await;
+    api.call("DELETE /topics/{id}", &[&topic], Value::Null)
+        .await;
+    api.call("DELETE /contact-properties/{id}", &[&property], Value::Null)
+        .await;
+}
+
+async fn broadcasts(api: &mut Api) {
+    let segment = id(&api
+        .call("POST /segments", &[], json!({"name": "Launch"}))
+        .await);
+    let member = "POST /contacts/{contact}/segments/{segment}";
+    api.call(member, &["ann@example.org", &segment], Value::Null)
+        .await;
+    let draft = json!({
+        "name": "Launch", "segment_id": segment, "from": "Acme <news@example.com>", "subject": "New",
+        "html": "<p>Hi {{{FIRST_NAME|there}}}</p><a href=\"{{{RESEND_UNSUBSCRIBE_URL}}}\">Stop</a>",
+    });
+    let broadcast = id(&api.call("POST /broadcasts", &[], draft).await);
+    api.get("/broadcasts", &[]).await;
+    api.call(
+        "PATCH /broadcasts/{id}",
+        &[&broadcast],
+        json!({"preview_text": "Look"}),
+    )
+    .await;
+    api.get("/broadcasts/{id}/preflight", &[&broadcast]).await;
+    let to = json!({"to": "me@example.com"});
+    api.call("POST /broadcasts/{id}/test", &[&broadcast], to)
+        .await;
+    let copy = id(&api
+        .call(
+            "POST /broadcasts/{id}/duplicate",
+            &[&broadcast],
+            Value::Null,
+        )
+        .await);
+    let later = json!({"scheduled_at": "in 1 hour"});
+    api.call("POST /broadcasts/{id}/send", &[&copy], later)
+        .await;
+    api.call("POST /broadcasts/{id}/cancel", &[&copy], Value::Null)
+        .await;
+    api.call("DELETE /broadcasts/{id}", &[&copy], Value::Null)
+        .await;
+
+    let test = json!({
+        "segment_id": segment, "from": "news@example.com", "html": "<p>Hi</p>", "rate_per_second": 10,
+        "variants": [{"name": "A", "subject": "Short"}, {"name": "B", "subject": "Longer", "weight": 2}],
+        "test_percent": 20, "winner_metric": "open", "decide_after": "4 hours",
+    });
+    let test = id(&api.call("POST /broadcasts", &[], test).await);
+    api.get("/broadcasts/{id}", &[&test]).await;
+
+    api.call("POST /broadcasts/{id}/send", &[&broadcast], Value::Null)
+        .await;
+    api.until("/broadcasts/{id}", &[&broadcast], |body| {
+        body["status"] == "sent"
+    })
+    .await;
+    let delivered = "/broadcasts/{id}/recipients?type=delivered";
+    api.until(delivered, &[&broadcast], |body| body["data"] != json!([]))
+        .await;
+    api.get("/broadcasts/{id}/clicked-links?limit=5", &[&broadcast])
+        .await;
+    api.get("/broadcasts/{id}/statistics", &[&broadcast]).await;
+
+    let found = api
+        .get("/test-inbox?subject=New&to=ann@example.org", &[])
+        .await;
+    let email = api.get("/test-inbox/{id}", &[&id(&found["data"][0])]).await;
+    let link = email["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|link| link["text"] == "Stop")
+        .unwrap();
+    let token = last_segment(&link["url"]);
+    api.get("/unsubscribe/{token}", &[&token]).await;
+    api.send(
+        "POST /unsubscribe/{token}",
+        &[&token],
+        FORM,
+        "unsubscribed=on".into(),
+    )
+    .await;
+    api.get("/v1/preferences/{token}", &[&token]).await;
+    let click = "List-Unsubscribe=One-Click".to_owned();
+    api.send(
+        "POST /v1/preferences/{token}/unsubscribe",
+        &[&token],
+        FORM,
+        click,
+    )
+    .await;
+    let back = json!({"unsubscribed": false});
+    api.call("PATCH /v1/preferences/{token}", &[&token], back)
+        .await;
+}
+
+async fn automations(api: &mut Api, template: &str) {
+    let event = json!({"name": "user.created", "schema": {"plan": "string"}});
+    api.call("POST /events", &[], event).await;
+    api.get("/events", &[]).await;
+    api.get("/events/{identifier}", &["user.created"]).await;
+    let schema = json!({"schema": {"plan": "string", "seats": "number"}});
+    api.call("PATCH /events/{identifier}", &["user.created"], schema)
+        .await;
+
+    let rule = json!({"type": "rule", "field": "event.plan", "operator": "eq", "value": "pro"});
+    let flow = json!({
+        "name": "Welcome", "status": "enabled",
+        "steps": [
+            {"key": "start", "type": "trigger", "config": {"event_name": "user.created"}},
+            {"key": "pro", "type": "condition", "config": {"type": "and", "rules": [rule]}},
+            {"key": "welcome", "type": "send_email", "config": {"template": {"id": template}}},
+            {"key": "later", "type": "delay", "config": {"duration": "1 day"}},
+        ],
+        "connections": [
+            {"from": "start", "to": "pro"},
+            {"from": "pro", "to": "welcome", "type": "condition_met"},
+            {"from": "welcome", "to": "later"},
+        ],
+        "settings": {"quiet_hours": null, "goal_events": ["user.paid"]},
+    });
+    let automation = id(&api.call("POST /automations", &[], flow).await);
+    api.get("/automations?status=enabled", &[]).await;
+    api.get("/automations/{id}", &[&automation]).await;
+    let rename = json!({"name": "Welcome to pro"});
+    api.call("PATCH /automations/{id}", &[&automation], rename)
+        .await;
+    let payload = json!({"payload": {"plan": "pro"}, "email": "ann@example.org"});
+    let tried = api
+        .call("POST /automations/{id}/simulate", &[&automation], payload)
+        .await;
+    assert_eq!(tried["emails"][0]["to"], "ann@example.org");
+
+    let happened =
+        json!({"event": "user.created", "email": "ann@example.org", "payload": {"plan": "pro"}});
+    api.call("POST /events/send", &[], happened).await;
+    let runs = "/automations/{id}/runs?status=running";
+    let runs = api
+        .until(runs, &[&automation], |body| body["data"] != json!([]))
+        .await;
+    let run = id(&runs["data"][0]);
+    let one = "/automations/{id}/runs/{run_id}";
+    api.until(one, &[&automation, &run], |body| {
+        body["steps"][3]["status"] == "waiting"
+    })
+    .await;
+    api.get("/automations/{id}/stats", &[&automation]).await;
+    api.call(
+        &format!("POST {one}/cancel"),
+        &[&automation, &run],
+        Value::Null,
+    )
+    .await;
+    api.call(
+        "POST /automations/{id}/stop",
+        &[&automation],
+        json!({"drain": true}),
+    )
+    .await;
+
+    let copy = id(&api
+        .call(
+            "POST /automations/{id}/duplicate",
+            &[&automation],
+            Value::Null,
+        )
+        .await);
+    api.call("DELETE /automations/{id}", &[&copy], Value::Null)
+        .await;
+    sqlx::raw_sql(
+        "update messages set automation_run_id = null;
+         update automation_runs set status = 'failed', status_reason = 'internal_error'",
+    )
+    .execute(&api.server.test.app.db)
+    .await
+    .unwrap();
+    api.call(
+        "PATCH /automations/{id}",
+        &[&automation],
+        json!({"status": "enabled"}),
+    )
+    .await;
+    api.call(
+        &format!("POST {one}/retry"),
+        &[&automation, &run],
+        Value::Null,
+    )
+    .await;
+    api.call("DELETE /automations/{id}", &[&automation], Value::Null)
+        .await;
+    api.call(
+        "DELETE /events/{identifier}",
+        &["user.created"],
+        Value::Null,
+    )
+    .await;
+}
+
+async fn every_step(api: &mut Api, template: &str) {
+    let topic = json!({"name": "Tips", "default_subscription": "opt_out"});
+    let topic = id(&api.call("POST /topics", &[], topic).await);
+    let segment = id(&api
+        .call("POST /segments", &[], json!({"name": "Active"}))
+        .await);
+    let rule = json!({"type": "rule", "field": "event.amount", "operator": "gt", "value": 5});
+    let email = json!({
+        "template": {"id": template, "variables": {"NAME": "you"}}, "from": "team@example.com",
+        "subject": "Hello", "reply_to": "help@example.com", "topic_id": topic, "traffic_class": "marketing",
+    });
+    let steps = json!([
+        {"key": "a", "type": "trigger", "config": {"event_name": "order.paid"}},
+        {"key": "b", "type": "skip_repeats", "config": {"skip": "for", "duration": "1 day"}},
+        {"key": "c", "type": "wait_for_event", "config": {"event_name": "order.sent", "timeout": "2 days", "filter_rule": rule}},
+        {"key": "d", "type": "add_to_segment", "config": {"segment_id": segment}},
+        {"key": "e", "type": "contact_update", "config": {"first_name": "Ann", "unsubscribed": false}},
+        {"key": "f", "type": "topic_update", "config": {"topic_id": topic, "subscription": "opt_in"}},
+        {"key": "g", "name": "Tell them", "type": "send_email", "config": email},
+        {"key": "h", "type": "webhook", "config": {"url": "https://1.1.1.1/order"}},
+        {"key": "i", "type": "contact_delete", "config": {}},
+    ]);
+    let keys = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    let links: Vec<_> = keys
+        .windows(2)
+        .map(|pair| match pair {
+            ["c", next] => json!({"from": "c", "to": next, "type": "event_received"}),
+            pair => json!({"from": pair[0], "to": pair[1]}),
+        })
+        .collect();
+    let settings = json!({
+        "re_entry": {"rule": "once_per_interval", "interval": "30 days"}, "exit_events": ["order.refunded"],
+        "quiet_hours": {"start": "22:00", "end": "08:00", "time_zone": "Europe/Paris"},
+    });
+    let flow = json!({"name": "Order", "steps": steps, "connections": links, "settings": settings});
+    let automation = id(&api.call("POST /automations", &[], flow).await);
+    let saved = api.get("/automations/{id}", &[&automation]).await;
+    assert_eq!(saved["steps"], steps);
+}
+
+async fn receiving(api: &mut Api) {
+    let rule = json!({"recipient": "sales@example.com", "forward": {"from": "team@example.com", "to": "boss@example.org"}});
+    let rule = id(&api.call("POST /emails/receiving/rules", &[], rule).await);
+    api.get("/emails/receiving/rules", &[]).await;
+    api.get("/emails/receiving/rules/{id}", &[&rule]).await;
+    api.call(
+        "PATCH /emails/receiving/rules/{id}",
+        &[&rule],
+        json!({"enabled": false}),
+    )
+    .await;
+    api.call("DELETE /emails/receiving/rules/{id}", &[&rule], Value::Null)
+        .await;
+    let arrived = json!({
+        "from": "Ann <ann@example.org>", "to": "hello@example.com", "subject": "Question",
+        "text": "How much?", "attachments": [{"filename": "a.txt", "content": "bnVtYmVycw=="}],
+    });
+    let email = api
+        .call("POST /emails/receiving/simulate", &[], arrived)
+        .await;
+    let file = id(&email["attachments"][0]);
+    let email = id(&email);
+    api.get("/emails/receiving?limit=10", &[]).await;
+    api.get("/emails/receiving/{id}?html_format=cid", &[&email])
+        .await;
+    api.get("/emails/receiving/{id}/attachments", &[&email])
+        .await;
+    let one = "/emails/receiving/{id}/attachments/{attachment_id}";
+    let file = api.get(one, &[&email, &file]).await;
+    let bytes = api
+        .get(
+            "/inbound/files/{token}",
+            &[&last_segment(&file["download_url"])],
+        )
+        .await;
+    assert_eq!(bytes, "numbers");
+    let reply = json!({"from": "hello@example.com", "text": "Not much."});
+    api.call("POST /emails/receiving/{id}/reply", &[&email], reply)
+        .await;
+}
+
+async fn inboxes(api: &mut Api) {
+    let new = json!({"email_address": "support@example.com", "name": "Support"});
+    let inbox = id(&api.call("POST /inboxes", &[], new).await);
+    let inbox = inbox.as_str();
+    api.call(
+        "PATCH /inboxes/{inbox}",
+        &[inbox],
+        json!({"from_name": "Acme support"}),
+    )
+    .await;
+    let arrived = json!({"from": "ann@example.org", "to": "support@example.com", "subject": "Help", "text": "Hello"});
+    api.call("POST /emails/receiving/simulate", &[], arrived)
+        .await;
+    api.get("/inboxes", &[]).await;
+    api.get("/inboxes/{inbox}", &[inbox]).await;
+
+    let label = json!({"name": "Billing", "color": "#F76B15"});
+    let label = id(&api
+        .call("POST /inboxes/{inbox}/labels", &[inbox], label)
+        .await);
+    api.get("/inboxes/{inbox}/labels", &[inbox]).await;
+    let rename = json!({"name": "Invoices"});
+    api.call(
+        "PATCH /inboxes/{inbox}/labels/{label}",
+        &[inbox, &label],
+        rename,
+    )
+    .await;
+
+    let threads = api
+        .get("/inboxes/{inbox}/threads?folders=inbox", &[inbox])
+        .await;
+    let thread = id(&threads["data"][0]);
+    let labels = "/inboxes/{inbox}/threads/{thread}/labels";
+    let chosen = json!({"labels": [label]});
+    api.call(&format!("POST {labels}"), &[inbox, &thread], chosen.clone())
+        .await;
+    api.get(
+        "/inboxes/{inbox}/threads/search?query=help&has_attachment=false",
+        &[inbox],
+    )
+    .await;
+    api.get("/inboxes/{inbox}/threads/{thread}", &[inbox, &thread])
+        .await;
+    api.call(
+        &format!("DELETE {labels}/{{label}}"),
+        &[inbox, &thread, &label],
+        Value::Null,
+    )
+    .await;
+    api.call(&format!("PUT {labels}"), &[inbox, &thread], chosen)
+        .await;
+    let read = json!({"read": true, "folder": "archive"});
+    api.call(
+        "PATCH /inboxes/{inbox}/threads/{thread}",
+        &[inbox, &thread],
+        read,
+    )
+    .await;
+    let emails = "/inboxes/{inbox}/threads/{thread}/emails";
+    let email = id(&api.get(emails, &[inbox, &thread]).await["data"][0]);
+    let one = format!("{emails}/{{email}}");
+    api.get(&one, &[inbox, &thread, &email]).await;
+    let forward = json!({"to": "boss@example.org", "text": "Look"});
+    api.call(
+        &format!("POST {one}/forward"),
+        &[inbox, &thread, &email],
+        forward,
+    )
+    .await;
+
+    let drafts = "/inboxes/{inbox}/drafts";
+    let reply = json!({"thread_id": thread, "reply_to_email_id": email, "text": "Soon"});
+    let draft = id(&api
+        .call(&format!("POST {drafts}"), &[inbox], reply.clone())
+        .await);
+    api.call(&format!("POST {drafts}"), &[inbox], reply).await;
+    api.get(drafts, &[inbox]).await;
+    let one_draft = format!("{drafts}/{{draft}}");
+    api.get(&one_draft, &[inbox, &draft]).await;
+    let better = json!({"text": "Very soon", "attachments": [{"filename": "a.txt", "content": "bnVtYmVycw=="}]});
+    api.call(&format!("PATCH {one_draft}"), &[inbox, &draft], better)
+        .await;
+    api.get(&one_draft, &[inbox, &draft]).await;
+    api.call(
+        &format!("POST {one_draft}/send"),
+        &[inbox, &draft],
+        Value::Null,
+    )
+    .await;
+    let alone = json!({"to": "ann@example.org", "subject": "News"});
+    let alone = id(&api.call(&format!("POST {drafts}"), &[inbox], alone).await);
+    api.call(
+        &format!("DELETE {one_draft}"),
+        &[inbox, &alone],
+        Value::Null,
+    )
+    .await;
+    let reply = json!({"html": "<p>Done</p>"});
+    api.call(
+        &format!("POST {one}/reply"),
+        &[inbox, &thread, &email],
+        reply,
+    )
+    .await;
+
+    agent(api, inbox).await;
+    api.call(
+        "DELETE /inboxes/{inbox}/threads/{thread}",
+        &[inbox, &thread],
+        Value::Null,
+    )
+    .await;
+    api.call(
+        "DELETE /inboxes/{inbox}/labels/{label}",
+        &[inbox, &label],
+        Value::Null,
+    )
+    .await;
+    api.call("DELETE /inboxes/{inbox}", &[inbox], Value::Null)
+        .await;
+}
+
+async fn agent(api: &mut Api, inbox: &str) {
+    let claim = "POST /inboxes/{inbox}/agent/claim";
+    let settings = json!({"instructions": "Be kind", "tone": "concise_casual", "actions": ["draft_reply"], "auto_send": false});
+    api.call("PATCH /inboxes/{inbox}/agent", &[inbox], settings)
+        .await;
+    api.get("/inboxes/{inbox}/agent", &[inbox]).await;
+    let arrived = json!({"from": "eve@example.org", "to": "support@example.com", "subject": "Price", "text": "How much?"});
+    api.call("POST /emails/receiving/simulate", &[], arrived)
+        .await;
+    let work = api.call(claim, &[inbox], Value::Null).await;
+    let answer = json!({"claim_id": work["claim_id"], "text": "Not much."});
+    api.call("POST /inboxes/{inbox}/agent/drafts", &[inbox], answer)
+        .await;
+    let nothing = api.call(claim, &[inbox], Value::Null).await;
+    assert_eq!(nothing["claim_id"], Value::Null);
+}
+
+async fn reports(api: &mut Api) {
+    api.get("/activity?types=email.*,domain.created&limit=100", &[])
+        .await;
+    let logs = api
+        .until(
+            "/logs?method=POST&status=200&endpoint=/emails",
+            &[],
+            |body| body["data"] != json!([]),
+        )
+        .await;
+    api.get("/logs/{id}", &[&id(&logs["data"][0])]).await;
+    api.get(
+        "/emails/metrics?include_sandbox=true&dimensions=period,domain,tag,template",
+        &[],
+    )
+    .await;
+    api.get("/emails/metrics?include_sandbox=true&dimensions=email", &[])
+        .await;
+    api.get(
+        "/metrics/timeseries?include_sandbox=true&granularity=hourly&timezone=Europe/Paris",
+        &[],
+    )
+    .await;
+    api.get(
+        "/metrics/breakdown?include_sandbox=true&by=provider,transport,broadcast",
+        &[],
+    )
+    .await;
+    api.get("/metrics/latency?include_sandbox=true", &[]).await;
+    sqlx::raw_sql(
+        "insert into delivery_events(org_id, environment_id, message_id, source, source_id, type, recipient, data)
+         select org_id, environment_id, message_id, 'test', gen_random_uuid(), 'bounced', address,
+            '{\"classification\": \"hard_bounce\", \"diagnostic\": \"550 5.1.1 No such user\"}' from message_recipients limit 1;
+         insert into delivery_events(org_id, environment_id, message_id, source, source_id, type, recipient, data)
+         select org_id, environment_id, message_id, 'test', gen_random_uuid(), 'clicked', address, '{\"click\": {\"link\": \"https://example.com\"}}'
+         from message_recipients;
+         update message_recipients set bounced_at = now(), clicked_at = now(), click_count = 1;",
+    )
+    .execute(&api.server.test.app.db)
+    .await
+    .unwrap();
+    let bounces = api.get("/metrics/bounces?include_sandbox=true", &[]).await;
+    assert_eq!(bounces["data"][0]["code"], "5.1.1");
+    let links = api
+        .get("/metrics/links?include_sandbox=true&limit=5", &[])
+        .await;
+    assert_eq!(links["data"][0]["link"], "https://example.com");
+    api.get("/usage", &[]).await;
+    api.get("/health/deliverability?days=7", &[]).await;
+    let rule = json!({"metric": "bounce_rate", "threshold": 1, "emails": ["ops@example.com"]});
+    let rule = id(&api.call("POST /alerts/rules", &[], rule).await);
+    api.get("/alerts/rules", &[]).await;
+    api.get("/alerts/rules/{id}", &[&rule]).await;
+    api.call(
+        "PATCH /alerts/rules/{id}",
+        &[&rule],
+        json!({"threshold": 2.5}),
+    )
+    .await;
+    api.call("DELETE /alerts/rules/{id}", &[&rule], Value::Null)
+        .await;
+    api.get("/alerts?status=open", &[]).await;
+}

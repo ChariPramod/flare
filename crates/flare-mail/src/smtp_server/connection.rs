@@ -341,7 +341,13 @@ impl<H: Handler> Connection<H> {
             self.mistake(501, "5.5.2", "The credentials could not be read.");
             return Ok(Next::Continue);
         };
-        self.session.account = self.handler.authenticate(&user, &password).await;
+        self.session.account = match self.handler.sign_in(&user, &password).await {
+            Ok(account) => account,
+            Err(reply) => {
+                self.refuse(&reply);
+                return Ok(Next::Continue);
+            }
+        };
         if self.session.account.is_some() {
             self.say(235, "2.7.0", "Authenticated.");
             return Ok(Next::Continue);

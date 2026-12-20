@@ -120,7 +120,7 @@ Direct delivery needs port 25 open towards the internet and reverse DNS for each
 `flare-server serve` takes the place of the Flare API's public address and forwards what it does not handle to `FLARE_UPSTREAM_URL`. Set `FLARE_MAIL_ENGINE=rust` for the existing worker: it stops its email, webhook, inbound, broadcast and automation work, and keeps workflows and publication. Both APIs then show the same mail.
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.rust.yml --profile app up -d --build
+docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build
 ```
 
 Never run both engines at once: leave `FLARE_MAIL_ENGINE=typescript` until the Rust server is running. To go back, stop `flare-server`, set the value back, and restart the worker.

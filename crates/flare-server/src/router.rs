@@ -1,13 +1,14 @@
 use crate::{
     health,
     proxy::{Proxy, serves},
+    reference,
 };
 use anyhow::{Context, Result};
 use axum::{
     Router,
     body::Body,
     extract::{DefaultBodyLimit, MatchedPath, Request, State},
-    http::{HeaderName, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::{Next, from_fn, from_fn_with_state},
     response::{IntoResponse, Response},
 };
@@ -30,6 +31,7 @@ use uuid::Uuid;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const PREFLIGHT_AGE: Duration = Duration::from_secs(600);
 const LONG_LIVED: &[&str] = &["/stream", "/test-inbox/wait"];
+const MAX_REQUEST_ID: usize = 128;
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 fn authenticated() -> Router<App> {
@@ -69,6 +71,7 @@ pub fn router(app: App, stop: CancellationToken) -> Result<Router> {
     Ok(api
         .merge(guarded(public(), &stop))
         .merge(health::router())
+        .merge(reference::router())
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(app.config.body_limit_bytes))
         .layer(CompressionLayer::new())
@@ -77,6 +80,17 @@ pub fn router(app: App, stop: CancellationToken) -> Result<Router> {
         .layer(CatchPanicLayer::custom(panicked))
         .layer(from_fn(traced))
         .with_state(app))
+}
+
+pub fn monitoring(app: App, stop: CancellationToken) -> Router {
+    guarded(
+        health::router().merge(flare_observe::public_router()),
+        &stop,
+    )
+    .method_not_allowed_fallback(method_not_allowed)
+    .fallback(not_found)
+    .layer(from_fn(traced))
+    .with_state(app)
 }
 
 fn cors(config: &Config) -> Result<CorsLayer> {
@@ -109,13 +123,16 @@ fn cors(config: &Config) -> Result<CorsLayer> {
 async fn unmatched(proxy: Option<Arc<Proxy>>, request: Request) -> Response {
     match proxy.filter(|_| serves(request.uri().path())) {
         Some(proxy) => proxy.forward(request).await,
-        None => ApiError::new(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "The requested endpoint does not exist.",
-        )
-        .into_response(),
+        None => not_found().await.into_response(),
     }
+}
+
+async fn not_found() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "The requested endpoint does not exist.",
+    )
 }
 
 async fn method_not_allowed() -> ApiError {
@@ -171,25 +188,46 @@ fn restarting() -> ApiError {
     }
 }
 
+fn given_request_id(headers: &HeaderMap) -> Option<HeaderValue> {
+    let value = headers.get(&REQUEST_ID)?;
+    let usable = (1..=MAX_REQUEST_ID).contains(&value.len())
+        && value.as_bytes().iter().all(u8::is_ascii_graphic);
+    usable.then(|| value.clone())
+}
+
 async fn traced(mut request: Request, next: Next) -> Response {
-    let id = Uuid::new_v4().to_string();
-    let value = HeaderValue::from_str(&id).unwrap_or_else(|_| HeaderValue::from_static(""));
+    let given = given_request_id(request.headers());
+    let log_id = Uuid::new_v4().to_string();
+    let value = HeaderValue::from_str(&log_id).unwrap_or_else(|_| HeaderValue::from_static(""));
     request.headers_mut().insert(REQUEST_ID, value.clone());
+    let id = given
+        .as_ref()
+        .and_then(|given| given.to_str().ok())
+        .unwrap_or(&log_id);
     let route = request
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str)
         .to_owned();
-    let probe = matches!(route.as_str(), "/livez" | "/readyz");
-    let span = tracing::info_span!("request", id, method = %request.method(), route);
+    let quiet = matches!(route.as_str(), "/livez" | "/readyz" | "/metrics");
+    let own_id = given.is_some().then_some(log_id.as_str());
+    let span =
+        tracing::info_span!("request", id, log_id = own_id, method = %request.method(), route);
     let started = Instant::now();
     let mut response = next.run(request).instrument(span.clone()).await;
-    if !probe {
+    if !quiet {
         let latency_ms = started.elapsed().as_millis() as u64;
         span.in_scope(|| {
             tracing::info!(status = response.status().as_u16(), latency_ms, "answered")
         });
     }
-    response.headers_mut().entry(REQUEST_ID).or_insert(value);
+    match given {
+        Some(given) => {
+            response.headers_mut().insert(REQUEST_ID, given);
+        }
+        None => {
+            response.headers_mut().entry(REQUEST_ID).or_insert(value);
+        }
+    }
     response
 }

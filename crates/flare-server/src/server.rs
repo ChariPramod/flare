@@ -4,8 +4,9 @@ use axum::serve::ListenerExt;
 use flare_core::{App, Job, config::Config, jobs};
 use flare_mail::smtp_server::{self, ServerOptions};
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr},
     path::Path,
+    str::FromStr,
     sync::Arc,
     time::Duration,
 };
@@ -14,8 +15,12 @@ use tokio_util::sync::CancellationToken;
 
 const IMPLICIT_TLS_PORTS: [u16; 2] = [465, 2465];
 const MAX_RECIPIENTS: usize = 50;
+const MAX_INBOUND_RECIPIENTS: usize = 100;
 const MAX_SMTP_CONNECTIONS: usize = 500;
+const MAX_SMTP_CONNECTIONS_PER_IP: usize = 50;
+const DEFAULT_WORKER_PORT: u16 = 4001;
 const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(30);
+const LOG_FLUSH: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -26,10 +31,11 @@ pub struct Options {
 
 pub struct Server {
     app: App,
+    api: bool,
     worker: bool,
     tls: Option<Arc<rustls::ServerConfig>>,
     shutdown: Duration,
-    http: Option<TcpListener>,
+    http: TcpListener,
     submission: Option<TcpListener>,
     inbound: Option<TcpListener>,
 }
@@ -38,7 +44,12 @@ impl Server {
     pub async fn bind(app: App, options: Options) -> Result<Self> {
         let Options { host, api, worker } = options;
         let config = app.config.clone();
-        let http = listen("PORT", host, api.then_some(config.port)).await?;
+        let http = if api {
+            listen("PORT", host, config.port).await?
+        } else {
+            let port = setting(&config, "WORKER_PORT")?.unwrap_or(DEFAULT_WORKER_PORT);
+            listen("WORKER_PORT", host, port).await?
+        };
         let submission_port = config.submission_smtp_port.filter(|_| worker);
         let inbound_port = config.inbound_smtp_port.filter(|_| worker);
         let tls = if submission_port.or(inbound_port).is_some() {
@@ -56,18 +67,20 @@ impl Server {
             Ipv4Addr::LOCALHOST
         };
         Ok(Self {
-            shutdown: shutdown_timeout(&config)?,
+            shutdown: setting(&config, "SHUTDOWN_TIMEOUT_MS")?
+                .map_or(DEFAULT_SHUTDOWN, Duration::from_millis),
+            api,
             worker,
             http,
-            submission: listen("SUBMISSION_SMTP_PORT", submission_host, submission_port).await?,
-            inbound: listen("INBOUND_SMTP_PORT", host, inbound_port).await?,
+            submission: listen_if("SUBMISSION_SMTP_PORT", submission_host, submission_port).await?,
+            inbound: listen_if("INBOUND_SMTP_PORT", host, inbound_port).await?,
             tls,
             app,
         })
     }
 
     pub fn http_address(&self) -> Option<SocketAddr> {
-        address(&self.http)
+        self.http.local_addr().ok()
     }
 
     pub fn submission_address(&self) -> Option<SocketAddr> {
@@ -81,6 +94,7 @@ impl Server {
     pub async fn run(self, stop: CancellationToken) -> Result<()> {
         let Self {
             app,
+            api,
             worker,
             tls,
             shutdown,
@@ -89,20 +103,22 @@ impl Server {
             inbound,
         } = self;
         let mut parts = JoinSet::new();
-        if let Some(listener) = http {
-            let service = router::router(app.clone(), stop.clone())?
-                .into_make_service_with_connect_info::<SocketAddr>();
-            let listener = listener.tap_io(|stream| {
-                let _ = stream.set_nodelay(true);
-            });
-            let stopped = stop.clone().cancelled_owned();
-            parts.spawn(async move {
-                axum::serve(listener, service)
-                    .with_graceful_shutdown(stopped)
-                    .await
-                    .context("the HTTP server failed")
-            });
-        }
+        let routes = if api {
+            router::router(app.clone(), stop.clone())?
+        } else {
+            router::monitoring(app.clone(), stop.clone())
+        };
+        let service = routes.into_make_service_with_connect_info::<SocketAddr>();
+        let http = http.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        });
+        let stopped = stop.clone().cancelled_owned();
+        parts.spawn(async move {
+            axum::serve(http, service)
+                .with_graceful_shutdown(stopped)
+                .await
+                .context("the HTTP server failed")
+        });
         if let Some(listener) = submission {
             let options = ServerOptions {
                 require_auth: true,
@@ -127,6 +143,7 @@ impl Server {
         if let Some(listener) = inbound {
             let options = ServerOptions {
                 max_message_bytes: flare_inbox::receive::max_message_bytes(&app.config),
+                max_recipients: MAX_INBOUND_RECIPIENTS,
                 ..smtp_options(&app.config, app.config.receiving_host.clone(), tls)
             };
             let handler = Arc::new(flare_inbox::receive::handler(app.clone()));
@@ -158,6 +175,12 @@ impl Server {
         if drained.is_err() {
             tracing::warn!("some work did not finish before the shutdown timeout");
         }
+        if api {
+            let flush = flare_observe::flush_request_logs(&app);
+            if tokio::time::timeout(LOG_FLUSH, flush).await.is_err() {
+                tracing::warn!("some request logs were not stored before shutdown");
+            }
+        }
         failure
     }
 }
@@ -174,23 +197,27 @@ pub fn background_jobs(app: &App) -> Vec<Job> {
     .concat()
 }
 
-fn shutdown_timeout(config: &Config) -> Result<Duration> {
-    match config.env.get("SHUTDOWN_TIMEOUT_MS") {
-        Some(value) if !value.is_empty() => value
+fn setting<T: FromStr>(config: &Config, name: &str) -> Result<Option<T>> {
+    match config.env.get(name).filter(|value| !value.is_empty()) {
+        Some(value) => value
             .parse()
-            .map(Duration::from_millis)
-            .context("SHUTDOWN_TIMEOUT_MS is invalid"),
-        _ => Ok(DEFAULT_SHUTDOWN),
+            .map(Some)
+            .map_err(|_| anyhow::anyhow!("{name} is invalid")),
+        None => Ok(None),
     }
 }
 
-async fn listen(name: &str, host: Ipv4Addr, port: Option<u16>) -> Result<Option<TcpListener>> {
-    let Some(port) = port else { return Ok(None) };
-    let address = SocketAddr::new(IpAddr::V4(host), port);
-    TcpListener::bind(address)
+async fn listen(name: &str, host: Ipv4Addr, port: u16) -> Result<TcpListener> {
+    TcpListener::bind((host, port))
         .await
-        .with_context(|| format!("could not listen on {address} ({name})"))
-        .map(Some)
+        .with_context(|| format!("could not listen on {host}:{port}; set {name} to another port"))
+}
+
+async fn listen_if(name: &str, host: Ipv4Addr, port: Option<u16>) -> Result<Option<TcpListener>> {
+    match port {
+        Some(port) => listen(name, host, port).await.map(Some),
+        None => Ok(None),
+    }
 }
 
 fn address(listener: &Option<TcpListener>) -> Option<SocketAddr> {
@@ -210,6 +237,7 @@ fn smtp_options(
         max_message_bytes: config.mime_max_bytes,
         max_recipients: MAX_RECIPIENTS,
         max_connections: MAX_SMTP_CONNECTIONS,
+        max_connections_per_ip: MAX_SMTP_CONNECTIONS_PER_IP,
     }
 }
 

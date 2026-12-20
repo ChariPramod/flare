@@ -14,16 +14,24 @@ pub struct Running {
     task: JoinHandle<anyhow::Result<()>>,
 }
 
+pub const EVERYTHING: Options = Options {
+    host: Ipv4Addr::LOCALHOST,
+    api: true,
+    worker: true,
+};
+
 impl Running {
     pub async fn start(settings: &[(&str, &str)]) -> Self {
+        let settings: Vec<_> = settings
+            .iter()
+            .copied()
+            .chain([("PORT", "0"), ("WORKER_PORT", "0")])
+            .collect();
+        Self::with(TestApp::with_env(&settings).await, EVERYTHING).await
+    }
+
+    pub async fn with(test: TestApp, options: Options) -> Self {
         startup::install_crypto();
-        let settings: Vec<_> = settings.iter().copied().chain([("PORT", "0")]).collect();
-        let test = TestApp::with_env(&settings).await;
-        let options = Options {
-            host: Ipv4Addr::LOCALHOST,
-            api: true,
-            worker: true,
-        };
         let server = Server::bind(test.app.clone(), options).await.unwrap();
         let stop = CancellationToken::new();
         Self {
@@ -47,8 +55,13 @@ impl Running {
             .unwrap()
     }
 
-    pub async fn stop(self) {
+    pub fn begin_stop(&self) {
+        self.stop.cancel();
+    }
+
+    pub async fn stop(self) -> TestApp {
         self.stop.cancel();
         self.task.await.unwrap().unwrap();
+        self.test
     }
 }

@@ -1,7 +1,7 @@
 use crate::{
     client::Flare,
     error::Result,
-    page::{Created, Deleted, List, Page},
+    page::{Deleted, List, Page},
 };
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +93,8 @@ impl DomainUpdate {
 pub struct DnsRecord {
     pub record: String,
     pub name: String,
+    #[serde(default)]
+    pub host: Option<String>,
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(default)]
@@ -102,6 +104,8 @@ pub struct DnsRecord {
     pub value: String,
     #[serde(default)]
     pub priority: Option<u16>,
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -116,6 +120,8 @@ pub struct Domain {
     pub click_tracking: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub records: Vec<DnsRecord>,
+    #[serde(default)]
+    pub dmarc: Option<DnsRecord>,
 }
 
 pub struct Domains<'a>(pub(crate) &'a Flare);
@@ -133,7 +139,7 @@ impl Domains<'_> {
         self.0.get("/domains").query(&list)?.send().await
     }
 
-    pub async fn update(&self, id: &str, update: DomainUpdate) -> Result<Created> {
+    pub async fn update(&self, id: &str, update: DomainUpdate) -> Result<Domain> {
         self.0
             .patch(format!("/domains/{id}"))
             .json(&update)?
@@ -141,7 +147,7 @@ impl Domains<'_> {
             .await
     }
 
-    pub async fn verify(&self, id: &str) -> Result<Created> {
+    pub async fn verify(&self, id: &str) -> Result<Domain> {
         self.0.post(format!("/domains/{id}/verify")).send().await
     }
 

@@ -4,6 +4,7 @@ pub mod inbox;
 pub mod listen;
 pub mod login;
 pub mod logs;
+pub mod metrics;
 pub mod webhooks;
 
 use anyhow::Result;

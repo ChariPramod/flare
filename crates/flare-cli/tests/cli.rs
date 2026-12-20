@@ -2,7 +2,7 @@ use axum::{Router, body::Bytes, extract::State, http::HeaderMap, routing::post};
 use flare_core::testing::TestApp;
 use flare_sdk::Verifier;
 use flare_server::{Options, Server, startup};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{net::Ipv4Addr, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -137,9 +137,46 @@ async fn signing_in_sending_and_reading_back() {
     let (success, _, problem) = terminal.run(&["emails", "get", "nope"], "").await;
     assert!(!success);
     assert!(problem.starts_with("error: "), "{problem}");
+}
 
-    let dns = terminal.json(&["domains", "dns", "example.com"]).await;
-    assert!(dns.to_string().contains("example.com"));
+#[tokio::test]
+async fn domains_checks_and_metrics_are_readable() {
+    let terminal = Terminal::start().await;
+    terminal.login().await;
+    let (_, dns, _) = terminal.run(&["domains", "dns", "example.com"], "").await;
+    let needed = |record: &str| {
+        let line = dns.lines().find(|line| line.starts_with(record));
+        line.unwrap_or_else(|| panic!("no {record} in {dns}"))
+            .contains("recommended")
+    };
+    assert!(needed("DMARC"));
+    assert!(!needed("DKIM"));
+
+    let page = terminal.config.with_extension("html");
+    std::fs::write(&page, "<img src=\"http://example.net/a.png\">").unwrap();
+    let file = page.to_str().unwrap();
+    let (_, report, problem) = terminal.run(&["check", file], "").await;
+    std::fs::remove_file(&page).unwrap();
+    assert!(report.starts_with("Score "), "{report}{problem}");
+    assert!(report.contains("Fix: "), "{report}");
+    assert_eq!(terminal.json(&["emails", "list"]).await["data"], json!([]));
+
+    let send = [
+        "send",
+        "--from",
+        "team@example.com",
+        "--to",
+        "ann@example.org",
+    ];
+    terminal
+        .json(&[&send[..], &["--subject", "Hi", "--text", "Hi"]].concat())
+        .await;
+    terminal.json(&["test-inbox", "wait"]).await;
+    let shown = ["metrics", "--include-test", "--by", "domain"];
+    let (_, metrics, _) = terminal.run(&shown, "").await;
+    assert!(metrics.contains("delivery rate"), "{metrics}");
+    let row = metrics.lines().last().unwrap();
+    assert!(row.starts_with("example.com  1 "), "{metrics}");
 }
 
 async fn keep(

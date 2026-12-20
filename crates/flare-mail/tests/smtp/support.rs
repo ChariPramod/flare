@@ -65,8 +65,15 @@ pub struct Inbox {
 impl Handler for Inbox {
     type Account = String;
 
-    async fn authenticate(&self, user: &str, password: &str) -> Option<String> {
-        (password == "s3cret").then(|| user.to_owned())
+    async fn sign_in(&self, user: &str, password: &str) -> Result<Option<String>, Reply> {
+        if password == "away" {
+            return Err(Reply {
+                code: 454,
+                enhanced_code: "4.7.0",
+                text: "Try again later.".into(),
+            });
+        }
+        Ok((password == "s3cret").then(|| user.to_owned()))
     }
 
     async fn recipient(
@@ -130,6 +137,7 @@ pub fn options() -> ServerOptions {
         max_message_bytes: 1024 * 1024,
         max_recipients: 5,
         max_connections: 20,
+        max_connections_per_ip: 20,
     }
 }
 

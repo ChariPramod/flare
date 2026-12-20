@@ -108,10 +108,7 @@ async fn a_failed_file_keeps_the_earlier_ones_and_leaves_nothing_behind() {
         files[0],
         ("0002_second.sql", "CREATE TABLE second (id int);"),
     ];
-    assert_eq!(
-        scratch.apply(&repaired).await.unwrap(),
-        ["0002_second.sql"]
-    );
+    assert_eq!(scratch.apply(&repaired).await.unwrap(), ["0002_second.sql"]);
     scratch.remove().await;
 }
 
@@ -150,12 +147,11 @@ async fn indexes_are_built_while_the_table_is_written_to() {
         writer.commit().await.unwrap();
     });
     assert_eq!(applied.unwrap(), ["0001_indexes.concurrent.sql"]);
-    let valid: Vec<bool> = sqlx::query_scalar(
-        "select indisvalid from pg_index where indrelid = 'letters'::regclass",
-    )
-    .fetch_all(&scratch.pool)
-    .await
-    .unwrap();
+    let valid: Vec<bool> =
+        sqlx::query_scalar("select indisvalid from pg_index where indrelid = 'letters'::regclass")
+            .fetch_all(&scratch.pool)
+            .await
+            .unwrap();
     assert_eq!(valid, [true, true]);
     scratch.remove().await;
 }

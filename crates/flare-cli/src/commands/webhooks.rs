@@ -1,5 +1,5 @@
-use super::post;
-use crate::output::{Output, text};
+use super::{Paging, list, post};
+use crate::output::{Output, listing, text};
 use anyhow::{Result, ensure};
 use clap::Subcommand;
 use flare_sdk::Flare;
@@ -7,6 +7,8 @@ use serde_json::json;
 
 #[derive(Subcommand)]
 pub enum Webhooks {
+    #[command(about = "List webhooks")]
+    List(Paging),
     #[command(about = "Send a sample event to a webhook")]
     Trigger {
         id: String,
@@ -16,7 +18,25 @@ pub enum Webhooks {
 }
 
 pub async fn run(flare: &Flare, output: Output, command: Webhooks) -> Result<()> {
-    let Webhooks::Trigger { id, event } = command;
+    let (id, event) = match command {
+        Webhooks::List(paging) => {
+            let webhooks = list(flare, "/webhooks", paging).await?;
+            output.show(&webhooks, |webhooks| {
+                listing(
+                    webhooks,
+                    "No webhooks yet.",
+                    &["ID", "ENDPOINT", "EVENTS", "STATUS"],
+                    |webhook| {
+                        ["id", "endpoint", "events", "status"]
+                            .map(|name| text(&webhook[name]))
+                            .to_vec()
+                    },
+                )
+            });
+            return Ok(());
+        }
+        Webhooks::Trigger { id, event } => (id, event),
+    };
     let test = post(
         flare,
         format!("/webhooks/{id}/test"),

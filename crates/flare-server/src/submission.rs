@@ -76,7 +76,7 @@ impl SubmissionHandler {
         let Converted {
             requests,
             idempotency_key,
-        } = convert(from, to, raw)?;
+        } = convert(from, to, raw, self.app.config.body_limit_bytes)?;
         let submission = Submission {
             batch: requests.len() > 1,
             idempotency_key,
@@ -88,7 +88,7 @@ impl SubmissionHandler {
             .iter()
             .map(|accepted| accepted.id.to_string())
             .collect();
-        Ok(format!("Accepted {}", ids.join(" ")))
+        Ok(ids.join(" "))
     }
 }
 
@@ -96,17 +96,22 @@ impl SubmissionHandler {
 impl Handler for SubmissionHandler {
     type Account = Account;
 
-    async fn authenticate(&self, user: &str, password: &str) -> Option<Account> {
+    async fn sign_in(&self, user: &str, password: &str) -> Result<Option<Account>, Reply> {
         if !USERNAMES.contains(&user) {
-            return None;
+            return Ok(None);
         }
         match self.authorize(password).await {
-            Ok(_) => Some(Account {
+            Ok(_) => Ok(Some(Account {
                 key: password.to_owned(),
-            }),
+            })),
+            Err(error) if error.status.is_server_error() => {
+                let mut answer = reply(error);
+                (answer.code, answer.enhanced_code) = (454, "4.7.0");
+                Err(answer)
+            }
             Err(error) => {
                 tracing::debug!(%error, "SMTP sign-in refused");
-                None
+                Ok(None)
             }
         }
     }
@@ -162,7 +167,12 @@ struct Converted {
     idempotency_key: Option<String>,
 }
 
-fn convert(envelope_from: &str, envelope_to: &[String], raw: &[u8]) -> Result<Converted> {
+fn convert(
+    envelope_from: &str,
+    envelope_to: &[String],
+    raw: &[u8],
+    max_copied_bytes: usize,
+) -> Result<Converted> {
     let message = MessageParser::default()
         .parse(raw)
         .ok_or_else(|| ApiError::validation("The message could not be read."))?;
@@ -175,6 +185,21 @@ fn convert(envelope_from: &str, envelope_to: &[String], raw: &[u8]) -> Result<Co
     hidden.retain(|address| seen.insert(address.clone()));
     let to = visible(message.headers().all_to(), &mut hidden);
     let cc = visible(message.headers().all_cc(), &mut hidden);
+    let (to, cc) = if to.is_empty() {
+        (cc, Vec::new())
+    } else {
+        (to, cc)
+    };
+    if to.is_empty() && hidden.len() > 1 && raw.len() * hidden.len() > max_copied_bytes {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "validation_error",
+            format!(
+                "The message is too large to send {} separate copies to hidden recipients. Put one address in To, or link to the files.",
+                hidden.len()
+            ),
+        ));
+    }
 
     let mut request = content(&message);
     request.insert("from".into(), from.into());
@@ -337,11 +362,8 @@ mod tests {
 
     fn converted(to: &[&str], raw: &str) -> Result<Converted> {
         let to: Vec<String> = to.iter().map(|address| (*address).to_owned()).collect();
-        convert(
-            "team@example.com",
-            &to,
-            raw.replace('\n', "\r\n").as_bytes(),
-        )
+        let raw = raw.replace('\n', "\r\n");
+        convert("team@example.com", &to, raw.as_bytes(), 1000)
     }
 
     #[test]
@@ -385,6 +407,40 @@ mod tests {
         for request in result.requests {
             assert_eq!(request["bcc"], json!([]));
         }
+    }
+
+    #[test]
+    fn a_message_with_only_cc_is_one_email() {
+        let message = "From: team@example.com\nCc: Ann <a@example.org>\nSubject: Hi\n\nHello";
+        for (to, bcc) in [
+            (&["a@example.org"][..], json!([])),
+            (
+                &["b@example.org", "a@example.org", "c@example.org"],
+                json!(["b@example.org", "c@example.org"]),
+            ),
+        ] {
+            let result = converted(to, message).unwrap();
+            let [request] = result.requests.as_slice() else {
+                panic!("one request expected");
+            };
+            assert_eq!(request["to"], json!(["\"Ann\" <a@example.org>"]));
+            assert_eq!(request["cc"], json!([]));
+            assert_eq!(request["bcc"], bcc);
+            flare_delivery::EmailRequest::parse(request.clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn large_messages_are_not_copied_for_every_hidden_recipient() {
+        let body = "x".repeat(600);
+        let hidden = format!("From: team@example.com\nSubject: Hi\n\n{body}");
+        let refused = converted(&["a@example.org", "b@example.org"], &hidden).err();
+        let refused = reply(refused.unwrap());
+        assert_eq!((refused.code, refused.enhanced_code), (552, "5.3.4"));
+        assert!(converted(&["a@example.org"], &hidden).is_ok());
+        let visible = format!("To: a@example.org\n{hidden}");
+        let one = converted(&["a@example.org", "b@example.org"], &visible).unwrap();
+        assert_eq!(one.requests.len(), 1);
     }
 
     #[test]

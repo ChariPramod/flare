@@ -1,10 +1,14 @@
 use crate::{
     api_keys::ApiKeys,
+    broadcasts::Broadcasts,
     contacts::Contacts,
     domains::Domains,
     emails::Emails,
     error::{Error, ErrorResponse, Result},
     events::Events,
+    metrics::Metrics,
+    segments::Segments,
+    templates::Templates,
     test_inbox::TestInbox,
     webhooks::Webhooks,
 };
@@ -122,6 +126,22 @@ impl Flare {
 
     pub fn contacts(&self) -> Contacts<'_> {
         Contacts(self)
+    }
+
+    pub fn segments(&self) -> Segments<'_> {
+        Segments(self)
+    }
+
+    pub fn templates(&self) -> Templates<'_> {
+        Templates(self)
+    }
+
+    pub fn broadcasts(&self) -> Broadcasts<'_> {
+        Broadcasts(self)
+    }
+
+    pub fn metrics(&self) -> Metrics<'_> {
+        Metrics(self)
     }
 
     pub fn webhooks(&self) -> Webhooks<'_> {

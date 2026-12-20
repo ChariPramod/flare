@@ -1,6 +1,7 @@
-use crate::support::Running;
+use crate::support::{EVERYTHING, Running};
 use axum::{Router, routing::get};
 use flare_core::testing::TestApp;
+use flare_server::{Options, health};
 use reqwest::{Client, Method};
 use serde_json::{Value, json};
 
@@ -40,6 +41,7 @@ async fn readiness_reports_pending_migrations() {
     assert_eq!(live.status(), 200);
     let ready = http.get(server.url("/readyz")).send().await.unwrap();
     assert_eq!(ready.status(), 200);
+    health::probe(server.http.port()).await.unwrap();
     sqlx::query("delete from flare_migrations where name like '0000%'")
         .execute(&server.test.app.db)
         .await
@@ -50,6 +52,7 @@ async fn readiness_reports_pending_migrations() {
         pending.json::<Value>().await.unwrap()["checks"],
         json!({"database": "ok", "storage": "ok", "migrations": "1 pending"})
     );
+    assert!(health::probe(server.http.port()).await.is_err());
     server.stop().await;
 }
 
@@ -110,4 +113,52 @@ async fn panics_and_slow_handlers_become_json_errors() {
     let stopped = test.call(&router, "GET", "/stream", None).await;
     assert_eq!(stopped.headers["retry-after"], "1");
     stopped.expect(503);
+}
+
+#[tokio::test]
+async fn a_usable_request_id_is_kept() {
+    let server = Running::start(&[]).await;
+    let long = "a".repeat(129);
+    for (given, kept) in [
+        ("order-42/retry.1", true),
+        ("two words", false),
+        ("", false),
+        (long.as_str(), false),
+    ] {
+        for path in ["/emails", "/nope"] {
+            let answer = Client::new()
+                .get(server.url(path))
+                .bearer_auth(&server.test.key)
+                .header("x-request-id", given)
+                .send()
+                .await
+                .unwrap();
+            let id = answer.headers()["x-request-id"].to_str().unwrap();
+            assert_eq!(id == given, kept, "{path} {given:?} became {id}");
+            assert!(kept || id.parse::<uuid::Uuid>().is_ok());
+        }
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_worker_serves_only_its_own_monitoring() {
+    const TOKEN: &str = "a-long-token-for-the-metrics-scraper";
+    let settings = [("WORKER_PORT", "0"), ("METRICS_TOKEN", TOKEN)];
+    let test = TestApp::with_env(&settings).await;
+    let options = Options {
+        api: false,
+        ..EVERYTHING
+    };
+    let worker = Running::with(test, options).await;
+    let status = async |path: &str, token: &str| {
+        let request = Client::new().get(worker.url(path)).bearer_auth(token);
+        request.send().await.unwrap().status().as_u16()
+    };
+    assert_eq!(status("/livez", "").await, 200);
+    assert_eq!(status("/readyz", "").await, 200);
+    assert_eq!(status("/metrics", TOKEN).await, 200);
+    assert_eq!(status("/metrics", "wrong").await, 401);
+    assert_eq!(status("/emails", &worker.test.key).await, 404);
+    worker.stop().await;
 }

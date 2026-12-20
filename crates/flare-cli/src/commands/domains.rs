@@ -1,5 +1,5 @@
 use super::{Paging, get, list, post};
-use crate::output::{Output, listing, rows, table, text, time};
+use crate::output::{Output, listing, table, text, time};
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use flare_sdk::{Flare, List, NewDomain};
@@ -34,22 +34,45 @@ async fn find(flare: &Flare, domain: String) -> Result<String> {
     }
 }
 
-fn records(records: &Value) -> String {
-    let lines = records
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|record| {
-            vec![
-                text(&record["type"]),
-                text(&record["name"]),
-                text(&record["value"]),
-                text(&record["priority"]),
-                text(&record["status"]),
-            ]
+fn record(record: &Value, needed: &str) -> Vec<String> {
+    vec![
+        text(&record["record"]),
+        text(&record["type"]),
+        text(&record["host"]),
+        text(&record["priority"]),
+        needed.to_owned(),
+        text(&record["status"]).replace('_', " "),
+        text(&record["value"]),
+    ]
+}
+
+fn records(domain: &Value) -> String {
+    let listed = domain["records"].as_array().into_iter().flatten();
+    let recommended = Some(&domain["dmarc"]).filter(|dmarc| dmarc.is_object());
+    let shown: Vec<(&Value, &str)> = listed
+        .map(|record| match record["record"].as_str() {
+            Some("DMARC") => (record, "recommended"),
+            _ => (record, "required"),
         })
+        .chain(recommended.map(|dmarc| (dmarc, "recommended")))
         .collect();
-    table(&["TYPE", "NAME", "VALUE", "PRIORITY", "STATUS"], lines)
+    let lines = shown
+        .iter()
+        .map(|(shown, needed)| record(shown, needed))
+        .collect();
+    let problems: Vec<String> = shown
+        .iter()
+        .filter(|(record, _)| record["problem"].is_string())
+        .map(|(record, _)| format!("{}: {}", text(&record["host"]), text(&record["problem"])))
+        .collect();
+    let headers = [
+        "RECORD", "TYPE", "HOST", "PRIORITY", "NEEDED", "STATUS", "VALUE",
+    ];
+    let table = table(&headers, lines);
+    if problems.is_empty() {
+        return table;
+    }
+    format!("{table}\n\n{}", problems.join("\n"))
 }
 
 pub async fn run(flare: &Flare, output: Output, command: Domains) -> Result<()> {
@@ -61,7 +84,7 @@ pub async fn run(flare: &Flare, output: Output, command: Domains) -> Result<()> 
                     "Added {}. Publish these records, then run `flare domains verify {}`.\n\n{}",
                     text(&domain["name"]),
                     text(&domain["name"]),
-                    records(&domain["records"])
+                    records(domain)
                 )
             });
         }
@@ -85,14 +108,13 @@ pub async fn run(flare: &Flare, output: Output, command: Domains) -> Result<()> 
         }
         Domains::Verify { domain } => {
             let id = find(flare, domain).await?;
-            post(flare, format!("/domains/{id}/verify"), &json!({})).await?;
-            let domain = get(flare, format!("/domains/{id}")).await?;
+            let domain = post(flare, format!("/domains/{id}/verify"), &json!({})).await?;
             output.show(&domain, |domain| {
                 format!(
                     "{} is {}\n\n{}",
                     text(&domain["name"]),
                     text(&domain["status"]).replace('_', " "),
-                    records(&domain["records"])
+                    records(domain)
                 )
             });
         }
@@ -100,11 +122,16 @@ pub async fn run(flare: &Flare, output: Output, command: Domains) -> Result<()> 
             let id = find(flare, domain).await?;
             let dns = get(flare, format!("/domains/{id}/dns")).await?;
             output.show(&dns, |dns| {
-                records(if rows(dns).is_empty() {
-                    &dns["records"]
-                } else {
-                    &dns["data"]
-                })
+                let provider = &dns["provider"];
+                match (provider["name"].as_str(), provider["url"].as_str()) {
+                    (Some(_), Some(_)) => format!(
+                        "{}\n\nEdit them at {}: {}",
+                        records(dns),
+                        text(&provider["name"]),
+                        text(&provider["url"])
+                    ),
+                    _ => records(dns),
+                }
             });
         }
     }

@@ -1,6 +1,6 @@
 use flare_core::{auth::authenticate_token, config::DeliveryMode, testing::TestApp};
-use flare_server::dev::{Secrets, environment, seed};
-use std::{collections::HashMap, os::unix::fs::PermissionsExt, path::PathBuf};
+use flare_server::dev::{Secrets, choose_ports, environment, seed};
+use std::{collections::HashMap, net::TcpListener, os::unix::fs::PermissionsExt, path::PathBuf};
 
 fn directory() -> PathBuf {
     std::env::temp_dir().join(format!("flare-dev-{}", uuid::Uuid::new_v4()))
@@ -52,4 +52,23 @@ async fn seeding_twice_keeps_one_working_key() {
     assert_ne!(secrets.api_key, revoked);
     assert_eq!(Secrets::load(&directory).unwrap(), secrets);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_taken_port_is_named_or_avoided() {
+    let wildcard = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = wildcard.local_addr().unwrap().port();
+    let mut env = HashMap::from([("INBOUND_SMTP_PORT".to_owned(), port.to_string())]);
+    let problem = choose_ports(&mut env).unwrap_err().to_string();
+    assert_eq!(
+        problem,
+        format!("port {port} is already in use; set INBOUND_SMTP_PORT to another port")
+    );
+
+    let _usual = TcpListener::bind("127.0.0.1:2525");
+    let mut env = HashMap::new();
+    let moved = choose_ports(&mut env).unwrap().join(" ");
+    assert_ne!(env["INBOUND_SMTP_PORT"], "2525");
+    assert!(moved.contains("Port 2525 is in use"), "{moved}");
+    assert!(moved.contains("Set INBOUND_SMTP_PORT"), "{moved}");
 }

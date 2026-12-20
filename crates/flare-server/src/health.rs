@@ -1,5 +1,7 @@
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use anyhow::{Context, ensure};
+use axum::{Json, Router, body::Body, extract::State, http::StatusCode, routing::get};
 use flare_core::{App, db};
+use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -9,6 +11,21 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/livez", get(|| async { Json(json!({"status": "ok"})) }))
         .route("/readyz", get(ready))
+}
+
+pub async fn probe(port: u16) -> anyhow::Result<()> {
+    let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
+    let address = format!("http://127.0.0.1:{port}/readyz").parse()?;
+    let answer = tokio::time::timeout(CHECK_TIMEOUT, client.get(address))
+        .await
+        .context("the server did not answer in time")?
+        .context("the server does not answer")?;
+    ensure!(
+        answer.status().is_success(),
+        "the server is not ready: {}",
+        answer.status()
+    );
+    Ok(())
 }
 
 async fn check(work: impl Future<Output = anyhow::Result<String>>) -> (bool, String) {

@@ -14,15 +14,23 @@ use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
     io::Write,
-    net::Ipv4Addr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use uuid::Uuid;
 
 const DIRECTORY: &str = ".data";
 const DATABASE: &str = "postgres://flare:flare_dev@127.0.0.1:55440/flare";
 const ORGANIZATION: &str = "local-development";
+const PORTS: [(&str, u16); 3] = [
+    ("PORT", 4000),
+    ("SUBMISSION_SMTP_PORT", 2587),
+    ("INBOUND_SMTP_PORT", 2525),
+];
+const PORTS_TRIED: u16 = 100;
+const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Secrets {
@@ -33,12 +41,15 @@ pub struct Secrets {
 }
 
 pub async fn run() -> Result<()> {
-    let env: HashMap<String, String> = std::env::vars().collect();
+    let mut env: HashMap<String, String> = std::env::vars()
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
     ensure!(
         env.get("NODE_ENV").map(String::as_str) != Some("production"),
         "`flare-server dev` refuses to run with NODE_ENV=production; use `flare-server serve`"
     );
     startup::init_logs(false);
+    let moved = choose_ports(&mut env)?;
     let directory = std::env::current_dir()?.join(DIRECTORY);
     let mut secrets = Secrets::load(&directory)?;
     let config = Config::from_map(environment(env, &directory, &secrets))?;
@@ -57,7 +68,45 @@ pub async fn run() -> Result<()> {
     };
     let server = Server::bind(app, options).await?;
     println!("{}", welcome(&server, &secrets, created));
+    for notice in moved {
+        println!("{notice}");
+    }
     server.run(stop).await
+}
+
+fn in_use(port: u16) -> bool {
+    let answers = |host: IpAddr| {
+        TcpStream::connect_timeout(&SocketAddr::new(host, port), PROBE_TIMEOUT).is_ok()
+    };
+    answers(Ipv4Addr::LOCALHOST.into())
+        || answers(Ipv6Addr::LOCALHOST.into())
+        || TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err()
+}
+
+pub fn choose_ports(env: &mut HashMap<String, String>) -> Result<Vec<String>> {
+    let mut moved = Vec::new();
+    for (name, usual) in PORTS {
+        if let Some(chosen) = env.get(name) {
+            let port = chosen
+                .parse()
+                .with_context(|| format!("{name} is invalid"))?;
+            ensure!(
+                !in_use(port),
+                "port {port} is already in use; set {name} to another port"
+            );
+            continue;
+        }
+        let port = (usual..usual + PORTS_TRIED)
+            .find(|port| !in_use(*port))
+            .with_context(|| format!("no free port from {usual} on; set {name} to a free one"))?;
+        if port != usual {
+            moved.push(format!(
+                "Port {usual} is in use, so this run uses {port}. Set {name} to choose another."
+            ));
+        }
+        env.insert(name.into(), port.to_string());
+    }
+    Ok(moved)
 }
 
 pub fn environment(
@@ -65,8 +114,7 @@ pub fn environment(
     directory: &Path,
     secrets: &Secrets,
 ) -> HashMap<String, String> {
-    env.retain(|_, value| !value.is_empty());
-    let port = env.get("PORT").cloned().unwrap_or_else(|| "4000".into());
+    let port = env.get("PORT").map_or("4000", String::as_str).to_owned();
     for (name, value) in [
         ("DATABASE_URL", DATABASE.to_owned()),
         ("JWT_SECRET", secrets.jwt_secret.clone()),
@@ -76,8 +124,6 @@ pub fn environment(
             directory.join("files").display().to_string(),
         ),
         ("PUBLIC_API_URL", format!("http://localhost:{port}")),
-        ("SUBMISSION_SMTP_PORT", "2587".into()),
-        ("INBOUND_SMTP_PORT", "2525".into()),
     ] {
         env.entry(name.to_owned()).or_insert(value);
     }
@@ -181,7 +227,7 @@ pub async fn seed(app: &App, secrets: &mut Secrets) -> Result<bool> {
 }
 
 fn welcome(server: &Server, secrets: &Secrets, created: bool) -> String {
-    let port = |address: Option<std::net::SocketAddr>| {
+    let port = |address: Option<SocketAddr>| {
         address.map_or_else(String::new, |address| address.port().to_string())
     };
     let api = format!("http://localhost:{}", port(server.http_address()));
@@ -196,6 +242,7 @@ fn welcome(server: &Server, secrets: &Secrets, created: bool) -> String {
 Flare is running. Mail is captured, so nothing leaves this machine.
 
   API       {api}
+  Reference {api}/reference
   SMTP      localhost:{} (user `resend`, password is the API key)
   Inbound   localhost:{} (SMTP for received mail)
   API key   {key}

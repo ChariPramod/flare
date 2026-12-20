@@ -2,7 +2,7 @@ use super::{Paging, get, list, post};
 use crate::output::{Output, fields, listing, rows, table, text, time};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
-use flare_sdk::{Attachment, Email, Flare};
+use flare_sdk::{Attachment, Email, Flare, List};
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
@@ -51,8 +51,10 @@ pub struct Check {
     file: PathBuf,
     #[arg(long)]
     subject: Option<String>,
-    #[arg(long)]
+    #[arg(long, help = "Sender; one of your verified domains when left out")]
     from: Option<String>,
+    #[arg(long, default_value = "someone@example.org", help = "Recipient")]
+    to: String,
 }
 
 fn pair(value: &str) -> Result<(String, String)> {
@@ -182,15 +184,50 @@ pub async fn run(flare: &Flare, output: Output, command: Emails) -> Result<()> {
     Ok(())
 }
 
+async fn any_sender(flare: &Flare) -> Result<String> {
+    let domains = flare.domains().list(List::new()).await?;
+    let verified = domains
+        .data
+        .iter()
+        .find(|domain| domain.status == "verified")
+        .context("no domain is verified yet; pass --from with the address you will send from")?;
+    Ok(format!("check@{}", verified.name))
+}
+
 pub async fn check(flare: &Flare, output: Output, arguments: Check) -> Result<()> {
-    let mut email = json!({"html": read_text(&arguments.file)?});
-    for (name, value) in [("subject", arguments.subject), ("from", arguments.from)] {
-        if let Some(value) = value {
-            email[name] = value.into();
-        }
-    }
+    let html = read_text(&arguments.file)?;
+    let from = match arguments.from {
+        Some(from) => from,
+        None => any_sender(flare).await?,
+    };
+    let subject = arguments
+        .subject
+        .unwrap_or_else(|| format!("Check of {}", arguments.file.display()));
+    let email = json!({"from": from, "to": arguments.to, "subject": subject, "html": html});
     let report = post(flare, "/emails/check", &email).await?;
-    output.show(&report, |report| format!("{report:#}"));
-    ensure!(report["ok"] != false, "the email has problems");
+    let findings = report["findings"].as_array().map_or(&[][..], Vec::as_slice);
+    output.show(&report, |report| {
+        let score = format!("Score {} of 100", text(&report["score"]));
+        if findings.is_empty() {
+            return format!("{score}. Nothing to fix.");
+        }
+        let lines: Vec<String> = findings
+            .iter()
+            .map(|finding| {
+                format!(
+                    "{:6}  {}\n        {}\n        Fix: {}",
+                    text(&finding["severity"]),
+                    text(&finding["title"]),
+                    text(&finding["detail"]),
+                    text(&finding["fix"])
+                )
+            })
+            .collect();
+        format!("{score}\n\n{}", lines.join("\n\n"))
+    });
+    ensure!(
+        findings.iter().all(|finding| finding["severity"] != "high"),
+        "fix the problems marked high before you send this email"
+    );
     Ok(())
 }

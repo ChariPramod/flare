@@ -6,7 +6,12 @@ use anyhow::ensure;
 use async_trait::async_trait;
 use bytes::Bytes;
 use connection::Connection;
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
@@ -16,7 +21,6 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 const REFUSAL_PATIENCE: Duration = Duration::from_secs(5);
 
@@ -39,7 +43,13 @@ pub struct Session<A> {
 pub trait Handler: Send + Sync + 'static {
     type Account: Clone + Send + Sync + 'static;
 
-    async fn authenticate(&self, user: &str, password: &str) -> Option<Self::Account>;
+    async fn authenticate(&self, _user: &str, _password: &str) -> Option<Self::Account> {
+        None
+    }
+
+    async fn sign_in(&self, user: &str, password: &str) -> Result<Option<Self::Account>, Reply> {
+        Ok(self.authenticate(user, password).await)
+    }
 
     async fn recipient(
         &self,
@@ -66,6 +76,46 @@ pub struct ServerOptions {
     pub max_message_bytes: usize,
     pub max_recipients: usize,
     pub max_connections: usize,
+    pub max_connections_per_ip: usize,
+}
+
+#[derive(Clone, Default)]
+struct Clients(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+impl Clients {
+    fn enter(&self, ip: IpAddr, limit: usize) -> Option<Visit> {
+        let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = open.get(&ip).copied().unwrap_or(0);
+        if count >= limit {
+            return None;
+        }
+        open.insert(ip, count + 1);
+        Some(Visit {
+            clients: self.clone(),
+            ip,
+        })
+    }
+}
+
+struct Visit {
+    clients: Clients,
+    ip: IpAddr,
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        let mut open = self
+            .clients
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match open.get_mut(&self.ip) {
+            Some(count) if *count > 1 => *count -= 1,
+            _ => {
+                open.remove(&self.ip);
+            }
+        }
+    }
 }
 
 pub async fn serve<H: Handler>(
@@ -95,6 +145,7 @@ async fn accept<H: Handler>(
     encrypted: bool,
 ) -> anyhow::Result<()> {
     let slots = Arc::new(Semaphore::new(options.max_connections));
+    let clients = Clients::default();
     let options = Arc::new(options);
     let mut connections = JoinSet::new();
     loop {
@@ -112,7 +163,9 @@ async fn accept<H: Handler>(
                 continue;
             }
         };
-        let Ok(slot) = slots.clone().try_acquire_owned() else {
+        let slot = slots.clone().try_acquire_owned().ok();
+        let visit = clients.enter(peer.ip(), options.max_connections_per_ip);
+        let (Some(slot), Some(visit)) = (slot, visit) else {
             if !encrypted {
                 connections.spawn(turn_away(stream));
             }
@@ -127,16 +180,11 @@ async fn accept<H: Handler>(
             stop.clone(),
         );
         connections.spawn(async move {
+            let _held = (slot, visit);
             connection.run(encrypted).await;
-            drop(slot);
         });
     }
-    let drained = timeout(SHUTDOWN_GRACE, async {
-        while connections.join_next().await.is_some() {}
-    });
-    if drained.await.is_err() {
-        tracing::warn!("SMTP connections were cut off at shutdown");
-    }
+    while connections.join_next().await.is_some() {}
     Ok(())
 }
 

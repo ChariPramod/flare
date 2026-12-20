@@ -5,7 +5,7 @@ mod sse;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use commands::{domains, emails, inbox, listen, login, logs, webhooks};
+use commands::{domains, emails, inbox, listen, login, logs, metrics, webhooks};
 use output::Output;
 use serde_json::json;
 use std::process::ExitCode;
@@ -42,10 +42,12 @@ enum Command {
     Emails(emails::Emails),
     #[command(subcommand, about = "Manage sending domains")]
     Domains(domains::Domains),
-    #[command(about = "Forward live events to a local URL")]
+    #[command(about = "Follow live events, and forward them to a local URL")]
     Listen(listen::Listen),
     #[command(subcommand, about = "Follow API requests")]
     Logs(logs::Logs),
+    #[command(about = "Summarize sent, delivered, bounced and opened emails")]
+    Metrics(metrics::Metrics),
     #[command(subcommand, about = "Read the emails captured in this environment")]
     TestInbox(inbox::TestInbox),
     #[command(subcommand, about = "Test webhooks")]
@@ -111,6 +113,7 @@ async fn run(cli: Cli, output: Output) -> Result<()> {
         Command::Domains(command) => domains::run(&flare, output, command).await,
         Command::Listen(arguments) => listen::run(&flare, output, arguments).await,
         Command::Logs(command) => logs::run(&flare, output, command).await,
+        Command::Metrics(arguments) => metrics::run(&flare, output, arguments).await,
         Command::TestInbox(command) => inbox::run(&flare, output, command).await,
         Command::Webhooks(command) => webhooks::run(&flare, output, command).await,
         Command::Check(arguments) => emails::check(&flare, output, arguments).await,

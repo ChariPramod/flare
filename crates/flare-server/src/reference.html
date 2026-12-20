@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Flare API reference</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f5f3ee, #1c1c23);
+        --panel: light-dark(#fffefb, #25252e);
+        --sidebar: light-dark(#eeece6, #202027);
+        --text: light-dark(#282a37, #eeece7);
+        --muted: light-dark(#686974, #b0acba);
+        --border: light-dark(#d9d6cf, #41404b);
+        --accent: light-dark(#4d507f, #c0bce9);
+        --danger: light-dark(#a53e3e, #f4a4a4);
+        --code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        display: grid;
+        grid-template-columns: 290px minmax(0, 1fr);
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      a {
+        color: var(--accent);
+      }
+      code,
+      pre {
+        font: 13px/1.5 var(--code);
+      }
+      nav {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        overflow-y: auto;
+        padding: 20px 16px;
+        background: var(--sidebar);
+        border-right: 1px solid var(--border);
+      }
+      nav input {
+        width: 100%;
+        padding: 8px 10px;
+        font: inherit;
+        color: inherit;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+      nav h2 {
+        margin: 20px 0 4px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      nav a {
+        display: block;
+        padding: 3px 8px;
+        border-radius: 5px;
+        font-size: 14px;
+        color: inherit;
+        text-decoration: none;
+      }
+      nav a:hover,
+      nav a:focus-visible {
+        background: var(--panel);
+      }
+      main {
+        width: 100%;
+        max-width: 960px;
+        padding: 32px 40px 96px;
+      }
+      main > section > h2 {
+        margin: 56px 0 4px;
+        font-size: 24px;
+      }
+      article {
+        margin: 20px 0;
+        padding: 20px 24px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        scroll-margin-top: 16px;
+      }
+      article h3 {
+        margin: 0 0 6px;
+        font-size: 18px;
+      }
+      article h4 {
+        margin: 20px 0 4px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .route {
+        overflow-wrap: anywhere;
+      }
+      .route b {
+        margin-right: 8px;
+        color: var(--accent);
+      }
+      .route b.delete {
+        color: var(--danger);
+      }
+      ul.fields {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      ul.fields li {
+        padding: 8px 0;
+        border-top: 1px solid var(--border);
+      }
+      ul.fields ul.fields {
+        margin: 6px 0 0 4px;
+        padding-left: 14px;
+        border-left: 2px solid var(--border);
+      }
+      ul.fields li:first-child {
+        border-top: 0;
+      }
+      .type,
+      .note {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .needed {
+        color: var(--danger);
+        font-size: 13px;
+      }
+      .answer .needed {
+        display: none;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--accent);
+        font-size: 14px;
+      }
+      pre {
+        margin: 6px 0 0;
+        padding: 12px 14px;
+        overflow-x: auto;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+      [hidden] {
+        display: none;
+      }
+      @media (max-width: 800px) {
+        body {
+          display: block;
+        }
+        nav {
+          position: static;
+          height: auto;
+          max-height: 45vh;
+          border-right: 0;
+          border-bottom: 1px solid var(--border);
+        }
+        main {
+          padding: 20px 16px 64px;
+        }
+        article {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Endpoints">
+      <input type="search" placeholder="Search endpoints" aria-label="Search endpoints" />
+      <div id="menu"></div>
+    </nav>
+    <main id="main"><p>Loading.</p></main>
+    <noscript>Turn on JavaScript, or read <a href="/openapi.json">/openapi.json</a>.</noscript>
+    <script>
+      const menu = document.getElementById('menu');
+      const main = document.getElementById('main');
+      let api;
+
+      function el(name, attributes, ...children) {
+        const node = document.createElement(name);
+        for (const [key, value] of Object.entries(attributes ?? {})) node.setAttribute(key, value);
+        node.append(...children.filter((child) => child !== null && child !== undefined));
+        return node;
+      }
+
+      function prose(text) {
+        return text
+          .split('`')
+          .map((part, index) => (index % 2 ? el('code', null, part) : part))
+          .filter((part) => part !== '');
+      }
+
+      function follow(value) {
+        if (!value?.$ref) return value;
+        const path = value.$ref.slice(2).split('/');
+        return path.reduce((node, key) => node[key], api);
+      }
+
+      function types(schema) {
+        return [schema.type ?? []].flat();
+      }
+
+      function label(value) {
+        const schema = follow(value);
+        if (schema.anyOf) return schema.anyOf.map(label).join(' or ');
+        if (schema.enum) return schema.enum.map((item) => JSON.stringify(item)).join(' or ');
+        if (schema.const) return JSON.stringify(schema.const);
+        const names = types(schema).map((type) => {
+          if (type === 'array') return `list of ${label(schema.items)}`;
+          if (type === 'string' && schema.format === 'date-time') return 'time';
+          if (type === 'string' && schema.format) return schema.format;
+          return type;
+        });
+        return names.join(' or ') || 'any JSON';
+      }
+
+      function nested(value) {
+        const schema = follow(value);
+        if (schema.properties) return [schema];
+        if (schema.anyOf) return schema.anyOf.flatMap(nested);
+        if (schema.items) return nested(schema.items);
+        if (schema.additionalProperties) return nested(schema.additionalProperties);
+        return [];
+      }
+
+      function field(name, value, required, description) {
+        const line = el('div', null, el('code', null, name), ' ');
+        line.append(el('span', { class: 'type' }, label(value)));
+        if (required) line.append(' ', el('span', { class: 'needed' }, 'required'));
+        const item = el('li', null, line);
+        const text = description ?? value.description ?? follow(value).description;
+        if (text) item.append(el('div', { class: 'note' }, ...prose(text)));
+        const inner = nested(value);
+        if (inner.length) {
+          const details = el('details', null, el('summary', null, 'Show fields'));
+          const open = () => details.append(...inner.map(fields));
+          details.addEventListener('toggle', open, { once: true });
+          item.append(details);
+        }
+        return item;
+      }
+
+      function fields(schema) {
+        const required = schema.required ?? [];
+        const rows = Object.entries(schema.properties).map(([name, value]) =>
+          field(name, value, required.includes(name)),
+        );
+        return el('ul', { class: 'fields' }, ...rows);
+      }
+
+      function body(content) {
+        const [type, { schema }] = Object.entries(content)[0];
+        const inner = nested(schema);
+        const kind = follow(schema).type === 'array' ? 'A list. Each item has these fields.' : null;
+        const title = type === 'application/json' ? kind : `Sent as ${type}.`;
+        return [
+          title && el('p', { class: 'note' }, title),
+          ...(inner.length ? inner.map(fields) : [el('p', { class: 'type' }, label(schema))]),
+        ];
+      }
+
+      function sample(value, depth = 0) {
+        const schema = follow(value);
+        if (schema.anyOf) return sample(schema.anyOf[0], depth);
+        if (schema.const) return schema.const;
+        if (schema.enum) return schema.enum[0];
+        const type = types(schema)[0];
+        if (type === 'array') return depth > 4 ? [] : [sample(schema.items, depth + 1)];
+        if (type === 'object') {
+          const entries = depth > 4 ? [] : Object.entries(schema.properties ?? {});
+          return Object.fromEntries(entries.map(([key, item]) => [key, sample(item, depth + 1)]));
+        }
+        if (type === 'integer' || type === 'number') return 0;
+        if (type === 'boolean') return true;
+        if (schema.format === 'uuid') return '78261eea-8f8b-4381-83c6-79fa7120f1cf';
+        if (schema.format === 'date-time') return '2030-01-31T09:00:00Z';
+        return type === 'string' ? 'text' : null;
+      }
+
+      function quoted(text) {
+        return `'${text.replaceAll("'", `'\\''`)}'`;
+      }
+
+      function command(method, path, operation) {
+        const lines = [
+          `curl ${method === 'get' ? '' : `-X ${method.toUpperCase()} `}${location.origin}${path}`,
+        ];
+        if (!operation.security) lines.push(`-H 'Authorization: Bearer fl_...'`);
+        const content = operation.requestBody?.content['application/json'];
+        if (content?.example) {
+          lines.push(`-H 'Content-Type: application/json'`);
+          lines.push(`-d ${quoted(JSON.stringify(content.example, null, 2))}`);
+        }
+        return lines.join(' \\\n  ');
+      }
+
+      function section(title, ...children) {
+        return [el('h4', null, title), ...children];
+      }
+
+      function article(id, method, path, operation) {
+        const node = el('article', { id }, el('h3', null, operation.summary));
+        const verb = el('b', { class: method }, method.toUpperCase());
+        node.append(el('div', { class: 'route' }, el('code', null, verb, path)));
+        if (operation.description) node.append(el('p', null, ...prose(operation.description)));
+        if (operation.security) node.append(el('p', { class: 'note' }, 'Needs no API key.'));
+        const parameters = (operation.parameters ?? []).map(follow);
+        for (const [place, title] of [
+          ['path', 'Path'],
+          ['query', 'Query'],
+          ['header', 'Headers'],
+        ]) {
+          const rows = parameters
+            .filter((parameter) => parameter.in === place)
+            .map(({ name, schema, required, description }) =>
+              field(name, schema, required, description),
+            );
+          if (rows.length) node.append(...section(title, el('ul', { class: 'fields' }, ...rows)));
+        }
+        if (operation.requestBody) {
+          const title = operation.requestBody.required ? 'Body' : 'Body (optional)';
+          node.append(...section(title, ...body(operation.requestBody.content).filter(Boolean)));
+        }
+        node.append(...section('Request', el('pre', null, command(method, path, operation))));
+        for (const [status, response] of Object.entries(operation.responses)) {
+          if (status === 'default') continue;
+          const content = response.content?.['application/json'];
+          const parts = response.content ? body(response.content).filter(Boolean) : [];
+          const title = el('summary', null, 'Show the answer');
+          const details = el('details', { class: 'answer' }, title, ...parts);
+          if (content) {
+            const example = JSON.stringify(sample(content.schema), null, 2);
+            details.append(el('h4', null, 'Example'), el('pre', null, example));
+          }
+          node.append(...section(`${status} ${response.description}`, details));
+        }
+        return node;
+      }
+
+      function render() {
+        document.title = `${api.info.title} reference`;
+        const raw = el('p', null, el('a', { href: '/openapi.json' }, 'OpenAPI description'));
+        const intro = api.info.description
+          .split('\n\n')
+          .map((text) => el('p', null, ...prose(text)));
+        const error = el('section', null, el('h2', null, 'Errors'));
+        const shape = el('article', { class: 'answer' }, fields(api.components.schemas.Error));
+        error.append(el('p', null, 'Every refused request answers with this body.'), shape);
+        main.replaceChildren(el('h1', null, api.info.title), ...intro, raw, error);
+        for (const tag of api.tags) {
+          const group = el('div', null, el('h2', null, tag.name));
+          const part = el(
+            'section',
+            null,
+            el('h2', null, tag.name),
+            el('p', null, tag.description),
+          );
+          for (const [path, methods] of Object.entries(api.paths)) {
+            for (const [method, operation] of Object.entries(methods)) {
+              if (!operation.tags.includes(tag.name)) continue;
+              const id = `${method}-${path.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '')}`;
+              const words = `${operation.summary} ${method} ${path} ${tag.name}`.toLowerCase();
+              group.append(el('a', { href: `#${id}`, 'data-words': words }, operation.summary));
+              part.append(article(id, method, path, operation));
+            }
+          }
+          menu.append(group);
+          main.append(part);
+        }
+        document.getElementById(location.hash.slice(1))?.scrollIntoView();
+      }
+
+      document.querySelector('input').addEventListener('input', (event) => {
+        const words = event.target.value.toLowerCase().split(/\s+/);
+        for (const group of menu.children) {
+          const links = [...group.querySelectorAll('a')];
+          for (const link of links) {
+            link.hidden = !words.every((word) => link.dataset.words.includes(word));
+          }
+          group.hidden = links.every((link) => link.hidden);
+        }
+      });
+
+      fetch('/openapi.json')
+        .then((response) => response.json())
+        .then((description) => {
+          api = description;
+          render();
+        })
+        .catch(() => {
+          main.textContent = 'The description could not be loaded. Reload the page to try again.';
+        });
+    </script>
+  </body>
+</html>

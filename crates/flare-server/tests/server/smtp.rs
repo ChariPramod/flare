@@ -6,14 +6,14 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 const MESSAGE: &str = "From: Acme <team@example.com>\r\nTo: ann@example.org\r\nSubject: Hello\r\nResend-Idempotency-Key: order-1\r\n\r\nHi Ann\r\n";
 
-struct Client {
+pub struct Client {
     address: SocketAddr,
     tls: TlsPolicy,
     roots: Arc<RootCertStore>,
 }
 
 impl Client {
-    fn plain(address: SocketAddr) -> Self {
+    pub fn plain(address: SocketAddr) -> Self {
         Self {
             address,
             tls: TlsPolicy::Never,
@@ -21,14 +21,25 @@ impl Client {
         }
     }
 
-    async fn send(&self, login: (&str, &str), from: &str, to: &[&str], raw: &str) -> Exchange {
+    pub async fn send(&self, login: (&str, &str), from: &str, to: &[&str], raw: &str) -> Exchange {
+        let credentials = Some((login.0.to_owned(), login.1.to_owned()));
+        self.exchange(credentials, from, to, raw).await
+    }
+
+    pub async fn exchange(
+        &self,
+        credentials: Option<(String, String)>,
+        from: &str,
+        to: &[&str],
+        raw: &str,
+    ) -> Exchange {
         let target = Target {
             host: "localhost".into(),
             ips: vec![self.address.ip()],
             port: self.address.port(),
             implicit_tls: false,
             tls: self.tls,
-            credentials: Some((login.0.to_owned(), login.1.to_owned())),
+            credentials,
             helo: "client.example.com".into(),
             source_ip: None,
             timeout: Duration::from_secs(10),
@@ -53,6 +64,7 @@ async fn submission_follows_the_rules_of_the_api() {
     let key = test.key.as_str();
 
     let to = ["ann@example.org", "hidden@example.org"];
+    let mut replies = Vec::new();
     for _ in 0..2 {
         let sent = client
             .send(("resend", key), "team@example.com", &to, MESSAGE)
@@ -63,8 +75,16 @@ async fn submission_follows_the_rules_of_the_api() {
                 .all(|result| result.verdict == Verdict::Accepted),
             "{sent:?}"
         );
+        replies.push(sent.recipients[0].reply.clone());
     }
     assert_eq!(messages(test).await, 1);
+    let id: uuid::Uuid = sqlx::query_scalar("select id from messages")
+        .fetch_one(&test.app.db)
+        .await
+        .unwrap();
+    for reply in replies {
+        assert!(reply.ends_with(&format!("2.0.0 Accepted {id}")), "{reply}");
+    }
     let key_path: String = sqlx::query_scalar("select mime_key from messages")
         .fetch_one(&test.app.db)
         .await
@@ -97,6 +117,28 @@ async fn submission_follows_the_rules_of_the_api() {
         assert_eq!(refused.recipients[0].code, Some(code), "{refused:?}");
     }
     assert_eq!(messages(test).await, 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_client_is_asked_to_retry_while_sign_in_cannot_be_checked() {
+    let server = Running::start(&[("SUBMISSION_SMTP_PORT", "0")]).await;
+    let client = Client::plain(server.submission.unwrap());
+    let login = ("resend", server.test.key.as_str());
+    let to = ["ann@example.org"];
+    let rename = async |from: &str, to: &str| {
+        let statement = format!("alter table {from} rename to {to}");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+            .execute(&server.test.app.db)
+            .await
+            .unwrap();
+    };
+    rename("api_keys", "api_keys_away").await;
+    let waiting = client.send(login, "team@example.com", &to, MESSAGE).await;
+    assert_eq!(waiting.recipients[0].code, Some(454), "{waiting:?}");
+    rename("api_keys_away", "api_keys").await;
+    let sent = client.send(login, "team@example.com", &to, MESSAGE).await;
+    assert_eq!(sent.recipients[0].verdict, Verdict::Accepted, "{sent:?}");
     server.stop().await;
 }
 

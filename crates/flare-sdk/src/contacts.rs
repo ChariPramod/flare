@@ -2,6 +2,8 @@ use crate::{
     client::Flare,
     error::Result,
     page::{Created, Deleted, List, Page},
+    path,
+    segments::Segment,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -129,17 +131,42 @@ impl Contacts<'_> {
     pub async fn delete(&self, id_or_email: &str) -> Result<Deleted> {
         self.0.delete(path(id_or_email)).send().await
     }
+
+    pub async fn segments(&self, id_or_email: &str, list: List) -> Result<Page<Segment>> {
+        self.0
+            .get(format!("{}/segments", path(id_or_email)))
+            .query(&list)?
+            .send()
+            .await
+    }
+
+    pub async fn add_to_segment(&self, id_or_email: &str, segment_id: &str) -> Result<Created> {
+        self.0
+            .post(membership(id_or_email, segment_id))
+            .send()
+            .await
+    }
+
+    pub async fn remove_from_segment(
+        &self,
+        id_or_email: &str,
+        segment_id: &str,
+    ) -> Result<Deleted> {
+        self.0
+            .delete(membership(id_or_email, segment_id))
+            .send()
+            .await
+    }
 }
 
 fn path(id_or_email: &str) -> String {
-    let encoded: String = id_or_email
-        .bytes()
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'@' | b'+' => {
-                char::from(byte).to_string()
-            }
-            other => format!("%{other:02X}"),
-        })
-        .collect();
-    format!("/contacts/{encoded}")
+    format!("/contacts/{}", path::segment(id_or_email))
+}
+
+fn membership(id_or_email: &str, segment_id: &str) -> String {
+    format!(
+        "{}/segments/{}",
+        path(id_or_email),
+        path::segment(segment_id)
+    )
 }

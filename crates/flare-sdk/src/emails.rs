@@ -264,8 +264,28 @@ pub struct EmailDetails {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ScheduledEmail {
+pub struct StoredAttachment {
     pub id: String,
+    #[serde(default)]
+    pub filename: Option<String>,
+    pub size: u64,
+    pub content_type: String,
+    #[serde(default)]
+    pub content_id: Option<String>,
+    pub download_url: String,
+    pub expires_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TimelineEntry {
+    pub at: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub summary: String,
+    #[serde(default)]
+    pub recipient: Option<String>,
+    #[serde(default)]
+    pub data: Value,
 }
 
 pub struct Emails<'a>(pub(crate) &'a Flare);
@@ -303,7 +323,7 @@ impl Emails<'_> {
         self.0.get("/emails").query(&list)?.send().await
     }
 
-    pub async fn reschedule(&self, id: &str, when: &str) -> Result<ScheduledEmail> {
+    pub async fn reschedule(&self, id: &str, when: &str) -> Result<Created> {
         self.0
             .patch(format!("/emails/{id}"))
             .json(&json!({"scheduled_at": when}))?
@@ -313,5 +333,19 @@ impl Emails<'_> {
 
     pub async fn cancel(&self, id: &str) -> Result<Created> {
         self.0.post(format!("/emails/{id}/cancel")).send().await
+    }
+
+    pub async fn attachments(&self, id: &str, list: List) -> Result<Page<StoredAttachment>> {
+        self.0
+            .get(format!("/emails/{id}/attachments"))
+            .query(&list)?
+            .send()
+            .await
+    }
+
+    pub async fn timeline(&self, id: &str) -> Result<Vec<TimelineEntry>> {
+        let timeline: Page<TimelineEntry> =
+            self.0.get(format!("/emails/{id}/timeline")).send().await?;
+        Ok(timeline.data)
     }
 }

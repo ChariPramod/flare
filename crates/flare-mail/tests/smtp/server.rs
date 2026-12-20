@@ -229,6 +229,13 @@ async fn authentication_needs_tls_and_valid_credentials() {
         );
     }
     assert_eq!(guesser.hear().await, "");
+    let mut patient = greeted(&lenient).await;
+    for _ in 0..4 {
+        let reply = patient.ask("AUTH PLAIN AHUAYXdheQ==").await;
+        assert_eq!(reply, "454 4.7.0 Try again later.");
+    }
+    let welcome = patient.ask("AUTH PLAIN AHUAczNjcmV0").await;
+    assert!(welcome.starts_with("235"));
 }
 
 #[tokio::test]
@@ -306,4 +313,31 @@ async fn idle_connections_are_closed() {
     tokio::time::advance(Duration::from_secs(301)).await;
     tokio::time::resume();
     assert!(peer.hear_reply().await.starts_with("421 4.4.2"));
+}
+
+#[tokio::test]
+async fn one_address_cannot_take_every_connection() {
+    let server = start(ServerOptions {
+        max_connections_per_ip: 1,
+        ..options()
+    })
+    .await;
+    let mut first = greeted(&server).await;
+    let mut second = Peer::connect(server.address).await;
+    assert!(second.hear_reply().await.starts_with("421 4.3.2"));
+    assert_eq!(second.hear().await, "");
+    assert!(first.ask("NOOP").await.starts_with("250"));
+    drop(first);
+    let welcome = async {
+        loop {
+            let reply = Peer::connect(server.address).await.hear_reply().await;
+            if reply.starts_with("220") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), welcome)
+        .await
+        .expect("the address is welcome again");
 }
