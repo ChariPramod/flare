@@ -166,9 +166,7 @@ async fn capture_mode_accepts_any_sender_but_scoped_keys_stay_scoped() {
     assert_eq!(refused.status, 403);
 }
 
-#[tokio::test]
-async fn templates_render_by_alias() {
-    let test = TestApp::new().await;
+async fn publish_template(test: &TestApp, variables: Value) {
     let template: Uuid = sqlx::query_scalar(
         "insert into email_templates(org_id, environment_id, name, identifier) values ($1, $2, 'Welcome', 'welcome') returning id",
     )
@@ -177,13 +175,50 @@ async fn templates_render_by_alias() {
     .fetch_one(&test.app.db)
     .await
     .unwrap();
-    sqlx::query("insert into template_versions(org_id, environment_id, template_id, version, subject, html, variables) values ($1, $2, $3, 1, 'Hi {{name}}', '<p>{{{name}}}</p>', '{\"name\": \"there\"}')")
-        .bind(test.org_id)
-        .bind(test.development)
-        .bind(template)
-        .execute(&test.app.db)
+    sqlx::query(
+        "insert into template_versions(org_id, environment_id, template_id, version, subject, html, variables, sender, reply_to)
+         values ($1, $2, $3, 1, 'Hi {{name}}', '<p>{{{name}}}</p>', $4, 'Acme <team@example.com>', '{help@example.com}')",
+    )
+    .bind(test.org_id)
+    .bind(test.development)
+    .bind(template)
+    .bind(variables)
+    .execute(&test.app.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_template_brings_its_sender_and_asks_for_missing_variables() {
+    let test = TestApp::new().await;
+    publish_template(&test, json!({"name": null})).await;
+    let request = |template: Value| json!({"to": "b@example.org", "template": template});
+    let refused = send(&test, request(json!({"id": "welcome"})))
         .await
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(refused.message, "The template needs a value for `name`.");
+    let id = send(
+        &test,
+        request(json!({"id": "welcome", "variables": {"name": "Ada"}})),
+    )
+    .await
+    .unwrap();
+    let stored: Value = scalar(&test, "select request from messages where id = $1", id).await;
+    assert_eq!(stored["from"], "Acme <team@example.com>");
+    assert_eq!(stored["reply_to"], json!(["help@example.com"]));
+    let refused = send(
+        &test,
+        json!({"to": "b@example.org", "subject": "Hi", "text": "x"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.message, "Missing `from` field.");
+}
+
+#[tokio::test]
+async fn templates_render_by_alias() {
+    let test = TestApp::new().await;
+    publish_template(&test, json!({"name": "there"})).await;
     let id = send(
         &test,
         json!({"from": "a@example.com", "to": "b@example.org", "template": {"id": "welcome", "variables": {"name": "<Ada>"}}}),

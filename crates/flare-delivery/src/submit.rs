@@ -433,6 +433,8 @@ struct TemplateRow {
     html: String,
     text_body: Option<String>,
     variables: Value,
+    sender: Option<String>,
+    reply_to: Vec<String>,
 }
 
 async fn apply_template(tx: &mut Tx, request: &mut EmailRequest) -> Result<Option<(Uuid, i32)>> {
@@ -440,7 +442,7 @@ async fn apply_template(tx: &mut Tx, request: &mut EmailRequest) -> Result<Optio
         return Ok(None);
     };
     let row: TemplateRow = sqlx::query_as(
-        "select v.template_id, v.version, v.subject, v.html, v.text_body, v.variables
+        "select v.template_id, v.version, v.subject, v.html, v.text_body, v.variables, v.sender, v.reply_to
          from email_templates t
          join template_versions v on v.template_id = t.id and v.org_id = t.org_id
             and v.environment_id = t.environment_id and v.version = coalesce($2, t.current_version)
@@ -453,13 +455,34 @@ async fn apply_template(tx: &mut Tx, request: &mut EmailRequest) -> Result<Optio
     .ok_or_else(|| ApiError::not_found("Template"))?;
     let mut variables = row.variables.as_object().cloned().unwrap_or_default();
     variables.extend(reference.variables);
+    let missing: Vec<String> = variables
+        .iter()
+        .filter(|(_, value)| value.is_null())
+        .map(|(name, _)| format!("`{name}`"))
+        .collect();
+    if !missing.is_empty() {
+        return Err(ApiError::validation(format!(
+            "The template needs a value for {}.",
+            missing.join(", ")
+        ))
+        .hint("Add them to `template.variables`, or give them a fallback value in the template."));
+    }
     let (subject, html, text) = render_parts(
         &row.subject,
         &row.html,
         row.text_body.as_deref(),
         &variables,
     )?;
+    if request.from.is_empty() {
+        request.from = row.sender.ok_or_else(|| ApiError::missing_field("from"))?;
+    }
+    if request.reply_to.is_empty() {
+        request.reply_to = row.reply_to;
+    }
     if request.subject.is_none() {
+        if subject.trim().is_empty() {
+            return Err(ApiError::missing_field("subject"));
+        }
         request.subject = Some(subject);
     }
     request.html = Some(html);

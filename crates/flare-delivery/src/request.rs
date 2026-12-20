@@ -70,6 +70,7 @@ pub struct Attachment {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct EmailRequest {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
     #[serde(deserialize_with = "one_or_many")]
     pub to: Vec<String>,
@@ -251,7 +252,12 @@ impl EmailRequest {
     }
 
     fn validate(&self) -> Result<()> {
-        self.sender()?;
+        if self.from.is_empty() && self.template.is_none() {
+            return Err(ApiError::missing_field("from"));
+        }
+        if !self.from.is_empty() {
+            self.sender()?;
+        }
         if self.to.is_empty() {
             return Err(ApiError::missing_field("to"));
         }
