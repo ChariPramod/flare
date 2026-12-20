@@ -1,6 +1,6 @@
 use crate::support::{EVERYTHING, Running};
 use axum::{Router, routing::get};
-use flare_core::testing::TestApp;
+use flare_core::{ApiError, testing::TestApp};
 use flare_server::{Options, health};
 use reqwest::{Client, Method};
 use serde_json::{Value, json};
@@ -99,16 +99,25 @@ async fn panics_and_slow_handlers_become_json_errors() {
     let test = TestApp::new().await;
     let stop = tokio_util::sync::CancellationToken::new();
     let router = flare_server::router::guarded(
-        Router::new().route("/panic", get(boom)).route(
-            "/stream",
-            get(|| async { std::future::pending::<()>().await }),
-        ),
+        Router::new()
+            .route("/panic", get(boom))
+            .route(
+                "/busy",
+                get(|| async { Err::<(), ApiError>(sqlx::Error::PoolTimedOut.into()) }),
+            )
+            .route(
+                "/stream",
+                get(|| async { std::future::pending::<()>().await }),
+            ),
         &stop,
     )
     .with_state(test.app.clone());
     let failed = test.call(&router, "GET", "/panic", None).await.expect(500);
     assert_eq!(failed["name"], "internal_server_error");
     assert!(!failed.to_string().contains("boom"));
+    let busy = test.call(&router, "GET", "/busy", None).await;
+    assert_eq!(busy.headers["retry-after"], "5");
+    assert_eq!(busy.expect(503)["name"], "service_unavailable");
     stop.cancel();
     let stopped = test.call(&router, "GET", "/stream", None).await;
     assert_eq!(stopped.headers["retry-after"], "1");

@@ -102,6 +102,17 @@ impl std::error::Error for ApiError {}
 
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
+        if matches!(error, sqlx::Error::PoolTimedOut) {
+            return Self {
+                retry_after: Some(5),
+                source: Some(error.into()),
+                ..Self::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "service_unavailable",
+                    "The server is busy. Try again in a few seconds.",
+                )
+            };
+        }
         Self::internal(error)
     }
 }

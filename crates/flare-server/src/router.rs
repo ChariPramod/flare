@@ -29,6 +29,8 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const SLOWEST_UPLOAD: u64 = 128 * 1024;
+const LARGEST_UPLOAD: u64 = 128 * 1024 * 1024;
 const PREFLIGHT_AGE: Duration = Duration::from_secs(600);
 const LONG_LIVED: &[&str] = &["/stream", "/test-inbox/wait"];
 const MAX_REQUEST_ID: usize = 128;
@@ -154,7 +156,7 @@ fn panicked(panic: Box<dyn Any + Send + 'static>) -> Response {
 
 async fn bounded(State(stop): State<CancellationToken>, request: Request, next: Next) -> Response {
     if !LONG_LIVED.contains(&request.uri().path()) {
-        return tokio::time::timeout(REQUEST_TIMEOUT, next.run(request))
+        return tokio::time::timeout(patience(request.headers()), next.run(request))
             .await
             .unwrap_or_else(|_| timed_out().into_response());
     }
@@ -162,6 +164,14 @@ async fn bounded(State(stop): State<CancellationToken>, request: Request, next: 
         response = next.run(request) => response.map(|body| until_stopped(body, stop)),
         () = stop.cancelled() => restarting().into_response(),
     }
+}
+
+fn patience(headers: &HeaderMap) -> Duration {
+    let size: u64 = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse().ok())
+        .unwrap_or(0);
+    REQUEST_TIMEOUT + Duration::from_secs(size.min(LARGEST_UPLOAD) / SLOWEST_UPLOAD)
 }
 
 fn until_stopped(body: Body, stop: CancellationToken) -> Body {
@@ -230,4 +240,22 @@ async fn traced(mut request: Request, next: Next) -> Response {
         }
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_uploads_get_more_time() {
+        let seconds = |size: &'static str| {
+            let headers =
+                HeaderMap::from_iter([(header::CONTENT_LENGTH, HeaderValue::from_static(size))]);
+            patience(&headers).as_secs()
+        };
+        assert_eq!(patience(&HeaderMap::new()), REQUEST_TIMEOUT);
+        assert_eq!(seconds("2000"), 60);
+        assert_eq!(seconds("41943040"), 380);
+        assert_eq!(seconds("99999999999999"), 1084);
+    }
 }
