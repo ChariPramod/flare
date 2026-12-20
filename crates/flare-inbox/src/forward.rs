@@ -1,4 +1,7 @@
-use crate::received;
+use crate::{
+    received,
+    retry::{self, MAX_ATTEMPTS},
+};
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flare_core::{
@@ -12,7 +15,6 @@ use std::time::Duration;
 use uuid::Uuid;
 
 const BATCH: i64 = 4;
-const MAX_ATTEMPTS: i32 = 5;
 const DISABLED: &str = "Forwarding rule disabled";
 
 #[derive(Clone, Debug, Deserialize)]
@@ -232,7 +234,7 @@ async fn record_failure(app: &App, row: &Waiting, error: &ApiError) -> anyhow::R
     .bind(spent)
     .bind(reason)
     .bind(last && pause.is_none())
-    .bind(pause.unwrap_or(60) as f64)
+    .bind(pause.map_or_else(|| retry::pause(row.attempts + 1), |seconds| seconds as f64))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

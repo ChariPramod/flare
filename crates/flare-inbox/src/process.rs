@@ -3,19 +3,23 @@ use crate::{
     limits::Limits,
     message::{self, Attached, Incoming, Unreadable},
     received::Content,
+    retry::{self, MAX_ATTEMPTS},
     routing,
 };
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use flare_core::{App, Job, Tenant, db::Tx, outbox, store::Upload};
-use futures::{StreamExt, stream};
+use flare_core::{App, Tenant, db::Tx, outbox, store::Upload};
 use serde_json::{Value, json};
 use sqlx::QueryBuilder;
-use std::time::Duration;
 use uuid::Uuid;
 
-const PARALLEL: usize = 8;
-const MAX_ATTEMPTS: i32 = 5;
+const MAX_INTERRUPTIONS: i32 = 5;
+pub const CLAIM: &str = " update inbound_messages set attempts = attempts + 1,
+    next_attempt_at = now() + interval '5 minutes' where ";
+pub const CLAIMED: &str = " returning id, org_id, environment_id, domain_id, mail_from, rcpt_to, raw_key, size,
+    attempts, remote_ip, helo, simulated, created_at, lower(split_part(mail_from, '@', 2)) as sender_domain,
+    attempts - 1 - coalesce((select max(ordinal) from inbound_attempts
+        where inbound_attempts.inbound_id = inbound_messages.id), 0) as interruptions";
 const FAILED: &str = "Inbound parsing or storage failed";
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -33,6 +37,8 @@ pub struct Waiting {
     pub helo: Option<String>,
     pub simulated: bool,
     pub created_at: DateTime<Utc>,
+    pub sender_domain: String,
+    pub interruptions: i32,
 }
 
 impl Waiting {
@@ -45,7 +51,6 @@ impl Waiting {
 }
 
 struct Stored {
-    id: Uuid,
     file: Attached,
     upload: Upload,
 }
@@ -55,6 +60,7 @@ struct Parsed {
     checked: Checked,
     files: Vec<Stored>,
     body: Upload,
+    adopted: bool,
 }
 
 enum Failure {
@@ -68,70 +74,52 @@ impl<E: Into<anyhow::Error>> From<E> for Failure {
     }
 }
 
-pub fn job() -> Job {
-    Job::new("inbox.parse", Duration::from_secs(1), run)
-}
-
-async fn run(app: App) -> anyhow::Result<u64> {
-    let rows = claim(&app, None).await?;
-    let count = rows.len() as u64;
-    stream::iter(rows)
-        .for_each_concurrent(PARALLEL, |row| async {
-            finish(&app, row).await;
-        })
-        .await;
-    Ok(count)
-}
-
 pub async fn now(app: &App, id: Uuid) -> anyhow::Result<()> {
-    for row in claim(app, Some(id)).await? {
-        finish(app, row).await;
-    }
+    let mut query = QueryBuilder::new(CLAIM);
+    query.push("status = 'pending' and id = ").push_bind(id);
+    query.push(CLAIMED);
+    let rows = query.build_query_as().fetch_all(&app.db).await?;
+    finish(app, rows).await;
     Ok(())
 }
 
-async fn claim(app: &App, id: Option<Uuid>) -> sqlx::Result<Vec<Waiting>> {
-    let mut query = QueryBuilder::new(
-        "with due as materialized (select id from inbound_messages where status = 'pending' and ",
-    );
-    match id {
-        Some(id) => query.push("id = ").push_bind(id),
-        None => query.push("(next_attempt_at <= now() or parse_at <= now())"),
+pub async fn finish(app: &App, copies: Vec<Waiting>) {
+    let (copies, interrupted): (Vec<Waiting>, Vec<Waiting>) = copies
+        .into_iter()
+        .partition(|row| row.interruptions < MAX_INTERRUPTIONS);
+    for row in &interrupted {
+        fail(app, row, &Failure::Permanent(FAILED)).await;
+    }
+    let Some(first) = copies.first() else {
+        return;
     };
-    query
-        .push(" order by created_at limit ")
-        .push_bind(PARALLEL as i64);
-    query.push(
-        " for update skip locked)
-         update inbound_messages set attempts = attempts + 1, parse_at = now() + interval '5 minutes',
-            next_attempt_at = '9999-12-31'
-         where id in (select id from due)
-         returning id, org_id, environment_id, domain_id, mail_from, rcpt_to, raw_key, size, attempts,
-            remote_ip, helo, simulated, created_at",
-    );
-    query.build_query_as().fetch_all(&app.db).await
+    match read(app, first).await {
+        Ok(mut parsed) => {
+            for row in &copies {
+                if let Err(error) = save(app, row, &mut parsed).await {
+                    fail(app, row, &Failure::Temporary(error)).await;
+                }
+            }
+        }
+        Err(failure) => {
+            for row in &copies {
+                fail(app, row, &failure).await;
+            }
+        }
+    }
+    app.events_ready.notify_waiters();
 }
 
-async fn finish(app: &App, row: Waiting) {
-    let failure = match process(app, &row).await {
-        Ok(()) => {
-            app.events_ready.notify_waiters();
-            return;
-        }
-        Err(failure) => failure,
-    };
-    if let Failure::Temporary(error) = &failure {
+async fn fail(app: &App, row: &Waiting, failure: &Failure) {
+    if let Failure::Temporary(error) = failure {
         tracing::warn!(inbound_id = %row.id, error = %format!("{error:#}"), "inbound parsing failed");
     }
-    if let Err(error) = record_failure(app, &row, &failure).await {
+    if let Err(error) = record_failure(app, row, failure).await {
         tracing::error!(inbound_id = %row.id, error = %error, "inbound failure could not be recorded");
     }
 }
 
-async fn process(app: &App, row: &Waiting) -> Result<(), Failure> {
-    if row.attempts > MAX_ATTEMPTS {
-        return Err(Failure::Permanent(FAILED));
-    }
+async fn read(app: &App, row: &Waiting) -> Result<Parsed, Failure> {
     let raw = app.store.get(&row.raw_key, row.size as usize).await?;
     let limits = Limits::load(&app.config);
     let copy = raw.clone();
@@ -140,13 +128,13 @@ async fn process(app: &App, row: &Waiting) -> Result<(), Failure> {
         .map_err(|Unreadable(reason)| Failure::Permanent(reason))?;
     let checked = check(app, row, &raw).await;
     let (files, body) = upload(app, row, &incoming).await?;
-    let parsed = Parsed {
+    Ok(Parsed {
         incoming,
         checked,
         files,
         body,
-    };
-    Ok(save(app, row, &parsed).await?)
+        adopted: false,
+    })
 }
 
 async fn check(app: &App, row: &Waiting, raw: &Bytes) -> Checked {
@@ -189,7 +177,6 @@ async fn upload(
             .upload(&app.db, tenant, &key, content, &file.content_type)
             .await?;
         files.push(Stored {
-            id: Uuid::new_v4(),
             file: file.clone(),
             upload,
         });
@@ -208,27 +195,26 @@ async fn upload(
     Ok((files, body))
 }
 
-async fn save(app: &App, row: &Waiting, parsed: &Parsed) -> anyhow::Result<()> {
+async fn save(app: &App, row: &Waiting, parsed: &mut Parsed) -> anyhow::Result<()> {
     let mut tx = app.tenant(row.tenant()).await?;
     if !lock(&mut tx, row).await? {
         return Ok(());
     }
-    for upload in parsed
-        .files
-        .iter()
-        .map(|file| &file.upload)
-        .chain([&parsed.body])
-    {
-        app.store.adopt(&mut tx, upload).await?;
+    if !parsed.adopted {
+        let files = parsed.files.iter().map(|file| &file.upload);
+        for upload in files.chain([&parsed.body]) {
+            app.store.adopt(&mut tx, upload).await?;
+        }
     }
-    insert_files(&mut tx, row, &parsed.files).await?;
+    let file_ids = insert_files(&mut tx, row, &parsed.files).await?;
     update(&mut tx, row, parsed).await?;
     record_attempt(&mut tx, row, "parsed", None).await?;
-    let event = event(row, parsed);
+    let event = event(row, parsed, &file_ids);
     outbox::emit(&mut tx, row.tenant(), "email.received", event.clone()).await?;
     let spam = parsed.checked.spam.verdict == SpamVerdict::Spam;
     routing::route(&mut tx, row, &parsed.incoming, spam, &event).await?;
     tx.commit().await?;
+    parsed.adopted = true;
     Ok(())
 }
 
@@ -243,8 +229,10 @@ async fn lock(tx: &mut Tx, row: &Waiting) -> sqlx::Result<bool> {
     Ok(found.is_some())
 }
 
-async fn insert_files(tx: &mut Tx, row: &Waiting, files: &[Stored]) -> sqlx::Result<()> {
-    for Stored { id, file, upload } in files {
+async fn insert_files(tx: &mut Tx, row: &Waiting, files: &[Stored]) -> sqlx::Result<Vec<Uuid>> {
+    let mut ids = Vec::with_capacity(files.len());
+    for Stored { file, upload } in files {
+        let id = Uuid::new_v4();
         sqlx::query(
             "insert into inbound_attachments(id, org_id, environment_id, inbound_id, filename, content_type,
                 size, content_id, content_disposition, object_key)
@@ -262,8 +250,9 @@ async fn insert_files(tx: &mut Tx, row: &Waiting, files: &[Stored]) -> sqlx::Res
         .bind(&upload.key)
         .execute(&mut **tx)
         .await?;
+        ids.push(id);
     }
-    Ok(())
+    Ok(ids)
 }
 
 async fn update(tx: &mut Tx, row: &Waiting, parsed: &Parsed) -> anyhow::Result<()> {
@@ -271,7 +260,7 @@ async fn update(tx: &mut Tx, row: &Waiting, parsed: &Parsed) -> anyhow::Result<(
     let automated =
         row.mail_from.is_empty() || incoming.forwarded || incoming.automatic || incoming.bulk;
     sqlx::query(
-        "update inbound_messages set status = 'parsed', error = null, parsed_at = now(), parse_at = null,
+        "update inbound_messages set status = 'parsed', error = null, parsed_at = now(),
             subject = $2, headers = $3, body_key = $4, sender_address = $5, sender_name = $6,
             to_addresses = $7, cc_addresses = $8, reply_to_addresses = $9, received_for = $10,
             message_id = $11, reference_ids = $12, authentication = $13, spam = $14, automated = $15
@@ -297,12 +286,13 @@ async fn update(tx: &mut Tx, row: &Waiting, parsed: &Parsed) -> anyhow::Result<(
     Ok(())
 }
 
-fn event(row: &Waiting, parsed: &Parsed) -> Value {
+fn event(row: &Waiting, parsed: &Parsed, file_ids: &[Uuid]) -> Value {
     let incoming = &parsed.incoming;
     let attachments: Vec<Value> = parsed
         .files
         .iter()
-        .map(|Stored { id, file, .. }| {
+        .zip(file_ids)
+        .map(|(Stored { file, .. }, id)| {
             json!({
                 "id": id,
                 "filename": file.filename,
@@ -359,7 +349,6 @@ async fn record_failure(app: &App, row: &Waiting, failure: &Failure) -> anyhow::
         Failure::Permanent(reason) => (*reason, true),
         Failure::Temporary(_) => (FAILED, row.attempts >= MAX_ATTEMPTS),
     };
-    let delay = (5 * 2_i32.pow(row.attempts.clamp(0, 10) as u32)).min(3600);
     let mut tx = app.tenant(row.tenant()).await?;
     if !lock(&mut tx, row).await? {
         return Ok(());
@@ -367,15 +356,31 @@ async fn record_failure(app: &App, row: &Waiting, failure: &Failure) -> anyhow::
     record_attempt(&mut tx, row, "failed", Some(reason)).await?;
     sqlx::query(
         "update inbound_messages set error = $2, status = case when $3 then 'failed' else 'pending' end,
-            parse_at = case when $3 then null else now() + make_interval(secs => $4) end
+            next_attempt_at = now() + make_interval(secs => $4)
          where id = $1",
     )
     .bind(row.id)
     .bind(reason)
     .bind(last)
-    .bind(f64::from(delay))
+    .bind(retry::pause(row.attempts))
     .execute(&mut *tx)
     .await?;
+    if last {
+        let event = json!({
+            "email_id": row.id,
+            "created_at": row.created_at,
+            "from": row.mail_from,
+            "to": [row.rcpt_to],
+            "domain_id": row.domain_id,
+            "size": row.size,
+            "reason": reason,
+            "simulated": row.simulated,
+        });
+        outbox::emit(&mut tx, row.tenant(), "email.receiving_failed", event).await?;
+    }
     tx.commit().await?;
+    if last {
+        tracing::error!(inbound_id = %row.id, reason, "gave up on a received email");
+    }
     Ok(())
 }

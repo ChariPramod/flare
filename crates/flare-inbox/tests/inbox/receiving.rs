@@ -2,7 +2,7 @@ use crate::support::{Fixture, id, ids, letter};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use flare_core::{Tenant, crypto::hmac_sha256};
 use flare_delivery::{Submission, submit};
-use flare_inbox::{jobs, receive};
+use flare_inbox::receive;
 use flare_mail::smtp_server::{ServerOptions, serve};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -103,7 +103,7 @@ async fn the_server_accepts_our_domains_and_relays_nothing() {
             ("HELO mail.example.org", "250"),
             ("MAIL FROM:<ada@example.org>", "250"),
             ("RCPT TO:<victim@gmail.com>", "550 5.7.1"),
-            ("RCPT TO:<someone@pending.com>", "550 5.7.1"),
+            ("RCPT TO:<someone@pending.com>", "451 4.3.0"),
             ("RCPT TO:<support@example.com>", "250"),
             ("DATA", "354"),
             (
@@ -303,105 +303,6 @@ async fn damaged_mail_is_still_readable() {
         "The message headers are larger than the limit"
     );
     assert!(huge["raw"]["download_url"].is_string());
-}
-
-async fn store_like_typescript(fixture: &Fixture, stored: bool) -> Uuid {
-    let app = &fixture.test.app;
-    let tenant = fixture.test.tenant();
-    let id = Uuid::new_v4();
-    let key = format!(
-        "{}/{}/inbound/{id}.eml",
-        tenant.org_id, tenant.environment_id
-    );
-    let raw = letter(
-        "ada@example.org",
-        "Hi",
-        &format!("{id}@example.org"),
-        "",
-        "Hello",
-    );
-    let size = raw.len() as i32;
-    if stored {
-        app.store
-            .upload(&app.db, tenant, &key, raw, "message/rfc822")
-            .await
-            .unwrap();
-    }
-    sqlx::query(
-        "insert into inbound_messages(id, org_id, environment_id, domain_id, postal_id, content_hash,
-            mail_from, rcpt_to, raw_key, size)
-         values ($1, $2, $3, $4, $5, 'hash', 'ada@example.org', 'support@example.com', $6, $7)",
-    )
-    .bind(id)
-    .bind(tenant.org_id)
-    .bind(tenant.environment_id)
-    .bind(fixture.test.domain_id)
-    .bind(id.to_string())
-    .bind(key)
-    .bind(size)
-    .execute(&app.db)
-    .await
-    .unwrap();
-    id
-}
-
-#[tokio::test]
-async fn rows_stored_by_typescript_are_parsed_once_by_competing_workers() {
-    let fixture = Fixture::new().await;
-    for _ in 0..12 {
-        store_like_typescript(&fixture, true).await;
-    }
-    let workers: Vec<_> = (0..3)
-        .map(|_| {
-            let app = fixture.test.app.clone();
-            tokio::spawn(async move {
-                let job = jobs(&app).remove(0);
-                while job.run_once(&app).await.unwrap() > 0 {}
-            })
-        })
-        .collect();
-    for worker in workers {
-        worker.await.unwrap();
-    }
-    assert_eq!(
-        fixture
-            .count("select count(*) from inbound_messages where status = 'parsed' and attempts = 1")
-            .await,
-        12
-    );
-    assert_eq!(fixture.events("email.received").await.len(), 12);
-    assert_eq!(
-        fixture.count("select count(*) from inbound_attempts").await,
-        12
-    );
-}
-
-#[tokio::test]
-async fn storage_failures_are_retried_a_limited_number_of_times() {
-    let fixture = Fixture::new().await;
-    let id = store_like_typescript(&fixture, false).await;
-    for attempt in 1..=6 {
-        fixture.run_jobs().await;
-        let (status, attempts, waiting): (String, i32, bool) = sqlx::query_as(
-            "select status, attempts, coalesce(parse_at > now(), false) from inbound_messages where id = $1",
-        )
-        .bind(id)
-        .fetch_one(&fixture.test.app.db)
-        .await
-        .unwrap();
-        assert_eq!(attempts, attempt.min(5));
-        assert_eq!(status, if attempt < 5 { "pending" } else { "failed" });
-        assert_eq!(waiting, attempt < 5);
-        sqlx::query("update inbound_messages set parse_at = now() where status = 'pending'")
-            .execute(&fixture.test.app.db)
-            .await
-            .unwrap();
-    }
-    assert_eq!(
-        fixture.count("select count(*) from inbound_attempts").await,
-        5
-    );
-    assert!(fixture.events("email.received").await.is_empty());
 }
 
 #[tokio::test]

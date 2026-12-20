@@ -11,8 +11,9 @@ use std::{
     hash::{Hash, Hasher},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    time,
 };
+use tokio::time::{Instant, timeout_at};
 
 type Found<T> = Result<RecordSet<T>, Negative>;
 
@@ -65,16 +66,23 @@ impl<V> Table<V> {
             .collect()
     }
 
-    async fn fetch<F>(&self, lookup: impl Fn(String) -> F) -> bool
+    async fn fetch<F>(&self, until: Instant, lookup: impl Fn(String) -> F) -> bool
     where
         F: Future<Output = anyhow::Result<V>>,
     {
         let names = self.wanted();
-        let answers = join_all(names.iter().map(|name| lookup(name.clone()))).await;
+        let lookups = names
+            .iter()
+            .map(|name| timeout_at(until, lookup(name.clone())));
+        let answers = join_all(lookups).await;
         let fetched = !names.is_empty();
         let mut slots = self.slots();
         for (name, answer) in names.into_iter().zip(answers) {
-            slots.insert(name, answer.map_or(Slot::Failed, Slot::Known));
+            let slot = match answer {
+                Ok(Ok(value)) => Slot::Known(value),
+                _ => Slot::Failed,
+            };
+            slots.insert(name, slot);
         }
         fetched
     }
@@ -100,7 +108,7 @@ impl<V: Clone> ResolverCache<Box<str>, V> for Table<V> {
         None
     }
 
-    fn insert(&self, _: Box<str>, _: V, _: Instant) {}
+    fn insert(&self, _: Box<str>, _: V, _: time::Instant) {}
 }
 
 pub struct NoPointers;
@@ -122,7 +130,7 @@ impl ResolverCache<IpAddr, Found<Box<str>>> for NoPointers {
         None
     }
 
-    fn insert(&self, _: IpAddr, _: Found<Box<str>>, _: Instant) {}
+    fn insert(&self, _: IpAddr, _: Found<Box<str>>, _: time::Instant) {}
 }
 
 pub struct Answers {
@@ -174,18 +182,20 @@ impl DnsCache for Answers {
 }
 
 impl Answers {
-    pub async fn fetch(&self, dns: &dyn Dns) -> bool {
+    pub async fn fetch(&self, dns: &dyn Dns, until: Instant) -> bool {
         let (txt, mx, ipv4, ipv6) = tokio::join!(
-            self.txt.fetch(|name| txt_record(dns, name)),
-            self.mx.fetch(|name| exchanges(dns, name)),
-            self.ipv4.fetch(|name| addresses(dns, name, |ip| match ip {
-                IpAddr::V4(ip) => Some(ip),
-                IpAddr::V6(_) => None,
-            })),
-            self.ipv6.fetch(|name| addresses(dns, name, |ip| match ip {
-                IpAddr::V6(ip) => Some(ip),
-                IpAddr::V4(_) => None,
-            })),
+            self.txt.fetch(until, |name| txt_record(dns, name)),
+            self.mx.fetch(until, |name| exchanges(dns, name)),
+            self.ipv4
+                .fetch(until, |name| addresses(dns, name, |ip| match ip {
+                    IpAddr::V4(ip) => Some(ip),
+                    IpAddr::V6(_) => None,
+                })),
+            self.ipv6
+                .fetch(until, |name| addresses(dns, name, |ip| match ip {
+                    IpAddr::V6(ip) => Some(ip),
+                    IpAddr::V4(_) => None,
+                })),
         );
         txt || mx || ipv4 || ipv6
     }

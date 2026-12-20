@@ -1,4 +1,3 @@
-ALTER TABLE inbound_messages ADD COLUMN parse_at timestamptz;
 ALTER TABLE inbound_messages ADD COLUMN sender_address text;
 ALTER TABLE inbound_messages ADD COLUMN sender_name text;
 ALTER TABLE inbound_messages ADD COLUMN to_addresses text[] NOT NULL DEFAULT '{}';

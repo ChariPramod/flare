@@ -55,12 +55,13 @@ export async function redriveDeadLetter(sql: Sql, p: Principal, kind: DeadLetter
     } else if (kind === 'webhook')
       rows =
         await tx`update webhook_deliveries d set status='pending',cycle_attempts=0,replays=replays+1,next_attempt_at=now(),error=null where id=${id} and status='failed' and claim_id is null and exists(select 1 from webhook_endpoints e where e.id=d.endpoint_id and e.enabled) returning id`;
-    else if (kind === 'inbound')
+    else if (kind === 'inbound') {
       rows =
-        await tx`update inbound_messages set status='pending',next_attempt_at=now(),error=null where id=${id} and status='failed' returning id`;
-    else if (kind === 'forward')
+        await tx`update inbound_messages set status='pending',attempts=0,next_attempt_at=now(),error=null where id=${id} and status='failed' returning id`;
+      if (rows.length) await tx`delete from inbound_attempts where inbound_id=${id}`;
+    } else if (kind === 'forward')
       rows =
-        await tx`update inbound_forwards set status='pending',next_attempt_at=now(),error=null where id=${id} and status='failed' and message_id is null returning id`;
+        await tx`update inbound_forwards set status='pending',attempts=0,next_attempt_at=now(),error=null where id=${id} and status='failed' and message_id is null returning id`;
     else if (kind === 'automation')
       rows =
         await tx`update automation_runs set status='queued',attempts=0,error=null,finished_at=null,next_step_at=now() where id=${id} and status='failed' returning id`;

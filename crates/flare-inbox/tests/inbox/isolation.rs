@@ -111,21 +111,6 @@ async fn requests(fixture: &Fixture) -> Vec<Request> {
     .collect()
 }
 
-async fn second_organization(fixture: &Fixture) -> Tenant {
-    let (org_id, environment_id) = sqlx::query_as(
-        "with org as (insert into organizations(name, slug) values ('Other', 'other') returning id)
-         insert into environments(org_id, name) select id, 'Development' from org
-         returning org_id, id",
-    )
-    .fetch_one(&fixture.test.app.db)
-    .await
-    .unwrap();
-    Tenant {
-        org_id,
-        environment_id,
-    }
-}
-
 #[tokio::test]
 async fn other_tenants_see_nothing() {
     let fixture = Fixture::new().await;
@@ -135,7 +120,7 @@ async fn other_tenants_see_nothing() {
         org_id: test.org_id,
         environment_id: test.production,
     };
-    let second = second_organization(&fixture).await;
+    let second = fixture.second_organization().await;
     let (_, other_environment) = test.create_key(production, "full_access", None).await;
     let (_, other_organization) = test.create_key(second, "full_access", None).await;
     let (_, sending) = test.create_key(test.tenant(), "sending_access", None).await;

@@ -6,6 +6,8 @@ pub struct Limits {
     pub attachment_bytes: usize,
     pub attachments: usize,
     pub header_bytes: usize,
+    pub daily_messages: usize,
+    pub daily_bytes: usize,
 }
 
 impl Limits {
@@ -23,6 +25,8 @@ impl Limits {
             attachment_bytes: read("INBOUND_ATTACHMENT_LIMIT", 10 * 1024 * 1024),
             attachments: read("INBOUND_ATTACHMENT_COUNT", 100),
             header_bytes: read("INBOUND_HEADER_LIMIT", 128 * 1024),
+            daily_messages: read("INBOUND_DAILY_MESSAGES", 100_000),
+            daily_bytes: read("INBOUND_DAILY_BYTES", 20 * 1024 * 1024 * 1024),
         }
     }
 }

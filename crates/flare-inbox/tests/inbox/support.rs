@@ -1,5 +1,8 @@
 use bytes::Bytes;
-use flare_core::testing::{TestApp, TestResponse};
+use flare_core::{
+    Tenant,
+    testing::{TestApp, TestResponse},
+};
 use flare_inbox::{jobs, receive};
 use flare_mail::smtp_server::{Handler, Reply, Session};
 use serde_json::{Value, json};
@@ -49,16 +52,44 @@ impl Fixture {
     }
 
     pub async fn smtp(&self, from: &str, to: &str, raw: &[u8]) -> Result<String, Reply> {
+        self.deliver("203.0.113.9", from, &[to.to_owned()], raw)
+            .await
+    }
+
+    pub async fn deliver(
+        &self,
+        ip: &str,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+    ) -> Result<String, Reply> {
         let handler = receive::handler(self.test.app.clone());
         let session = Session {
-            peer: "203.0.113.9:40000".parse().unwrap(),
+            peer: format!("{ip}:40000").parse().unwrap(),
             helo: "mail.example.org".into(),
             tls: true,
             account: None,
         };
-        handler.recipient(&session, from, to).await?;
+        for recipient in to {
+            handler.recipient(&session, from, recipient).await?;
+        }
         let raw = Bytes::copy_from_slice(raw);
-        handler.message(&session, from, &[to.to_owned()], raw).await
+        handler.message(&session, from, to, raw).await
+    }
+
+    pub async fn second_organization(&self) -> Tenant {
+        let (org_id, environment_id) = sqlx::query_as(
+            "with org as (insert into organizations(name, slug) values ('Other', 'other') returning id)
+             insert into environments(org_id, name) select id, 'Development' from org
+             returning org_id, id",
+        )
+        .fetch_one(&self.test.app.db)
+        .await
+        .unwrap();
+        Tenant {
+            org_id,
+            environment_id,
+        }
     }
 
     pub async fn run_jobs(&self) {

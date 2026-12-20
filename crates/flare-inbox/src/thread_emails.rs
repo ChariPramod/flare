@@ -18,6 +18,7 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 const PARALLEL_READS: usize = 8;
+const MAX_PAGE_BYTES: i64 = 10 * 1024 * 1024;
 
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct Email {
@@ -205,12 +206,16 @@ pub async fn list(
     query.push(" order by received_at ").push(direction);
     query.push(", id ").push(direction);
     query.push(" limit ").push_bind(page.limit + 1);
-    let rows: Vec<Email> = query.build_query_as().fetch_all(&mut *tx).await?;
+    let mut rows: Vec<Email> = query.build_query_as().fetch_all(&mut *tx).await?;
+    let fitting = fitting(&mut tx, &rows).await?;
+    let cut = fitting < rows.len();
+    rows.truncate(fitting);
     let Listing {
         object,
         has_more,
         data,
     } = page.finish(rows);
+    let has_more = has_more || cut;
     let mut emails = Vec::with_capacity(data.len());
     for email in data {
         let source = source(&mut tx, &email).await?;
@@ -227,6 +232,27 @@ pub async fn list(
         has_more,
         data,
     }))
+}
+
+async fn fitting(tx: &mut Tx, emails: &[Email]) -> sqlx::Result<usize> {
+    let ids: Vec<Uuid> = emails.iter().map(|email| email.id).collect();
+    let count: i64 = sqlx::query_scalar(
+        "select count(*) from (
+            select sum(coalesce(received.size - (select coalesce(sum(a.size), 0) from inbound_attachments a
+                        where a.inbound_id = received.id),
+                    coalesce(octet_length(sent.request->>'html'), 0)
+                        + coalesce(octet_length(sent.request->>'text'), 0)))
+                    over (order by page.position) as total, page.position
+            from unnest($1::uuid[]) with ordinality as page(id, position)
+            left join inbound_messages received on received.id = page.id
+            left join messages sent on sent.id = page.id
+         ) sizes where total <= $2 or position = 1",
+    )
+    .bind(&ids)
+    .bind(MAX_PAGE_BYTES)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(count as usize)
 }
 
 pub async fn get(

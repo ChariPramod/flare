@@ -1,11 +1,11 @@
 use crate::{
-    accept::{self, Arrival, Place, places},
+    accept::{self, Arrival, Place, Target, is_known, places},
     limits::Limits,
     message::header_size,
 };
 use async_trait::async_trait;
 use bytes::Bytes;
-use flare_core::{App, config::Config};
+use flare_core::{App, Tenant, config::Config};
 use flare_delivery::feedback;
 use flare_mail::{
     address::Mailbox,
@@ -44,6 +44,22 @@ fn relaying_denied() -> Reply {
     )
 }
 
+fn not_verified() -> Reply {
+    reply(
+        451,
+        "4.3.0",
+        "That domain is not verified at the moment, try again later",
+    )
+}
+
+fn limit_reached() -> Reply {
+    reply(
+        452,
+        "4.2.2",
+        "This recipient has received too many messages today, try again later",
+    )
+}
+
 fn try_again(error: &anyhow::Error) -> Reply {
     tracing::error!(error = %format!("{error:#}"), "inbound mail could not be accepted");
     reply(451, "4.3.0", "Temporary failure, try again later")
@@ -54,10 +70,17 @@ impl Receiver {
         let places = places(&self.0, address)
             .await
             .map_err(|error| try_again(&error.into()))?;
-        if places.is_empty() {
-            return Err(relaying_denied());
+        if !places.is_empty() {
+            return Ok(places);
         }
-        Ok(places)
+        let known = is_known(&self.0, address)
+            .await
+            .map_err(|error| try_again(&error.into()))?;
+        Err(if known {
+            not_verified()
+        } else {
+            relaying_denied()
+        })
     }
 
     async fn is_absorbed_complaint(&self, raw: &Bytes) -> Result<bool, Reply> {
@@ -96,7 +119,11 @@ impl Handler for Receiver {
         if feedback::parse_return_path(&self.0, &address).is_some() {
             return Ok(());
         }
-        self.destinations(&address).await.map(|_| ())
+        let places = self.destinations(&address).await?;
+        if places.iter().all(|place| place.full) {
+            return Err(limit_reached());
+        }
+        Ok(())
     }
 
     async fn message(
@@ -109,15 +136,26 @@ impl Handler for Receiver {
         if accept::oversized(&self.0, &raw) {
             return Err(reply(552, "5.3.4", "The message is too large"));
         }
-        let mut deliveries = Vec::new();
+        let mut deliveries: Vec<(Tenant, Vec<Target>)> = Vec::new();
         let mut bounces = Vec::new();
         for recipient in to {
             let address = recipient_address(recipient)?;
             if feedback::parse_return_path(&self.0, &address).is_some() {
                 bounces.push(address);
-            } else {
-                let places = self.destinations(&address).await?;
-                deliveries.push((address, places));
+                continue;
+            }
+            for place in self.destinations(&address).await? {
+                let target = Target {
+                    domain_id: place.domain_id,
+                    recipient: address.clone(),
+                };
+                match deliveries
+                    .iter_mut()
+                    .find(|(tenant, _)| *tenant == place.tenant)
+                {
+                    Some((_, targets)) => targets.push(target),
+                    None => deliveries.push((place.tenant, vec![target])),
+                }
             }
         }
         for address in &bounces {
@@ -129,26 +167,27 @@ impl Handler for Receiver {
             return Ok(Uuid::new_v4().to_string());
         }
         let remote_ip = session.peer.ip().to_canonical().to_string();
-        let mut stored = None;
-        for (recipient, places) in &deliveries {
-            for place in places {
-                let arrival = Arrival {
-                    mail_from: from,
-                    recipient,
-                    raw: &raw,
-                    remote_ip: Some(&remote_ip),
-                    helo: Some(&session.helo),
-                    simulated: false,
-                };
-                let id = accept::store(&self.0, *place, arrival)
-                    .await
-                    .map_err(|error| try_again(&error))?;
-                stored.get_or_insert(id);
+        let arrival = Arrival {
+            mail_from: from,
+            raw: &raw,
+            remote_ip: Some(&remote_ip),
+            helo: Some(&session.helo),
+            simulated: false,
+        };
+        let mut accepted = None;
+        let mut refused = false;
+        for (tenant, targets) in &deliveries {
+            match accept::store(&self.0, *tenant, arrival, targets).await {
+                Ok(Some(id)) => {
+                    accepted.get_or_insert(id);
+                }
+                Ok(None) => refused = true,
+                Err(error) => return Err(try_again(&error)),
             }
         }
-        match stored {
-            Some(id) => Ok(id.to_string()),
-            None => Err(unknown_address()),
+        match accepted {
+            Some(id) if !refused => Ok(id.to_string()),
+            _ => Err(limit_reached()),
         }
     }
 }

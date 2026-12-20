@@ -1,4 +1,4 @@
-use crate::resolver::Answers;
+use crate::{message::header_size, resolver::Answers};
 use flare_core::dns::Dns;
 use flare_mail::address::domain_of;
 use mail_auth::{
@@ -10,9 +10,17 @@ use mail_auth::{
 };
 use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, time::Duration};
+use tokio::time::Instant;
 
 const MAX_ROUNDS: usize = 16;
-const PATIENCE: Duration = Duration::from_secs(15);
+const MAX_SIGNATURES: usize = 10;
+const TIME_LIMIT: Duration = Duration::from_secs(5);
+const LOOKUP_LIMIT: Duration = Duration::from_secs(2);
+const SIGNATURE_HEADERS: [&[u8]; 3] = [
+    b"dkim-signature",
+    b"dkim2-signature",
+    b"arc-message-signature",
+];
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,34 +87,40 @@ impl Checked {
     }
 }
 
+fn signatures(raw: &[u8]) -> usize {
+    raw[..header_size(raw)]
+        .split(|byte| *byte == b'\n')
+        .filter(|line| {
+            SIGNATURE_HEADERS.iter().any(|name| {
+                line.get(..name.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(name))
+            })
+        })
+        .count()
+}
+
 pub async fn check(dns: &dyn Dns, raw: &[u8], origin: &Origin<'_>) -> anyhow::Result<Checked> {
+    if signatures(raw) > MAX_SIGNATURES {
+        let mut checked = Checked::same(Verdict::ProcessingFailed);
+        checked.spam.verdict = SpamVerdict::Suspicious;
+        checked.spam.reasons = vec!["too_many_signatures".to_owned()];
+        return Ok(checked);
+    }
     let config = ResolverConfig::from_parts(None, Vec::new(), Vec::new());
     let authenticator = MessageAuthenticator::new(config, ResolverOpts::default())?;
     let Some(message) = AuthenticatedMessage::parse(raw) else {
         return Ok(Checked::unknown());
     };
-    let rounds = evaluate_with(dns, &authenticator, &message, origin);
-    Ok(tokio::time::timeout(PATIENCE, rounds)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| Checked::same(Verdict::ProcessingFailed)))
-}
-
-async fn evaluate_with(
-    dns: &dyn Dns,
-    authenticator: &MessageAuthenticator,
-    message: &AuthenticatedMessage<'_>,
-    origin: &Origin<'_>,
-) -> Option<Checked> {
     let answers = Answers::default();
+    let deadline = Instant::now() + TIME_LIMIT;
     for _ in 0..MAX_ROUNDS {
-        let checked = evaluate(authenticator, &answers, message, origin).await;
-        if !answers.fetch(dns).await {
-            return Some(checked);
+        let checked = evaluate(&authenticator, &answers, &message, origin).await;
+        let until = deadline.min(Instant::now() + LOOKUP_LIMIT);
+        if !answers.fetch(dns, until).await {
+            return Ok(checked);
         }
     }
-    None
+    Ok(Checked::same(Verdict::ProcessingFailed))
 }
 
 async fn evaluate(
@@ -222,8 +236,12 @@ fn judge(authentication: Authentication, dmarc_failed: bool) -> Spam {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flare_core::{dns::FakeDns, testing::dkim_pair};
+    use flare_core::{
+        dns::{FakeDns, Mx},
+        testing::dkim_pair,
+    };
     use flare_mail::dkim::{SigningKey, sign};
+    use tokio::time::sleep;
 
     const RAW: &[u8] =
         b"From: Ada <ada@news.example.org>\r\nTo: support@example.com\r\nSubject: Hi\r\nDate: Mon, 4 May 2026 10:00:00 +0000\r\nMessage-ID: <1@example.org>\r\n\r\nHello\r\n";
@@ -306,5 +324,97 @@ mod tests {
         let (authentication, spam) = verdicts(&FakeDns::default(), RAW, "198.51.100.1").await;
         assert_eq!(authentication.spf, Verdict::Gray);
         assert_eq!(spam.reasons, ["unauthenticated"]);
+    }
+
+    struct Slow {
+        dns: FakeDns,
+        name: &'static str,
+        delay: Duration,
+    }
+
+    impl Slow {
+        async fn wait(&self, name: &str) {
+            if name.trim_end_matches('.').ends_with(self.name) {
+                sleep(self.delay).await;
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Dns for Slow {
+        async fn txt(&self, name: &str) -> anyhow::Result<Vec<String>> {
+            self.wait(name).await;
+            self.dns.txt(name).await
+        }
+
+        async fn mx(&self, name: &str) -> anyhow::Result<Vec<Mx>> {
+            self.wait(name).await;
+            self.dns.mx(name).await
+        }
+
+        async fn cname(&self, name: &str) -> anyhow::Result<Option<String>> {
+            self.wait(name).await;
+            self.dns.cname(name).await
+        }
+
+        async fn ips(&self, name: &str) -> anyhow::Result<Vec<IpAddr>> {
+            self.wait(name).await;
+            self.dns.ips(name).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chain_of_slow_lookups_is_cut_short() {
+        let dns = FakeDns::default();
+        dns.set_txt("example.org", &["v=spf1 include:1.slow.example -all"]);
+        for hop in 1..9 {
+            let record = format!("v=spf1 include:{}.slow.example -all", hop + 1);
+            dns.set_txt(&format!("{hop}.slow.example"), &[&record]);
+        }
+        dns.set_txt("9.slow.example", &["v=spf1 +all"]);
+        let slow = Slow {
+            dns,
+            name: "slow.example",
+            delay: Duration::from_millis(900),
+        };
+        let started = Instant::now();
+        let checked = check(&slow, RAW, &origin("198.51.100.1")).await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(6));
+        assert_eq!(checked.authentication.spf, Verdict::ProcessingFailed);
+    }
+
+    #[tokio::test]
+    async fn a_signature_with_dead_dns_does_not_hide_a_dmarc_failure() {
+        let slow = Slow {
+            dns: dns("v=DMARC1; p=reject"),
+            name: "dead.example",
+            delay: Duration::from_secs(3600),
+        };
+        let signed = sign(
+            RAW,
+            &SigningKey {
+                domain: "dead.example",
+                selector: "s1",
+                private_pem: &dkim_pair().private_pem,
+            },
+        )
+        .unwrap();
+        let checked = check(&slow, &signed, &origin("198.51.100.1"))
+            .await
+            .unwrap();
+        assert_eq!(checked.authentication.dkim, Verdict::ProcessingFailed);
+        assert_eq!(checked.spam.verdict, SpamVerdict::Spam);
+    }
+
+    #[tokio::test]
+    async fn mail_with_too_many_signatures_is_not_verified() {
+        for (count, reason) in [(10, "dmarc_failed"), (11, "too_many_signatures")] {
+            let signature =
+                "DKIM-Signature: v=1; a=rsa-sha256; d=a.example; s=s; h=from; bh=YQ==; b=YQ==\r\n";
+            let raw = [signature.repeat(count).as_bytes(), RAW].concat();
+            let (_, spam) = verdicts(&dns("v=DMARC1; p=none"), &raw, "198.51.100.1").await;
+            assert_eq!(spam.verdict, SpamVerdict::Suspicious);
+            assert_eq!(spam.reasons, [reason]);
+        }
     }
 }

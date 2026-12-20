@@ -18,12 +18,14 @@ pub mod receive;
 mod received;
 mod reply_text;
 mod resolver;
+mod retry;
 mod routing;
 mod rules;
 mod simulate;
 mod thread_emails;
 mod threading;
 mod threads;
+mod workers;
 
 use axum::{
     Router,
@@ -127,7 +129,7 @@ pub fn public_router() -> Router<App> {
 
 pub fn jobs(_app: &App) -> Vec<Job> {
     vec![
-        process::job(),
+        workers::job(),
         forward::job(),
         Job::new("inbox.outgoing", Duration::from_secs(1), outgoing::run),
         threads::purge_job(),

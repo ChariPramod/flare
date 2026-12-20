@@ -281,6 +281,8 @@ mod tests {
         attachment_bytes: 100_000,
         attachments: 10,
         header_bytes: 4096,
+        daily_messages: 1,
+        daily_bytes: 1,
     };
 
     const MIXED: &str = concat!(

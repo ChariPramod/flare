@@ -64,6 +64,11 @@ const COLUMNS: &str = "select id, inbox_id, thread_id, reply_to_email_id, to_add
     bcc_addresses, subject, html, text_body, author, needs_approval, created_by, email_id, created_at,
     updated_at from inbox_drafts where true";
 
+const PREVIEW_COLUMNS: &str =
+    "select id, inbox_id, thread_id, reply_to_email_id, to_addresses, cc_addresses,
+    bcc_addresses, subject, left(html, 20000) as html, left(text_body, 20000) as text_body, author,
+    needs_approval, created_by, email_id, created_at, updated_at from inbox_drafts where true";
+
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
 pub struct FileInfo {
     #[serde(skip_serializing)]
@@ -623,7 +628,7 @@ pub async fn list(
         Cursor::After(id) => (Some(id), "<", "desc"),
         Cursor::Before(id) => (Some(id), ">", "asc"),
     };
-    let mut query = QueryBuilder::new(COLUMNS);
+    let mut query = QueryBuilder::new(PREVIEW_COLUMNS);
     query
         .push(" and email_id is null and inbox_id = ")
         .push_bind(inbox.id);

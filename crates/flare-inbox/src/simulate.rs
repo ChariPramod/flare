@@ -1,5 +1,5 @@
 use crate::{
-    accept::{self, Arrival, Place},
+    accept::{self, Arrival, Target},
     drafts::{FileInput, load_files},
     input::addresses,
     process,
@@ -60,7 +60,7 @@ pub async fn simulate(
         Some([address]) => mailbox("to", address)?.address,
         _ => return Err(ApiError::validation("The `to` must be one address.")),
     };
-    let place = place(&app, &principal, &recipient).await?;
+    let domain_id = owning_domain(&app, &principal, &recipient).await?;
     let raw = match body.raw.take() {
         Some(raw) => raw.into_bytes(),
         None => build(&app, &sender, body).await?,
@@ -73,19 +73,30 @@ pub async fn simulate(
     }
     let arrival = Arrival {
         mail_from: &sender.address,
-        recipient: &recipient,
         raw: &raw,
         remote_ip: None,
         helo: None,
         simulated: true,
     };
-    let id = accept::store(&app, place, arrival).await?;
+    let target = Target {
+        domain_id,
+        recipient,
+    };
+    let id = accept::store(&app, principal.tenant, arrival, &[target])
+        .await?
+        .ok_or_else(|| {
+            ApiError::too_many(
+                "daily_quota_exceeded",
+                "Your organization has reached its daily limit of received emails.",
+                3600,
+            )
+        })?;
     process::now(&app, id).await?;
     let email = received::describe(&app, &principal, id, HtmlFormat::DataUri).await?;
     Ok((StatusCode::CREATED, Json(email)))
 }
 
-async fn place(app: &App, principal: &Principal, recipient: &str) -> Result<Place> {
+async fn owning_domain(app: &App, principal: &Principal, recipient: &str) -> Result<Uuid> {
     let name = domain_of(recipient);
     let mut tx = app.tenant(principal.tenant).await?;
     let domain: Option<Uuid> = sqlx::query_scalar(
@@ -96,13 +107,9 @@ async fn place(app: &App, principal: &Principal, recipient: &str) -> Result<Plac
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    let domain_id = domain.ok_or_else(|| {
+    domain.ok_or_else(|| {
         ApiError::validation(format!("The `{name}` domain is not one of your domains."))
             .hint("Add it with POST /domains. It does not have to be verified for a simulation.")
-    })?;
-    Ok(Place {
-        tenant: principal.tenant,
-        domain_id,
     })
 }
 

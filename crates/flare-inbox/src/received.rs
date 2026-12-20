@@ -17,8 +17,12 @@ use flare_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::QueryBuilder;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use uuid::Uuid;
+
+const SCHEME: &str = "cid:";
+const MAX_INLINED: usize = 5 * 1024 * 1024;
+const DATA_URI_OVERHEAD: usize = "data:;base64,".len();
 
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct Received {
@@ -279,25 +283,51 @@ pub async fn describe(
 }
 
 async fn embed(app: &App, html: &str, files: &[Attachment]) -> Result<String> {
-    let mut html = html.to_owned();
-    for file in files {
-        let Some(id) = &file.content_id else {
+    let inline = inline_files(files);
+    let mut uris: HashMap<Uuid, String> = HashMap::new();
+    let mut output = String::with_capacity(html.len());
+    let mut room = MAX_INLINED;
+    let mut rest = html;
+    while let Some(start) = rest.find(SCHEME) {
+        let (before, reference) = rest.split_at(start);
+        let after = &reference[SCHEME.len()..];
+        let id = &after[..after.find(ends_reference).unwrap_or(after.len())];
+        output.push_str(before);
+        rest = &after[id.len()..];
+        let file = inline.get(id).filter(|file| data_uri_size(file) <= room);
+        let Some(file) = file else {
+            output.push_str(SCHEME);
+            output.push_str(id);
             continue;
         };
-        let references = [
-            format!("cid:{id}"),
-            format!("cid:{}", id.replace('@', "%40")),
-        ];
-        if !references.iter().any(|reference| html.contains(reference)) {
-            continue;
-        }
-        let content = app.store.get(&file.object_key, file.size as usize).await?;
-        let uri = data_uri(&file.content_type, &content);
-        for reference in references {
-            html = html.replace(&reference, &uri);
-        }
+        room -= data_uri_size(file);
+        let uri = match uris.entry(file.id) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(unknown) => {
+                let content = app.store.get(&file.object_key, file.size as usize).await?;
+                unknown.insert(data_uri(&file.content_type, &content))
+            }
+        };
+        output.push_str(uri);
     }
-    Ok(html)
+    output.push_str(rest);
+    Ok(output)
+}
+
+fn inline_files(files: &[Attachment]) -> HashMap<String, &Attachment> {
+    files
+        .iter()
+        .filter_map(|file| Some((file.content_id.as_ref()?, file)))
+        .flat_map(|(id, file)| [(id.clone(), file), (id.replace('@', "%40"), file)])
+        .collect()
+}
+
+fn ends_reference(character: char) -> bool {
+    character.is_whitespace() || matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | '&')
+}
+
+fn data_uri_size(file: &Attachment) -> usize {
+    (file.size as usize).div_ceil(3) * 4 + file.content_type.len() + DATA_URI_OVERHEAD
 }
 
 fn data_uri(content_type: &str, content: &Bytes) -> String {
