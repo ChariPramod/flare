@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add a Rust email platform, `flare-server`, in front of the existing API. It answers Resend's HTTP API, so Resend's SDKs work after changing the base URL and key, and it forwards `/v1` and everything else to the existing API. Both show the same mail because they share the database, organizations, keys, approval and suppressions. Choose the engine with `FLARE_MAIL_ENGINE`; the default stays `typescript`. See [the guide](docs/product/rust-email-platform.md).
+- Sending: direct delivery to mail servers, SES, SMTP or Postal, SMTP submission, batches, scheduling, idempotency, a check before sending, a timeline with the answer of each server, and DKIM rotation without a gap.
+- For development: one command starts everything with a test inbox. `capture` and `redirect` modes keep test mail away from real people, and `/test-inbox/wait` returns the links and codes of the next email for end-to-end tests. Add the `flare` command-line tool, a Rust SDK, and an API reference at `/reference`.
+- Monitoring: metrics by domain, provider, tag, template and broadcast, live events, request logs, alert rules, deliverability advice and Prometheus metrics. The dashboard gains Monitoring, Test inbox and Alerts pages and a delivery mode setting.
+- Receiving, shared inboxes, contacts, segments, topics, templates, broadcasts with A/B tests, and automations run on the Rust engine.
+- Upgrades no longer block a busy database: each migration is its own transaction with a short lock wait, and indexes on large tables are built while writes continue. An upgrade that fails now keeps the files applied before the failure.
+
 - Freeze the first controlled-staging release candidate with pinned deployment and rollback guidance. Upgrade affected mail/ORM/sanitizer/request-processing dependencies and backport bounded Zod 3 collection rejection with ESM/CommonJS regressions. Keep feature scope and existing HTTP/database contracts intact.
 
 - Add a campaign pre-send checklist and controlled tests to up to three explicit recipients. Share sender admission with delivery, preserve marketing policy/quota/suppression, keep tests outside campaign results, and reject stale content or sandbox-mode changes. Retain 24-hour exact retry identity, safe sample personalization and inactive preference links; expose generated API/SDK contracts and redacted diagnostics.

@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 const PURGE_BATCH: i64 = 200;
 const SWEEP_BATCH: i64 = 100;
+const CAPTURED_DAYS: i32 = 30;
 
 pub(crate) async fn purge(app: &App, ids: &[Uuid]) -> Result<u64> {
     let mut tx = app.db.begin().await?;
@@ -78,9 +79,21 @@ pub(crate) async fn purge_expired(app: &App) -> Result<u64> {
             order by m.created_at limit $1
          ) due
          where not s.store_content
+         union
+         select due.id from environments e
+         left join environment_settings s on s.org_id = e.org_id and s.environment_id = e.id
+         cross join lateral (
+            select m.id from messages m
+            where m.org_id = e.org_id and m.environment_id = e.id and m.sandbox
+                and m.content_purged_at is null and m.delivery_finished_at is not null
+                and m.created_at < now() - $2 * interval '1 day'
+            order by m.created_at limit $1
+         ) due
+         where s.content_retention_days is null
          limit $1",
     )
     .bind(PURGE_BATCH)
+    .bind(CAPTURED_DAYS)
     .fetch_all(&app.db)
     .await?;
     if expired.is_empty() {
