@@ -136,11 +136,14 @@ impl Domain {
             .into();
         body["verified_at"] = json!(self.verified_at);
         body["checked_at"] = json!(self.checked_at);
-        body["records"] = self
+        let (dmarc, required): (Vec<Record>, Vec<Record>) = self
             .current_records(config)
-            .iter()
-            .map(|record| records::describe(record, &self.name, self.shown_status(record)))
-            .collect();
+            .into_iter()
+            .partition(|record| record.purpose == Purpose::Dmarc);
+        let describe =
+            |record: &Record| records::describe(record, &self.name, self.shown_status(record));
+        body["records"] = required.iter().map(describe).collect();
+        body["dmarc"] = dmarc.first().map(describe).into();
         if let Some(selector) = &self.next_dkim_selector {
             body["dkim_rotation"] = json!({"status": "pending", "selector": selector, "current_selector": self.dkim_selector});
         }

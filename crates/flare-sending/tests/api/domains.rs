@@ -28,18 +28,23 @@ fn path(domain: &Value) -> String {
     format!("/domains/{}", domain["id"].as_str().unwrap())
 }
 
-fn record<'a>(domain: &'a Value, label: &str, kind: &str) -> &'a Value {
+fn records(domain: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     domain["records"]
         .as_array()
         .unwrap()
         .iter()
+        .chain([&domain["dmarc"]])
+}
+
+fn record<'a>(domain: &'a Value, label: &str, kind: &str) -> &'a Value {
+    records(domain)
         .rev()
         .find(|record| record["record"] == label && record["type"] == kind)
         .unwrap_or_else(|| panic!("no {label} {kind} in {domain}"))
 }
 
 fn publish(api: &Api, domain: &Value) {
-    for record in domain["records"].as_array().unwrap() {
+    for record in records(domain) {
         let host = record["host"].as_str().unwrap();
         let value = record["value"].as_str().unwrap();
         match record["type"].as_str().unwrap() {
