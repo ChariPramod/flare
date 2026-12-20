@@ -145,7 +145,10 @@ pub async fn check(app: &App, domain: &Domain, requested: bool) -> Result<Option
         (true, _) => ("pending", 0),
         (false, status) => (status, domain.verification_attempts),
     };
-    let decision = decide(status, attempts, proof, complete);
+    let mut decision = decide(status, attempts, proof, complete);
+    if requested && was_verified && proof != Status::Verified {
+        decision.attempts = domain.verification_attempts;
+    }
     let evidence = (!(was_verified && dmarc.unavailable())).then_some(Json(&dmarc));
     db::enter_tenant(&mut tx, domain.tenant()).await?;
     let mut query = QueryBuilder::new("update domains set status = ");
@@ -155,9 +158,11 @@ pub async fn check(app: &App, domain: &Domain, requested: bool) -> Result<Option
         .push_bind(Json(&records))
         .push(", verification_attempts = ")
         .push_bind(decision.attempts)
-        .push(", next_check_at = now() + make_interval(secs => ")
+        .push(", next_check_at = least(case when ")
+        .push_bind(requested)
+        .push(" then next_check_at end, now() + make_interval(secs => ")
         .push_bind(decision.delay as f64)
-        .push("), dmarc_evidence = coalesce(")
+        .push(")), dmarc_evidence = coalesce(")
         .push_bind(evidence)
         .push("::jsonb, dmarc_evidence)");
     if proof != Status::TemporaryFailure {

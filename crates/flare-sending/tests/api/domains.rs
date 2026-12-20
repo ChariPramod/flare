@@ -280,6 +280,41 @@ async fn an_outage_never_stops_a_verified_domain_but_lost_dns_does() {
 }
 
 #[tokio::test]
+async fn asking_for_checks_does_not_keep_a_lost_domain() {
+    let api = Api::new().await;
+    let domain = api.post("/domains", json!({"name": "acme.com"}), 201).await;
+    publish(&api, &domain);
+    due(&api).await;
+    api.test.dns.set_txt(
+        record(&domain, "DKIM", "TXT")["host"].as_str().unwrap(),
+        &[],
+    );
+    let next_check = || async {
+        sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "select next_check_at from domains where name = 'acme.com'",
+        )
+        .fetch_one(&api.test.app.db)
+        .await
+        .unwrap()
+    };
+    let verify = format!("{}/verify", path(&domain));
+    for _ in 0..3 {
+        due(&api).await;
+        let planned = next_check().await;
+        api.post(&verify, json!({}), 200).await;
+        assert!(next_check().await <= planned);
+    }
+    let events: i64 = sqlx::query_scalar(
+        "select count(*) from event_outbox where type = 'domain.updated' and data->>'status' = 'failed'",
+    )
+    .fetch_one(&api.test.app.db)
+    .await
+    .unwrap();
+    assert_eq!(events, 1);
+    assert_ne!(api.get(&path(&domain)).await["status"], "verified");
+}
+
+#[tokio::test]
 async fn changes_keep_what_was_already_verified() {
     let api = Api::new().await;
     let domain = api.post("/domains", json!({"name": "acme.com"}), 201).await;

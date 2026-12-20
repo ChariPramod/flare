@@ -122,9 +122,13 @@ fn codes(visible: &str) -> Vec<String> {
         .collect();
     let mut codes: Vec<String> = Vec::new();
     for keyword in KEYWORD.find_iter(&visible) {
-        let nearest = candidates
-            .iter()
-            .filter(|found| found.start() >= keyword.end() || found.end() <= keyword.start())
+        let after = candidates.partition_point(|found| found.start() < keyword.end());
+        let before = candidates.partition_point(|found| found.end() <= keyword.start());
+        let nearest = before
+            .checked_sub(1)
+            .into_iter()
+            .chain([after])
+            .filter_map(|index| candidates.get(index))
             .map(|found| (distance(&keyword, found), found))
             .filter(|(distance, _)| *distance <= NEAR)
             .min_by_key(|(distance, _)| *distance);
@@ -221,6 +225,18 @@ mod tests {
         ] {
             assert!(from_html(html).codes.is_empty(), "{html}");
         }
+    }
+
+    #[test]
+    fn a_body_full_of_codes_is_read_quickly() {
+        let text = "Your code is 493021 and then 551020. ".repeat(50_000);
+        let started = std::time::Instant::now();
+        let found = inspect(&Bodies {
+            html: None,
+            text: Some(text),
+        });
+        assert_eq!(found.codes, ["493021"]);
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
     }
 
     #[test]

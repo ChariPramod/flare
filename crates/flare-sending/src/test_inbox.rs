@@ -16,11 +16,16 @@ use flare_delivery::EnvironmentSettings;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex, PoisonError},
+};
 use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 const DEFAULT_WAIT: u64 = 30;
 const MAX_WAIT: u64 = 60;
+const MAX_WAITING: usize = 50;
 const RECENT: Duration = Duration::seconds(60);
 const POLL: std::time::Duration = std::time::Duration::from_millis(400);
 const CAPTURED: &str = " and messages.sandbox and messages.status not in ('canceled', 'suppressed')
@@ -178,6 +183,34 @@ struct WaitQuery {
     timeout: Option<u64>,
 }
 
+static WAITING: LazyLock<Mutex<HashMap<Uuid, usize>>> = LazyLock::new(Mutex::default);
+
+struct Place(Uuid);
+
+impl Place {
+    fn take(org_id: Uuid) -> Option<Self> {
+        let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = waiting.entry(org_id).or_default();
+        if *taken >= MAX_WAITING {
+            return None;
+        }
+        *taken += 1;
+        Some(Self(org_id))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(taken) = waiting.get_mut(&self.0) {
+            *taken -= 1;
+            if *taken == 0 {
+                waiting.remove(&self.0);
+            }
+        }
+    }
+}
+
 async fn wait(
     State(app): State<App>,
     principal: Principal,
@@ -192,6 +225,13 @@ async fn wait(
     let deadline = Instant::now() + std::time::Duration::from_secs(seconds);
     let since = query.since.unwrap_or_else(|| Utc::now() - RECENT);
     let filter = Filter::new(query.to, query.subject, Some(since))?;
+    let _place = Place::take(principal.tenant.org_id).ok_or_else(|| {
+        ApiError::too_many(
+            "rate_limit_exceeded",
+            format!("At most {MAX_WAITING} requests of an organization can wait at the same time."),
+            1,
+        )
+    })?;
     loop {
         let sent = app.mail_ready.notified();
         let mut tx = app.tenant(principal.tenant).await?;
@@ -251,4 +291,22 @@ async fn clear(State(app): State<App>, principal: Principal) -> Result<Json<Valu
     Ok(Json(
         json!({"object": "test_inbox", "deleted": true, "count": deleted}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waiting_places_are_limited_and_given_back() {
+        let org_id = Uuid::new_v4();
+        let places: Vec<Place> = (0..MAX_WAITING)
+            .filter_map(|_| Place::take(org_id))
+            .collect();
+        assert_eq!(places.len(), MAX_WAITING);
+        assert!(Place::take(org_id).is_none());
+        assert!(Place::take(Uuid::new_v4()).is_some());
+        drop(places);
+        assert!(Place::take(org_id).is_some());
+    }
 }
