@@ -131,9 +131,7 @@ fn clean(text: &str) -> Option<String> {
 }
 
 fn status_in(text: &str) -> Option<String> {
-    STATUS_CODE
-        .captures(text)
-        .map(|found| found[1].to_owned())
+    STATUS_CODE.captures(text).map(|found| found[1].to_owned())
 }
 
 pub fn parse(raw: &[u8]) -> Option<Report> {
@@ -163,16 +161,12 @@ fn attached_message_id(message: &Message<'_>) -> Option<String> {
         let headers = part.is_content_type("text", "rfc822-headers")
             || part.is_content_type("text", "rfc822-header")
             || part.is_content_type("message", "rfc822");
-        headers
-            .then(|| message_id_in(&decoded(&part)))
-            .flatten()
+        headers.then(|| message_id_in(&decoded(&part))).flatten()
     })
 }
 
 fn message_id_in(text: &str) -> Option<String> {
-    MESSAGE_ID
-        .captures(text)
-        .map(|found| found[1].to_owned())
+    MESSAGE_ID.captures(text).map(|found| found[1].to_owned())
 }
 
 fn delivery_report(message: &Message<'_>) -> Option<Report> {
@@ -199,11 +193,13 @@ fn reported_recipient(fields: &Fields) -> Option<Recipient> {
         .or_else(|| diagnostic.as_deref().and_then(status_in));
     let action = field(fields, "action")
         .and_then(|action| named_action(action.split_whitespace().next()?))
-        .unwrap_or_else(|| match status.as_deref().and_then(|status| status.chars().next()) {
-            Some('2') => Action::Delivered,
-            Some('4') => Action::Delayed,
-            _ => Action::Failed,
-        });
+        .unwrap_or_else(
+            || match status.as_deref().and_then(|status| status.chars().next()) {
+                Some('2') => Action::Delivered,
+                Some('4') => Action::Delayed,
+                _ => Action::Failed,
+            },
+        );
     Some(Recipient {
         address,
         action,

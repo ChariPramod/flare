@@ -114,7 +114,23 @@ pub fn build(message: &Message<'_>) -> Result<Vec<u8>> {
     builder = builder.body(body(message));
     builder
         .write_to_vec()
+        .map(without_lone_returns)
         .context("could not build the message")
+}
+
+fn without_lone_returns(raw: Vec<u8>) -> Vec<u8> {
+    let lone = |index: usize| raw[index] == b'\r' && raw.get(index + 1) != Some(&b'\n');
+    if !(0..raw.len()).any(lone) {
+        return raw;
+    }
+    let mut fixed = Vec::with_capacity(raw.len() + 16);
+    for (index, byte) in raw.iter().enumerate() {
+        fixed.push(*byte);
+        if lone(index) {
+            fixed.push(b'\n');
+        }
+    }
+    fixed
 }
 
 #[cfg(test)]

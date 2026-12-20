@@ -21,8 +21,16 @@ async fn greeted(server: &Running) -> Peer {
 }
 
 async fn until_data(peer: &mut Peer) {
-    assert!(peer.ask("MAIL FROM:<a@example.org>").await.starts_with("250"));
-    assert!(peer.ask("RCPT TO:<b@example.test>").await.starts_with("250"));
+    assert!(
+        peer.ask("MAIL FROM:<a@example.org>")
+            .await
+            .starts_with("250")
+    );
+    assert!(
+        peer.ask("RCPT TO:<b@example.test>")
+            .await
+            .starts_with("250")
+    );
     assert!(peer.ask("DATA").await.starts_with("354"));
 }
 
@@ -31,10 +39,19 @@ async fn speaks_the_whole_protocol_and_recovers_from_mistakes() {
     let server = start(options()).await;
     let mut peer = Peer::connect(server.address).await;
     peer.hear_reply().await;
-    assert!(peer.ask("MAIL FROM:<a@example.org>").await.starts_with("503"));
+    assert!(
+        peer.ask("MAIL FROM:<a@example.org>")
+            .await
+            .starts_with("503")
+    );
     peer.ask("EHLO client.example.org").await;
     let extensions = peer.heard.join("\n");
-    for extension in ["PIPELINING", "SIZE 1048576", "8BITMIME", "ENHANCEDSTATUSCODES"] {
+    for extension in [
+        "PIPELINING",
+        "SIZE 1048576",
+        "8BITMIME",
+        "ENHANCEDSTATUSCODES",
+    ] {
         assert!(extensions.contains(extension), "{extension}");
     }
     assert!(!extensions.contains("STARTTLS") && !extensions.contains("AUTH"));
@@ -54,13 +71,19 @@ async fn speaks_the_whole_protocol_and_recovers_from_mistakes() {
     ] {
         assert!(peer.ask(line).await.starts_with(code), "{line}");
     }
-    assert!(peer.heard.contains(&"550 5.1.1 No such user  250 injected".to_owned()));
+    assert!(
+        peer.heard
+            .contains(&"550 5.1.1 No such user  250 injected".to_owned())
+    );
     until_data(&mut peer).await;
     peer.say("Subject: x\r\n\r\n..\r\n.\r\nQUIT\r\n").await;
     assert_eq!(peer.hear_reply().await, "250 2.0.0 Accepted m1");
     assert!(peer.hear_reply().await.starts_with("221"));
     assert_eq!(peer.hear().await, "");
-    assert_eq!(server.messages()[0].raw.as_ref(), b"Subject: x\r\n\r\n.\r\n");
+    assert_eq!(
+        server.messages()[0].raw.as_ref(),
+        b"Subject: x\r\n\r\n.\r\n"
+    );
 }
 
 #[tokio::test]
@@ -90,9 +113,13 @@ async fn smuggled_messages_are_refused() {
     for ending in ["\n.\n", "\n.\r\n", "\r\n.\n", "\r.\r\n"] {
         let mut peer = greeted(&server).await;
         until_data(&mut peer).await;
-        let inner = "MAIL FROM:<ceo@example.org>\r\nRCPT TO:<b@example.test>\r\nDATA\r\nevil\r\n.\r\n";
+        let inner =
+            "MAIL FROM:<ceo@example.org>\r\nRCPT TO:<b@example.test>\r\nDATA\r\nevil\r\n.\r\n";
         peer.say(&format!("hello{ending}{inner}")).await;
-        assert!(peer.hear_reply().await.starts_with("554 5.5.2"), "{ending:?}");
+        assert!(
+            peer.hear_reply().await.starts_with("554 5.5.2"),
+            "{ending:?}"
+        );
         assert_eq!(peer.hear().await, "", "{ending:?}");
     }
     assert!(server.messages().is_empty());
@@ -111,7 +138,11 @@ async fn limits_are_enforced() {
     peer.ask("MAIL FROM:<a@example.org>").await;
     peer.ask("RCPT TO:<a@example.test>").await;
     peer.ask("RCPT TO:<b@example.test>").await;
-    assert!(peer.ask("RCPT TO:<c@example.test>").await.starts_with("452 4.5.3"));
+    assert!(
+        peer.ask("RCPT TO:<c@example.test>")
+            .await
+            .starts_with("452 4.5.3")
+    );
     peer.ask("DATA").await;
     peer.say(&format!("{}\r\n.\r\n", "x".repeat(5000))).await;
     assert!(peer.hear_reply().await.starts_with("552 5.3.4"));
@@ -159,7 +190,11 @@ async fn authentication_needs_tls_and_valid_credentials() {
     assert!(peer.heard.iter().any(|line| line == "250-STARTTLS"));
     assert!(!peer.heard.iter().any(|line| line.contains("AUTH")));
     assert!(peer.ask("AUTH PLAIN AHUAczNjcmV0").await.starts_with("538"));
-    assert!(peer.ask("MAIL FROM:<a@example.org>").await.starts_with("530"));
+    assert!(
+        peer.ask("MAIL FROM:<a@example.org>")
+            .await
+            .starts_with("530")
+    );
 
     let lenient = start(ServerOptions {
         require_auth: true,
@@ -186,7 +221,12 @@ async fn authentication_needs_tls_and_valid_credentials() {
     }
     let mut guesser = greeted(&lenient).await;
     for _ in 0..3 {
-        assert!(guesser.ask("AUTH PLAIN AHUAd3Jvbmc=").await.starts_with("535"));
+        assert!(
+            guesser
+                .ask("AUTH PLAIN AHUAd3Jvbmc=")
+                .await
+                .starts_with("535")
+        );
     }
     assert_eq!(guesser.hear().await, "");
 }
@@ -200,13 +240,17 @@ async fn plaintext_sent_behind_starttls_is_discarded() {
     })
     .await;
     let mut peer = greeted(&server).await;
-    peer.say("STARTTLS\r\nMAIL FROM:<evil@example.org>\r\n").await;
+    peer.say("STARTTLS\r\nMAIL FROM:<evil@example.org>\r\n")
+        .await;
     assert!(peer.hear_reply().await.starts_with("220"));
     let mut stream = TlsConnector::from(client_config(Some(certificate.roots)).unwrap())
         .connect(ServerName::try_from(HOST).unwrap(), peer.into_stream())
         .await
         .unwrap();
-    stream.write_all(b"NOOP\r\nMAIL FROM:<a@example.org>\r\nQUIT\r\n").await.unwrap();
+    stream
+        .write_all(b"NOOP\r\nMAIL FROM:<a@example.org>\r\nQUIT\r\n")
+        .await
+        .unwrap();
     let mut text = String::new();
     let _ = stream.read_to_string(&mut text).await;
     let codes: Vec<&str> = text.lines().map(|line| &line[..3]).collect();

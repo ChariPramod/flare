@@ -82,9 +82,7 @@ fn standard_reports_list_every_recipient() {
         );
         assert_eq!(
             report.recipients[0].diagnostic.as_deref(),
-            Some(
-                "smtp; 550 5.1.1 <ada@example.org>: Recipient address rejected: User unknown"
-            )
+            Some("smtp; 550 5.1.1 <ada@example.org>: Recipient address rejected: User unknown")
         );
         assert_eq!(report.recipients[0].classify().sub_type, SubType::NoEmail);
         assert_eq!(
@@ -154,15 +152,24 @@ recipients. This is a permanent error. The following address(es) failed:
         report.original_message_id.as_deref(),
         Some("original-3@example.com")
     );
-    assert_eq!(summary(&report), [("ada@example.org", Action::Failed, None)]);
+    assert_eq!(
+        summary(&report),
+        [("ada@example.org", Action::Failed, None)]
+    );
     assert_eq!(
         report.recipients[0].classify().sub_type,
         SubType::MailboxFull
     );
     let warning = exim
-        .replace("Mail delivery failed: returning message to sender", "Warning: message delayed 24 hours")
+        .replace(
+            "Mail delivery failed: returning message to sender",
+            "Warning: message delayed 24 hours",
+        )
         .replace("552 mailbox is full", "451 try later");
-    assert_eq!(read(&warning).unwrap().recipients[0].action, Action::Delayed);
+    assert_eq!(
+        read(&warning).unwrap().recipients[0].action,
+        Action::Delayed
+    );
 }
 
 const COMPLAINT: &str = r#"From: feedback@isp.example

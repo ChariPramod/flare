@@ -207,8 +207,7 @@ mod tests {
     use flare_core::dns::FakeDns;
     use std::sync::Arc;
 
-    const TEXT: &str =
-        "version: STSv1\r\nmode: enforce\r\nmx: mail.example.com\r\nmx: *.example.net\r\nmax_age: 604800\r\n";
+    const TEXT: &str = "version: STSv1\r\nmode: enforce\r\nmx: mail.example.com\r\nmx: *.example.net\r\nmax_age: 604800\r\n";
 
     #[test]
     fn policies_are_parsed_and_matched() {

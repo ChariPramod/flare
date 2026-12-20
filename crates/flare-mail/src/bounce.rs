@@ -80,11 +80,8 @@ impl SubType {
     }
 }
 
-const SUPPRESSED: Classification = Classification::new(
-    Category::Hard,
-    BounceType::Permanent,
-    SubType::Suppressed,
-);
+const SUPPRESSED: Classification =
+    Classification::new(Category::Hard, BounceType::Permanent, SubType::Suppressed);
 const NO_EMAIL: Classification =
     Classification::new(Category::Hard, BounceType::Permanent, SubType::NoEmail);
 const DEAD: Classification =
@@ -258,7 +255,7 @@ pub fn classify(code: Option<u16>, enhanced: Option<&str>, text: &str) -> Classi
         return reason;
     }
     match code.map(|code| code / 100).or(class) {
-        Some(5) => find(&DEAD_ADDRESS).unwrap_or_else(|| match (code, detail) {
+        Some(5) => find(&DEAD_ADDRESS).unwrap_or(match (code, detail) {
             (_, Some((7, _))) => UNEXPLAINED_POLICY,
             (Some(550 | 551 | 553), None | Some((0 | 1 | 2 | 5, _))) => DEAD,
             _ => UNKNOWN,
@@ -275,35 +272,127 @@ mod tests {
     #[test]
     fn real_replies_are_classified() {
         for (code, text, expected) in [
-            (550, "5.1.1 The email account that you tried to reach does not exist. Please try double-checking the recipient's email address for typos", NO_EMAIL),
-            (550, "5.5.0 Requested action not taken: mailbox unavailable (S2017062302).", NO_EMAIL),
-            (550, "5.4.1 Recipient address rejected: Access denied. [AM0EUR02FT011.eop-EUR02.prod.protection.outlook.com]", NO_EMAIL),
-            (554, "delivery error: dd This user doesn't have a yahoo.com account (user@yahoo.com) [0]", NO_EMAIL),
+            (
+                550,
+                "5.1.1 The email account that you tried to reach does not exist. Please try double-checking the recipient's email address for typos",
+                NO_EMAIL,
+            ),
+            (
+                550,
+                "5.5.0 Requested action not taken: mailbox unavailable (S2017062302).",
+                NO_EMAIL,
+            ),
+            (
+                550,
+                "5.4.1 Recipient address rejected: Access denied. [AM0EUR02FT011.eop-EUR02.prod.protection.outlook.com]",
+                NO_EMAIL,
+            ),
+            (
+                554,
+                "delivery error: dd This user doesn't have a yahoo.com account (user@yahoo.com) [0]",
+                NO_EMAIL,
+            ),
             (550, "No such user here", NO_EMAIL),
-            (550, "5.1.1 <a@example.com>: Recipient address rejected: User unknown in virtual mailbox table", NO_EMAIL),
-            (550, "5.2.1 The email account that you tried to reach is disabled.", DEAD),
+            (
+                550,
+                "5.1.1 <a@example.com>: Recipient address rejected: User unknown in virtual mailbox table",
+                NO_EMAIL,
+            ),
+            (
+                550,
+                "5.2.1 The email account that you tried to reach is disabled.",
+                DEAD,
+            ),
             (550, "Requested action not taken", DEAD),
             (550, "5.1.2 Domain does not exist", DEAD),
-            (552, "5.2.2 The email account that you tried to reach is over quota", FULL),
-            (452, "4.2.2 The recipient's inbox is out of storage space.", FULL),
-            (552, "5.3.4 Your message exceeded Google's message size limits.", TOO_LARGE),
-            (552, "Message size exceeds fixed maximum message size", TOO_LARGE),
-            (552, "5.7.0 This message was blocked because its attachment contains an executable", ATTACHMENT),
-            (552, "5.7.0 This message was blocked because its content presents a potential security issue.", CONTENT),
-            (554, "5.7.1 Message rejected as spam by Content Filtering.", CONTENT),
-            (554, "5.7.1 Service unavailable; Client host [192.0.2.1] blocked using zen.spamhaus.org", BLOCKED),
-            (550, "5.7.1 Unfortunately, messages from [192.0.2.1] weren't sent. Please contact your Internet service provider since part of their network is on our block list (S3150).", BLOCKED),
-            (421, "4.7.0 [TSS04] Messages from 192.0.2.1 temporarily deferred due to unexpected volume or user complaints", BLOCKED),
-            (421, "4.7.28 Gmail has detected an unusual rate of unsolicited mail originating from your IP address.", BLOCKED),
-            (550, "5.7.26 This mail has been blocked because the sender is unauthenticated.", POLICY),
-            (550, "5.7.1 Unauthenticated email from example.com is not accepted due to domain's DMARC policy.", POLICY),
+            (
+                552,
+                "5.2.2 The email account that you tried to reach is over quota",
+                FULL,
+            ),
+            (
+                452,
+                "4.2.2 The recipient's inbox is out of storage space.",
+                FULL,
+            ),
+            (
+                552,
+                "5.3.4 Your message exceeded Google's message size limits.",
+                TOO_LARGE,
+            ),
+            (
+                552,
+                "Message size exceeds fixed maximum message size",
+                TOO_LARGE,
+            ),
+            (
+                552,
+                "5.7.0 This message was blocked because its attachment contains an executable",
+                ATTACHMENT,
+            ),
+            (
+                552,
+                "5.7.0 This message was blocked because its content presents a potential security issue.",
+                CONTENT,
+            ),
+            (
+                554,
+                "5.7.1 Message rejected as spam by Content Filtering.",
+                CONTENT,
+            ),
+            (
+                554,
+                "5.7.1 Service unavailable; Client host [192.0.2.1] blocked using zen.spamhaus.org",
+                BLOCKED,
+            ),
+            (
+                550,
+                "5.7.1 Unfortunately, messages from [192.0.2.1] weren't sent. Please contact your Internet service provider since part of their network is on our block list (S3150).",
+                BLOCKED,
+            ),
+            (
+                421,
+                "4.7.0 [TSS04] Messages from 192.0.2.1 temporarily deferred due to unexpected volume or user complaints",
+                BLOCKED,
+            ),
+            (
+                421,
+                "4.7.28 Gmail has detected an unusual rate of unsolicited mail originating from your IP address.",
+                BLOCKED,
+            ),
+            (
+                550,
+                "5.7.26 This mail has been blocked because the sender is unauthenticated.",
+                POLICY,
+            ),
+            (
+                550,
+                "5.7.1 Unauthenticated email from example.com is not accepted due to domain's DMARC policy.",
+                POLICY,
+            ),
             (554, "5.7.1 <a@example.com>: Relay access denied", POLICY),
-            (553, "5.7.1 <a@example.com>: Sender address rejected: not owned by user b", POLICY),
+            (
+                553,
+                "5.7.1 <a@example.com>: Sender address rejected: not owned by user b",
+                POLICY,
+            ),
             (535, "5.7.8 Error: credentials are not valid", POLICY),
             (550, "5.7.1 Access denied", UNEXPLAINED_POLICY),
-            (450, "4.2.0 <a@example.com>: Recipient address rejected: Greylisted, see http://postgrey.schweikert.ch/help/example.com.html", TEMPORARY),
-            (451, "4.3.0 Temporary server error. Please try again later.", TEMPORARY),
-            (450, "4.1.1 <a@example.com>: Recipient address rejected: unverified address", TEMPORARY),
+            (
+                450,
+                "4.2.0 <a@example.com>: Recipient address rejected: Greylisted, see http://postgrey.schweikert.ch/help/example.com.html",
+                TEMPORARY,
+            ),
+            (
+                451,
+                "4.3.0 Temporary server error. Please try again later.",
+                TEMPORARY,
+            ),
+            (
+                450,
+                "4.1.1 <a@example.com>: Recipient address rejected: unverified address",
+                TEMPORARY,
+            ),
             (554, "Transaction failed", UNKNOWN),
             (550, "Address is on the suppression list", SUPPRESSED),
         ] {

@@ -61,7 +61,11 @@ pub fn read(html: &str) -> Page {
                 page.images_without_alt += 1;
             }
             let source = image.get_attribute("src").unwrap_or_default();
-            if source.trim_start().to_ascii_lowercase().starts_with("data:") {
+            if source
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with("data:")
+            {
                 page.has_embedded_image = true;
             }
             Ok(())

@@ -40,7 +40,9 @@ fn pattern(text: &str) -> Regex {
 }
 
 static MERGE_TAG: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"\{\{[^{}]{0,80}\}{0,3}|\{%[^%]{0,80}%\}|\*\|\w{1,60}\|\*|%%\w{1,60}%%|<%=?[^%]{0,80}%>")
+    pattern(
+        r"\{\{[^{}]{0,80}\}{0,3}|\{%[^%]{0,80}%\}|\*\|\w{1,60}\|\*|%%\w{1,60}%%|<%=?[^%]{0,80}%>",
+    )
 });
 static SHOWN_HOST: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)^(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:[/:?#]\S*)?$"));
@@ -51,8 +53,7 @@ static SPAMMY_PHRASE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)\b(act now|100% free|free money|risk[- ]free|click here|you('ve| have)? won|winner|congratulations|guaranteed?|limited time|urgent|cash bonus|double your|earn \S+ (fast|per|a) |no obligation|once in a lifetime|order now|prize|make money|lowest price|viagra|casino)\b",
     )
 });
-static REPEATED_PUNCTUATION: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"[!?]{2,}|\${2,}|€{2,}"));
+static REPEATED_PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| pattern(r"[!?]{2,}|\${2,}|€{2,}"));
 static FAKE_REPLY: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)^\s*(re|fwd?)\s*:"));
 
 pub struct Input<'a> {
@@ -67,10 +68,8 @@ pub struct Input<'a> {
 
 pub fn check(input: &Input<'_>) -> Report {
     let mut findings = Findings::default();
-    let sender = Mailbox::parse(input.from).map_or_else(
-        |_| input.from.trim().to_owned(),
-        |mailbox| mailbox.address,
-    );
+    let sender = Mailbox::parse(input.from)
+        .map_or_else(|_| input.from.trim().to_owned(), |mailbox| mailbox.address);
     let domain = domain_of(&sender);
     check_sender(&sender, &mut findings);
     check_subject(input, &mut findings);
@@ -157,7 +156,10 @@ fn check_subject(input: &Input<'_>, findings: &mut Findings) {
     }
     let mut reasons = Vec::new();
     let letters = subject.chars().filter(|letter| letter.is_alphabetic());
-    let capitals = letters.clone().filter(|letter| letter.is_uppercase()).count();
+    let capitals = letters
+        .clone()
+        .filter(|letter| letter.is_uppercase())
+        .count();
     if letters.count() >= 8 && capitals * 10 > length * 6 {
         reasons.push("it is written in capitals".to_owned());
     }
@@ -175,7 +177,10 @@ fn check_subject(input: &Input<'_>, findings: &mut Findings) {
             "spammy_subject",
             Medium,
             "The subject looks like spam",
-            format!("Filters and people distrust this subject because {}.", reasons.join(" and ")),
+            format!(
+                "Filters and people distrust this subject because {}.",
+                reasons.join(" and ")
+            ),
             "Write it the way you would to a colleague.",
         );
     }
@@ -289,7 +294,10 @@ fn check_html(html: &str, page: &Page, findings: &mut Findings) {
             "image_without_alt",
             Low,
             "Some images have no alternative text",
-            format!("{} of {} images have no `alt` attribute.", page.images_without_alt, page.images),
+            format!(
+                "{} of {} images have no `alt` attribute.",
+                page.images_without_alt, page.images
+            ),
             "Describe each image in `alt`, or use `alt=\"\"` when it is decoration.",
         );
     }
@@ -346,7 +354,10 @@ fn check_links(links: &[Link], tracking: Option<&str>, domain: &str, findings: &
             "misleading_link",
             High,
             "A link shows one site and opens another",
-            format!("{}. This is how phishing works, so filters block it.", examples(&misleading)),
+            format!(
+                "{}. This is how phishing works, so filters block it.",
+                examples(&misleading)
+            ),
             "Show the real address, or use words such as `Open your invoice`.",
         );
     }
@@ -355,7 +366,10 @@ fn check_links(links: &[Link], tracking: Option<&str>, domain: &str, findings: &
             "link_shortener",
             Medium,
             "The email uses shortened links",
-            format!("Found {}. Spammers hide addresses this way and some shorteners are blocked.", examples(&short)),
+            format!(
+                "Found {}. Spammers hide addresses this way and some shorteners are blocked.",
+                examples(&short)
+            ),
             "Use the full address, for example youtube.com/watch instead of youtu.be.",
         );
     }
@@ -368,13 +382,19 @@ fn check_links(links: &[Link], tracking: Option<&str>, domain: &str, findings: &
             "Change them to https.",
         );
     }
-    if !domain.is_empty() && !hosts.is_empty() && !hosts.iter().any(|host| same_site(host, domain)) {
+    if !domain.is_empty() && !hosts.is_empty() && !hosts.iter().any(|host| same_site(host, domain))
+    {
         findings.add(
             "links_leave_sender_domain",
             Low,
             "No link goes to your own domain",
-            format!("The email comes from {domain} and links only to {}.", examples(&hosts)),
-            format!("Link to pages on {domain}. Mail whose links match the sender is trusted more."),
+            format!(
+                "The email comes from {domain} and links only to {}.",
+                examples(&hosts)
+            ),
+            format!(
+                "Link to pages on {domain}. Mail whose links match the sender is trusted more."
+            ),
         );
     }
 }

@@ -3,7 +3,11 @@ use mail_auth::{
     dns::TxtRecordParser,
     spf::{Macro, Mechanism, Qualifier, SpfRecord},
 };
-use std::{future::Future, net::IpAddr, pin::Pin};
+use std::{
+    future::Future,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    pin::Pin,
+};
 
 const MAX_LOADED: usize = 40;
 
@@ -45,6 +49,31 @@ pub fn records(texts: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+fn well_formed(term: &str) -> bool {
+    let mechanism = term.trim_start_matches(['+', '-', '~', '?']);
+    let end = mechanism.find([':', '/', '=']).unwrap_or(mechanism.len());
+    let (name, value) = mechanism.split_at(end);
+    if value.starts_with('=') {
+        return !name.is_empty() && value.len() > 1;
+    }
+    let network = |longest: u8, parse: fn(&str) -> bool| {
+        let network = value.trim_start_matches(':');
+        let (address, prefix) = network
+            .split_once('/')
+            .map_or((network, None), |(address, prefix)| (address, Some(prefix)));
+        parse(address)
+            && prefix.is_none_or(|prefix| prefix.parse::<u8>().is_ok_and(|bits| bits <= longest))
+    };
+    match name.to_ascii_lowercase().as_str() {
+        "all" => value.is_empty(),
+        "a" | "mx" | "ptr" => true,
+        "include" | "exists" => value.len() > 1,
+        "ip4" => network(32, |address| address.parse::<Ipv4Addr>().is_ok()),
+        "ip6" => network(128, |address| address.parse::<Ipv6Addr>().is_ok()),
+        _ => false,
+    }
+}
+
 fn literal(name: &Macro, current: &str) -> Option<String> {
     match name {
         Macro::None => Some(current.to_owned()),
@@ -69,10 +98,18 @@ impl Policy {
         survey: &'a mut Survey,
     ) -> Pin<Box<dyn Future<Output = Self> + Send + 'a>> {
         Box::pin(async move {
+            if let Some(term) = text
+                .split_whitespace()
+                .skip(1)
+                .find(|term| !well_formed(term))
+            {
+                let problem = format!("The record at {domain} has an invalid term: {term}");
+                survey.problems.push(problem);
+                return Self::default();
+            }
             let Ok(record) = SpfRecord::parse(text.as_bytes()) else {
-                survey
-                    .problems
-                    .push(format!("The record at {domain} has a syntax error: {text}"));
+                let problem = format!("The record at {domain} has a syntax error: {text}");
+                survey.problems.push(problem);
                 return Self::default();
             };
             let mut policy = Self::default();
@@ -126,7 +163,9 @@ impl Policy {
                         Matcher::Unknown
                     }
                 };
-                policy.directives.push((directive.qualifier.clone(), matcher));
+                policy
+                    .directives
+                    .push((directive.qualifier.clone(), matcher));
             }
             if let Some(target) = &record.redirect
                 && !policy.has_default()

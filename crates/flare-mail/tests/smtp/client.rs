@@ -40,8 +40,20 @@ async fn delivers_over_verified_tls_with_authentication() {
     assert_eq!(
         step_names(&exchange),
         [
-            "connect", "greeting", "ehlo", "starttls", "tls", "ehlo", "auth", "mail_from",
-            "rcpt_to", "rcpt_to", "rcpt_to", "data", "message", "quit"
+            "connect",
+            "greeting",
+            "ehlo",
+            "starttls",
+            "tls",
+            "ehlo",
+            "auth",
+            "mail_from",
+            "rcpt_to",
+            "rcpt_to",
+            "rcpt_to",
+            "data",
+            "message",
+            "quit"
         ]
     );
     let timeline = format!("{exchange:?} {target:?}");
@@ -135,7 +147,13 @@ async fn broken_starttls_falls_back_to_plaintext_once() {
     assert_eq!(exchange.tls_version, None);
     let names = step_names(&exchange);
     assert_eq!(names.iter().filter(|name| **name == "connect").count(), 2);
-    assert!(step(&exchange, "tls").reply.as_deref().unwrap().contains("failed"));
+    assert!(
+        step(&exchange, "tls")
+            .reply
+            .as_deref()
+            .unwrap()
+            .contains("failed")
+    );
 }
 
 #[tokio::test]
@@ -289,6 +307,22 @@ async fn slow_servers_time_out_and_sender_refusals_reach_everyone() {
         peer.say("220 fake\r\n").await;
         peer.answer(&[
             ("EHLO", "250 fake\r\n"),
+            ("MAIL", "250 ok\r\n"),
+            ("RCPT", "250 ok\r\n"),
+            ("DATA", "354 go\r\n"),
+        ])
+        .await;
+        peer.hear_message().await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    })
+    .await;
+    let exchange = deliver(&Target { port, ..slow }, FROM, &people(&["a"]), RAW).await;
+    assert_eq!(verdicts(&exchange), [Verdict::Ambiguous]);
+
+    let port = fake(|_, mut peer| async move {
+        peer.say("220 fake\r\n").await;
+        peer.answer(&[
+            ("EHLO", "250 fake\r\n"),
             ("MAIL", "550 5.7.1 sender blocked\r\n"),
             ("QUIT", "221 bye\r\n"),
         ])
@@ -377,10 +411,7 @@ async fn messages_over_the_advertised_size_and_unsafe_addresses_never_leave() {
         "ok@example.test".to_owned(),
     ];
     let exchange = deliver(&target, FROM, &injected, RAW).await;
-    assert_eq!(
-        verdicts(&exchange),
-        [Verdict::Permanent, Verdict::Accepted]
-    );
+    assert_eq!(verdicts(&exchange), [Verdict::Permanent, Verdict::Accepted]);
     let exchange = deliver(&target, "a b@example.org", &people(&["a"]), RAW).await;
     assert_eq!(verdicts(&exchange), [Verdict::Permanent]);
     assert_eq!(server.messages().len(), 1);

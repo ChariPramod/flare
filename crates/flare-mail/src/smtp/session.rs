@@ -115,10 +115,8 @@ impl Capabilities {
                 Some("8BITMIME") => capabilities.eight_bit = true,
                 Some("SIZE") => {
                     capabilities.size = true;
-                    capabilities.max_size = words
-                        .next()
-                        .and_then(|size| size.parse().ok())
-                        .unwrap_or(0);
+                    capabilities.max_size =
+                        words.next().and_then(|size| size.parse().ok()).unwrap_or(0);
                 }
                 Some("AUTH") => capabilities.auth.extend(words.map(ToOwned::to_owned)),
                 _ => {}
@@ -288,7 +286,9 @@ impl Session {
             return Err(Outcome::refused(&reply));
         }
         self.capabilities = Capabilities::default();
-        let reply = self.command("helo", &format!("HELO {name}"), journal).await?;
+        let reply = self
+            .command("helo", &format!("HELO {name}"), journal)
+            .await?;
         if reply.positive() {
             Ok(())
         } else {
@@ -460,11 +460,7 @@ impl Session {
         }
     }
 
-    async fn interrupted(
-        &mut self,
-        uploaded: Result<(), Lost>,
-        journal: &mut Journal,
-    ) -> Outcome {
+    async fn interrupted(&mut self, uploaded: Result<(), Lost>, journal: &mut Journal) -> Outcome {
         self.usable = false;
         match (self.wire.reply(FAREWELL).await, uploaded) {
             (Ok(reply), _) => {
@@ -503,12 +499,7 @@ impl Session {
         Ok(reply)
     }
 
-    async fn send(
-        &mut self,
-        text: &str,
-        step: &str,
-        journal: &mut Journal,
-    ) -> Result<(), Outcome> {
+    async fn send(&mut self, text: &str, step: &str, journal: &mut Journal) -> Result<(), Outcome> {
         let sent = self.wire.write(text.as_bytes(), self.limit).await;
         sent.map_err(|lost| self.abandon(&lost, step, journal))
     }

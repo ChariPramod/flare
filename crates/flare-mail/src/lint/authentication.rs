@@ -77,7 +77,9 @@ async fn check_spf(dns: &dyn Dns, domain: &str, sending_ips: &[IpAddr], findings
             format!("{domain} does not say which servers may send for it."),
             format!(
                 "Publish a TXT record at {domain}: {} ~all",
-                [&["v=spf1".to_owned()], networks.as_slice()].concat().join(" ")
+                [&["v=spf1".to_owned()], networks.as_slice()]
+                    .concat()
+                    .join(" ")
             ),
         );
     };
@@ -86,7 +88,10 @@ async fn check_spf(dns: &dyn Dns, domain: &str, sending_ips: &[IpAddr], findings
             "spf_multiple",
             High,
             "There is more than one SPF record",
-            format!("{domain} has {} SPF records. Receivers then ignore all of them.", records.len() + 1),
+            format!(
+                "{domain} has {} SPF records. Receivers then ignore all of them.",
+                records.len() + 1
+            ),
             "Merge them into one record that starts with v=spf1.",
         );
     }
@@ -106,7 +111,10 @@ async fn check_spf(dns: &dyn Dns, domain: &str, sending_ips: &[IpAddr], findings
             "spf_too_many_lookups",
             High,
             "SPF needs too many DNS lookups",
-            format!("The record needs {} lookups and the limit is {MAX_SPF_LOOKUPS}, so SPF fails.", survey.lookups),
+            format!(
+                "The record needs {} lookups and the limit is {MAX_SPF_LOOKUPS}, so SPF fails.",
+                survey.lookups
+            ),
             "Remove includes you no longer use, or replace them with ip4 and ip6 entries.",
         );
     }
@@ -130,7 +138,10 @@ async fn check_spf(dns: &dyn Dns, domain: &str, sending_ips: &[IpAddr], findings
             "spf_sender_not_allowed",
             High,
             "SPF does not allow your sending servers",
-            format!("The record at {domain} does not cover {}.", refused.join(", ")),
+            format!(
+                "The record at {domain} does not cover {}.",
+                refused.join(", ")
+            ),
             format!("Add {} before the `all` term.", refused.join(" ")),
         );
     }
@@ -171,6 +182,16 @@ fn tag<'a>(record: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.trim())
 }
 
+fn whole_der(key: &[u8]) -> bool {
+    match key {
+        [0x30, 0x82, high, low, rest @ ..] => {
+            rest.len() == usize::from(u16::from_be_bytes([*high, *low]))
+        }
+        [0x30, 0x81, length, rest @ ..] => rest.len() == usize::from(*length),
+        _ => false,
+    }
+}
+
 async fn check_dkim(dns: &dyn Dns, domain: &str, selector: &str, findings: &mut Findings) {
     let name = format!("{selector}._domainkey.{domain}");
     let Ok(texts) = dns.txt(&name).await else {
@@ -184,7 +205,10 @@ async fn check_dkim(dns: &dyn Dns, domain: &str, selector: &str, findings: &mut 
         let detail = if records.is_empty() {
             format!("There is no DKIM key at {name}.")
         } else {
-            format!("There are {} DKIM records at {name} and there must be one.", records.len())
+            format!(
+                "There are {} DKIM records at {name} and there must be one.",
+                records.len()
+            )
         };
         return findings.add(
             "dkim_missing",
@@ -207,18 +231,20 @@ async fn check_dkim(dns: &dyn Dns, domain: &str, selector: &str, findings: &mut 
             "Publish the current key, or sign with another selector.",
         );
     }
-    if DomainKey::parse(record.as_bytes()).is_err() {
+    let rsa = tag(record, "k").is_none_or(|kind| kind.eq_ignore_ascii_case("rsa"));
+    let bytes = STANDARD.decode(&key).unwrap_or_default();
+    if DomainKey::parse(record.as_bytes()).is_err() || (rsa && !whole_der(&bytes)) {
         return findings.add(
             "dkim_invalid",
             High,
             "The DKIM record is broken",
-            format!("The key at {name} cannot be read. It is often cut off or pasted with extra quotes."),
+            format!(
+                "The key at {name} cannot be read. It is often cut off or pasted with extra quotes."
+            ),
             "Copy the whole value again. Split long values into strings of at most 255 characters.",
         );
     }
-    let rsa = tag(record, "k").is_none_or(|kind| kind.eq_ignore_ascii_case("rsa"));
-    let length = STANDARD.decode(&key).map_or(0, |key| key.len());
-    if rsa && length < SHORT_RSA_KEY_BYTES {
+    if rsa && bytes.len() < SHORT_RSA_KEY_BYTES {
         findings.add(
             "dkim_weak_key",
             Medium,
@@ -238,11 +264,7 @@ async fn check_dkim(dns: &dyn Dns, domain: &str, selector: &str, findings: &mut 
     }
 }
 
-async fn check_dmarc(
-    dns: &dyn Dns,
-    domain: &str,
-    findings: &mut Findings,
-) -> Option<Alignment> {
+async fn check_dmarc(dns: &dyn Dns, domain: &str, findings: &mut Findings) -> Option<Alignment> {
     let organisation = site(domain);
     let mut found = None;
     for holder in [domain, organisation.as_str()] {
@@ -279,7 +301,10 @@ async fn check_dmarc(
             "dmarc_invalid",
             High,
             "The DMARC record is broken",
-            format!("{name} must hold exactly one valid record. Found: {}", records.join(" | ")),
+            format!(
+                "{name} must hold exactly one valid record. Found: {}",
+                records.join(" | ")
+            ),
             "Keep one record such as v=DMARC1; p=none; rua=mailto:dmarc@example.com",
         );
         return None;
@@ -318,7 +343,9 @@ async fn check_mx(dns: &dyn Dns, domain: &str, return_path: &str, findings: &mut
             "mx_missing",
             Medium,
             "The domain cannot receive email",
-            format!("{domain} has no mail server, so replies bounce and some filters trust it less."),
+            format!(
+                "{domain} has no mail server, so replies bounce and some filters trust it less."
+            ),
             "Publish an MX record, even if it only forwards replies.",
         ),
     }

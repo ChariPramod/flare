@@ -11,8 +11,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-pub use wire::enhanced_code;
 use wire::encode;
+pub use wire::enhanced_code;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TlsPolicy {
@@ -154,16 +154,27 @@ pub async fn deliver_trusting(
         steps: Vec::new(),
         duration_ms: 0,
     };
-    let mut decided: Vec<Option<Outcome>> = to.iter().map(|address| refuse_locally(address)).collect();
+    let mut decided: Vec<Option<Outcome>> =
+        to.iter().map(|address| refuse_locally(address)).collect();
     let outcome = if !sendable(from) {
-        Outcome::local(Verdict::Permanent, Some("5.1.7"), "The sender address is not valid in SMTP.")
+        Outcome::local(
+            Verdict::Permanent,
+            Some("5.1.7"),
+            "The sender address is not valid in SMTP.",
+        )
     } else {
         let body = encode(raw);
         match connect(target, &roots, &mut exchange, &mut journal, &decided).await {
             Err(outcome) => outcome,
             Ok(mut session) => {
-                let envelope = Envelope { from, to, body: &body };
-                let outcome = session.transact(&envelope, &mut decided, &mut journal).await;
+                let envelope = Envelope {
+                    from,
+                    to,
+                    body: &body,
+                };
+                let outcome = session
+                    .transact(&envelope, &mut decided, &mut journal)
+                    .await;
                 session.quit(&mut journal).await;
                 outcome
             }
@@ -172,7 +183,10 @@ pub async fn deliver_trusting(
     exchange.recipients = to
         .iter()
         .zip(decided)
-        .map(|(address, own)| own.unwrap_or_else(|| outcome.clone()).for_recipient(address))
+        .map(|(address, own)| {
+            own.unwrap_or_else(|| outcome.clone())
+                .for_recipient(address)
+        })
         .collect();
     exchange.duration_ms = millis(journal.started.elapsed());
     exchange.steps = journal.steps;
@@ -205,10 +219,11 @@ async fn connect(
     if decided.iter().all(Option::is_some) {
         return Err(outcome);
     }
-    let usable = target
-        .ips
-        .iter()
-        .filter(|ip| target.source_ip.is_none_or(|source| source.is_ipv4() == ip.is_ipv4()));
+    let usable = target.ips.iter().filter(|ip| {
+        target
+            .source_ip
+            .is_none_or(|source| source.is_ipv4() == ip.is_ipv4())
+    });
     for ip in usable {
         exchange.remote_ip = Some(*ip);
         for encrypt in [true, false] {

@@ -137,7 +137,13 @@ impl<H: Handler> Connection<H> {
     fn say(&mut self, code: u16, enhanced_code: &str, text: &str) {
         let text: String = text
             .chars()
-            .map(|character| if character.is_control() { ' ' } else { character })
+            .map(|character| {
+                if character.is_control() {
+                    ' '
+                } else {
+                    character
+                }
+            })
             .collect();
         let line = format!("{code} {enhanced_code} {}\r\n", text.trim());
         self.output.extend_from_slice(line.as_bytes());
@@ -208,7 +214,11 @@ impl<H: Handler> Connection<H> {
             .and_then(|line| std::str::from_utf8(line).ok())
             .filter(|line| !line.chars().any(char::is_control))
         else {
-            self.mistake(500, "5.5.2", "Commands are plain text lines that end with CRLF.");
+            self.mistake(
+                500,
+                "5.5.2",
+                "Commands are plain text lines that end with CRLF.",
+            );
             return Ok(Next::Continue);
         };
         let (verb, argument) = split(line);
@@ -236,7 +246,11 @@ impl<H: Handler> Connection<H> {
 
     fn hello(&mut self, verb: &str, name: &str) {
         if name.is_empty() || name.len() > 255 || name.contains(char::is_whitespace) {
-            return self.mistake(501, "5.5.4", "Say which host you are, as in EHLO example.com.");
+            return self.mistake(
+                501,
+                "5.5.4",
+                "Say which host you are, as in EHLO example.com.",
+            );
         }
         name.clone_into(&mut self.session.helo);
         self.envelope = None;
@@ -262,7 +276,8 @@ impl<H: Handler> Connection<H> {
             self.output
                 .extend_from_slice(format!("250-{line}\r\n").as_bytes());
         }
-        self.output.extend_from_slice(b"250 ENHANCEDSTATUSCODES\r\n");
+        self.output
+            .extend_from_slice(b"250 ENHANCEDSTATUSCODES\r\n");
     }
 
     fn may_authenticate(&self) -> bool {
@@ -494,7 +509,11 @@ impl<H: Handler> Connection<H> {
             match progress {
                 Progress::Finished => break,
                 Progress::Smuggled => {
-                    self.say(554, "5.5.2", "Lines must end with CRLF, not a bare CR or LF.");
+                    self.say(
+                        554,
+                        "5.5.2",
+                        "Lines must end with CRLF, not a bare CR or LF.",
+                    );
                     return Ok(Next::Close);
                 }
                 Progress::NeedMore

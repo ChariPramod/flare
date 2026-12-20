@@ -53,7 +53,8 @@ impl World {
     }
 
     async fn enforce(&self, mx: &str) {
-        self.dns.set_txt("_mta-sts.example.test", &["v=STSv1; id=1"]);
+        self.dns
+            .set_txt("_mta-sts.example.test", &["v=STSv1; id=1"]);
         let entry = CachedPolicy {
             id: "1".into(),
             policy: Some(Policy {
@@ -93,7 +94,12 @@ async fn hosts_are_tried_in_order_until_one_takes_the_message() {
     let world = World::new(port);
     world.dns.set_mx(
         DOMAIN,
-        &[(30, "never.example.test"), (20, "good.example.test"), (10, "busy.example.test"), (5, "gone.example.test")],
+        &[
+            (30, "never.example.test"),
+            (20, "good.example.test"),
+            (10, "busy.example.test"),
+            (5, "gone.example.test"),
+        ],
     );
     for host in ["never", "good", "busy"] {
         world.dns.set_ips(&format!("{host}.example.test"), &[LOCAL]);
@@ -101,12 +107,20 @@ async fn hosts_are_tried_in_order_until_one_takes_the_message() {
     let exchanges = world.deliver().await;
     assert_eq!(
         hosts(&exchanges),
-        ["gone.example.test", "busy.example.test", "good.example.test"]
+        [
+            "gone.example.test",
+            "busy.example.test",
+            "good.example.test"
+        ]
     );
     assert_eq!(step_names(&exchanges[0]), ["mx_lookup"]);
     assert_eq!(exchanges[1].recipients[0].code, Some(421));
     assert_eq!(exchanges[2].recipients[0].code, Some(450));
-    assert!(exchanges.iter().all(|exchange| exchange.destination == DOMAIN));
+    assert!(
+        exchanges
+            .iter()
+            .all(|exchange| exchange.destination == DOMAIN)
+    );
 }
 
 #[tokio::test]
@@ -158,10 +172,18 @@ async fn private_addresses_are_never_contacted_by_default() {
     world.dns.set_mx(DOMAIN, &[(1, "inside.example.test")]);
     world.dns.set_ips(
         "inside.example.test",
-        &[LOCAL, "169.254.169.254".parse().unwrap(), "::1".parse().unwrap()],
+        &[
+            LOCAL,
+            "169.254.169.254".parse().unwrap(),
+            "::1".parse().unwrap(),
+        ],
     );
     let exchanges = world.deliver().await;
-    assert!(exchanges[0].recipients[0].reply.contains("no public address"));
+    assert!(
+        exchanges[0].recipients[0]
+            .reply
+            .contains("no public address")
+    );
     assert_eq!(step_names(&exchanges[0]), ["mx_lookup"]);
     assert!(server.messages().is_empty());
 }

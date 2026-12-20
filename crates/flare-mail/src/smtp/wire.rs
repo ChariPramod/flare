@@ -120,7 +120,13 @@ fn parse_line(line: &[u8]) -> Option<(u16, bool, String)> {
     };
     let text = String::from_utf8_lossy(line.get(4..).unwrap_or_default())
         .chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .collect::<String>()
         .trim()
         .to_owned();
@@ -268,7 +274,10 @@ mod tests {
     #[test]
     fn bodies_are_dot_stuffed_and_use_one_line_ending() {
         assert_eq!(encode(b"a\r\n.b\r\n..\r\n"), b"a\r\n..b\r\n...\r\n");
-        assert_eq!(encode(b"a\n.\nRSET\r.\rb"), b"a\r\n..\r\nRSET\r\n..\r\nb\r\n");
+        assert_eq!(
+            encode(b"a\n.\nRSET\r.\rb"),
+            b"a\r\n..\r\nRSET\r\n..\r\nb\r\n"
+        );
         assert_eq!(encode(b"a\r\n\r\nb"), b"a\r\n\r\nb\r\n");
         assert_eq!(encode(b""), b"");
     }
