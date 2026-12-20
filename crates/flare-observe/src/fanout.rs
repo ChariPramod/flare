@@ -94,13 +94,7 @@ async fn dispatch(app: &App, tenant: Tenant, ids: &[Uuid]) -> sqlx::Result<u64> 
     .await?;
     if !subscriptions.is_empty() {
         let events = enrich(&mut tx, rows).await?;
-        let wanted = events.iter().flat_map(|event| {
-            subscriptions
-                .iter()
-                .filter(move |subscription| subscription.receives(event))
-                .map(move |subscription| (subscription.id, event))
-        });
-        queue(&mut tx, tenant, wanted).await?;
+        queue(&mut tx, tenant, &wanted(&subscriptions, &events)).await?;
     }
     sqlx::query("update event_outbox set dispatched_at = now() where id = any($1)")
         .bind(&claimed)
@@ -111,22 +105,28 @@ async fn dispatch(app: &App, tenant: Tenant, ids: &[Uuid]) -> sqlx::Result<u64> 
     Ok(claimed.len() as u64)
 }
 
-pub async fn queue(
-    tx: &mut Tx,
-    tenant: Tenant,
-    wanted: impl Iterator<Item = (Uuid, &Event)>,
-) -> sqlx::Result<u64> {
-    let mut endpoints = Vec::new();
-    let mut events = Vec::new();
-    let mut payloads = Vec::new();
-    for (endpoint_id, event) in wanted {
-        endpoints.push(endpoint_id);
-        events.push(event.id);
-        payloads.push(event.payload().to_string());
-    }
-    if endpoints.is_empty() {
+fn wanted<'a>(subscriptions: &[Subscription], events: &'a [Event]) -> Vec<(Uuid, &'a Event)> {
+    events
+        .iter()
+        .flat_map(|event| {
+            subscriptions
+                .iter()
+                .filter(move |subscription| subscription.receives(event))
+                .map(move |subscription| (subscription.id, event))
+        })
+        .collect()
+}
+
+pub async fn queue(tx: &mut Tx, tenant: Tenant, wanted: &[(Uuid, &Event)]) -> sqlx::Result<u64> {
+    if wanted.is_empty() {
         return Ok(0);
     }
+    let endpoints: Vec<Uuid> = wanted.iter().map(|(endpoint_id, _)| *endpoint_id).collect();
+    let events: Vec<Uuid> = wanted.iter().map(|(_, event)| event.id).collect();
+    let payloads: Vec<String> = wanted
+        .iter()
+        .map(|(_, event)| event.payload().to_string())
+        .collect();
     let queued = sqlx::query(
         "insert into webhook_deliveries(org_id, environment_id, endpoint_id, event_id, payload)
          select $1, $2, d.endpoint_id, d.event_id, d.payload

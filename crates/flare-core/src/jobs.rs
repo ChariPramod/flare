@@ -4,7 +4,7 @@ use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{sync::Notify, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
-type Run = dyn Fn(App) -> BoxFuture<'static, anyhow::Result<u64>> + Send + Sync;
+type Run = dyn Fn(App, CancellationToken) -> BoxFuture<'static, anyhow::Result<u64>> + Send + Sync;
 
 #[derive(Clone)]
 pub struct Job {
@@ -20,11 +20,19 @@ impl Job {
         F: Fn(App) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = anyhow::Result<u64>> + Send + 'static,
     {
+        Self::until_stopped(name, every, move |app, _| run(app))
+    }
+
+    pub fn until_stopped<F, Fut>(name: &'static str, every: Duration, run: F) -> Self
+    where
+        F: Fn(App, CancellationToken) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<u64>> + Send + 'static,
+    {
         Self {
             name,
             every,
             wake: None,
-            run: Arc::new(move |app| run(app).boxed()),
+            run: Arc::new(move |app, stop| run(app, stop).boxed()),
         }
     }
 
@@ -34,7 +42,11 @@ impl Job {
     }
 
     pub async fn run_once(&self, app: &App) -> anyhow::Result<u64> {
-        match AssertUnwindSafe((self.run)(app.clone()))
+        self.start(app, CancellationToken::new()).await
+    }
+
+    async fn start(&self, app: &App, stop: CancellationToken) -> anyhow::Result<u64> {
+        match AssertUnwindSafe((self.run)(app.clone(), stop))
             .catch_unwind()
             .await
         {
@@ -54,7 +66,7 @@ impl Job {
 
     async fn repeat(self, app: App, stop: CancellationToken) {
         while !stop.is_cancelled() {
-            let pause = match self.run_once(&app).await {
+            let pause = match self.start(&app, stop.clone()).await {
                 Ok(0) => self.every,
                 Ok(_) => continue,
                 Err(error) => {

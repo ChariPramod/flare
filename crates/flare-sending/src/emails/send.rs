@@ -2,13 +2,16 @@ use super::{
     attachments::{self, File},
     model,
 };
-use crate::simulation;
+use crate::{inspect, simulation};
 use axum::{Json, extract::State, http::HeaderMap};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flare_core::{ApiError, App, Body, Id, Params, Principal, Result, Sender};
 use flare_delivery::{Submission, submit};
+use flare_mail::lint;
+use mail_parser::MessageParser;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 const VALIDATION_HEADER: &str = "x-batch-validation";
 
@@ -58,6 +61,51 @@ pub async fn send(
         })));
     }
     deliver(&app, &principal, request, submission(&headers)?).await
+}
+
+fn message_headers(raw: &[u8]) -> BTreeMap<String, String> {
+    MessageParser::default()
+        .parse_headers(raw)
+        .map(|message| {
+            message
+                .headers()
+                .iter()
+                .map(|header| {
+                    let value = String::from_utf8_lossy(header.raw_value());
+                    (header.raw_name().to_owned(), value.trim().to_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub async fn check(
+    State(app): State<App>,
+    Sender(principal): Sender,
+    Body(request): Body<Value>,
+) -> Result<Json<Value>> {
+    let preview = simulation::run(&app, &principal, request).await?;
+    let email = &preview.email;
+    let rendered = inspect::bodies(&preview.raw);
+    let field = |name: &str| email.row.request[name].as_str();
+    let report = lint::check(&lint::Input {
+        from: field("from").unwrap_or(&email.row.envelope_from),
+        subject: email.row.subject.as_deref().unwrap_or_default(),
+        html: field("html").or(rendered.html.as_deref()),
+        text: field("text").or(rendered.text.as_deref()),
+        headers: &message_headers(&preview.raw),
+        marketing: email.traffic_class.as_deref() == Some("marketing"),
+        tracking_domain: None,
+    });
+    Ok(Json(json!({
+        "object": "email_check",
+        "score": report.score,
+        "findings": report.findings,
+        "status": email.row.status,
+        "recipients": preview.recipients,
+        "size_bytes": email.size_bytes,
+        "warnings": preview.warnings,
+    })))
 }
 
 async fn deliver(

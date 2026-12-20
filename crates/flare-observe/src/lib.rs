@@ -2,20 +2,26 @@ mod audit;
 mod deliver;
 mod events;
 mod fanout;
+mod fields;
+mod logs;
 mod prometheus;
+mod range;
+mod request_log;
 mod samples;
+mod stream;
+mod webhook_events;
 mod webhooks;
 
-use axum::{
-    Router,
-    extract::{Request, State},
-    middleware::Next,
-    response::Response,
-};
+pub use request_log::{flush_request_logs, log_requests};
+
+use axum::Router;
 use flare_core::{App, Job};
 
 pub fn router() -> Router<App> {
     webhooks::router()
+        .merge(webhook_events::router())
+        .merge(logs::router())
+        .merge(stream::router())
 }
 
 pub fn public_router() -> Router<App> {
@@ -24,8 +30,4 @@ pub fn public_router() -> Router<App> {
 
 pub fn jobs(app: &App) -> Vec<Job> {
     deliver::jobs(app)
-}
-
-pub async fn log_requests(State(_app): State<App>, request: Request, next: Next) -> Response {
-    next.run(request).await
 }

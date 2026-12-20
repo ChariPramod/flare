@@ -159,7 +159,9 @@ fn check_url(app: &App, value: &str) -> Result<()> {
         return Err(invalid("the URL must start with `https://` or `http://`."));
     }
     if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
-        return Err(invalid("the URL must not contain credentials or a fragment."));
+        return Err(invalid(
+            "the URL must not contain credentials or a fragment.",
+        ));
     }
     let origin = url.origin().ascii_serialization();
     let trusted = app
@@ -308,11 +310,7 @@ async fn list(
     Ok(Json(page.finish(rows).map(Summary::from)))
 }
 
-async fn retrieve(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     let row = find(&mut tx, id, false).await?;
     tx.commit().await?;
@@ -320,7 +318,9 @@ async fn retrieve(
         &row.secret_cipher,
         &deliver::secret_scope(principal.tenant, id),
     )?;
-    let previous = row.previous_secret_until.filter(|until| *until > Utc::now());
+    let previous = row
+        .previous_secret_until
+        .filter(|until| *until > Utc::now());
     let mut body = serde_json::to_value(Summary::from(row))?;
     body["object"] = "webhook".into();
     body["previous_secret_expires_at"] = json!(previous);

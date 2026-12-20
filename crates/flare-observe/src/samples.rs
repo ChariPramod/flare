@@ -272,9 +272,17 @@ fn inbox(action: &str) -> Option<Value> {
     let (email_id, draft_id) = (id(), id());
     let email = |inbound: bool| {
         let (from, to, subject) = if inbound {
-            ("Steve <steve@example.org>", "support@example.com", "Question about my invoice")
+            (
+                "Steve <steve@example.org>",
+                "support@example.com",
+                "Question about my invoice",
+            )
         } else {
-            ("Ada from Support <support@example.com>", "steve@example.org", "Re: Question about my invoice")
+            (
+                "Ada from Support <support@example.com>",
+                "steve@example.org",
+                "Re: Question about my invoice",
+            )
         };
         json!({"email_id": email_id, "email": {
             "id": email_id,

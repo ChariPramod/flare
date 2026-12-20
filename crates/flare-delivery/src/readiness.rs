@@ -1,7 +1,9 @@
+use crate::transports::{Instance, Settings};
 use chrono::{DateTime, Duration, Utc};
-use flare_core::{config::Config, dns::Dns};
+use flare_core::{Tenant, config::Config, db::Tx, dns::Dns};
 use serde::Deserialize;
 use serde_json::Value;
+use uuid::Uuid;
 
 const FRESH_HOURS: i64 = 24;
 
@@ -102,6 +104,20 @@ impl Domain {
         self.has_record(|record| record["purpose"] == purpose)
     }
 
+    pub fn return_host(&self, config: &Config) -> Option<String> {
+        if self.has_verified("return_path") {
+            let prefix = self
+                .return_path
+                .as_ref()
+                .unwrap_or(&config.return_path_prefix);
+            return Some(format!("{prefix}.{}", self.name));
+        }
+        config
+            .helo_name
+            .contains('.')
+            .then(|| config.helo_name.clone())
+    }
+
     fn has_record(&self, matches: impl Fn(&Value) -> bool) -> bool {
         self.records
             .as_array()
@@ -113,7 +129,78 @@ impl Domain {
     }
 }
 
-pub fn provider_blocker(
+pub struct Sender {
+    pub domain: Domain,
+    production: bool,
+    proofs: Vec<Proof>,
+}
+
+impl Sender {
+    pub async fn load(tx: &mut Tx, tenant: Tenant, domain_id: Uuid) -> sqlx::Result<Option<Self>> {
+        let domain: Option<Domain> = sqlx::query_as(
+            "select name, status, sending, enforce_tls, checked_at, records, dmarc_evidence,
+                dkim_selector, dkim_public, return_path
+             from domains where id = $1 for share",
+        )
+        .bind(domain_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(domain) = domain else {
+            return Ok(None);
+        };
+        let production: bool = sqlx::query_scalar(
+            "select exists(select 1 from environments where id = $1 and name = 'Production')",
+        )
+        .bind(tenant.environment_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        let proofs = if production {
+            sqlx::query_as(
+                "select transport_instance, evidence, config_fingerprint, revoked_at
+                 from domain_transport_readiness where domain_id = $1",
+            )
+            .bind(domain_id)
+            .fetch_all(&mut **tx)
+            .await?
+        } else {
+            Vec::new()
+        };
+        Ok(Some(Self {
+            domain,
+            production,
+            proofs,
+        }))
+    }
+
+    pub fn blocker(
+        &self,
+        config: &Config,
+        instance: &Instance,
+        now: DateTime<Utc>,
+    ) -> Option<&'static str> {
+        if !self.domain.is_usable() {
+            return Some("domain_unverified");
+        }
+        if !self.production || matches!(instance.settings, Settings::Direct(_)) {
+            return None;
+        }
+        let identity = &instance.identity;
+        let proof = self
+            .proofs
+            .iter()
+            .find(|proof| proof.transport_instance == identity.id);
+        provider_blocker(
+            config,
+            &self.domain,
+            &identity.kind,
+            (&identity.id, &identity.config_fingerprint),
+            proof,
+            now,
+        )
+    }
+}
+
+fn provider_blocker(
     config: &Config,
     domain: &Domain,
     kind: &str,

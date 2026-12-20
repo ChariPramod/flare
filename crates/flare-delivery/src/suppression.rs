@@ -54,11 +54,15 @@ impl Reason {
 pub(crate) fn classify(change: &Change) -> Option<&'static str> {
     match change.kind {
         EventKind::Complained => Some("complaint"),
-        EventKind::Bounced => Some(match change.data["bounce"]["type"].as_str() {
-            Some("Permanent") => "hard_bounce",
-            Some("Transient" | "Temporary") => "soft_bounce",
-            _ => "unknown",
-        }),
+        EventKind::Bounced => {
+            let bounce = &change.data["bounce"];
+            Some(match (bounce["category"].as_str(), bounce["type"].as_str()) {
+                (Some("block" | "policy"), _) => "blocked",
+                (Some("hard"), _) | (None, Some("Permanent")) => "hard_bounce",
+                (Some("soft"), _) | (None, Some("Transient" | "Temporary")) => "soft_bounce",
+                _ => "unknown",
+            })
+        }
         _ => None,
     }
 }
@@ -86,6 +90,7 @@ pub(crate) async fn react(
     }
     lock_address(tx, tenant, address).await?;
     let reason = match change.data["classification"].as_str() {
+        Some("blocked") => return Ok(()),
         Some("complaint") => Reason::Complaint,
         Some("hard_bounce") => Reason::HardBounce,
         Some("soft_bounce") => {

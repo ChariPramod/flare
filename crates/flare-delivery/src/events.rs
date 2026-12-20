@@ -73,12 +73,6 @@ pub(crate) struct Change {
 }
 
 pub async fn record(app: &App, event: DeliveryEvent) -> Result<bool> {
-    let tenant = event.tenant;
-    let feedback = event.kind.is_feedback();
-    let mut tx = app.tenant(tenant).await?;
-    if feedback {
-        lock_policy(&mut tx, tenant).await?;
-    }
     let change = Change {
         recipient: event.recipient,
         kind: event.kind,
@@ -88,7 +82,22 @@ pub async fn record(app: &App, event: DeliveryEvent) -> Result<bool> {
         data: event.data,
         retrying: false,
     };
-    let recorded = apply(app, &mut tx, tenant, event.message_id, vec![change]).await?;
+    let recorded = record_all(app, event.tenant, event.message_id, vec![change]).await?;
+    Ok(recorded > 0)
+}
+
+pub(crate) async fn record_all(
+    app: &App,
+    tenant: Tenant,
+    message_id: Uuid,
+    changes: Vec<Change>,
+) -> Result<usize> {
+    let feedback = has_feedback(&changes);
+    let mut tx = app.tenant(tenant).await?;
+    if feedback {
+        lock_policy(&mut tx, tenant).await?;
+    }
+    let recorded = apply(app, &mut tx, tenant, message_id, changes).await?;
     tx.commit().await?;
     if feedback {
         evaluate_feedback(app, tenant.org_id).await?;
@@ -96,7 +105,11 @@ pub async fn record(app: &App, event: DeliveryEvent) -> Result<bool> {
     if recorded > 0 {
         app.events_ready.notify_waiters();
     }
-    Ok(recorded > 0)
+    Ok(recorded)
+}
+
+pub(crate) fn has_feedback(changes: &[Change]) -> bool {
+    changes.iter().any(|change| change.kind.is_feedback())
 }
 
 #[derive(sqlx::FromRow)]

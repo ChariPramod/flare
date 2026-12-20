@@ -7,6 +7,7 @@ CREATE INDEX webhook_deliveries_endpoint_due ON webhook_deliveries(endpoint_id,n
 CREATE INDEX webhook_deliveries_in_flight ON webhook_deliveries(endpoint_id,lease_until) WHERE status = 'delivering';
 CREATE INDEX webhook_deliveries_endpoint_created ON webhook_deliveries(endpoint_id,created_at);
 CREATE INDEX webhook_deliveries_event ON webhook_deliveries(org_id,environment_id,event_id);
+CREATE INDEX webhook_attempts_tenant_started ON webhook_attempts(org_id,environment_id,started_at);
 
 ALTER TABLE event_outbox ADD COLUMN test boolean NOT NULL DEFAULT false;
 CREATE INDEX event_outbox_target ON event_outbox(target_endpoint_id) WHERE target_endpoint_id IS NOT NULL;

@@ -28,6 +28,7 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/emails", post(send::send).get(list))
         .route("/emails/batch", post(send::batch))
+        .route("/emails/check", post(send::check))
         .route("/emails/{id}", get(retrieve).patch(reschedule))
         .route("/emails/{id}/cancel", post(cancel))
         .route("/emails/{id}/resend", post(send::resend))

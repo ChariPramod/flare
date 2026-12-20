@@ -91,10 +91,10 @@ pub fn check_filters(filters: &[String]) -> Result<()> {
         .hint("Use `email.delivered`, a group such as `email.*`, or `*` for everything."));
     }
     match filters.iter().find(|filter| !valid_filter(filter)) {
-        Some(filter) => Err(ApiError::validation(format!(
-            "`{filter}` is not a valid event type."
-        ))
-        .hint("Use `email.delivered`, a group such as `email.*`, or `*` for everything.")),
+        Some(filter) => Err(
+            ApiError::validation(format!("`{filter}` is not a valid event type."))
+                .hint("Use `email.delivered`, a group such as `email.*`, or `*` for everything."),
+        ),
         None => Ok(()),
     }
 }
@@ -255,7 +255,12 @@ fn tag_map(tags: &Value) -> Map<String, Value> {
     tags.as_array()
         .into_iter()
         .flatten()
-        .filter_map(|tag| Some((tag.get("name")?.as_str()?.to_owned(), tag.get("value")?.clone())))
+        .filter_map(|tag| {
+            Some((
+                tag.get("name")?.as_str()?.to_owned(),
+                tag.get("value")?.clone(),
+            ))
+        })
         .collect()
 }
 
@@ -445,16 +450,35 @@ mod tests {
     fn filters_match_exact_types_and_groups() {
         assert!(matches(&filters(&["*"]), "contact.created"));
         assert!(matches(&filters(&["email.*"]), "email.sent"));
-        assert!(matches(&filters(&["inbox.thread.*"]), "inbox.thread.created"));
+        assert!(matches(
+            &filters(&["inbox.thread.*"]),
+            "inbox.thread.created"
+        ));
         assert!(!matches(&filters(&["email.*"]), "emailing.sent"));
         assert!(!matches(&filters(&["email.sent"]), "email.sent_late"));
-        for valid in ["*", "email.*", "contact.topics.updated", "email.delivery_delayed"] {
+        for valid in [
+            "*",
+            "email.*",
+            "contact.topics.updated",
+            "email.delivery_delayed",
+        ] {
             assert!(valid_filter(valid), "{valid}");
         }
-        for invalid in ["", "email", "email.", "*.sent", "email.*.x", "Email.Sent", "email sent"] {
+        for invalid in [
+            "",
+            "email",
+            "email.",
+            "*.sent",
+            "email.*.x",
+            "Email.Sent",
+            "email sent",
+        ] {
             assert!(!valid_filter(invalid), "{invalid}");
         }
-        assert_eq!(unknown_filters(&filters(&["email.delivered", "email.*"])).len(), 0);
+        assert_eq!(
+            unknown_filters(&filters(&["email.delivered", "email.*"])).len(),
+            0
+        );
         assert_eq!(unknown_filters(&filters(&["email.delivred"])).len(), 1);
     }
 

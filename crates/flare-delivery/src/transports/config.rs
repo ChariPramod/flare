@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     net::IpAddr,
+    sync::Arc,
 };
 
 const FINGERPRINT_DOMAIN: &[u8] = b"flare/mail-route-instance/v1\0";
@@ -203,7 +204,7 @@ impl Instance {
 }
 
 #[derive(Clone, Default)]
-pub struct Transports(Vec<Instance>);
+pub struct Transports(Vec<Arc<Instance>>);
 
 impl Transports {
     pub fn from_config(config: &Config) -> Result<Self> {
@@ -223,7 +224,7 @@ impl Transports {
             .context("Named mail transports require FLARE_ENCRYPTION_KEY")?;
         let instances = definitions
             .iter()
-            .map(|definition| Instance::parse(definition, &key, &config.env))
+            .map(|definition| Instance::parse(definition, &key, &config.env).map(Arc::new))
             .collect::<Result<Vec<_>>>()?;
         let mut ids = HashSet::new();
         let mut topics = HashSet::new();
@@ -243,7 +244,7 @@ impl Transports {
         Ok(Self(instances))
     }
 
-    pub fn find(&self, id: &str) -> Option<&Instance> {
+    pub fn find(&self, id: &str) -> Option<&Arc<Instance>> {
         self.0.iter().find(|instance| instance.identity.id == id)
     }
 }

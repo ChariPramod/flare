@@ -138,13 +138,13 @@ pub async fn claim(app: &App, tenant: Tenant, endpoint_id: Uuid) -> sqlx::Result
     .await?;
     let claim_id = Uuid::new_v4();
     let claimed: Vec<(Uuid, Uuid, String, i32, i32)> = sqlx::query_as(
-        "update webhook_deliveries d set status = 'delivering', claim_id = $2,
+        "with due as materialized (select id from webhook_deliveries
+            where endpoint_id = $1 and status = 'pending' and next_attempt_at <= now()
+            order by next_attempt_at limit $3 for update skip locked)
+         update webhook_deliveries d set status = 'delivering', claim_id = $2,
             lease_until = now() + interval '1 minute', attempts = attempts + 1,
             cycle_attempts = cycle_attempts + case when replaying then 0 else 1 end
-         from (select id from webhook_deliveries
-            where endpoint_id = $1 and status = 'pending' and next_attempt_at <= now()
-            order by next_attempt_at limit $3 for update skip locked) due
-         where d.id = due.id
+         from due where d.id = due.id
          returning d.id, d.event_id, d.payload, d.attempts, d.cycle_attempts",
     )
     .bind(endpoint_id)
@@ -336,7 +336,10 @@ fn excerpt(body: &[u8]) -> String {
 fn explain(error: &anyhow::Error) -> String {
     match error.downcast_ref::<reqwest::Error>() {
         Some(cause) if cause.is_timeout() => {
-            format!("The endpoint did not answer within {} seconds.", TIMEOUT.as_secs())
+            format!(
+                "The endpoint did not answer within {} seconds.",
+                TIMEOUT.as_secs()
+            )
         }
         Some(cause) if cause.is_connect() => {
             "Could not connect. Check that the endpoint is online and its TLS certificate is valid."

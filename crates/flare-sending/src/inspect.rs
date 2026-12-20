@@ -2,7 +2,7 @@ use lol_html::{RewriteStrSettings, element, rewrite_str, text};
 use mail_parser::{MessageParser, PartKind, html_to_text};
 use regex::{Match, Regex};
 use serde::Serialize;
-use std::{cell::RefCell, sync::LazyLock};
+use std::{cell::RefCell, collections::HashSet, sync::LazyLock};
 
 const NEAR: usize = 80;
 
@@ -113,27 +113,41 @@ fn anchors(html: &str) -> Vec<Link> {
 
 fn codes(visible: &str) -> Vec<String> {
     let visible = URL.replace_all(visible, " ");
-    let keywords: Vec<Match<'_>> = KEYWORD.find_iter(&visible).collect();
-    let near = |found: &Match<'_>| {
-        keywords.iter().any(|keyword| {
-            keyword.start() < found.start() && found.start() - keyword.end().min(found.start()) <= NEAR
-                || keyword.start() >= found.end() && keyword.start() - found.end() <= NEAR
-        })
-    };
-    let candidates: Vec<(bool, String)> = CODE
+    let candidates: Vec<Match<'_>> = CODE
         .find_iter(&visible)
         .filter(|found| stands_alone(&visible, found) && plausible(found.as_str()))
-        .map(|found| (near(&found), normalize(found.as_str())))
         .collect();
-    let any_near = candidates.iter().any(|(near, _)| *near);
     let mut codes: Vec<String> = Vec::new();
-    for (near, code) in candidates {
-        let six_digits = code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit());
-        if (near || (!any_near && six_digits)) && !codes.contains(&code) {
-            codes.push(code);
+    for keyword in KEYWORD.find_iter(&visible) {
+        let nearest = candidates
+            .iter()
+            .filter(|found| found.start() >= keyword.end() || found.end() <= keyword.start())
+            .map(|found| (distance(&keyword, found), found))
+            .filter(|(distance, _)| *distance <= NEAR)
+            .min_by_key(|(distance, _)| *distance);
+        if let Some((_, found)) = nearest {
+            codes.push(normalize(found.as_str()));
         }
     }
+    if codes.is_empty() {
+        codes = candidates
+            .iter()
+            .map(|found| found.as_str())
+            .filter(|code| code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()))
+            .map(str::to_owned)
+            .collect();
+    }
+    let mut seen = HashSet::new();
+    codes.retain(|code| seen.insert(code.clone()));
     codes
+}
+
+fn distance(keyword: &Match<'_>, found: &Match<'_>) -> usize {
+    if found.start() >= keyword.end() {
+        found.start() - keyword.end()
+    } else {
+        keyword.start() - found.end()
+    }
 }
 
 fn stands_alone(text: &str, found: &Match<'_>) -> bool {

@@ -162,7 +162,11 @@ async fn metrics(State(app): State<App>, headers: HeaderMap) -> Result<Response>
         "Pending durable operations",
     );
     for queue in &queues {
-        page.sample("flare_pending_operations", &[("kind", queue.kind)], queue.pending);
+        page.sample(
+            "flare_pending_operations",
+            &[("kind", queue.kind)],
+            queue.pending,
+        );
     }
     page.family(
         "flare_due_operations",

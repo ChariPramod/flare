@@ -1,6 +1,6 @@
 use super::records::{self, Purpose, Record, Status};
 use chrono::{DateTime, Utc};
-use flare_core::{ApiError, App, Principal, Result, Tenant, config::Config, db::Tx};
+use flare_core::{ApiError, App, Result, Tenant, config::Config, db::Tx};
 use serde_json::{Value, json};
 use sqlx::{QueryBuilder, types::Json};
 use uuid::Uuid;
@@ -81,7 +81,7 @@ impl Domain {
         }
     }
 
-    fn public_status(&self, records: &[Record]) -> &str {
+    pub fn public_status(&self, records: &[Record]) -> &str {
         match self.status.as_str() {
             "verified" if self.records.as_array().is_none_or(Vec::is_empty) => "verified",
             "verified" => {
@@ -157,7 +157,7 @@ impl Domain {
     }
 }
 
-pub async fn load(tx: &mut Tx, principal: &Principal, id: Uuid, lock: bool) -> Result<Domain> {
+pub async fn load(tx: &mut Tx, id: Uuid, lock: bool) -> Result<Domain> {
     let mut query = QueryBuilder::new("select ");
     query
         .push(COLUMNS)
@@ -167,16 +167,15 @@ pub async fn load(tx: &mut Tx, principal: &Principal, id: Uuid, lock: bool) -> R
         query.push(" for update");
     }
     query
-        .build_query_as::<Domain>()
+        .build_query_as()
         .fetch_optional(&mut **tx)
         .await?
-        .filter(|domain| principal.domain_id.is_none_or(|scoped| scoped == domain.id))
         .ok_or_else(|| ApiError::not_found("Domain"))
 }
 
-pub async fn get(app: &App, principal: &Principal, id: Uuid) -> Result<Domain> {
-    let mut tx = app.tenant(principal.tenant).await?;
-    let domain = load(&mut tx, principal, id, false).await?;
+pub async fn get(app: &App, tenant: Tenant, id: Uuid) -> Result<Domain> {
+    let mut tx = app.tenant(tenant).await?;
+    let domain = load(&mut tx, id, false).await?;
     tx.commit().await?;
     Ok(domain)
 }

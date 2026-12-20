@@ -107,6 +107,73 @@ fn tracking_host(config: &Config) -> String {
         .unwrap_or_else(|| config.helo_name.clone())
 }
 
+struct Postal {
+    host: String,
+    target: String,
+    spf_host: String,
+}
+
+fn postal(config: &Config) -> Option<Postal> {
+    let transports: Vec<Value> = serde_json::from_str(config.mail_transports.as_deref()?).ok()?;
+    let setting = |name: &str| config.env.get(name).filter(|value| !value.is_empty()).cloned();
+    let hostname = setting("POSTAL_HOSTNAME").unwrap_or_else(|| "postal.localhost".into());
+    transports
+        .iter()
+        .any(|transport| transport["kind"] == "postal")
+        .then(|| Postal {
+            host: setting("POSTAL_RETURN_PATH_PREFIX").unwrap_or_else(|| "psrp".into()),
+            target: setting("POSTAL_RETURN_PATH").unwrap_or_else(|| hostname.clone()),
+            spf_host: setting("POSTAL_SPF_HOST").unwrap_or(hostname),
+        })
+}
+
+fn bounce_records(config: &Config, domain: &Domain) -> Vec<Record> {
+    let name = &domain.name;
+    if let Some(postal) = postal(config) {
+        return vec![
+            Record::new(
+                Kind::Txt,
+                Purpose::Spf,
+                name.clone(),
+                format!("v=spf1 include:{} ~all", postal.spf_host),
+            ),
+            Record::new(
+                Kind::Cname,
+                Purpose::ReturnPath,
+                format!("{}.{name}", postal.host),
+                postal.target,
+            ),
+        ];
+    }
+    let host = return_path(config, domain);
+    match &config.return_path_target {
+        Some(target) => vec![Record::new(
+            Kind::Cname,
+            Purpose::ReturnPath,
+            host,
+            target.clone(),
+        )],
+        None => vec![
+            Record::new(
+                Kind::Mx,
+                Purpose::ReturnPath,
+                host.clone(),
+                config.receiving_host.clone(),
+            ),
+            Record::new(Kind::Txt, Purpose::Spf, host, spf_value(config)),
+        ],
+    }
+}
+
+pub fn return_path(config: &Config, domain: &Domain) -> String {
+    let prefix = match (postal(config), &domain.return_path) {
+        (Some(postal), _) => postal.host,
+        (None, Some(prefix)) => prefix.clone(),
+        (None, None) => config.return_path_prefix.clone(),
+    };
+    format!("{prefix}.{}", domain.name)
+}
+
 pub fn instructions(config: &Config, domain: &Domain) -> Vec<Record> {
     let name = &domain.name;
     let mut records = vec![Record::new(
@@ -124,28 +191,7 @@ pub fn instructions(config: &Config, domain: &Domain) -> Vec<Record> {
         ));
     }
     if domain.sending {
-        let prefix = domain
-            .return_path
-            .as_ref()
-            .unwrap_or(&config.return_path_prefix);
-        let host = format!("{prefix}.{name}");
-        match &config.return_path_target {
-            Some(target) => records.push(Record::new(
-                Kind::Cname,
-                Purpose::ReturnPath,
-                host,
-                target.clone(),
-            )),
-            None => records.extend([
-                Record::new(
-                    Kind::Mx,
-                    Purpose::ReturnPath,
-                    host.clone(),
-                    config.receiving_host.clone(),
-                ),
-                Record::new(Kind::Txt, Purpose::Spf, host, spf_value(config)),
-            ]),
-        }
+        records.extend(bounce_records(config, domain));
     }
     if domain.tracked() {
         records.push(Record::new(

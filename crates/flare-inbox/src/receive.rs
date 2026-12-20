@@ -112,7 +112,7 @@ impl Handler for Receiver {
             }
         }
         match stored {
-            Some(id) => Ok(format!("Accepted as {id}")),
+            Some(id) => Ok(id.to_string()),
             None => Err(unknown_address()),
         }
     }
