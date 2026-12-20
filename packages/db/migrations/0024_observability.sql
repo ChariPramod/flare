@@ -3,21 +3,10 @@ ALTER TABLE webhook_endpoints ADD COLUMN tags jsonb NOT NULL DEFAULT '{}' CHECK 
 
 ALTER TABLE webhook_deliveries ADD COLUMN replaying boolean NOT NULL DEFAULT false;
 ALTER TABLE webhook_deliveries ADD COLUMN resume_at timestamptz;
-CREATE INDEX webhook_deliveries_endpoint_due ON webhook_deliveries(endpoint_id,next_attempt_at) WHERE status = 'pending';
-CREATE INDEX webhook_deliveries_in_flight ON webhook_deliveries(endpoint_id,lease_until) WHERE status = 'delivering';
-CREATE INDEX webhook_deliveries_endpoint_created ON webhook_deliveries(endpoint_id,created_at);
-CREATE INDEX webhook_deliveries_event ON webhook_deliveries(org_id,environment_id,event_id);
-CREATE INDEX webhook_attempts_tenant_started ON webhook_attempts(org_id,environment_id,started_at);
 
 ALTER TABLE event_outbox ADD COLUMN test boolean NOT NULL DEFAULT false;
-CREATE INDEX event_outbox_target ON event_outbox(target_endpoint_id) WHERE target_endpoint_id IS NOT NULL;
-CREATE INDEX event_outbox_finished ON event_outbox(created_at) WHERE dispatched_at IS NOT NULL AND automation_dispatched_at IS NOT NULL;
 
 ALTER TABLE request_logs ADD COLUMN user_agent text;
-CREATE INDEX request_logs_created ON request_logs(created_at);
-
-CREATE INDEX delivery_events_tenant_type ON delivery_events(org_id,environment_id,type,created_at);
-CREATE INDEX idempotency_expires ON idempotency(expires_at);
 
 CREATE TABLE alert_rules (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

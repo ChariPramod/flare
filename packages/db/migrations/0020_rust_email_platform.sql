@@ -21,8 +21,6 @@ ALTER TABLE messages ADD COLUMN last_event text;
 ALTER TABLE messages ADD COLUMN sent_at timestamptz;
 ALTER TABLE messages ADD COLUMN size_bytes integer;
 ALTER TABLE messages ADD COLUMN content_purged_at timestamptz;
-CREATE INDEX messages_tenant_created ON messages(org_id,environment_id,created_at DESC,id DESC);
-CREATE INDEX messages_tags ON messages USING gin ((request->'tags') jsonb_path_ops);
 
 ALTER TABLE message_recipients ADD COLUMN sent_at timestamptz;
 ALTER TABLE message_recipients ADD COLUMN delivered_at timestamptz;
@@ -57,8 +55,6 @@ CREATE TABLE smtp_exchanges (
 );
 CREATE INDEX smtp_exchanges_message ON smtp_exchanges(org_id,environment_id,message_id,created_at);
 CREATE INDEX smtp_exchanges_destination ON smtp_exchanges(org_id,environment_id,destination,created_at DESC);
-
-CREATE INDEX event_outbox_tenant_created ON event_outbox(org_id,environment_id,created_at DESC,id DESC);
 
 DO $$ DECLARE t text; BEGIN
   FOREACH t IN ARRAY ARRAY['environment_settings','smtp_exchanges'] LOOP

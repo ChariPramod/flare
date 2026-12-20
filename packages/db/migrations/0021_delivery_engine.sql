@@ -1,8 +1,3 @@
-CREATE INDEX messages_due ON messages(org_id,next_attempt_at) WHERE delivery_finished_at IS NULL AND claim_id IS NULL;
-CREATE INDEX messages_claimed ON messages(lease_until) WHERE claim_id IS NOT NULL;
-CREATE INDEX messages_unpurged ON messages(org_id,environment_id,created_at) WHERE content_purged_at IS NULL AND delivery_finished_at IS NOT NULL;
-CREATE INDEX delivery_events_feedback ON delivery_events(org_id,created_at) WHERE type IN ('bounced','complained');
-
 CREATE TABLE sending_usage (
   org_id uuid NOT NULL REFERENCES organizations(id),
   minute timestamptz NOT NULL,
@@ -39,3 +34,12 @@ CREATE TRIGGER sending_quota_usage_counter AFTER INSERT OR UPDATE OR DELETE ON s
 INSERT INTO sending_usage(org_id,minute,recipients)
   SELECT org_id,sending_usage_minute(state,consumed_at),count(*) FROM sending_quota
   WHERE state='reserved' OR (state='consumed' AND consumed_at>now()-interval '25 hours') GROUP BY 1,2;
+
+CREATE FUNCTION finish_canceled_message() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.delivery_finished_at := coalesce(NEW.delivery_finished_at,now());
+  NEW.last_event := 'canceled';
+  RETURN NEW;
+END $$;
+CREATE TRIGGER messages_finish_canceled BEFORE UPDATE OF status ON messages
+  FOR EACH ROW WHEN (NEW.status = 'canceled' AND OLD.status <> 'canceled') EXECUTE FUNCTION finish_canceled_message();

@@ -39,14 +39,9 @@ ALTER TABLE automation_runs ADD COLUMN retry_of uuid UNIQUE;
 ALTER TABLE automation_runs DROP CONSTRAINT automation_runs_status_check;
 ALTER TABLE automation_runs ADD CONSTRAINT automation_runs_status_check
   CHECK (status IN ('queued','waiting','completed','failed','canceled','skipped'));
-CREATE INDEX automation_runs_tenant_created ON automation_runs(org_id,environment_id,automation_id,created_at DESC,id DESC);
-CREATE INDEX automation_runs_contact ON automation_runs(org_id,environment_id,contact_id,automation_id);
-CREATE INDEX automation_runs_active_contact ON automation_runs(org_id,environment_id,contact_id) WHERE status IN ('queued','waiting');
 
 ALTER TABLE automation_steps ADD COLUMN output jsonb;
 ALTER TABLE automation_steps ADD COLUMN error_code text;
-
-CREATE INDEX messages_automation_run ON messages(org_id,environment_id,automation_run_id) WHERE automation_run_id IS NOT NULL;
 
 ALTER TABLE event_definitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_definitions FORCE ROW LEVEL SECURITY;

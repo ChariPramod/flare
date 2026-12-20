@@ -2,8 +2,6 @@ ALTER TABLE contact_properties ADD COLUMN id uuid NOT NULL DEFAULT gen_random_uu
 ALTER TABLE contact_properties ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
 CREATE UNIQUE INDEX contact_properties_id ON contact_properties(id);
 
-CREATE INDEX contacts_tenant_created ON contacts(org_id,environment_id,created_at DESC,id DESC) WHERE deleted_at IS NULL;
-
 ALTER TABLE contact_lists ADD COLUMN deleted_at timestamptz;
 ALTER TABLE audience_segments ADD COLUMN deleted_at timestamptz;
 ALTER TABLE audience_topics ADD COLUMN deleted_at timestamptz;
@@ -37,7 +35,6 @@ ALTER TABLE broadcasts ADD CHECK (num_nonnulls(test_percent,winner_metric,decide
 CREATE INDEX broadcasts_tenant_created ON broadcasts(org_id,environment_id,created_at DESC,id DESC);
 ALTER TABLE broadcast_recipients ADD COLUMN variant smallint;
 ALTER TABLE broadcast_recipients ADD COLUMN unsubscribed_at timestamptz;
-CREATE INDEX messages_contact ON messages(contact_id,created_at DESC) WHERE contact_id IS NOT NULL;
 
 CREATE TABLE contact_imports (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

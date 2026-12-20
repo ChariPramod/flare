@@ -3,13 +3,8 @@ ALTER TABLE api_keys ADD COLUMN replaced_by uuid REFERENCES api_keys(id);
 
 ALTER TABLE suppressions ADD COLUMN id uuid NOT NULL DEFAULT gen_random_uuid();
 CREATE UNIQUE INDEX suppressions_id ON suppressions(id);
-CREATE INDEX suppressions_org_created ON suppressions(org_id,created_at DESC,id DESC);
 
 ALTER TABLE environment_settings ADD COLUMN test_inbox_cleared_at timestamptz;
-
-CREATE INDEX message_recipients_address ON message_recipients(org_id,environment_id,address);
-CREATE INDEX messages_domain_created ON messages(org_id,environment_id,domain_id,created_at DESC);
-CREATE INDEX messages_sandbox_created ON messages(org_id,environment_id,created_at DESC) WHERE sandbox;
 
 ALTER TABLE domains ADD COLUMN return_path text CHECK (return_path ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
 ALTER TABLE domains ADD COLUMN next_dkim_selector text;

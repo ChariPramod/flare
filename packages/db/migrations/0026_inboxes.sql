@@ -13,10 +13,8 @@ ALTER TABLE inbound_messages ADD COLUMN authentication jsonb;
 ALTER TABLE inbound_messages ADD COLUMN spam jsonb;
 ALTER TABLE inbound_messages ADD COLUMN automated boolean NOT NULL DEFAULT false;
 ALTER TABLE inbound_messages ADD COLUMN simulated boolean NOT NULL DEFAULT false;
-CREATE INDEX inbound_tenant_created ON inbound_messages(org_id,environment_id,created_at DESC,id DESC);
 ALTER TABLE inbound_attachments ADD COLUMN content_disposition text;
 ALTER TABLE inbound_attachments ADD COLUMN created_at timestamptz NOT NULL DEFAULT clock_timestamp();
-CREATE INDEX inbound_attachments_message ON inbound_attachments(inbound_id,created_at,id);
 
 CREATE TABLE inboxes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
