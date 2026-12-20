@@ -61,11 +61,7 @@ struct Entry {
     created_at: DateTime<Utc>,
 }
 
-pub async fn log_requests(
-    State(app): State<App>,
-    mut request: Request,
-    next: Next,
-) -> Response {
+pub async fn log_requests(State(app): State<App>, mut request: Request, next: Next) -> Response {
     let started = Instant::now();
     let created_at = Utc::now();
     let id = request
@@ -101,7 +97,8 @@ pub async fn log_requests(
         response.headers_mut().insert(REQUEST_ID, value);
     }
     let principal = response.extensions().get::<Principal>().cloned();
-    let Some(principal) = principal.filter(|_| !(method == Method::GET && route.starts_with("/logs")))
+    let Some(principal) =
+        principal.filter(|_| !(method == Method::GET && route.starts_with("/logs")))
     else {
         return response;
     };
@@ -145,8 +142,10 @@ impl Captured {
         match self {
             Self::Nothing => Value::Null,
             Self::Skipped(reason) => (*reason).into(),
-            Self::Json(bytes) => serde_json::from_slice(bytes)
-                .map_or_else(|_| "[NOT STORED: not valid JSON]".into(), |value| clean(&value)),
+            Self::Json(bytes) => serde_json::from_slice(bytes).map_or_else(
+                |_| "[NOT STORED: not valid JSON]".into(),
+                |value| clean(&value),
+            ),
         }
     }
 }
@@ -198,10 +197,7 @@ async fn capture_response(response: Response) -> (Response, Captured) {
             Response::from_parts(parts, Body::from(bytes.clone())),
             Captured::Json(bytes),
         ),
-        Err(error) => (
-            ApiError::internal(error).into_response(),
-            Captured::Nothing,
-        ),
+        Err(error) => (ApiError::internal(error).into_response(), Captured::Nothing),
     }
 }
 

@@ -168,11 +168,7 @@ async fn still_allowed(app: &App, principal: &Principal) -> sqlx::Result<bool> {
     }
 }
 
-async fn start(
-    app: &App,
-    tenant: Tenant,
-    resume: Option<Uuid>,
-) -> Result<(DateTime<Utc>, Uuid)> {
+async fn start(app: &App, tenant: Tenant, resume: Option<Uuid>) -> Result<(DateTime<Utc>, Uuid)> {
     let mut tx = app.tenant(tenant).await?;
     let resumed: Option<DateTime<Utc>> =
         sqlx::query_scalar("select created_at from event_outbox where id = $1")
@@ -182,7 +178,9 @@ async fn start(
     let floor = match (resumed, resume) {
         (Some(at), Some(id)) => (at, id),
         _ => {
-            let now = sqlx::query_scalar("select now()").fetch_one(&mut *tx).await?;
+            let now = sqlx::query_scalar("select now()")
+                .fetch_one(&mut *tx)
+                .await?;
             (now, Uuid::nil())
         }
     };
@@ -191,7 +189,9 @@ async fn start(
 }
 
 fn types(fields: &Fields) -> Result<Vec<String>> {
-    let types = [fields.list("types"), fields.list("type")].concat();
+    let types = ["events", "types", "type"]
+        .map(|name| fields.list(name))
+        .concat();
     if !types.is_empty() {
         check_filters(&types)?;
     }

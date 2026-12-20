@@ -68,14 +68,17 @@ impl From<Row> for Log {
     }
 }
 
-const LOGS: &str = "select request_logs.id, request_logs.created_at, request_logs.path, request_logs.method,
+const LOGS: &str =
+    "select request_logs.id, request_logs.created_at, request_logs.path, request_logs.method,
         request_logs.status, request_logs.user_agent, request_logs.latency_ms, request_logs.key_id,
         k.name as key_name
      from request_logs left join api_keys k on k.id = request_logs.key_id where true";
 
 fn statuses(value: &str) -> Result<(i32, i32)> {
     let invalid = || {
-        ApiError::validation("The `status` must be an HTTP status such as `404` or a class such as `4xx`.")
+        ApiError::validation(
+            "The `status` must be an HTTP status such as `404` or a class such as `4xx`.",
+        )
     };
     if let Some(class) = value.to_ascii_lowercase().strip_suffix("xx") {
         let class: i32 = class.parse().map_err(|_| invalid())?;
@@ -129,7 +132,9 @@ async fn list(
     }
     let (from, to) = range::window(filter.from.as_deref(), filter.to.as_deref())?;
     if let Some(from) = from {
-        query.push(" and request_logs.created_at >= ").push_bind(from);
+        query
+            .push(" and request_logs.created_at >= ")
+            .push_bind(from);
     }
     if let Some(to) = to {
         query.push(" and request_logs.created_at < ").push_bind(to);
@@ -141,11 +146,7 @@ async fn list(
     Ok(Json(page.finish(rows).map(Log::from)))
 }
 
-async fn retrieve(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     let mut query = QueryBuilder::<Postgres>::new(LOGS);
     query.push(" and request_logs.id = ").push_bind(id);

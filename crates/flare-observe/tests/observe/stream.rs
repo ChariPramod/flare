@@ -38,7 +38,9 @@ impl Live {
                 self.1.push_str(std::str::from_utf8(&bytes).unwrap());
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), next).await.unwrap()
+        tokio::time::timeout(Duration::from_secs(10), next)
+            .await
+            .unwrap()
     }
 }
 
@@ -46,13 +48,20 @@ impl Live {
 async fn the_stream_shows_only_the_tenants_new_events_and_resumes() {
     let bench = Bench::new(&[]).await;
     bench.emit("contact.created", json!({"n": 0})).await;
-    let mut live = Live::open(&bench, "/stream?types=contact.*", None).await;
-    bench.emit_as(bench.other(), "contact.created", json!({"n": -1})).await;
+    let mut live = Live::open(&bench, "/stream?events=contact.*", None).await;
+    bench
+        .emit_as(bench.other(), "contact.created", json!({"n": -1}))
+        .await;
     bench.emit("domain.created", json!({"n": -2})).await;
     let mut late = bench.test.app.tenant(bench.test.tenant()).await.unwrap();
-    flare_core::outbox::emit(&mut late, bench.test.tenant(), "contact.updated", json!({"n": 2}))
-        .await
-        .unwrap();
+    flare_core::outbox::emit(
+        &mut late,
+        bench.test.tenant(),
+        "contact.updated",
+        json!({"n": 2}),
+    )
+    .await
+    .unwrap();
     let first = bench.emit("contact.created", json!({"n": 1})).await;
     assert_eq!(live.next().await["data"]["n"], 1);
     late.commit().await.unwrap();
@@ -65,7 +74,10 @@ async fn the_stream_shows_only_the_tenants_new_events_and_resumes() {
     let mut resumed = Live::open(&bench, "/stream?types=contact.*", Some(&first.to_string())).await;
     assert_eq!(resumed.next().await["data"]["n"], 3);
     let event = resumed.next().await;
-    assert_eq!((&event["type"], &event["data"]["n"]), (&json!("contact.deleted"), &json!(4)));
+    assert_eq!(
+        (&event["type"], &event["data"]["n"]),
+        (&json!("contact.deleted"), &json!(4))
+    );
 }
 
 #[tokio::test]
@@ -73,10 +85,14 @@ async fn activity_lists_enriched_events() {
     let bench = Bench::new(&[]).await;
     let email = bench.send(json!({})).await;
     bench.emit("contact.created", json!({})).await;
-    bench.emit_as(bench.other(), "contact.created", json!({})).await;
+    bench
+        .emit_as(bench.other(), "contact.created", json!({}))
+        .await;
     let all = bench.get("/activity").await;
     assert_eq!(all["data"].as_array().unwrap().len(), 2);
-    let found = bench.get(&format!("/activity?types=email.*&email_id={email}")).await;
+    let found = bench
+        .get(&format!("/activity?types=email.*&email_id={email}"))
+        .await;
     assert_eq!(found["data"].as_array().unwrap().len(), 1);
     assert_eq!(found["data"][0]["type"], "email.queued");
     assert_eq!(found["data"][0]["data"]["subject"], "Receipt");
@@ -85,7 +101,9 @@ async fn activity_lists_enriched_events() {
     let last = page["data"][0]["id"].as_str().unwrap();
     let rest = bench.get(&format!("/activity?after={last}")).await;
     assert_eq!(rest["data"][0]["type"], "email.queued");
-    bench.fails("GET", "/activity?types=Nope", Value::Null, 422).await;
+    bench
+        .fails("GET", "/activity?types=Nope", Value::Null, 422)
+        .await;
 }
 
 #[tokio::test]

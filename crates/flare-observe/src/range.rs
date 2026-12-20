@@ -16,10 +16,9 @@ pub fn instant(field: &str, value: &str) -> Result<DateTime<Utc>> {
     Ok(date.and_time(chrono::NaiveTime::MIN).and_utc())
 }
 
-pub fn window(
-    from: Option<&str>,
-    to: Option<&str>,
-) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+type Bounds = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+pub fn window(from: Option<&str>, to: Option<&str>) -> Result<Bounds> {
     let from = from.map(|value| instant("from", value)).transpose()?;
     let to = to
         .map(|value| {

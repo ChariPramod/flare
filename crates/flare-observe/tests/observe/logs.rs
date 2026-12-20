@@ -19,12 +19,14 @@ const SECRETS: [&str; 5] = [
 ];
 
 fn routes() -> Router<App> {
-    let answer = json!({"id": "1", "text": SECRETS[0], "token": SECRETS[2], "signing_secret": SECRETS[3]});
+    let answer =
+        json!({"id": "1", "text": SECRETS[0], "token": SECRETS[2], "signing_secret": SECRETS[3]});
     Router::new()
         .route("/emails", post(async move || Json(answer)))
-        .route("/endless", get(async || {
-            Body::from_stream(stream::pending::<Result<String, std::io::Error>>())
-        }))
+        .route(
+            "/endless",
+            get(async || Body::from_stream(stream::pending::<Result<String, std::io::Error>>())),
+        )
         .route("/panic", get(async || axum::http::StatusCode::NOT_FOUND))
 }
 
@@ -53,24 +55,36 @@ async fn requests_are_logged_without_content_or_secrets() {
         .await;
     assert_eq!(sent.headers["x-request-id"], id);
     assert_eq!(sent.json["token"], SECRETS[2]);
-    bench.test.call(&api, "GET", "/panic", None).await.expect(404);
+    bench
+        .test
+        .call(&api, "GET", "/panic", None)
+        .await
+        .expect(404);
     flare_observe::flush_request_logs(&bench.test.app).await;
 
-    let stored: Vec<String> = sqlx::query_scalar("select row_to_json(request_logs)::text from request_logs")
-        .fetch_all(&bench.test.app.db)
-        .await
-        .unwrap();
+    let stored: Vec<String> =
+        sqlx::query_scalar("select row_to_json(request_logs)::text from request_logs")
+            .fetch_all(&bench.test.app.db)
+            .await
+            .unwrap();
     assert_eq!(stored.len(), 2);
     for secret in SECRETS {
         assert!(stored.iter().all(|row| !row.contains(secret)), "{secret}");
     }
-    let log = bench.test.call(&api, "GET", &format!("/logs/{id}"), None).await.expect(200);
+    let log = bench
+        .test
+        .call(&api, "GET", &format!("/logs/{id}"), None)
+        .await
+        .expect(200);
     assert_eq!(log["object"], "log");
     assert_eq!(log["endpoint"], "/emails");
     assert_eq!(log["method"], "POST");
     assert_eq!(log["response_status"], 200);
     assert_eq!(log["user_agent"], "resend-node:6.1.0");
-    assert_eq!(log["api_key"], json!({"id": bench.test.key_id, "name": "test"}));
+    assert_eq!(
+        log["api_key"],
+        json!({"id": bench.test.key_id, "name": "test"})
+    );
     assert_eq!(log["request_body"]["to"], "ada@gmail.com");
     assert_eq!(log["request_body"]["attachments"][0]["filename"], "a.pdf");
     assert_eq!(log["query"]["dry_run"], "true");
@@ -84,15 +98,31 @@ async fn requests_are_logged_without_content_or_secrets() {
         ("?status=500", 0),
         ("?to=2020-01-01", 0),
     ] {
-        let found = bench.test.call(&api, "GET", &format!("/logs{filter}"), None).await.expect(200);
+        let found = bench
+            .test
+            .call(&api, "GET", &format!("/logs{filter}"), None)
+            .await
+            .expect(200);
         assert_eq!(found["data"].as_array().unwrap().len(), count, "{filter}");
     }
-    bench.test.call(&api, "GET", "/logs?status=ok", None).await.expect(422);
+    bench
+        .test
+        .call(&api, "GET", "/logs?status=ok", None)
+        .await
+        .expect(422);
 
-    let (_, key) = bench.test.create_key(bench.other(), "full_access", None).await;
+    let (_, key) = bench
+        .test
+        .create_key(bench.other(), "full_access", None)
+        .await;
     let authorization = format!("Bearer {key}");
     let headers = [("authorization", authorization.as_str())];
-    let other = async |path: String| bench.test.call_with(&api, "GET", &path, None, &headers).await;
+    let other = async |path: String| {
+        bench
+            .test
+            .call_with(&api, "GET", &path, None, &headers)
+            .await
+    };
     assert_eq!(other("/logs".into()).await.expect(200)["data"], json!([]));
     other(format!("/logs/{id}")).await.expect(404);
 }
@@ -106,10 +136,17 @@ async fn streams_pass_through_and_anonymous_requests_are_not_stored() {
         .body(Body::empty())
         .unwrap();
     let answer = tower::ServiceExt::oneshot(api.clone(), request);
-    let response = tokio::time::timeout(Duration::from_secs(5), answer).await.unwrap().unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(5), answer)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(response.status(), 200);
     let headers = [("authorization", "Bearer fl_wrong")];
-    bench.test.call_with(&api, "POST", "/emails", Some(json!({})), &headers).await.expect(401);
+    bench
+        .test
+        .call_with(&api, "POST", "/emails", Some(json!({})), &headers)
+        .await
+        .expect(401);
     flare_observe::flush_request_logs(&bench.test.app).await;
     let rows: Vec<(String, Value)> = sqlx::query_as("select path, response_body from request_logs")
         .fetch_all(&bench.test.app.db)
