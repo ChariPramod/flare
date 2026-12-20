@@ -45,6 +45,17 @@ The same email over SMTP: host `localhost`, port `2587`, user `resend`, and the 
 
 A running server describes every endpoint at `/openapi.json` and shows them at `/reference`.
 
+## In the dashboard
+
+With the Rust server behind it, the dashboard gains these pages. Without it, they say that the engine is not running and the other pages stay as they were.
+
+- **Monitoring**: totals and charts, deliverability per domain with next steps, live activity, bounce reasons, delivery speed by mailbox provider, top links and usage.
+- **Test inbox**: captured mail with a safe preview, its headers, and the codes and links to copy.
+- **Alerts**: open alerts, and the rules that raise them.
+- **Emails**: a timeline with each attempt and the conversation with the receiving server.
+- **Domains**: what is wrong with each DNS record, a health score with fixes, and DKIM key rotation.
+- **Settings**: the delivery mode of the environment, changed only after a confirmation.
+
 ## Addresses for testing
 
 These work in every environment and never leave the server. A label after `+` is kept, as in `delivered+signup@resend.dev`.
