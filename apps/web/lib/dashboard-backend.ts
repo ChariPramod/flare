@@ -4,6 +4,7 @@ import {
   validateDashboardProxySecret,
 } from '@flare/shared/dashboard-forwarding';
 import { clientAddressHeaders } from './client-address';
+import { isPlatformTarget } from './platform-paths';
 
 export class DashboardProxyError extends Error {
   constructor(
@@ -125,7 +126,11 @@ export function dashboardBackend(req: DashboardRequest, env: DashboardEnvironmen
     secureCookies: config.mode === 'vercel' || (config.webOrigin ?? '').startsWith('https:'),
     maxRequestBytes: (config.mode === 'vercel' ? 4 : 40) * 1024 * 1024,
     async fetch(target: string, init: BackendRequest = {}) {
-      if (!target.startsWith('/v1/') || target.includes('#') || /[\r\n]/.test(target))
+      if (
+        !(target.startsWith('/v1/') || isPlatformTarget(target)) ||
+        target.includes('#') ||
+        /[\r\n]/.test(target)
+      )
         throw new DashboardProxyError('Invalid backend request path', 400);
       const url = new URL(`${config.apiOrigin}${target}`);
       const method = init.method ?? 'GET';
