@@ -85,7 +85,7 @@ fn describe(kind: &str, data: &Value) -> String {
         "email.scheduled" => with("Scheduled", detail("/scheduled_at")),
         "email.canceled" => "Canceled before delivery".into(),
         "email.suppressed" => "Not sent because the address is suppressed".into(),
-        "email.sent" => "Handed over to the recipient's mail server".into(),
+        "email.sent" => "Handed over to the next mail server".into(),
         "email.delivered" => "Accepted by the recipient's mail server".into(),
         "email.delivery_delayed" => with(
             "Delivery is delayed and will be retried",

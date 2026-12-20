@@ -75,12 +75,14 @@ async fn check_spf(dns: &dyn Dns, domain: &str, sending_ips: &[IpAddr], findings
             High,
             "SPF is missing",
             format!("{domain} does not say which servers may send for it."),
-            format!(
-                "Publish a TXT record at {domain}: {} ~all",
-                [&["v=spf1".to_owned()], networks.as_slice()]
-                    .concat()
-                    .join(" ")
-            ),
+            if networks.is_empty() {
+                "Publish exactly the SPF record shown for the domain, then check again.".to_owned()
+            } else {
+                format!(
+                    "Publish a TXT record at {domain}: v=spf1 {} ~all",
+                    networks.join(" ")
+                )
+            },
         );
     };
     if !records.is_empty() {

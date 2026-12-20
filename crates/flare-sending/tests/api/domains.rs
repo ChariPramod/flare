@@ -527,6 +527,12 @@ async fn health_joins_dns_checks_with_thirty_days_of_results() {
     let domain = format!("/domains/{}", api.test.domain_id);
     let health = api.get(&format!("{domain}/health")).await;
     assert_eq!(health["checks"]["dkim"], "fail", "{health}");
+    let findings = health["findings"].as_array().unwrap();
+    let spf = findings
+        .iter()
+        .find(|item| item["id"] == "spf_missing")
+        .unwrap();
+    assert!(!spf["fix"].as_str().unwrap().contains("v=spf1"), "{spf}");
     assert_eq!(health["reputation"]["status"], "not_enough_data");
     api.test.dns.set_txt(
         "_dmarc.example.com",
