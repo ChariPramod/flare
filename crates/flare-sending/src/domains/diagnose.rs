@@ -108,9 +108,14 @@ fn dkim_problem(expected: &str, values: &[String]) -> Option<String> {
     } else if !key.is_empty() && wanted.starts_with(key) {
         let length = value.chars().count();
         if length == TXT_PART {
-            format!("The DKIM value is cut off at {TXT_PART} characters. Paste the full value, or split it into quoted parts of at most {TXT_PART} characters if your DNS provider requires it.")
+            format!(
+                "The DKIM value is cut off at {TXT_PART} characters. Paste the full value, or split it into quoted parts of at most {TXT_PART} characters if your DNS provider requires it."
+            )
         } else {
-            format!("The DKIM value is cut off after {length} of {} characters. Paste the full value.", expected.len())
+            format!(
+                "The DKIM value is cut off after {length} of {} characters. Paste the full value.",
+                expected.len()
+            )
         }
     } else {
         "The DKIM record holds a different key. Replace its value with the one shown here.".into()
@@ -121,7 +126,10 @@ fn with_mechanisms(record: &str, missing: &[&str]) -> String {
     let mut terms: Vec<&str> = record.split_whitespace().collect();
     let end = terms
         .iter()
-        .position(|term| term.trim_start_matches(['-', '~', '?', '+']).eq_ignore_ascii_case("all"))
+        .position(|term| {
+            term.trim_start_matches(['-', '~', '?', '+'])
+                .eq_ignore_ascii_case("all")
+        })
         .unwrap_or(terms.len());
     for (offset, mechanism) in missing.iter().enumerate() {
         terms.insert(end + offset, mechanism);
@@ -133,7 +141,11 @@ fn mechanisms(record: &str) -> Vec<&str> {
     record
         .split_whitespace()
         .skip(1)
-        .filter(|term| !term.trim_start_matches(['-', '~', '?', '+']).eq_ignore_ascii_case("all"))
+        .filter(|term| {
+            !term
+                .trim_start_matches(['-', '~', '?', '+'])
+                .eq_ignore_ascii_case("all")
+        })
         .collect()
 }
 

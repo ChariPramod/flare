@@ -105,15 +105,29 @@ async fn open(app: &App, token: &str) -> Result<Shared> {
     received(app, id).await
 }
 
+#[derive(sqlx::FromRow)]
+struct Received {
+    mail_from: String,
+    rcpt_to: String,
+    subject: Option<String>,
+    raw_key: String,
+    created_at: DateTime<Utc>,
+}
+
 async fn received(app: &App, id: Uuid) -> Result<Shared> {
-    let row: Option<(String, String, Option<String>, String, DateTime<Utc>)> = sqlx::query_as(
+    let row: Option<Received> = sqlx::query_as(
         "select mail_from, rcpt_to, subject, raw_key, created_at from inbound_messages where id = $1",
     )
     .bind(id)
     .fetch_optional(&app.db)
     .await?;
-    let (from, to, subject, raw_key, created_at) =
-        row.ok_or_else(|| ApiError::not_found("Email"))?;
+    let Received {
+        mail_from: from,
+        rcpt_to: to,
+        subject,
+        raw_key,
+        created_at,
+    } = row.ok_or_else(|| ApiError::not_found("Email"))?;
     let raw = app.store.get(&raw_key, app.config.mime_max_bytes).await?;
     let bodies = inspect::bodies(&raw);
     Ok(Shared {

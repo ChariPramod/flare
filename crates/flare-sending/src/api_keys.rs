@@ -143,11 +143,10 @@ async fn create(
     let tenant = principal.tenant;
     let mut tx = app.tenant(tenant).await?;
     if let Some(domain_id) = input.domain_id {
-        let known: bool =
-            sqlx::query_scalar("select exists(select 1 from domains where id = $1)")
-                .bind(domain_id)
-                .fetch_one(&mut *tx)
-                .await?;
+        let known: bool = sqlx::query_scalar("select exists(select 1 from domains where id = $1)")
+            .bind(domain_id)
+            .fetch_one(&mut *tx)
+            .await?;
         if !known {
             return Err(ApiError::not_found("Domain"));
         }
@@ -229,11 +228,7 @@ async fn list(
     Ok(Json(page.finish(rows)))
 }
 
-async fn retrieve(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     principal.require_key_management()?;
     let mut tx = app.tenant(principal.tenant).await?;
     let key = load(&mut tx, id).await?;
@@ -296,20 +291,15 @@ async fn update(
     Ok(Json(json!({"object": "api_key", "id": id})))
 }
 
-async fn revoke(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn revoke(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     principal.require_key_management()?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let revoked = sqlx::query(
-        "update api_keys set revoked_at = now() where id = $1 and revoked_at is null",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    let revoked =
+        sqlx::query("update api_keys set revoked_at = now() where id = $1 and revoked_at is null")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
     if revoked == 0 {
         return Err(ApiError::not_found("API key"));
     }

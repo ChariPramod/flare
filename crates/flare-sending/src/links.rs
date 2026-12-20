@@ -31,16 +31,13 @@ pub fn sign(app: &App, target: Target, expires_at: DateTime<Utc>) -> Result<Stri
         exp: expires_at.timestamp(),
     };
     let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&link)?);
-    let signature = hmac_sha256(
-        app.config.jwt_secret.as_bytes(),
-        &[SCOPE, body.as_bytes()],
-    );
+    let signature = hmac_sha256(app.config.jwt_secret.as_bytes(), &[SCOPE, body.as_bytes()]);
     Ok(format!("{body}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
 pub fn open(app: &App, token: &str, now: DateTime<Utc>) -> Result<Target> {
     read(app, token)
-        .filter(|link| link.exp >= now.timestamp())
+        .filter(|link| link.exp > now.timestamp())
         .map(|link| link.target)
         .ok_or_else(|| {
             ApiError::new(

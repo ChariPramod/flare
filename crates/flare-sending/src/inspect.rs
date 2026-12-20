@@ -63,7 +63,10 @@ pub fn inspect(bodies: &Bodies) -> Findings {
         (Some(html), _) => anchors(html),
         (None, Some(text)) => URL
             .find_iter(text)
-            .map(|url| url.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?']))
+            .map(|url| {
+                url.as_str()
+                    .trim_end_matches(['.', ',', ';', ':', '!', '?'])
+            })
             .map(|url| Link {
                 url: url.to_owned(),
                 text: url.to_owned(),
@@ -192,10 +195,22 @@ mod tests {
     #[test]
     fn codes_are_found_where_people_put_them() {
         for (html, expected) in [
-            ("<p>Your verification code is <b>493021</b>. Order 88213 of 2026.</p>", "493021"),
-            ("<p>Votre code : 123 456</p><p>Tel +225 07-08-09</p>", "123456"),
-            ("<div>Use this code to sign in</div><h1>K7P-2QX</h1>", "K7P-2QX"),
-            ("<p>Welcome</p><p>551020</p><p>&copy; 2026 Acme, 10115 Berlin</p>", "551020"),
+            (
+                "<p>Your verification code is <b>493021</b>. Order 88213 of 2026.</p>",
+                "493021",
+            ),
+            (
+                "<p>Votre code : 123 456</p><p>Tel +225 07-08-09</p>",
+                "123456",
+            ),
+            (
+                "<div>Use this code to sign in</div><h1>K7P-2QX</h1>",
+                "K7P-2QX",
+            ),
+            (
+                "<p>Welcome</p><p>551020</p><p>&copy; 2026 Acme, 10115 Berlin</p>",
+                "551020",
+            ),
         ] {
             assert_eq!(from_html(html).codes, [expected], "{html}");
         }

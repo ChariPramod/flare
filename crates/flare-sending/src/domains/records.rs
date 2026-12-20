@@ -115,7 +115,13 @@ struct Postal {
 
 fn postal(config: &Config) -> Option<Postal> {
     let transports: Vec<Value> = serde_json::from_str(config.mail_transports.as_deref()?).ok()?;
-    let setting = |name: &str| config.env.get(name).filter(|value| !value.is_empty()).cloned();
+    let setting = |name: &str| {
+        config
+            .env
+            .get(name)
+            .filter(|value| !value.is_empty())
+            .cloned()
+    };
     let hostname = setting("POSTAL_HOSTNAME").unwrap_or_else(|| "postal.localhost".into());
     transports
         .iter()

@@ -58,7 +58,9 @@ impl Filter {
         let mut query = QueryBuilder::new(SUMMARY);
         query.push(CAPTURED);
         if let Some(domain_id) = principal.domain_id {
-            query.push(" and messages.domain_id = ").push_bind(domain_id);
+            query
+                .push(" and messages.domain_id = ")
+                .push_bind(domain_id);
         }
         if let Some(to) = &self.to {
             query
@@ -164,11 +166,7 @@ async fn view(app: &App, principal: &Principal, id: Uuid) -> Result<Value> {
     Ok(body)
 }
 
-async fn retrieve(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     view(&app, &principal, id).await.map(Json)
 }
 

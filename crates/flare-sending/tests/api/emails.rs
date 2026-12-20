@@ -107,7 +107,11 @@ async fn lists_filter_and_page_in_both_directions() {
         .to_string();
     let mut others = Vec::new();
     for index in 0..4 {
-        others.push(api.send(json!({"subject": format!("News {index}")})).await.to_string());
+        others.push(
+            api.send(json!({"subject": format!("News {index}")}))
+                .await
+                .to_string(),
+        );
     }
     others.reverse();
     for query in [
@@ -118,20 +122,34 @@ async fn lists_filter_and_page_in_both_directions() {
         "tag=kind:bill",
         "tag=kind",
     ] {
-        assert_eq!(ids(&api.get(&format!("/emails?{query}")).await), [invoice.clone()], "{query}");
+        assert_eq!(
+            ids(&api.get(&format!("/emails?{query}")).await),
+            [invoice.as_str()],
+            "{query}"
+        );
     }
     assert!(ids(&api.get("/emails?subject=100_").await).is_empty());
     assert!(ids(&api.get("/emails?status=delivered").await).is_empty());
     assert_eq!(ids(&api.get("/emails?status=queued").await).len(), 5);
     let domain = api.test.domain_id;
-    assert_eq!(ids(&api.get(&format!("/emails?domain_id={domain}&from=team@example.com")).await).len(), 5);
+    assert_eq!(
+        ids(&api
+            .get(&format!("/emails?domain_id={domain}&from=team@example.com"))
+            .await)
+        .len(),
+        5
+    );
     assert!(ids(&api.get("/emails?created_before=2020-01-01T00:00:00Z").await).is_empty());
     let first = api.get("/emails?limit=2").await;
     assert_eq!(ids(&first), others[..2]);
     assert_eq!(first["has_more"], true);
-    let next = api.get(&format!("/emails?limit=2&after={}", others[1])).await;
+    let next = api
+        .get(&format!("/emails?limit=2&after={}", others[1]))
+        .await;
     assert_eq!(ids(&next), others[2..]);
-    let back = api.get(&format!("/emails?limit=2&before={}", others[2])).await;
+    let back = api
+        .get(&format!("/emails?limit=2&before={}", others[2]))
+        .await;
     assert_eq!(ids(&back), others[..2]);
     api.call("GET", "/emails?limit=0", None).await.expect(422);
 }
@@ -143,7 +161,11 @@ async fn scheduled_emails_move_and_cancel() {
     let path = format!("/emails/{id}");
     assert_eq!(api.get(&path).await["last_event"], "scheduled");
     let moved = api
-        .call("PATCH", &path, Some(json!({"scheduled_at": "2099-01-01T00:00:00Z"})))
+        .call(
+            "PATCH",
+            &path,
+            Some(json!({"scheduled_at": "2099-01-01T00:00:00Z"})),
+        )
         .await;
     assert_eq!(moved.status, StatusCode::UNPROCESSABLE_ENTITY);
     let moved = api
@@ -159,7 +181,9 @@ async fn scheduled_emails_move_and_cancel() {
 #[tokio::test]
 async fn dry_runs_and_checks_send_nothing() {
     let api = Api::new().await;
-    let dry = api.post("/emails?dry_run=true", email(json!({})), 200).await;
+    let dry = api
+        .post("/emails?dry_run=true", email(json!({})), 200)
+        .await;
     assert_eq!(dry["dry_run"], true);
     assert_eq!(dry["recipients"][0]["address"], "ada@example.org");
     assert!(dry.get("id").is_none());
@@ -174,7 +198,10 @@ async fn dry_runs_and_checks_send_nothing() {
         .post("/emails/check", email(json!({"from": "no-reply@example.com", "subject": "ACT NOW!!! 100% FREE", "html": "<script>x</script><a href=\"http://bit.ly/x\">https://bank.com</a>"})), 200)
         .await;
     assert_eq!(clean["object"], "email_check");
-    assert!(clean["score"].as_i64() > spam["score"].as_i64(), "{clean} {spam}");
+    assert!(
+        clean["score"].as_i64() > spam["score"].as_i64(),
+        "{clean} {spam}"
+    );
     assert!(spam["findings"][0]["fix"].is_string());
     let missing = api
         .post("/emails/check", json!({"from": "team@example.com", "to": "ada@example.org", "template": {"id": "welcome"}}), 404)
@@ -195,17 +222,26 @@ async fn an_email_can_be_sent_again_with_its_files() {
         .send(json!({"cc": "bob@example.org", "attachments": [{"filename": "a.txt", "content": "aGVsbG8="}]}))
         .await;
     let again = api
-        .post(&format!("/emails/{id}/resend"), json!({"to": "eve@example.org"}), 200)
+        .post(
+            &format!("/emails/{id}/resend"),
+            json!({"to": "eve@example.org"}),
+            200,
+        )
         .await;
     assert_ne!(again["id"], json!(id));
-    let copy = api.get(&format!("/emails/{}", again["id"].as_str().unwrap())).await;
+    let copy = api
+        .get(&format!("/emails/{}", again["id"].as_str().unwrap()))
+        .await;
     assert_eq!(copy["to"], json!(["eve@example.org"]));
     assert_eq!(copy["cc"], Value::Null);
     assert_eq!(copy["html"], "<p>Hi Ada</p>");
     let url = copy["attachments"][0]["download_url"].as_str().unwrap();
     assert_eq!(&api.open(url).await.bytes[..], b"hello");
-    api.execute("update messages set request = request - 'html'").await;
-    let gone = api.post(&format!("/emails/{id}/resend"), json!({}), 422).await;
+    api.execute("update messages set request = request - 'html'")
+        .await;
+    let gone = api
+        .post(&format!("/emails/{id}/resend"), json!({}), 422)
+        .await;
     assert!(gone["hint"].as_str().unwrap().contains("store_content"));
 }
 
@@ -222,7 +258,10 @@ async fn attachment_links_are_signed_and_never_render() {
     assert_eq!(file["size"], 11);
     assert_eq!(file["content_type"], "text/html");
     let single = api
-        .get(&format!("/emails/{id}/attachments/{}", file["id"].as_str().unwrap()))
+        .get(&format!(
+            "/emails/{id}/attachments/{}",
+            file["id"].as_str().unwrap()
+        ))
         .await;
     assert_eq!(single["object"], "attachment");
     let url = single["download_url"].as_str().unwrap();
@@ -236,13 +275,19 @@ async fn attachment_links_are_signed_and_never_render() {
     let flipped = if token.starts_with('A') { "B" } else { "A" };
     let forged = api.open(&format!("{base}/{flipped}{}", &token[1..])).await;
     assert_eq!(forged.status, StatusCode::NOT_FOUND);
-    let share = api.post(&format!("/emails/{id}/share"), json!({}), 200).await;
+    let share = api
+        .post(&format!("/emails/{id}/share"), json!({}), 200)
+        .await;
     let share_token = share["url"].as_str().unwrap().rsplit('/').next().unwrap();
     let swapped = api.open(&format!("{base}/{share_token}")).await;
     assert_eq!(swapped.status, StatusCode::NOT_FOUND);
-    api.call("GET", &format!("/emails/{id}/attachments/{}", Uuid::new_v4()), None)
-        .await
-        .expect(404);
+    api.call(
+        "GET",
+        &format!("/emails/{id}/attachments/{}", Uuid::new_v4()),
+        None,
+    )
+    .await
+    .expect(404);
 }
 
 #[tokio::test]
@@ -267,8 +312,14 @@ async fn shared_previews_cannot_run_scripts() {
     assert!(policy.starts_with("sandbox ") && policy.contains("default-src 'none'"));
     assert!(!policy.contains("allow-scripts") && !policy.contains("allow-same-origin"));
     assert!(String::from_utf8_lossy(&content.bytes).contains("noopener noreferrer"));
+    let brief = api.post(&path, json!({"expires_in": "1s"}), 200).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let expired = api.open(brief["url"].as_str().unwrap()).await;
+    assert!(expired.status.is_client_error());
+    assert!(!String::from_utf8_lossy(&expired.bytes).contains("<iframe"));
     for expires_in in ["3 days", "0s", "soon"] {
-        api.post(&path, json!({ "expires_in": expires_in }), 422).await;
+        api.post(&path, json!({ "expires_in": expires_in }), 422)
+            .await;
     }
     let unknown = api.open(&format!("{url}x")).await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
@@ -309,8 +360,23 @@ async fn the_timeline_merges_every_source_in_order() {
         .map(|entry| entry["type"].as_str().unwrap())
         .filter(|kind| !kind.starts_with("email."))
         .collect();
-    assert_eq!(kinds, ["attempt.started", "smtp.step", "smtp.step", "attempt.finished"], "{timeline}");
-    assert_eq!(entries.iter().find(|entry| entry["type"] == "smtp.step").unwrap()["summary"], "EHLO (mx.example.org) 250 ok");
+    assert_eq!(
+        kinds,
+        [
+            "attempt.started",
+            "smtp.step",
+            "smtp.step",
+            "attempt.finished"
+        ],
+        "{timeline}"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .find(|entry| entry["type"] == "smtp.step")
+            .unwrap()["summary"],
+        "EHLO (mx.example.org) 250 ok"
+    );
     let content = api.get(&format!("/emails/{id}/content")).await;
     assert!(content["raw"].as_str().unwrap().contains("DKIM-Signature"));
 }
@@ -328,7 +394,11 @@ async fn limited_keys_and_other_tenants_see_nothing() {
         .to_owned();
     let (_, sender) = api
         .test
-        .create_key(api.test.tenant(), "sending_access", Some(api.test.domain_id))
+        .create_key(
+            api.test.tenant(),
+            "sending_access",
+            Some(api.test.domain_id),
+        )
         .await;
     let other_domain = api.test.create_domain(api.test.tenant(), "other.com").await;
     let (_, other_sender) = api
@@ -337,18 +407,28 @@ async fn limited_keys_and_other_tenants_see_nothing() {
         .await;
     let reads = [
         ("GET", format!("/emails/{id}"), None),
-        ("PATCH", format!("/emails/{id}"), Some(json!({"scheduled_at": "in 2 hours"}))),
+        (
+            "PATCH",
+            format!("/emails/{id}"),
+            Some(json!({"scheduled_at": "in 2 hours"})),
+        ),
         ("POST", format!("/emails/{id}/cancel"), Some(json!({}))),
         ("POST", format!("/emails/{id}/resend"), Some(json!({}))),
         ("POST", format!("/emails/{id}/share"), Some(json!({}))),
         ("GET", format!("/emails/{id}/content"), None),
         ("GET", format!("/emails/{id}/timeline"), None),
         ("GET", format!("/emails/{id}/attachments"), None),
-        ("GET", format!("/emails/{id}/attachments/{attachment}"), None),
+        (
+            "GET",
+            format!("/emails/{id}/attachments/{attachment}"),
+            None,
+        ),
         ("GET", format!("/test-inbox/{id}"), None),
     ];
     for (method, path, body) in reads {
-        let foreign = api.call_as(&stranger.key, method, &path, body.clone()).await;
+        let foreign = api
+            .call_as(&stranger.key, method, &path, body.clone())
+            .await;
         assert_eq!(foreign.status, StatusCode::NOT_FOUND, "{method} {path}");
         let limited = api.call_as(&sender, method, &path, body).await;
         assert_eq!(limited.status, StatusCode::UNAUTHORIZED, "{method} {path}");
@@ -356,8 +436,22 @@ async fn limited_keys_and_other_tenants_see_nothing() {
     }
     let listed = api.call_as(&stranger.key, "GET", "/emails", None).await;
     assert!(ids(&listed.expect(200)).is_empty());
-    assert_eq!(api.get(&format!("/emails/{id}")).await["last_event"], "scheduled");
-    api.call_as(&sender, "POST", "/emails", Some(email(json!({})))).await.expect(200);
-    api.call_as(&other_sender, "POST", "/emails", Some(email(json!({})))).await.expect(403);
-    api.call_as(&other_sender, "POST", "/emails/check", Some(email(json!({})))).await.expect(403);
+    assert_eq!(
+        api.get(&format!("/emails/{id}")).await["last_event"],
+        "scheduled"
+    );
+    api.call_as(&sender, "POST", "/emails", Some(email(json!({}))))
+        .await
+        .expect(200);
+    api.call_as(&other_sender, "POST", "/emails", Some(email(json!({}))))
+        .await
+        .expect(403);
+    api.call_as(
+        &other_sender,
+        "POST",
+        "/emails/check",
+        Some(email(json!({}))),
+    )
+    .await
+    .expect(403);
 }

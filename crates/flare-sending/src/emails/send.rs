@@ -175,14 +175,24 @@ pub async fn resend(
     }
     let stored = &email.row.request;
     if stored["html"].is_null() && stored["text"].is_null() {
-        return Err(
-            ApiError::validation("The content of this email was not stored, so it cannot be sent again.")
-                .hint("Turn on `store_content` with PATCH /settings to resend future emails."),
-        );
+        return Err(ApiError::validation(
+            "The content of this email was not stored, so it cannot be sent again.",
+        )
+        .hint("Turn on `store_content` with PATCH /settings to resend future emails."));
     }
     let mut request: Map<String, Value> = [
-        "from", "to", "cc", "bcc", "reply_to", "subject", "html", "text", "headers", "tags",
-        "topic_id", "traffic_class",
+        "from",
+        "to",
+        "cc",
+        "bcc",
+        "reply_to",
+        "subject",
+        "html",
+        "text",
+        "headers",
+        "tags",
+        "topic_id",
+        "traffic_class",
     ]
     .into_iter()
     .filter(|field| !stored[field].is_null())
@@ -208,10 +218,7 @@ pub async fn resend(
 }
 
 async fn load(app: &App, file: File) -> Result<Value> {
-    let content = app
-        .store
-        .get(&file.key, app.config.mime_max_bytes)
-        .await?;
+    let content = app.store.get(&file.key, app.config.mime_max_bytes).await?;
     Ok(json!({
         "filename": file.filename.as_deref().unwrap_or("attachment"),
         "content_type": file.content_type,

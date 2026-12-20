@@ -53,7 +53,13 @@ impl Api {
     ) -> TestResponse {
         let bearer = format!("Bearer {key}");
         self.test
-            .call_with(&self.router, method, path, body, &[("authorization", &bearer)])
+            .call_with(
+                &self.router,
+                method,
+                path,
+                body,
+                &[("authorization", &bearer)],
+            )
             .await
     }
 

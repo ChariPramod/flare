@@ -10,7 +10,10 @@ use axum::{
     http::{HeaderValue, Response, StatusCode, header},
 };
 use chrono::{DateTime, Duration, Utc};
-use flare_core::{ApiError, App, Id, Listing, Page, Params, Principal, Result, page::{Cursor, PageQuery}};
+use flare_core::{
+    ApiError, App, Id, Listing, Page, Params, Principal, Result,
+    page::{Cursor, PageQuery},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -149,10 +152,7 @@ pub async fn retrieve(
     Ok(Json(body))
 }
 
-pub async fn download(
-    State(app): State<App>,
-    Path(token): Path<String>,
-) -> Result<Response<Body>> {
+pub async fn download(State(app): State<App>, Path(token): Path<String>) -> Result<Response<Body>> {
     let missing = || ApiError::not_found("Attachment");
     let Target::Attachment { email, index } = links::open(&app, &token, Utc::now())? else {
         return Err(missing());
@@ -162,10 +162,7 @@ pub async fn download(
     if email.content_purged_at.is_some() {
         return Err(purged());
     }
-    let content = app
-        .store
-        .get(&file.key, app.config.mime_max_bytes)
-        .await?;
+    let content = app.store.get(&file.key, app.config.mime_max_bytes).await?;
     let mut response = Response::new(Body::from(content));
     let headers = response.headers_mut();
     let text = |value: &str, fallback: &'static str| {
@@ -183,7 +180,10 @@ pub async fn download(
         ),
     );
     for (name, value) in [
-        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::CACHE_CONTROL, "private, max-age=300"),
         (header::REFERRER_POLICY, "no-referrer"),

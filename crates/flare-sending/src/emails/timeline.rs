@@ -72,8 +72,14 @@ fn describe(kind: &str, data: &Value) -> String {
         "email.suppressed" => "Not sent because the address is suppressed".into(),
         "email.sent" => "Handed over to the recipient's mail server".into(),
         "email.delivered" => "Accepted by the recipient's mail server".into(),
-        "email.delivery_delayed" => with("Delivery is delayed and will be retried", detail("/delay/message")),
-        "email.bounced" => with("Bounced", detail("/bounce/message").or(detail("/diagnostic"))),
+        "email.delivery_delayed" => with(
+            "Delivery is delayed and will be retried",
+            detail("/delay/message"),
+        ),
+        "email.bounced" => with(
+            "Bounced",
+            detail("/bounce/message").or(detail("/diagnostic")),
+        ),
         "email.complained" => "Reported as spam by the recipient".into(),
         "email.failed" => with("Failed", detail("/failed/reason").or(detail("/reason"))),
         "email.opened" => "Opened".into(),
@@ -150,7 +156,10 @@ async fn attempts(tx: &mut Tx, id: Uuid) -> Result<Vec<Entry>> {
         entries.push(Entry {
             at: attempt.started_at,
             kind: "attempt.started".into(),
-            summary: format!("Attempt {} started over {}", attempt.ordinal, attempt.provider),
+            summary: format!(
+                "Attempt {} started over {}",
+                attempt.ordinal, attempt.provider
+            ),
             recipient: None,
             data: json!({"attempt": attempt.ordinal, "transport": attempt.provider}),
         });
@@ -202,11 +211,14 @@ async fn exchanges(tx: &mut Tx, id: Uuid) -> Result<Vec<Entry>> {
             at += Duration::milliseconds(step["ms"].as_i64().unwrap_or(0));
             let name = step["name"].as_str().unwrap_or("step");
             let host = exchange.host.as_deref().unwrap_or(&exchange.destination);
-            let reply = [step["code"].to_string(), step["reply"].as_str().unwrap_or_default().into()]
-                .into_iter()
-                .filter(|part| !part.is_empty() && part != "null")
-                .collect::<Vec<_>>()
-                .join(" ");
+            let reply = [
+                step["code"].to_string(),
+                step["reply"].as_str().unwrap_or_default().into(),
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty() && part != "null")
+            .collect::<Vec<_>>()
+            .join(" ");
             entries.push(Entry {
                 at,
                 kind: "smtp.step".into(),

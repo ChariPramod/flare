@@ -203,12 +203,7 @@ async fn prepare(app: &App, principal: &Principal, input: Create) -> Result<New>
     })
 }
 
-async fn insert(
-    app: &App,
-    tx: &mut Tx,
-    principal: &Principal,
-    new: New,
-) -> Result<Option<Domain>> {
+async fn insert(app: &App, tx: &mut Tx, principal: &Principal, new: New) -> Result<Option<Domain>> {
     let tenant = principal.tenant;
     let mut query = QueryBuilder::new(
         "insert into domains(org_id, environment_id, name, region, dkim_selector, dkim_public, dkim_private_cipher) values (",
@@ -295,9 +290,11 @@ async fn create(
         ));
     }
     flare_core::db::enter_tenant(&mut tx, principal.tenant).await?;
-    let domain = insert(&app, &mut tx, &principal, new).await?.ok_or_else(|| {
-        registered(&name).hint("It is already in this environment. Find it with GET /domains.")
-    })?;
+    let domain = insert(&app, &mut tx, &principal, new)
+        .await?
+        .ok_or_else(|| {
+            registered(&name).hint("It is already in this environment. Find it with GET /domains.")
+        })?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(domain.details(&app.config))))
 }
@@ -323,11 +320,7 @@ async fn list(
     ))
 }
 
-async fn retrieve(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     let domain = model::get(&app, principal.tenant, id).await?;
     Ok(Json(domain.details(&app.config)))
 }
@@ -402,10 +395,12 @@ async fn release(app: &App, tx: &mut Tx, domain: &Domain, actor: &str) -> Result
     .bind(domain.id)
     .execute(&mut **tx)
     .await?;
-    sqlx::query("update api_keys set revoked_at = now() where domain_id = $1 and revoked_at is null")
-        .bind(domain.id)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query(
+        "update api_keys set revoked_at = now() where domain_id = $1 and revoked_at is null",
+    )
+    .bind(domain.id)
+    .execute(&mut **tx)
+    .await?;
     sqlx::query("update domain_claims set status = 'canceled' where domain_id = $1 and status in ('pending', 'blocked')")
         .bind(domain.id)
         .execute(&mut **tx)
@@ -424,11 +419,7 @@ async fn release(app: &App, tx: &mut Tx, domain: &Domain, actor: &str) -> Result
     Ok(())
 }
 
-async fn remove(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn remove(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     let mut query = QueryBuilder::new("select ");
     query
         .push(COLUMNS)
@@ -450,7 +441,9 @@ async fn remove(
             "domain_in_use",
             "Emails from this domain are still waiting to be delivered.",
         )
-        .hint("Cancel scheduled emails, or wait until the queue is empty, then delete the domain."));
+        .hint(
+            "Cancel scheduled emails, or wait until the queue is empty, then delete the domain.",
+        ));
     }
     release(&app, &mut tx, &domain, &principal.actor_id().to_string()).await?;
     tx.commit().await?;

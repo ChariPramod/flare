@@ -91,7 +91,10 @@ fn status_at(records: &[Record], selector: Option<&str>, domain: &str) -> Option
 }
 
 fn refuse(domain: &str, records: &mut [Record]) {
-    for record in records.iter_mut().filter(|record| record.purpose == Purpose::Dkim) {
+    for record in records
+        .iter_mut()
+        .filter(|record| record.purpose == Purpose::Dkim)
+    {
         record.status = Status::Failed;
         record.problem = Some(format!(
             "The record is right, but another account has already verified {domain}. Prove that you own the domain with POST /domains/claim."
@@ -234,9 +237,18 @@ mod tests {
             let decision = decide("verified", 2, Status::TemporaryFailure, false);
             assert_eq!((decision.status, decision.attempts), ("verified", 2));
         }
-        assert_eq!(decide("verified", 0, Status::Failed, false).status, "verified");
-        assert_eq!(decide("verified", 1, Status::Failed, false).status, "verified");
-        assert_eq!(decide("verified", 2, Status::Failed, false).status, "failed");
+        assert_eq!(
+            decide("verified", 0, Status::Failed, false).status,
+            "verified"
+        );
+        assert_eq!(
+            decide("verified", 1, Status::Failed, false).status,
+            "verified"
+        );
+        assert_eq!(
+            decide("verified", 2, Status::Failed, false).status,
+            "failed"
+        );
     }
 
     #[test]
@@ -250,7 +262,13 @@ mod tests {
             }
         }
         assert!(waited > 3 * DAY && waited < 4 * DAY, "{waited}");
-        assert_eq!(decide("failed", attempts, Status::Failed, false).status, "failed");
-        assert_eq!(decide("failed", attempts, Status::Verified, true).status, "verified");
+        assert_eq!(
+            decide("failed", attempts, Status::Failed, false).status,
+            "failed"
+        );
+        assert_eq!(
+            decide("failed", attempts, Status::Verified, true).status,
+            "verified"
+        );
     }
 }

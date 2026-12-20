@@ -9,20 +9,64 @@ use serde_json::{Value, json};
 
 const TXT_PART: usize = 255;
 const PROVIDERS: [(&str, &str, &str); 15] = [
-    (".ns.cloudflare.com", "Cloudflare", "https://dash.cloudflare.com/?to=/:account/:zone/dns"),
-    (".awsdns-", "Amazon Route 53", "https://console.aws.amazon.com/route53/v2/hostedzones"),
-    (".domaincontrol.com", "GoDaddy", "https://dcc.godaddy.com/control/portfolio/{zone}/settings?tab=dns"),
-    (".registrar-servers.com", "Namecheap", "https://ap.www.namecheap.com/Domains/DomainControlPanel/{zone}/advancedns"),
-    (".googledomains.com", "Google Cloud DNS", "https://console.cloud.google.com/net-services/dns/zones"),
-    (".squarespacedns.com", "Squarespace", "https://account.squarespace.com/domains"),
-    (".vercel-dns.com", "Vercel", "https://vercel.com/dashboard/domains"),
-    (".digitalocean.com", "DigitalOcean", "https://cloud.digitalocean.com/networking/domains/{zone}"),
+    (
+        ".ns.cloudflare.com",
+        "Cloudflare",
+        "https://dash.cloudflare.com/?to=/:account/:zone/dns",
+    ),
+    (
+        ".awsdns-",
+        "Amazon Route 53",
+        "https://console.aws.amazon.com/route53/v2/hostedzones",
+    ),
+    (
+        ".domaincontrol.com",
+        "GoDaddy",
+        "https://dcc.godaddy.com/control/portfolio/{zone}/settings?tab=dns",
+    ),
+    (
+        ".registrar-servers.com",
+        "Namecheap",
+        "https://ap.www.namecheap.com/Domains/DomainControlPanel/{zone}/advancedns",
+    ),
+    (
+        ".googledomains.com",
+        "Google Cloud DNS",
+        "https://console.cloud.google.com/net-services/dns/zones",
+    ),
+    (
+        ".squarespacedns.com",
+        "Squarespace",
+        "https://account.squarespace.com/domains",
+    ),
+    (
+        ".vercel-dns.com",
+        "Vercel",
+        "https://vercel.com/dashboard/domains",
+    ),
+    (
+        ".digitalocean.com",
+        "DigitalOcean",
+        "https://cloud.digitalocean.com/networking/domains/{zone}",
+    ),
     (".azure-dns.", "Azure DNS", "https://portal.azure.com"),
     (".ui-dns.", "IONOS", "https://my.ionos.com/domains"),
     (".ovh.", "OVHcloud", "https://www.ovh.com/manager"),
-    (".gandi.net", "Gandi", "https://admin.gandi.net/domain/{zone}/records"),
-    (".porkbun.com", "Porkbun", "https://porkbun.com/account/domains"),
-    (".wixdns.net", "Wix", "https://www.wix.com/my-account/domains"),
+    (
+        ".gandi.net",
+        "Gandi",
+        "https://admin.gandi.net/domain/{zone}/records",
+    ),
+    (
+        ".porkbun.com",
+        "Porkbun",
+        "https://porkbun.com/account/domains",
+    ),
+    (
+        ".wixdns.net",
+        "Wix",
+        "https://www.wix.com/my-account/domains",
+    ),
     (".hetzner.", "Hetzner", "https://dns.hetzner.com"),
 ];
 
@@ -42,7 +86,9 @@ async fn locate(dns: &dyn Dns, domain: &str) -> Zone {
                 nameservers,
             };
         }
-        name = name.split_once('.').map_or(registrable, |(_, parent)| parent);
+        name = name
+            .split_once('.')
+            .map_or(registrable, |(_, parent)| parent);
     }
 }
 
@@ -77,7 +123,10 @@ fn line(record: &Record) -> Option<String> {
         return Some(format!(
             "; {}: {}",
             record.name,
-            record.problem.as_deref().unwrap_or("Change this record by hand.")
+            record
+                .problem
+                .as_deref()
+                .unwrap_or("Change this record by hand.")
         ));
     }
     let published = record.purpose == Purpose::Dmarc && record.status == Status::Verified;

@@ -5,9 +5,8 @@ use regex::Regex;
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::LazyLock};
 
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([A-Za-z][A-Za-z0-9_]*)\s*=\s*(\S.*)$").expect("valid pattern")
-});
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([A-Za-z][A-Za-z0-9_]*)\s*=\s*(\S.*)$").expect("valid pattern"));
 const POLICIES: [&str; 3] = ["none", "quarantine", "reject"];
 
 #[derive(Clone, Debug, Serialize)]
@@ -59,10 +58,14 @@ fn parse(value: &str) -> Option<Policy> {
         tags.get(name)
             .is_none_or(|value| options.contains(&value.as_str()))
     };
-    let percent = tags.get("pct").is_none_or(|value| {
-        value.parse::<u8>().is_ok_and(|percent| percent <= 100)
-    });
-    if !allowed("sp", &POLICIES) || !allowed("adkim", &["r", "s"]) || !allowed("aspf", &["r", "s"]) || !percent {
+    let percent = tags
+        .get("pct")
+        .is_none_or(|value| value.parse::<u8>().is_ok_and(|percent| percent <= 100));
+    if !allowed("sp", &POLICIES)
+        || !allowed("adkim", &["r", "s"])
+        || !allowed("aspf", &["r", "s"])
+        || !percent
+    {
         return None;
     }
     let mode = |name: &str| tags.get(name).cloned().unwrap_or_else(|| "r".into());
@@ -111,7 +114,10 @@ pub async fn resolve(dns: &dyn Dns, domain: &str, now: DateTime<Utc>) -> Evidenc
                 ..evidence("temporary_failure", candidate)
             };
         };
-        let found: Vec<String> = values.into_iter().filter(|value| claims_dmarc(value)).collect();
+        let found: Vec<String> = values
+            .into_iter()
+            .filter(|value| claims_dmarc(value))
+            .collect();
         return match &found[..] {
             [] => continue,
             [value] => match parse(value) {
@@ -154,19 +160,32 @@ impl Evidence {
             None => (Status::Verified, None),
             Some("dns_unavailable") => (
                 Status::TemporaryFailure,
-                Some(format!("The DNS servers for {} did not answer. We will check again shortly.", record.name)),
+                Some(format!(
+                    "The DNS servers for {} did not answer. We will check again shortly.",
+                    record.name
+                )),
             ),
             Some("multiple_records") => (
                 Status::Failed,
-                Some(format!("{} DMARC records exist at _dmarc.{}. Keep only one, or receivers ignore them all.", self.found.len(), self.record_domain)),
+                Some(format!(
+                    "{} DMARC records exist at _dmarc.{}. Keep only one, or receivers ignore them all.",
+                    self.found.len(),
+                    self.record_domain
+                )),
             ),
             Some("malformed") => (
                 Status::Failed,
-                Some(format!("The DMARC record at _dmarc.{} is not valid. It must start with `v=DMARC1;` and have a `p` tag set to none, quarantine or reject.", self.record_domain)),
+                Some(format!(
+                    "The DMARC record at _dmarc.{} is not valid. It must start with `v=DMARC1;` and have a `p` tag set to none, quarantine or reject.",
+                    self.record_domain
+                )),
             ),
             Some(_) => (
                 Status::Failed,
-                Some(format!("No DMARC record exists at {}. Gmail and Yahoo require one from bulk senders.", record.name)),
+                Some(format!(
+                    "No DMARC record exists at {}. Gmail and Yahoo require one from bulk senders.",
+                    record.name
+                )),
             ),
         };
         Record {
@@ -191,7 +210,10 @@ mod tests {
     fn policies_are_read_strictly() {
         let policy = |value: &str| parse(value).map(|parsed| parsed.policy);
         assert_eq!(policy("v=DMARC1; p=none").as_deref(), Some("none"));
-        assert_eq!(policy(" v = DMARC1;p=reject;pct=50; ").as_deref(), Some("reject"));
+        assert_eq!(
+            policy(" v = DMARC1;p=reject;pct=50; ").as_deref(),
+            Some("reject")
+        );
         for value in [
             "v=DMARC1",
             "p=none; v=DMARC1",
@@ -212,7 +234,10 @@ mod tests {
         let evidence = resolve(&dns, "mail.acme.com", Utc::now()).await;
         assert_eq!(evidence.policy.as_deref(), Some("quarantine"));
         assert!(evidence.inherited);
-        dns.set_txt("_dmarc.mail.acme.com", &["v=DMARC1; p=none", "v=DMARC1; p=none"]);
+        dns.set_txt(
+            "_dmarc.mail.acme.com",
+            &["v=DMARC1; p=none", "v=DMARC1; p=none"],
+        );
         let evidence = resolve(&dns, "mail.acme.com", Utc::now()).await;
         assert_eq!(evidence.error, Some("multiple_records"));
     }

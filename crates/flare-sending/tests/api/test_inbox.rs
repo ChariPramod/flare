@@ -14,7 +14,10 @@ async fn captured_emails_are_parsed_for_tests() {
     assert_eq!(ids(&found), [id.to_string()]);
     let email = api.get(&format!("/test-inbox/{id}")).await;
     assert_eq!(email["codes"], json!(["493021"]));
-    assert_eq!(email["links"], json!([{"url": "https://example.com/verify?t=1", "text": "Verify"}]));
+    assert_eq!(
+        email["links"],
+        json!([{"url": "https://example.com/verify?t=1", "text": "Verify"}])
+    );
     let cleared = api.call("DELETE", "/test-inbox", None).await.expect(200);
     assert_eq!(cleared["count"], 2);
     assert!(ids(&api.get("/test-inbox").await).is_empty());
@@ -31,12 +34,23 @@ async fn waiting_returns_as_soon_as_the_email_arrives() {
         tokio::time::sleep(Duration::from_millis(300)).await;
         api.send(json!({"subject": "Welcome aboard"})).await
     };
-    let (found, id) = tokio::join!(api.get("/test-inbox/wait?to=ada@example.org&subject=welcome&timeout=20"), arrive);
+    let (found, id) = tokio::join!(
+        api.get("/test-inbox/wait?to=ada@example.org&subject=welcome&timeout=20"),
+        arrive
+    );
     assert_eq!(found["id"], json!(id));
     assert!(started.elapsed() < Duration::from_secs(5));
-    let missed = api.call("GET", "/test-inbox/wait?subject=never&timeout=1", None).await.expect(408);
-    assert!(missed["hint"].as_str().unwrap().contains("Welcome aboard"), "{missed}");
-    api.call("GET", "/test-inbox/wait?timeout=61", None).await.expect(422);
+    let missed = api
+        .call("GET", "/test-inbox/wait?subject=never&timeout=1", None)
+        .await
+        .expect(408);
+    assert!(
+        missed["hint"].as_str().unwrap().contains("Welcome aboard"),
+        "{missed}"
+    );
+    api.call("GET", "/test-inbox/wait?timeout=61", None)
+        .await
+        .expect(422);
 }
 
 #[tokio::test]
@@ -51,22 +65,50 @@ async fn settings_and_inboxes_belong_to_one_environment() {
     let id = api.send(json!({})).await;
     let before = api.get("/settings").await;
     assert_eq!(before["delivery_mode"], "capture");
-    let missing = api.call("PATCH", "/settings", Some(json!({"delivery_mode": "redirect"}))).await.expect(422);
+    let missing = api
+        .call(
+            "PATCH",
+            "/settings",
+            Some(json!({"delivery_mode": "redirect"})),
+        )
+        .await
+        .expect(422);
     assert!(missing["hint"].is_string());
     let changed = api
         .call("PATCH", "/settings", Some(json!({"delivery_mode": "redirect", "redirect_to": "Dev@Example.com", "store_content": false, "content_retention_days": 7})))
         .await
         .expect(200);
-    assert_eq!(changed, json!({"object": "settings", "delivery_mode": "redirect", "redirect_to": "dev@example.com", "store_content": false, "content_retention_days": 7}));
+    assert_eq!(
+        changed,
+        json!({"object": "settings", "delivery_mode": "redirect", "redirect_to": "dev@example.com", "store_content": false, "content_retention_days": 7})
+    );
     assert_eq!(api.get("/settings").await, changed);
-    for body in [json!({"delivery_mode": "off"}), json!({"content_retention_days": 0}), json!({"redirect_to": "x"}), json!({"mode": "live"})] {
+    for body in [
+        json!({"delivery_mode": "off"}),
+        json!({"content_retention_days": 0}),
+        json!({"redirect_to": "x"}),
+        json!({"mode": "live"}),
+    ] {
         api.call("PATCH", "/settings", Some(body)).await.expect(422);
     }
     for key in [&production_key, &stranger.key] {
-        assert_eq!(api.call_as(key, "GET", "/settings", None).await.expect(200), before);
-        assert!(ids(&api.call_as(key, "GET", "/test-inbox", None).await.expect(200)).is_empty());
-        api.call_as(key, "DELETE", "/test-inbox", None).await.expect(200);
-        api.call_as(key, "GET", &format!("/test-inbox/{id}"), None).await.expect(404);
+        assert_eq!(
+            api.call_as(key, "GET", "/settings", None).await.expect(200),
+            before
+        );
+        assert!(
+            ids(&api
+                .call_as(key, "GET", "/test-inbox", None)
+                .await
+                .expect(200))
+            .is_empty()
+        );
+        api.call_as(key, "DELETE", "/test-inbox", None)
+            .await
+            .expect(200);
+        api.call_as(key, "GET", &format!("/test-inbox/{id}"), None)
+            .await
+            .expect(404);
     }
     assert_eq!(ids(&api.get("/test-inbox").await), [id.to_string()]);
 }

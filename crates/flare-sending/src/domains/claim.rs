@@ -35,7 +35,11 @@ impl Claim {
     }
 
     fn describe(&self) -> Value {
-        let status = if self.expired() { "expired" } else { &self.status };
+        let status = if self.expired() {
+            "expired"
+        } else {
+            &self.status
+        };
         json!({
             "object": "domain_claim",
             "id": self.id,
@@ -256,10 +260,12 @@ pub async fn verify(
     .bind(claim.id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("update domains set next_check_at = now(), verification_attempts = 0 where id = $1")
-        .bind(claim.domain_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "update domains set next_check_at = now(), verification_attempts = 0 where id = $1",
+    )
+    .bind(claim.domain_id)
+    .execute(&mut *tx)
+    .await?;
     audit::record(
         &mut tx,
         &principal,

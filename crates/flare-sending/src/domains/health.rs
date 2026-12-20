@@ -18,7 +18,12 @@ fn outcome(findings: &[Finding], area: &str) -> &'static str {
     match worst {
         Some(Severity::High) => "fail",
         Some(Severity::Medium | Severity::Low) => "warn",
-        None if findings.iter().any(|finding| finding.id == "dns_unavailable") => "unknown",
+        None if findings
+            .iter()
+            .any(|finding| finding.id == "dns_unavailable") =>
+        {
+            "unknown"
+        }
         None => "pass",
     }
 }

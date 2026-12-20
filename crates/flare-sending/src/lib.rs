@@ -35,10 +35,6 @@ pub fn jobs(_app: &App) -> Vec<Job> {
             Duration::from_secs(30),
             api_keys::revoke_expired,
         ),
-        Job::new(
-            "check-domains",
-            Duration::from_secs(5),
-            domains::check_due,
-        ),
+        Job::new("check-domains", Duration::from_secs(5), domains::check_due),
     ]
 }

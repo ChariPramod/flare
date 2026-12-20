@@ -18,14 +18,27 @@ async fn suppressions_follow_resend() {
     assert_eq!(found["email"], "ada@example.org");
     assert_eq!(found["origin"], "manual");
     let sent = api.send(json!({})).await;
-    assert_eq!(api.get(&format!("/emails/{sent}")).await["last_event"], "suppressed");
-    let removed = api.call("DELETE", "/suppressions/ada@example.org", None).await.expect(200);
-    assert_eq!(removed, json!({"object": "suppression", "id": id, "deleted": true}));
-    api.call("GET", &format!("/suppressions/{id}"), None).await.expect(404);
-    let events: Vec<String> = sqlx::query_scalar("select type from event_outbox where type like 'suppression.%' order by created_at")
-        .fetch_all(&api.test.app.db)
+    assert_eq!(
+        api.get(&format!("/emails/{sent}")).await["last_event"],
+        "suppressed"
+    );
+    let removed = api
+        .call("DELETE", "/suppressions/ada@example.org", None)
         .await
-        .unwrap();
+        .expect(200);
+    assert_eq!(
+        removed,
+        json!({"object": "suppression", "id": id, "deleted": true})
+    );
+    api.call("GET", &format!("/suppressions/{id}"), None)
+        .await
+        .expect(404);
+    let events: Vec<String> = sqlx::query_scalar(
+        "select type from event_outbox where type like 'suppression.%' order by created_at",
+    )
+    .fetch_all(&api.test.app.db)
+    .await
+    .unwrap();
     assert_eq!(events, ["suppression.added", "suppression.removed"]);
 }
 
@@ -37,17 +50,27 @@ async fn bounces_and_complaints_cannot_be_removed() {
         .execute(&api.test.app.db)
         .await
         .unwrap();
-    let refused = api.call("DELETE", "/suppressions/gone@example.org", None).await.expect(409);
+    let refused = api
+        .call("DELETE", "/suppressions/gone@example.org", None)
+        .await
+        .expect(409);
     assert_eq!(refused["name"], "suppression_protected");
     assert!(refused["hint"].is_string());
     let added = api
-        .post("/suppressions/batch/add", json!({"emails": ["a@example.org", "b@example.org", "A@example.org"]}), 201)
+        .post(
+            "/suppressions/batch/add",
+            json!({"emails": ["a@example.org", "b@example.org", "A@example.org"]}),
+            201,
+        )
         .await;
     let added_ids = ids(&added);
     assert_eq!(added_ids[0], added_ids[2]);
     let bounced = api.get("/suppressions?origin=bounce").await;
     assert_eq!(bounced["data"][0]["email"], "gone@example.org");
-    assert_eq!(ids(&api.get("/suppressions?origin=manual&limit=1").await).len(), 1);
+    assert_eq!(
+        ids(&api.get("/suppressions?origin=manual&limit=1").await).len(),
+        1
+    );
     let removed = api
         .post(
             "/suppressions/batch/remove",
@@ -58,7 +81,11 @@ async fn bounces_and_complaints_cannot_be_removed() {
     assert_eq!(ids(&removed), added_ids[..2]);
     assert_eq!(removed["errors"][0]["index"], 1);
     assert_eq!(ids(&api.get("/suppressions").await).len(), 1);
-    for invalid in [json!({}), json!({"emails": []}), json!({"emails": ["x"], "ids": ["y"]})] {
+    for invalid in [
+        json!({}),
+        json!({"emails": []}),
+        json!({"emails": ["x"], "ids": ["y"]}),
+    ] {
         api.post("/suppressions/batch/remove", invalid, 422).await;
     }
 }
@@ -67,13 +94,22 @@ async fn bounces_and_complaints_cannot_be_removed() {
 async fn another_organization_has_its_own_list() {
     let api = Api::new().await;
     let stranger = api.stranger().await;
-    let added = api.post("/suppressions", json!({"email": "ada@example.org"}), 201).await;
+    let added = api
+        .post("/suppressions", json!({"email": "ada@example.org"}), 201)
+        .await;
     let path = format!("/suppressions/{}", added["id"].as_str().unwrap());
     for path in [path.as_str(), "/suppressions/ada@example.org"] {
-        api.call_as(&stranger.key, "GET", path, None).await.expect(404);
-        api.call_as(&stranger.key, "DELETE", path, None).await.expect(404);
+        api.call_as(&stranger.key, "GET", path, None)
+            .await
+            .expect(404);
+        api.call_as(&stranger.key, "DELETE", path, None)
+            .await
+            .expect(404);
     }
-    let listed = api.call_as(&stranger.key, "GET", "/suppressions", None).await.expect(200);
+    let listed = api
+        .call_as(&stranger.key, "GET", "/suppressions", None)
+        .await
+        .expect(200);
     assert!(ids(&listed).is_empty());
     api.get(&path).await;
 }

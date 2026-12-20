@@ -89,8 +89,13 @@ async fn list(
         before: filter.before,
     })?;
     let mut query = QueryBuilder::new(model::SUMMARY);
-    for domain_id in [principal.domain_id, filter.domain_id].into_iter().flatten() {
-        query.push(" and messages.domain_id = ").push_bind(domain_id);
+    for domain_id in [principal.domain_id, filter.domain_id]
+        .into_iter()
+        .flatten()
+    {
+        query
+            .push(" and messages.domain_id = ")
+            .push_bind(domain_id);
     }
     if let Some(status) = &filter.status {
         query
@@ -159,11 +164,7 @@ struct RecipientView {
     error: Option<String>,
 }
 
-async fn retrieve(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     let email = model::load(&mut tx, &principal, id).await?;
     let recipients: Vec<RecipientView> = sqlx::query_as(
@@ -217,11 +218,7 @@ async fn reschedule(
     Ok(Json(json!({"object": "email", "id": id})))
 }
 
-async fn cancel(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
+async fn cancel(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     change_schedule(&app, &principal, id, None).await?;
     Ok(Json(json!({"object": "email", "id": id})))
 }
