@@ -157,13 +157,15 @@ impl Engine {
 mod tests {
     use super::*;
 
+    const EXAMPLE: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+
     #[test]
     fn calls_are_signed_like_webhooks() {
         let call = Call {
             url: "https://example.com/".parse().unwrap(),
             id: "msg_p5jXN8AQM9LWM0D4loKWxJek".into(),
             body: r#"{"test": 2432232314}"#.into(),
-            secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw".into(),
+            secret: EXAMPLE.into(),
         };
         let headers = headers(&call, 1_614_265_330).unwrap();
         assert_eq!(

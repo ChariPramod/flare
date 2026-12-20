@@ -136,10 +136,11 @@ async fn lists_send_their_cursor() {
     assert_eq!(server.seen()[0].0, "/emails?after=abc&limit=5");
 }
 
+const EXAMPLE: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+
 #[test]
 fn webhooks_are_verified() {
-    let secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
-    let verifier = Verifier::new(secret).unwrap();
+    let verifier = Verifier::new(EXAMPLE).unwrap();
     assert_eq!(
         verifier.sign(
             "msg_p5jXN8AQM9LWM0D4loKWxJek",
