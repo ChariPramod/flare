@@ -1,10 +1,12 @@
 use crate::support::*;
 use flare_mail::{
-    smtp::{Target, TlsPolicy, Verdict, deliver, deliver_trusting},
+    smtp::{Target, TlsPolicy, Verdict, deliver, deliver_trusting, deliver_until},
     smtp_server::ServerOptions,
+    tls::public_roots,
 };
 use std::{net::IpAddr, time::Duration};
-use tokio::io::AsyncWriteExt;
+use tokio::{io::AsyncWriteExt, sync::mpsc};
+use tokio_util::sync::CancellationToken;
 
 const FROM: &str = "bounce@example.org";
 const RAW: &[u8] = b"Subject: Hi\r\n\r\n.hidden dot\r\nBye\r\n";
@@ -109,6 +111,51 @@ async fn opportunistic_tls_accepts_any_certificate() {
     assert_eq!(verdicts(&exchange), [Verdict::Accepted]);
     assert!(exchange.tls_version.is_some());
     assert!(server.messages()[0].tls);
+}
+
+#[tokio::test]
+async fn stopping_cuts_only_conversations_without_the_final_dot() {
+    for (last_command, verdict, code) in [
+        ("DATA", Verdict::Transient, Some("4.3.2")),
+        ("message", Verdict::Accepted, Some("2.0.0")),
+    ] {
+        let stop = CancellationToken::new();
+        let stopper = stop.clone();
+        let (heard, mut rest) = mpsc::unbounded_channel();
+        let port = fake(move |_, mut peer| {
+            let (stopper, heard) = (stopper.clone(), heard.clone());
+            async move {
+                peer.say("220 fake\r\n").await;
+                peer.answer(&[
+                    ("EHLO", "250 fake\r\n"),
+                    ("MAIL", "250 ok\r\n"),
+                    ("RCPT", "250 ok\r\n"),
+                ])
+                .await;
+                assert_eq!(peer.hear().await, "DATA");
+                if last_command == "message" {
+                    peer.say("354 go\r\n").await;
+                    peer.hear_message().await;
+                }
+                stopper.cancel();
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                peer.say("250 2.0.0 taken\r\n").await;
+                heard.send(peer.hear().await).unwrap();
+            }
+        })
+        .await;
+        let to = people(&["a"]);
+        let roots = public_roots();
+        let exchange = deliver_until(&target(port), FROM, &to, RAW, roots, &stop).await;
+        assert_eq!(verdicts(&exchange), [verdict]);
+        assert_eq!(exchange.recipients[0].enhanced_code.as_deref(), code);
+        let farewell = if verdict == Verdict::Accepted {
+            "QUIT"
+        } else {
+            ""
+        };
+        assert_eq!(rest.recv().await.unwrap(), farewell);
+    }
 }
 
 async fn accept_everything(mut peer: Peer, greeting: &str) {

@@ -65,7 +65,11 @@ pub async fn through_relay() -> (TestApp, MailServer) {
 
 pub async fn directly() -> (TestApp, MailServer) {
     let server = MailServer::start().await;
-    let port = server.port.to_string();
+    (directly_to(server.port).await, server)
+}
+
+pub async fn directly_to(port: u16) -> TestApp {
+    let port = port.to_string();
     let extra = [
         ("MAIL_DIRECT_PORT", port.as_str()),
         ("MAIL_DIRECT_ALLOW_PRIVATE_IPS", "true"),
@@ -76,7 +80,7 @@ pub async fn directly() -> (TestApp, MailServer) {
     }
     let local = IpAddr::V4(Ipv4Addr::LOCALHOST);
     test.dns.set_ips("mx.example.org", &[local]);
-    (test, server)
+    test
 }
 
 pub fn publish_dns(test: &TestApp) {

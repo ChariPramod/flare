@@ -1,6 +1,9 @@
 use crate::{
     mta_sts::{self, Mode, Policy, PolicyCache},
-    smtp::{Exchange, RecipientResult, Step, Target, TlsPolicy, Verdict, deliver_trusting},
+    smtp::{
+        Exchange, RecipientResult, STOPPED, STOPPED_CODE, Step, Target, TlsPolicy, Verdict,
+        deliver_until,
+    },
 };
 use flare_core::{
     dns::Dns,
@@ -12,6 +15,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const MAX_HOSTS: usize = 5;
@@ -67,6 +71,14 @@ impl Undeliverable {
     }
 }
 
+async fn unless_stopped<T>(
+    stop: &CancellationToken,
+    work: impl Future<Output = T>,
+) -> Result<T, Undeliverable> {
+    let stopped = || Undeliverable::new(Verdict::Transient, STOPPED_CODE, STOPPED.into());
+    stop.run_until_cancelled(work).await.ok_or_else(stopped)
+}
+
 impl Direct<'_> {
     pub async fn deliver(
         &self,
@@ -75,8 +87,20 @@ impl Direct<'_> {
         to: &[String],
         raw: &[u8],
     ) -> Vec<Exchange> {
+        self.deliver_until(domain, from, to, raw, &CancellationToken::new())
+            .await
+    }
+
+    pub async fn deliver_until(
+        &self,
+        domain: &str,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+        stop: &CancellationToken,
+    ) -> Vec<Exchange> {
         let started = Instant::now();
-        let hosts = self.hosts(domain).await;
+        let hosts = unless_stopped(stop, self.hosts(domain)).await.flatten();
         let lookup = Step {
             name: "mx_lookup".into(),
             code: None,
@@ -87,7 +111,7 @@ impl Direct<'_> {
             ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         };
         let mut exchanges = match hosts {
-            Ok(hosts) => self.walk(domain, &hosts, from, to, raw).await,
+            Ok(hosts) => self.walk(domain, &hosts, from, to, raw, stop).await,
             Err(problem) => vec![problem.exchange(domain, None, to)],
         };
         if let Some(first) = exchanges.first_mut() {
@@ -128,22 +152,27 @@ impl Direct<'_> {
         from: &str,
         to: &[String],
         raw: &[u8],
+        stop: &CancellationToken,
     ) -> Vec<Exchange> {
-        let policy = mta_sts::policy(self.dns, self.http, self.policies, domain)
-            .await
-            .filter(|policy| policy.mode == Mode::Enforce);
+        let policy = mta_sts::policy(self.dns, self.http, self.policies, domain);
+        let policy = match unless_stopped(stop, policy).await {
+            Ok(policy) => policy.filter(|policy| policy.mode == Mode::Enforce),
+            Err(problem) => return vec![problem.exchange(domain, None, to)],
+        };
         let mut exchanges = Vec::new();
         for host in hosts {
-            let exchange = match self.target(host, policy.as_ref()).await {
+            let target = unless_stopped(stop, self.target(host, policy.as_ref())).await;
+            let exchange = match target.flatten() {
                 Err(problem) => problem.exchange(domain, Some(host), to),
                 Ok(target) => {
                     let roots = self.roots.clone();
-                    let mut exchange = deliver_trusting(&target, from, to, raw, roots).await;
+                    let mut exchange = deliver_until(&target, from, to, raw, roots, stop).await;
                     domain.clone_into(&mut exchange.destination);
                     exchange
                 }
             };
-            let try_next = exchange.failed_before_envelope()
+            let try_next = !stop.is_cancelled()
+                && exchange.failed_before_envelope()
                 && exchange
                     .recipients
                     .iter()

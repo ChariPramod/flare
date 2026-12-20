@@ -11,7 +11,7 @@ use anyhow::Context;
 use flare_core::App;
 use flare_mail::{
     mta_sts::MemoryCache,
-    smtp::{Exchange, RecipientResult, Verdict},
+    smtp::{Exchange, RecipientResult, STOPPED, STOPPED_CODE, Verdict},
 };
 use serde_json::{Value, json};
 use std::{
@@ -19,6 +19,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 
 const TLS_ANSWER_LIFETIME: Duration = Duration::from_secs(300);
 
@@ -27,6 +28,7 @@ pub struct Envelope<'a> {
     pub to: &'a [String],
     pub raw: &'a [u8],
     pub require_tls: bool,
+    pub stop: &'a CancellationToken,
 }
 
 #[derive(Debug, Default)]
@@ -38,7 +40,19 @@ pub struct Report {
     pub retry_after: Option<u64>,
 }
 
+pub fn is_stopped(result: &RecipientResult) -> bool {
+    result.code.is_none() && result.enhanced_code.as_deref() == Some(STOPPED_CODE)
+}
+
 impl Report {
+    fn stopped(to: &[String]) -> Self {
+        let mut report = Self::uniform(to, Verdict::Transient, STOPPED);
+        for recipient in &mut report.recipients {
+            recipient.enhanced_code = Some(STOPPED_CODE.into());
+        }
+        report
+    }
+
     pub fn uniform(to: &[String], verdict: Verdict, reply: &str) -> Self {
         Self {
             recipients: to
@@ -160,6 +174,9 @@ impl Client {
     }
 
     pub async fn send(&self, app: &App, instance: &Instance, envelope: &Envelope<'_>) -> Report {
+        if envelope.stop.is_cancelled() {
+            return Report::stopped(envelope.to);
+        }
         match &instance.settings {
             Settings::Direct(direct) => direct::send(app, direct, &self.policies, envelope).await,
             Settings::Smtp(smtp) => relay::send(app, instance, smtp, envelope).await,

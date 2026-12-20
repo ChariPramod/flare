@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 const MAX_BATCH: usize = 100;
 const SELECT: &str = "select suppressions.id, suppressions.address, suppressions.reason, suppressions.protected, suppressions.created_at,
-    case when suppressions.protected then (
+    case when suppressions.reason <> 'manual' then (
         select r.message_id from message_recipients r
         join messages m on m.id = r.message_id and m.org_id = r.org_id
         where r.org_id = suppressions.org_id and r.address = suppressions.address and r.status in ('bounced', 'complained')

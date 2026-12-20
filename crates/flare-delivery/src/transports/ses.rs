@@ -189,6 +189,7 @@ mod tests {
     use axum::{Json, Router, http::HeaderMap, routing::post};
     use serde_json::Value;
     use tokio::net::TcpListener;
+    use tokio_util::sync::CancellationToken;
 
     #[test]
     fn signatures_match_the_published_vector() {
@@ -231,6 +232,7 @@ mod tests {
             to: &to,
             raw: b"raw",
             require_tls: false,
+            stop: &CancellationToken::new(),
         };
         let client = reqwest::Client::new();
         let report = send(&client, &endpoint, &instance, &ses, &envelope).await;

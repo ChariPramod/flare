@@ -1,4 +1,5 @@
 use crate::{
+    feedback::EMAILED_SOURCES,
     policy::{evaluate_feedback, lock_policy},
     state::{State, summarize},
     suppression,
@@ -70,6 +71,12 @@ pub(crate) struct Change {
     pub occurred_at: DateTime<Utc>,
     pub data: Value,
     pub retrying: bool,
+}
+
+impl Change {
+    pub fn is_verified(&self) -> bool {
+        !EMAILED_SOURCES.contains(&self.source.as_str())
+    }
 }
 
 pub async fn record(app: &App, event: DeliveryEvent) -> Result<bool> {
@@ -361,7 +368,8 @@ async fn is_repeated_feedback(
         "select exists(select 1 from delivery_events
             where message_id = $1 and recipient is not distinct from $2 and type = $3
                 and (source, source_id) is distinct from ($4, $5)
-                and (type = 'complained' or data->>'classification' = $6))",
+                and (type = 'complained' or data->>'classification' = $6)
+                and (source <> all($7) or $4 = any($7)))",
     )
     .bind(message_id)
     .bind(&change.recipient)
@@ -369,6 +377,7 @@ async fn is_repeated_feedback(
     .bind(&change.source)
     .bind(&change.source_id)
     .bind(change.data["classification"].as_str())
+    .bind(&EMAILED_SOURCES[..])
     .fetch_one(&mut **tx)
     .await
 }

@@ -9,6 +9,7 @@ use crate::{
         email, emitted, emitted_kinds, message, recipient, run_job, send, status, suppression,
     },
 };
+use chrono::{DateTime, TimeDelta, Utc};
 use flare_core::{auth::Actor, testing::TestApp};
 use flare_delivery::{Submission, feedback::parse_return_path, submit, transports::Transports};
 use serde_json::json;
@@ -76,15 +77,15 @@ async fn only_failed_recipients_are_retried() {
     assert_eq!(server.times_asked(to[1]), 1);
     assert_eq!(server.times_asked(to[2]), 2);
     let attempts = attempts(&test, id).await;
-    assert_eq!(attempts[0].1, "accepted");
-    assert_eq!(
-        attempts[1],
-        (
-            "relay-main".into(),
-            "transient_failure".into(),
-            json!([to[2]])
-        )
-    );
+    let outcomes: Vec<_> = attempts
+        .iter()
+        .map(|(_, status, recipients)| (status.as_str(), recipients.clone()))
+        .collect();
+    let delayed = ("transient_failure", json!([to[2]]));
+    assert_eq!(outcomes.len(), 4);
+    assert!(outcomes.contains(&("accepted", json!([to[0]]))));
+    assert!(outcomes.contains(&("permanent_failure", json!([to[1]]))));
+    assert_eq!(outcomes[3], delayed);
     let kinds = emitted_kinds(&test.app, id).await;
     let delayed = kinds
         .iter()
@@ -97,7 +98,7 @@ async fn only_failed_recipients_are_retried() {
     .fetch_one(&test.app.db)
     .await
     .unwrap();
-    assert_eq!(steps, 2);
+    assert_eq!(steps, 4);
 }
 
 #[tokio::test]
@@ -177,6 +178,60 @@ async fn direct_delivery_needs_evidence_and_reports_each_domain() {
         bounce["bounce"]["diagnosticCode"],
         json!(["smtp; 550 5.1.1 User unknown"])
     );
+}
+
+#[tokio::test]
+async fn required_tls_of_one_domain_does_not_pause_the_others() {
+    let (test, server) = directly().await;
+    publish_dns(&test);
+    let jobs = flare_delivery::jobs(&test.app);
+    let job = jobs.iter().find(|job| job.name == "mail-dispatch").unwrap();
+    set_policy(&test, "update domains set enforce_tls = true").await;
+    let strict = send(&test, &["a@example.org"]).await;
+    job.run_once(&test.app).await.unwrap();
+    assert_eq!(status(&test.app, strict).await, "delivery_delayed");
+    set_policy(&test, "update domains set enforce_tls = false").await;
+    let relaxed = send(&test, &["b@example.org"]).await;
+    job.run_once(&test.app).await.unwrap();
+    assert_eq!(status(&test.app, relaxed).await, "delivered");
+    assert_eq!(server.received().len(), 1);
+}
+
+fn header<'a>(raw: &'a str, name: &str) -> Vec<&'a str> {
+    let (headers, _) = raw.split_once("\r\n\r\n").unwrap();
+    let lines = headers.split("\r\n");
+    lines.filter_map(|line| line.strip_prefix(name)).collect()
+}
+
+#[tokio::test]
+async fn scheduled_mail_is_dated_and_signed_when_it_leaves() {
+    let (test, server) = through_relay().await;
+    let mut request = email(&["b@example.net"]);
+    request["scheduled_at"] = json!(Utc::now() + TimeDelta::days(20));
+    let principal = test.principal();
+    let sent = submit(&test.app, &principal, vec![request], Submission::default()).await;
+    let id = sent.unwrap().data[0].id;
+    let immediate = send(&test, &["a@example.org"]).await;
+    dispatch(&test).await;
+    let key = message(&test.app, immediate).await["mime_key"].clone();
+    let stored = test.app.store.get(key.as_str().unwrap(), 1_000_000).await;
+    assert!(server.received()[0].raw.starts_with(&stored.unwrap()));
+
+    set_policy(&test, "update domains set dkim_selector = 'rotated'").await;
+    let due: DateTime<Utc> = sqlx::query_scalar(
+        "update messages set scheduled_at = now() - interval '1 hour', next_attempt_at = now()
+         where id = $1 returning scheduled_at",
+    )
+    .bind(id)
+    .fetch_one(&test.app.db)
+    .await
+    .unwrap();
+    dispatch(&test).await;
+    let received = server.received();
+    let raw = std::str::from_utf8(&received[1].raw).unwrap();
+    assert!(raw.contains(" s=rotated;"));
+    assert_eq!(header(raw, "DKIM-Signature:").len(), 1);
+    assert_eq!(header(raw, "Date: "), [due.to_rfc2822()]);
 }
 
 #[tokio::test]
@@ -265,14 +320,13 @@ async fn pacing_lets_part_of_a_message_through() {
     let id = send(&test, &["a@example.org", "b@example.org", "c@example.org"]).await;
     dispatch(&test).await;
     dispatch_again(&test, id).await;
-    assert_eq!(server.received().len(), 1);
-    assert_eq!(server.received()[0].to.len(), 2);
+    assert_eq!(server.received().len(), 2);
     let first = message(&test.app, id).await;
     assert_eq!(first["status"], "held");
     assert_eq!(first["hold_reason"], "sending_rate_limited");
     let second = send(&test, &["d@example.org"]).await;
     dispatch(&test).await;
-    assert_eq!(server.received().len(), 1);
+    assert_eq!(server.received().len(), 2);
     assert!(message(&test.app, second).await["claim_id"].is_null());
 
     set_policy(
@@ -299,6 +353,53 @@ async fn a_lowered_daily_limit_holds_queued_mail() {
     dispatch_again(&test, first).await;
     dispatch_again(&test, second).await;
     assert_eq!(server.received().len(), 2);
+}
+
+async fn rotate(test: &TestApp, from: Uuid) -> Uuid {
+    let (next, _) = test.create_key(test.tenant(), "full_access", None).await;
+    sqlx::query(
+        "update api_keys set replaced_by = $2, expires_at = now() - interval '1 hour',
+            revoked_at = now() - interval '1 hour' where id = $1",
+    )
+    .bind(from)
+    .bind(next)
+    .execute(&test.app.db)
+    .await
+    .unwrap();
+    next
+}
+
+#[tokio::test]
+async fn mail_survives_the_rotation_of_its_key_but_not_its_revocation() {
+    let (test, server) = through_relay().await;
+    let mut ids = Vec::new();
+    for to in ["a@example.org", "b@example.org", "c@example.org"] {
+        ids.push(send(&test, &[to]).await);
+    }
+    set_policy(&test, "update messages set next_attempt_at = 'infinity'").await;
+    let second = rotate(&test, test.key_id).await;
+    let third = rotate(&test, second).await;
+    dispatch_again(&test, ids[0]).await;
+    assert_eq!(status(&test.app, ids[0]).await, "sent");
+
+    let revoke = async |key: Uuid| {
+        sqlx::query("update api_keys set revoked_at = now() where id = $1")
+            .bind(key)
+            .execute(&test.app.db)
+            .await
+            .unwrap();
+    };
+    revoke(third).await;
+    dispatch_again(&test, ids[1]).await;
+    let reason = message(&test.app, ids[1]).await["hold_reason"].clone();
+    assert_eq!(reason, "credential_unavailable");
+
+    set_policy(&test, "update api_keys set revoked_at = null").await;
+    revoke(test.key_id).await;
+    dispatch_again(&test, ids[2]).await;
+    let reason = message(&test.app, ids[2]).await["hold_reason"].clone();
+    assert_eq!(reason, "credential_unavailable");
+    assert_eq!(server.received().len(), 1);
 }
 
 #[tokio::test]

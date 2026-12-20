@@ -103,7 +103,11 @@ pub(crate) async fn react(
         }
         _ => Reason::UnknownBounce,
     };
-    protect(tx, tenant, message_id, address, reason).await
+    let source = Source {
+        message_id,
+        is_verified: change.is_verified(),
+    };
+    suppress(tx, tenant, address, reason, source).await
 }
 
 async fn soft_bounces(
@@ -130,12 +134,17 @@ async fn soft_bounces(
     .await
 }
 
-async fn protect(
+struct Source {
+    message_id: Uuid,
+    is_verified: bool,
+}
+
+async fn suppress(
     tx: &mut Tx,
     tenant: Tenant,
-    message_id: Uuid,
     address: &str,
     reason: Reason,
+    source: Source,
 ) -> Result<()> {
     let previous: Option<(String, bool)> = sqlx::query_as(
         "select reason, protected from suppressions where org_id = $1 and address = $2 for update",
@@ -144,24 +153,23 @@ async fn protect(
     .bind(address)
     .fetch_optional(&mut **tx)
     .await?;
-    let next = match &previous {
-        Some((current, _)) => Reason::parse(current).max(reason),
-        None => reason,
-    };
-    if previous
-        .as_ref()
-        .is_some_and(|(current, protected)| *protected && current == next.as_str())
-    {
-        return Ok(());
+    let mut next = reason;
+    if let Some((current, protected)) = &previous {
+        next = next.max(Reason::parse(current));
+        let unchanged = *protected == source.is_verified && current == next.as_str();
+        if unchanged || (*protected && !source.is_verified) {
+            return Ok(());
+        }
     }
     let (id, created_at): (Uuid, DateTime<Utc>) = sqlx::query_as(
-        "insert into suppressions(org_id, address, reason, protected) values ($1, $2, $3, true)
-         on conflict (org_id, address) do update set reason = excluded.reason, protected = true
+        "insert into suppressions(org_id, address, reason, protected) values ($1, $2, $3, $4)
+         on conflict (org_id, address) do update set reason = excluded.reason, protected = excluded.protected
          returning id, created_at",
     )
     .bind(tenant.org_id)
     .bind(address)
     .bind(next.as_str())
+    .bind(source.is_verified)
     .fetch_one(&mut **tx)
     .await?;
     let kind = if previous.is_some() {
@@ -169,8 +177,8 @@ async fn protect(
     } else {
         "suppression.added"
     };
-    let data = json!({"id": id, "email": address, "origin": next.origin(), "source_id": message_id,
-        "created_at": created_at, "reason": next.as_str(), "protected": true});
+    let data = json!({"id": id, "email": address, "origin": next.origin(), "source_id": source.message_id,
+        "created_at": created_at, "reason": next.as_str(), "protected": source.is_verified});
     emit_all(tx, tenant, vec![(kind.to_owned(), data)]).await?;
     Ok(())
 }

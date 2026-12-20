@@ -4,15 +4,15 @@ use super::{
 };
 use crate::{
     events::emit_all,
-    feedback::return_path,
+    feedback::{recipient_return_path, return_path},
     policy::{SendingPolicy, load_policy, lock_policy, recipients_used},
-    readiness::Sender,
+    readiness::{Domain, Sender},
     request::is_test_address,
     routes::{Registered, Snapshot, check_pinned},
     transports::{Envelope, Instance, Report, Settings},
 };
 use anyhow::Result;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use flare_core::{App, db::Tx};
 use flare_mail::{address::domain_of, smtp::Verdict};
 use serde_json::{Value, json};
@@ -23,13 +23,14 @@ use std::{
     time::Duration,
 };
 use tokio::sync::OwnedSemaphorePermit;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub enum Decision {
     Settled,
     Paced(Duration),
     Needs(Need),
-    Send(Plan),
+    Send(Box<Plan>),
 }
 
 pub enum Need {
@@ -43,7 +44,8 @@ pub struct Plan {
     pub redrives: i32,
     pub groups: Vec<Group>,
     pub leftover: bool,
-    require_tls: bool,
+    pub domain: Domain,
+    pub date: DateTime<Utc>,
 }
 
 pub struct Group {
@@ -67,27 +69,30 @@ impl Group {
         app: &App,
         raw: Option<&[u8]>,
         plan: &Plan,
+        stop: &CancellationToken,
     ) -> Report {
         let Some(raw) = raw else {
             let reply = "The stored message could not be read.";
             return Report::uniform(&self.to, Verdict::Transient, reply);
         };
+        let require_tls = plan.domain.enforce_tls;
         let envelope = Envelope {
             from: &self.from,
             to: &self.to,
             raw,
-            require_tls: plan.require_tls,
+            require_tls,
+            stop,
         };
         let domain = self.to.first().map(|address| domain_of(address));
         let Some(domain) = domain.filter(|_| self.instance.sends_per_domain()) else {
             return engine.client.send(app, &self.instance, &envelope).await;
         };
-        if let Some(reason) = engine.destinations.pause_reason(domain) {
+        if let Some(reason) = engine.destinations.pause_reason(domain, require_tls) {
             let reply = format!("{domain} is refusing connections for now: {reason}");
             return Report::uniform(&self.to, Verdict::Transient, &reply);
         }
         let report = engine.client.send(app, &self.instance, &envelope).await;
-        engine.destinations.observe(domain, &report);
+        engine.destinations.observe(domain, require_tls, &report);
         report
     }
 }
@@ -102,6 +107,7 @@ struct Message {
     submitting_key_id: Option<Uuid>,
     route_snapshot: Option<Value>,
     redrives: i32,
+    scheduled_at: DateTime<Utc>,
     waiting_seconds: f64,
     #[sqlx(flatten)]
     audience: Audience,
@@ -111,7 +117,7 @@ impl Message {
     async fn lock(tx: &mut Tx, claim: &Claim) -> sqlx::Result<Option<Self>> {
         sqlx::query_as(
             "select domain_id, mime_key, envelope_from, hold_reason, traffic_class, submitting_key_id,
-                route_snapshot, redrives, contact_id, broadcast_id, automation_run_id, audience_topic_id,
+                route_snapshot, redrives, scheduled_at, contact_id, broadcast_id, automation_run_id, audience_topic_id,
                 extract(epoch from now() - scheduled_at)::float8 as waiting_seconds
              from messages where id = $1 and claim_id = $2 and lease_until > now()
                 and status not in ('canceled', 'failed', 'suppressed') for update",
@@ -140,7 +146,7 @@ impl History {
     async fn load(tx: &mut Tx, claim: &Claim, redrives: i32) -> sqlx::Result<Self> {
         sqlx::query_as(
             "select instance_id, status, recipients from transport_attempts
-             where message_id = $1 and retry_cycle = $2",
+             where message_id = $1 and retry_cycle = $2 and not diagnostics ? 'stopped'",
         )
         .bind(claim.id)
         .bind(redrives)
@@ -224,8 +230,15 @@ async fn credential_blocker(
     let mut may_send_critical = false;
     if let Some(key_id) = message.submitting_key_id {
         let key: Option<(Option<String>, bool)> = sqlx::query_as(
-            "select mail_traffic_class, critical_sending from api_keys
-             where id = $1 and revoked_at is null for share",
+            "with recursive chain as (
+                select id, replaced_by, revoked_at, expires_at from api_keys where id = $1
+                union all
+                select next.id, next.replaced_by, next.revoked_at, next.expires_at
+                from chain join api_keys next on next.id = chain.replaced_by
+                where chain.revoked_at = chain.expires_at
+             )
+             select mail_traffic_class, critical_sending from api_keys
+             where id in (select id from chain) and revoked_at is null for share",
         )
         .bind(key_id)
         .fetch_optional(&mut **tx)
@@ -278,7 +291,7 @@ fn check(
     app: &App,
     sender: &Sender,
     instance: &Arc<Instance>,
-    from: &str,
+    mail_from: &str,
 ) -> Check {
     if let Some(reason) = sender.blocker(&app.config, instance, Utc::now()) {
         return Check::Blocked(reason);
@@ -295,7 +308,7 @@ fn check(
     };
     let question = Question {
         domain: sender.domain.clone(),
-        mail_from: domain_of(from).to_owned(),
+        mail_from: mail_from.to_owned(),
         sources: direct.source_ips.clone(),
     };
     match engine.evidence.known(&question) {
@@ -323,11 +336,16 @@ struct Selector<'a> {
 }
 
 impl Selector<'_> {
-    fn envelope_from(&self, instance: &Instance) -> String {
+    fn return_host(&self, instance: &Instance) -> Option<String> {
         let host = self.sender.domain.return_host(&self.app.config);
-        match host.filter(|_| instance.receives_bounces()) {
-            Some(host) => return_path(self.app, self.claim.id, &host),
-            None => self.message.envelope_from.clone(),
+        host.filter(|_| instance.receives_bounces())
+    }
+
+    fn envelope_from(&self, return_host: Option<&str>, to: &[String]) -> String {
+        match (return_host, to) {
+            (None, _) => self.message.envelope_from.clone(),
+            (Some(host), [only]) => recipient_return_path(self.app, self.claim.id, only, host),
+            (Some(host), _) => return_path(self.app, self.claim.id, host),
         }
     }
 
@@ -353,14 +371,18 @@ impl Selector<'_> {
             if takers.is_empty() {
                 continue;
             }
-            let from = self.envelope_from(instance);
-            match check(self.engine, self.app, self.sender, instance, &from) {
+            let return_host = self.return_host(instance);
+            let mail_from = return_host
+                .as_deref()
+                .unwrap_or_else(|| domain_of(&self.message.envelope_from));
+            match check(self.engine, self.app, self.sender, instance, mail_from) {
                 Check::Needs(need) => return Err(need),
                 Check::Blocked(reason) => {
                     selection.blocked.get_or_insert(reason);
                 }
                 Check::Ready => {
-                    self.assign(&mut selection, instance, takers, &from, last_transport);
+                    let host = return_host.as_deref();
+                    self.assign(&mut selection, instance, takers, host, last_transport);
                     pending = rest;
                 }
             }
@@ -379,7 +401,7 @@ impl Selector<'_> {
         selection: &mut Selection,
         instance: &Arc<Instance>,
         takers: Vec<String>,
-        from: &str,
+        return_host: Option<&str>,
         last_transport: bool,
     ) {
         let mut group = |to: Vec<String>, permit| {
@@ -390,14 +412,20 @@ impl Selector<'_> {
                     .iter()
                     .map(|address| (address.clone(), self.history.attempts(instance, address)))
                     .collect(),
+                from: self.envelope_from(return_host, &to),
                 to,
                 last_transport,
-                from: from.to_owned(),
                 _permit: permit,
             });
         };
         if !instance.sends_per_domain() {
-            group(takers, None);
+            if return_host.is_none() {
+                group(takers, None);
+                return;
+            }
+            for address in takers {
+                group(vec![address], None);
+            }
             return;
         }
         let mut domains: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -649,11 +677,12 @@ pub async fn admit(engine: &Engine, app: &App, claim: &Claim) -> Result<Decision
     }
     insert_attempts(&mut tx, claim, message.redrives, &groups).await?;
     tx.commit().await?;
-    Ok(Decision::Send(Plan {
+    Ok(Decision::Send(Box::new(Plan {
         mime_key: message.mime_key,
         redrives: message.redrives,
         groups,
         leftover: allowance.cut,
-        require_tls: sender.domain.enforce_tls,
-    }))
+        domain: sender.domain,
+        date: message.scheduled_at,
+    })))
 }

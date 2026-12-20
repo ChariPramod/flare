@@ -1,6 +1,9 @@
 use super::{Envelope, Instance, Report, config::Smtp};
 use flare_core::App;
-use flare_mail::smtp::{Target, TlsPolicy, Verdict, deliver};
+use flare_mail::{
+    smtp::{Target, TlsPolicy, Verdict, deliver_until},
+    tls::public_roots,
+};
 use std::{net::IpAddr, time::Duration};
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,6 +42,14 @@ pub async fn send(app: &App, instance: &Instance, smtp: &Smtp, envelope: &Envelo
         source_ip: None,
         timeout: STEP_TIMEOUT,
     };
-    let exchange = deliver(&target, envelope.from, envelope.to, envelope.raw).await;
+    let exchange = deliver_until(
+        &target,
+        envelope.from,
+        envelope.to,
+        envelope.raw,
+        public_roots(),
+        envelope.stop,
+    )
+    .await;
     Report::from_exchanges(vec![exchange])
 }

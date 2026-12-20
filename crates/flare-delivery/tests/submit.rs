@@ -2,6 +2,7 @@ use flare_core::{Principal, testing::TestApp};
 use flare_delivery::{Submission, submit, submit::change_schedule};
 use mail_parser::MessageParser;
 use serde_json::{Value, json};
+use std::{pin::pin, time::Duration};
 use uuid::Uuid;
 
 fn email() -> Value {
@@ -164,6 +165,73 @@ async fn capture_mode_accepts_any_sender_but_scoped_keys_stay_scoped() {
         .await
         .unwrap_err();
     assert_eq!(refused.status, 403);
+}
+
+fn from_new_domains(count: usize) -> Vec<Value> {
+    (0..count)
+        .map(|index| {
+            let mut request = email();
+            request["from"] = format!("team@new{index}.example").into();
+            request
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn keys_of_new_domains_are_made_outside_transactions() {
+    let test = TestApp::new().await;
+    let principal = test.principal();
+    let requests = from_new_domains(5);
+    let mut submission = pin!(submit(
+        &test.app,
+        &principal,
+        requests,
+        Submission::default()
+    ));
+    let (mut samples, mut open) = (0, 0);
+    loop {
+        tokio::select! {
+            outcome = &mut submission => {
+                assert_eq!(outcome.unwrap().data.len(), 5);
+                break;
+            }
+            () = tokio::time::sleep(Duration::from_millis(5)) => {}
+        }
+        let is_open: bool = sqlx::query_scalar(
+            "select exists(select 1 from pg_stat_activity
+                where datname = current_database() and state = 'idle in transaction')",
+        )
+        .fetch_one(&test.app.db)
+        .await
+        .unwrap();
+        samples += 1;
+        open += usize::from(is_open);
+    }
+    assert!(samples > 10, "{samples}");
+    assert!(open * 2 < samples, "{open} of {samples}");
+}
+
+#[tokio::test]
+async fn one_request_adds_a_limited_number_of_domains() {
+    let test = TestApp::new().await;
+    let submission = Submission {
+        permissive: true,
+        batch: true,
+        ..Submission::default()
+    };
+    let principal = test.principal();
+    let batch = || {
+        let mut requests = from_new_domains(7);
+        requests.push(email());
+        submit(&test.app, &principal, requests, submission.clone())
+    };
+    let first = batch().await.unwrap();
+    assert_eq!(first.data.len(), 6);
+    let refused: Vec<usize> = first.errors.iter().map(|error| error.index).collect();
+    assert_eq!(refused, [5, 6]);
+    assert!(first.errors[0].message.contains("at most 5 new domains"));
+    let second = batch().await.unwrap();
+    assert_eq!((second.data.len(), second.errors.len()), (8, 0));
 }
 
 async fn publish_template(test: &TestApp, variables: Value) {

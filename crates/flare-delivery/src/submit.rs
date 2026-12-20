@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 const MAX_BATCH: usize = 100;
 const MAX_KEY: usize = 256;
+const MAX_NEW_DOMAINS: usize = 5;
 
 #[derive(Clone, Debug)]
 pub struct Campaign {
@@ -239,8 +240,17 @@ pub async fn prepare(
     let created_at = Utc::now();
     let mut items = Vec::new();
     let mut errors = Vec::new();
+    let mut new_domains = 0;
     for (index, request) in requests.into_iter().enumerate() {
-        match prepare_one(app, principal, request, &submission, created_at).await {
+        let prepared = prepare_one(
+            app,
+            principal,
+            request,
+            &submission,
+            created_at,
+            &mut new_domains,
+        );
+        match prepared.await {
             Ok(item) => items.push((index, item)),
             Err(error) if submission.permissive && !error.is_internal() => {
                 errors.push(ItemError {
@@ -271,9 +281,10 @@ async fn prepare_one(
     request: Value,
     submission: &Submission,
     now: DateTime<Utc>,
+    new_domains: &mut usize,
 ) -> Result<Item> {
     let request = EmailRequest::parse(request)?;
-    let draft = draft(app, principal, request, now).await?;
+    let draft = draft(app, principal, request, now, new_domains).await?;
     let files = load_files(app, &draft.request).await?;
     let raw = render_mime(app, principal.tenant, &draft, &files, submission, now)?;
     if raw.len() > app.config.mime_max_bytes {
@@ -329,6 +340,7 @@ async fn draft(
     principal: &Principal,
     mut request: EmailRequest,
     now: DateTime<Utc>,
+    new_domains: &mut usize,
 ) -> Result<Draft> {
     let mut tx = app.tenant(principal.tenant).await?;
     let settings = EnvironmentSettings::load(app, &mut tx, principal.tenant).await?;
@@ -353,18 +365,20 @@ async fn draft(
         .bind(sender.domain())
         .fetch_optional(&mut *tx)
         .await?;
+    tx.commit().await?;
+    let captured = settings.delivery_mode == DeliveryMode::Capture;
     let domain = match domain {
         Some(domain) => domain,
-        None if settings.delivery_mode == DeliveryMode::Capture
-            && principal.domain_id.is_none() =>
-        {
-            create_capture_domain(app, &mut tx, principal.tenant, sender.domain()).await?
+        None if captured && principal.domain_id.is_none() => {
+            if *new_domains == MAX_NEW_DOMAINS {
+                return Err(too_many_domains(sender.domain()));
+            }
+            *new_domains += 1;
+            create_capture_domain(app, principal.tenant, sender.domain()).await?
         }
         None => return Err(unverified(sender.domain())),
     };
-    tx.commit().await?;
     principal.require_send(domain.id)?;
-    let captured = settings.delivery_mode == DeliveryMode::Capture;
     if (domain.status != "verified" || !domain.sending) && !captured {
         return Err(unverified(&domain.name));
     }
@@ -396,17 +410,21 @@ fn unverified(domain: &str) -> ApiError {
     .hint("Add the domain with POST /domains, publish its DNS records, then POST /domains/{id}/verify. To test without a domain, set the environment's delivery mode to `capture`.")
 }
 
-async fn create_capture_domain(
-    app: &App,
-    tx: &mut Tx,
-    tenant: Tenant,
-    name: &str,
-) -> Result<Domain> {
+fn too_many_domains(domain: &str) -> ApiError {
+    ApiError::validation(format!(
+        "The `{domain}` domain is new, and one request can use at most {MAX_NEW_DOMAINS} new domains."
+    ))
+    .hint("Send the emails from the other new domains in another request.")
+}
+
+async fn create_capture_domain(app: &App, tenant: Tenant, name: &str) -> Result<Domain> {
     let pair = tokio::task::spawn_blocking(DkimPair::generate_rsa)
         .await
         .context("key generation stopped")??;
     let scope = format!("{}/{}", tenant.org_id, tenant.environment_id);
     let selector = format!("flare{}", &Uuid::new_v4().simple().to_string()[..12]);
+    let private_cipher = app.cipher.encrypt(&pair.private_pem, &scope)?;
+    let mut tx = app.tenant(tenant).await?;
     sqlx::query(
         "insert into domains(org_id, environment_id, name, dkim_selector, dkim_public, dkim_private_cipher)
          values ($1, $2, $3, $4, $5, $6) on conflict (org_id, environment_id, name) do nothing",
@@ -416,13 +434,15 @@ async fn create_capture_domain(
     .bind(name)
     .bind(selector)
     .bind(pair.public_key)
-    .bind(app.cipher.encrypt(&pair.private_pem, &scope)?)
-    .execute(&mut **tx)
+    .bind(private_cipher)
+    .execute(&mut *tx)
     .await?;
-    Ok(sqlx::query_as(DOMAIN_COLUMNS)
+    let domain = sqlx::query_as(DOMAIN_COLUMNS)
         .bind(name)
-        .fetch_one(&mut **tx)
-        .await?)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(domain)
 }
 
 #[derive(sqlx::FromRow)]
@@ -590,6 +610,7 @@ fn render_mime(
     now: DateTime<Utc>,
 ) -> Result<Vec<u8>> {
     let request = &draft.request;
+    let date = draft.scheduled_at.unwrap_or(now);
     let base_url = if draft.sandbox {
         app.config.tracking_url.clone()
     } else {
@@ -610,7 +631,7 @@ fn render_mime(
                     clicks: draft.domain.click_tracking,
                     base_url: &base_url,
                     secret: &app.config.jwt_secret,
-                    now,
+                    now: date,
                 },
             )
         })
@@ -621,7 +642,7 @@ fn render_mime(
     }
     let raw = mime::build(&mime::Message {
         message_id: &format!("{}@{}", draft.id, draft.domain.name),
-        date: now,
+        date,
         from: &draft.sender,
         to: &EmailRequest::mailboxes("to", &request.to)?,
         cc: &EmailRequest::mailboxes("cc", &request.cc)?,

@@ -18,20 +18,23 @@ const FIRST_PAUSE: Duration = Duration::from_secs(30);
 const LONGEST_PAUSE: Duration = Duration::from_secs(1_800);
 const KNOWN_DESTINATIONS: usize = 10_000;
 
+#[derive(Default)]
+struct Pause {
+    refusals: u32,
+    until: Option<Instant>,
+    reason: String,
+}
+
 struct Destination {
     slots: Arc<Semaphore>,
-    refusals: u32,
-    paused_until: Option<Instant>,
-    reason: String,
+    pauses: [Pause; 2],
 }
 
 impl Default for Destination {
     fn default() -> Self {
         Self {
             slots: Arc::new(Semaphore::new(CONNECTIONS)),
-            refusals: 0,
-            paused_until: None,
-            reason: String::new(),
+            pauses: Default::default(),
         }
     }
 }
@@ -40,8 +43,9 @@ impl Destination {
     fn is_idle(&self, now: Instant) -> bool {
         self.slots.available_permits() == CONNECTIONS
             && self
-                .paused_until
-                .is_none_or(|until| now > until + LONGEST_PAUSE)
+                .pauses
+                .iter()
+                .all(|pause| pause.until.is_none_or(|until| now > until + LONGEST_PAUSE))
     }
 }
 
@@ -69,16 +73,16 @@ impl Destinations {
         matches!(timeout(patience, slots.acquire_owned()).await, Ok(Ok(_)))
     }
 
-    pub fn pause_reason(&self, domain: &str) -> Option<String> {
+    pub fn pause_reason(&self, domain: &str, require_tls: bool) -> Option<String> {
         let known = self.0.lock().ok()?;
-        let destination = known.get(domain)?;
-        destination
-            .paused_until
+        let pause = &known.get(domain)?.pauses[usize::from(require_tls)];
+        pause
+            .until
             .filter(|until| *until > Instant::now())
-            .map(|_| destination.reason.clone())
+            .map(|_| pause.reason.clone())
     }
 
-    pub fn observe(&self, domain: &str, report: &Report) {
+    pub fn observe(&self, domain: &str, require_tls: bool, report: &Report) {
         let refusal = refusal(report);
         let Ok(mut known) = self.0.lock() else {
             return;
@@ -86,21 +90,19 @@ impl Destinations {
         let Some(destination) = known.get_mut(domain) else {
             return;
         };
+        let pause = &mut destination.pauses[usize::from(require_tls)];
         match refusal {
             Some(reason) => {
                 let now = Instant::now();
-                if destination.paused_until.is_some_and(|until| until > now) {
+                if pause.until.is_some_and(|until| until > now) {
                     return;
                 }
-                let pause = FIRST_PAUSE * 2_u32.saturating_pow(destination.refusals.min(10));
-                destination.refusals += 1;
-                destination.paused_until = Some(now + pause.min(LONGEST_PAUSE));
-                destination.reason = reason;
+                let length = FIRST_PAUSE * 2_u32.saturating_pow(pause.refusals.min(10));
+                pause.refusals += 1;
+                pause.until = Some(now + length.min(LONGEST_PAUSE));
+                pause.reason = reason;
             }
-            None => {
-                destination.refusals = 0;
-                destination.paused_until = None;
-            }
+            None => *pause = Pause::default(),
         }
     }
 }
@@ -148,17 +150,23 @@ mod tests {
         assert!(destinations.try_enter("example.net").is_some());
         drop(permits);
 
+        let pause_reason = |require_tls| destinations.pause_reason("example.org", require_tls);
         let greylisted = report(Verdict::Transient, 450, "4.2.0 Greylisted");
-        destinations.observe("example.org", &greylisted);
-        assert_eq!(destinations.pause_reason("example.org"), None);
+        destinations.observe("example.org", false, &greylisted);
+        assert_eq!(pause_reason(false), None);
 
         let throttled = report(Verdict::Transient, 421, "4.7.0 Try again later");
-        destinations.observe("example.org", &throttled);
-        assert_eq!(
-            destinations.pause_reason("example.org").as_deref(),
-            Some("4.7.0 Try again later")
-        );
-        destinations.observe("example.org", &report(Verdict::Accepted, 250, "ok"));
-        assert_eq!(destinations.pause_reason("example.org"), None);
+        destinations.observe("example.org", false, &throttled);
+        let reason = pause_reason(false);
+        assert_eq!(reason.as_deref(), Some("4.7.0 Try again later"));
+        let accepted = report(Verdict::Accepted, 250, "ok");
+        destinations.observe("example.org", false, &accepted);
+        assert_eq!(pause_reason(false), None);
+
+        destinations.observe("example.org", true, &throttled);
+        assert!(pause_reason(true).is_some());
+        assert_eq!(pause_reason(false), None);
+        destinations.observe("example.org", false, &accepted);
+        assert!(pause_reason(true).is_some());
     }
 }

@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 use wire::encode;
 pub use wire::enhanced_code;
 
@@ -84,6 +85,9 @@ pub struct Exchange {
     pub duration_ms: u64,
 }
 
+pub const STOPPED_CODE: &str = "4.3.2";
+pub const STOPPED: &str =
+    "Flare stopped before it sent the message. It tries again after the restart.";
 const ENVELOPE_STEP: &str = "mail_from";
 const MAX_PATH: usize = 320;
 
@@ -143,6 +147,17 @@ pub async fn deliver_trusting(
     raw: &[u8],
     roots: Arc<RootCertStore>,
 ) -> Exchange {
+    deliver_until(target, from, to, raw, roots, &CancellationToken::new()).await
+}
+
+pub async fn deliver_until(
+    target: &Target,
+    from: &str,
+    to: &[String],
+    raw: &[u8],
+    roots: Arc<RootCertStore>,
+    stop: &CancellationToken,
+) -> Exchange {
     let mut journal = Journal::new();
     let mut exchange = Exchange {
         destination: target.host.clone(),
@@ -164,19 +179,30 @@ pub async fn deliver_trusting(
         )
     } else {
         let body = encode(raw);
-        match connect(target, &roots, &mut exchange, &mut journal, &decided).await {
-            Err(outcome) => outcome,
-            Ok(mut session) => {
-                let envelope = Envelope {
-                    from,
-                    to,
-                    body: &body,
+        let envelope = Envelope {
+            from,
+            to,
+            body: &body,
+        };
+        let offer = async {
+            let mut session =
+                connect(target, &roots, &mut exchange, &mut journal, &decided).await?;
+            let offered = session.offer(&envelope, &mut decided, &mut journal).await;
+            Ok((session, offered))
+        };
+        match stop.run_until_cancelled(offer).await {
+            Some(Ok((mut session, offered))) => {
+                let outcome = match offered {
+                    Ok(()) => session.finish(&mut journal).await,
+                    Err(outcome) => outcome,
                 };
-                let outcome = session
-                    .transact(&envelope, &mut decided, &mut journal)
-                    .await;
                 session.quit(&mut journal).await;
                 outcome
+            }
+            Some(Err(outcome)) => outcome,
+            None => {
+                journal.note("stopped", None, STOPPED);
+                Outcome::local(Verdict::Transient, Some(STOPPED_CODE), STOPPED)
             }
         }
     };

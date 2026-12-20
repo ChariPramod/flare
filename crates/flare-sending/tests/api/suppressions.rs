@@ -113,3 +113,29 @@ async fn another_organization_has_its_own_list() {
     assert!(ids(&listed).is_empty());
     api.get(&path).await;
 }
+
+#[tokio::test]
+async fn an_emailed_bounce_names_its_email_and_can_be_removed() {
+    let api = Api::new().await;
+    let sent = api
+        .send(json!({"to": "gone@example.org"}))
+        .await
+        .to_string();
+    for statement in [
+        "insert into suppressions(org_id, address, reason, protected)
+            select org_id, address, 'hard_bounce', false from message_recipients where message_id = $1::uuid",
+        "update message_recipients set status = 'bounced' where message_id = $1::uuid",
+    ] {
+        sqlx::query(statement)
+            .bind(&sent)
+            .execute(&api.test.app.db)
+            .await
+            .unwrap();
+    }
+    let found = api.get("/suppressions/gone@example.org").await;
+    assert_eq!(found["origin"], "bounce");
+    assert_eq!(found["source_id"], sent.as_str());
+    api.call("DELETE", "/suppressions/gone@example.org", None)
+        .await
+        .expect(200);
+}

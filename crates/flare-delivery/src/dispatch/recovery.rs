@@ -52,7 +52,7 @@ async fn recover_one(app: &App, tenant: Tenant, id: Uuid) -> Result<bool> {
     };
     let interrupted: Vec<Json<Vec<String>>> = sqlx::query_scalar(
         "update transport_attempts set status = 'ambiguous', finished_at = now(),
-            error = 'The worker stopped during the provider request.'
+            error = 'Flare stopped during this attempt, so its outcome is unknown.'
          where message_id = $1 and status = 'started' returning recipients",
     )
     .bind(id)

@@ -154,7 +154,7 @@ async fn broadcast_and_automation_events_reach_webhooks_that_ask_for_them() {
     bench.ok("POST", &test, sample).await;
     let sample = receiver.take().remove(0).json()["data"].clone();
 
-    let data = json!({"id": uuid::Uuid::new_v4(), "name": "July", "winner": "B"});
+    let data = json!({"id": uuid::Uuid::new_v4(), "name": "July", "winner": "B", "sent": "B"});
     bench.emit("broadcast.winner_chosen", data.clone()).await;
     bench.emit("automation.completed", json!({})).await;
     bench.deliver().await;

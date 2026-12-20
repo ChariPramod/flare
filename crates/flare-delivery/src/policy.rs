@@ -1,4 +1,4 @@
-use crate::request::TrafficClass;
+use crate::{feedback::EMAILED_SOURCES, request::TrafficClass};
 use flare_core::{
     ApiError, App, Principal, Result, Tenant,
     db::{Tx, advisory_lock},
@@ -189,10 +189,10 @@ async fn recent_feedback(tx: &mut Tx, org_id: Uuid, test_domains: &[String]) -> 
             where e.org_id = $1 and e.type in ('bounced', 'complained')
                 and (e.type = 'complained' or e.data->>'classification' = 'hard_bounce')
                 and e.created_at > now() - interval '24 hours'
-                and split_part(coalesce(e.recipient, ''), '@', 2) <> all($2)
+                and split_part(coalesce(e.recipient, ''), '@', 2) <> all($2) and e.source <> all($3)
                 and not exists (select 1 from delivery_events old where old.org_id = e.org_id
                     and old.environment_id = e.environment_id and old.message_id = e.message_id and old.type = e.type
-                    and old.recipient is not distinct from e.recipient
+                    and old.recipient is not distinct from e.recipient and old.source <> all($3)
                     and (old.type = 'complained' or old.data->>'classification' = 'hard_bounce')
                     and old.created_at <= now() - interval '24 hours')
             group by e.message_id, e.recipient, e.type
@@ -212,6 +212,7 @@ async fn recent_feedback(tx: &mut Tx, org_id: Uuid, test_domains: &[String]) -> 
     )
     .bind(org_id)
     .bind(test_domains)
+    .bind(&EMAILED_SOURCES[..])
     .fetch_one(&mut **tx)
     .await?)
 }

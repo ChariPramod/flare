@@ -50,7 +50,13 @@ pub async fn send(
     };
     Report::from_exchanges(
         client
-            .deliver(domain, envelope.from, envelope.to, envelope.raw)
+            .deliver_until(
+                domain,
+                envelope.from,
+                envelope.to,
+                envelope.raw,
+                envelope.stop,
+            )
             .await,
     )
 }

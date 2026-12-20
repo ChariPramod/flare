@@ -332,23 +332,12 @@ impl Session {
         Ok(())
     }
 
-    pub async fn transact(
+    pub async fn offer(
         &mut self,
         envelope: &Envelope<'_>,
         decided: &mut [Option<Outcome>],
         journal: &mut Journal,
-    ) -> Outcome {
-        match self.converse(envelope, decided, journal).await {
-            Ok(outcome) | Err(outcome) => outcome,
-        }
-    }
-
-    async fn converse(
-        &mut self,
-        envelope: &Envelope<'_>,
-        decided: &mut [Option<Outcome>],
-        journal: &mut Journal,
-    ) -> Result<Outcome, Outcome> {
+    ) -> Result<(), Outcome> {
         let size = envelope.body.len();
         let max_size = self.capabilities.max_size;
         if max_size > 0 && size > max_size {
@@ -370,7 +359,13 @@ impl Session {
         if reply.code / 100 != 3 {
             return Err(Outcome::refused(&reply));
         }
-        self.submit(envelope.body, journal).await
+        for chunk in envelope.body.chunks(UPLOAD_CHUNK) {
+            let uploaded = self.wire.write(chunk, self.limit).await;
+            if uploaded.is_err() || self.wire.has_input().await {
+                return Err(self.interrupted(uploaded, journal).await);
+            }
+        }
+        Ok(())
     }
 
     async fn address(
@@ -433,13 +428,7 @@ impl Session {
         command
     }
 
-    async fn submit(&mut self, body: &[u8], journal: &mut Journal) -> Result<Outcome, Outcome> {
-        for chunk in body.chunks(UPLOAD_CHUNK) {
-            let uploaded = self.wire.write(chunk, self.limit).await;
-            if uploaded.is_err() || self.wire.has_input().await {
-                return Err(self.interrupted(uploaded, journal).await);
-            }
-        }
+    pub async fn finish(&mut self, journal: &mut Journal) -> Outcome {
         let patience = match self.wire.write(b".\r\n", self.limit).await {
             Ok(()) => self.limit * ACCEPTANCE_PATIENCE,
             Err(_) => FAREWELL,
@@ -447,7 +436,7 @@ impl Session {
         match self.wire.reply(patience).await {
             Ok(reply) => {
                 journal.note("message", Some(reply.code), reply.text());
-                Ok(Outcome::final_answer(&reply))
+                Outcome::final_answer(&reply)
             }
             Err(lost) => {
                 self.usable = false;
@@ -455,7 +444,7 @@ impl Session {
                     "The whole message was sent, but the server never confirmed it. {lost}"
                 );
                 journal.note("message", None, text.as_str());
-                Err(Outcome::local(Verdict::Ambiguous, None, text))
+                Outcome::local(Verdict::Ambiguous, None, text)
             }
         }
     }

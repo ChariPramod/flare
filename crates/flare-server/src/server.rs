@@ -19,7 +19,7 @@ const MAX_INBOUND_RECIPIENTS: usize = 100;
 const MAX_SMTP_CONNECTIONS: usize = 500;
 const MAX_SMTP_CONNECTIONS_PER_IP: usize = 50;
 const DEFAULT_WORKER_PORT: u16 = 4001;
-const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(30);
+const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(330);
 const LOG_FLUSH: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]

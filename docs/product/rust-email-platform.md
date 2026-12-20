@@ -125,19 +125,20 @@ docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build
 
 Never run both engines at once: leave `FLARE_MAIL_ENGINE=typescript` until the Rust server is running. To go back, stop `flare-server`, set the value back, and restart the worker.
 
-| Setting                                         | Meaning                                                                                       |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `FLARE_UPSTREAM_URL`                            | The existing Flare API. Without it, the server answers alone.                                 |
-| `FLARE_STORAGE_DIR`                             | Keeps files in a directory instead of S3.                                                     |
-| `MAIL_DEFAULT_DELIVERY_MODE`                    | `live`, `capture` or `redirect` for environments without their own setting.                   |
-| `MAIL_DISPATCH_CONCURRENCY`                     | Emails sent at the same time.                                                                 |
-| `API_RATE_MAX`                                  | The highest rate a team can give one of its own API keys.                                     |
-| `SUBMISSION_SMTP_PORT`, `INBOUND_SMTP_PORT`     | Turn on the SMTP servers for sending and receiving.                                           |
-| `INBOUND_DAILY_MESSAGES`, `INBOUND_DAILY_BYTES` | Received mail per organization and day. Above it, the server asks senders to try again later. |
-| `SMTP_TLS_CERT`, `SMTP_TLS_KEY`                 | Certificate for both SMTP servers.                                                            |
-| `MAIL_HELO_NAME`, `MAIL_RECEIVING_HOST`         | The name this server gives itself, and the MX host that domains should point to.              |
-| `MAIL_SPF_INCLUDE`, `MAIL_RETURN_PATH_TARGET`   | What the DNS records of new domains should say.                                               |
-| `WORKER_PORT`                                   | Health and metrics of a server that runs only the jobs.                                       |
+| Setting                                         | Meaning                                                                                                                                                                           |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FLARE_UPSTREAM_URL`                            | The existing Flare API. Without it, the server answers alone.                                                                                                                     |
+| `FLARE_STORAGE_DIR`                             | Keeps files in a directory instead of S3.                                                                                                                                         |
+| `MAIL_DEFAULT_DELIVERY_MODE`                    | `live`, `capture` or `redirect` for environments without their own setting.                                                                                                       |
+| `MAIL_DISPATCH_CONCURRENCY`                     | Emails sent at the same time.                                                                                                                                                     |
+| `API_RATE_MAX`                                  | The highest rate a team can give one of its own API keys.                                                                                                                         |
+| `SUBMISSION_SMTP_PORT`, `INBOUND_SMTP_PORT`     | Turn on the SMTP servers for sending and receiving.                                                                                                                               |
+| `INBOUND_DAILY_MESSAGES`, `INBOUND_DAILY_BYTES` | Received mail per organization and day. Above it, the server asks senders to try again later.                                                                                     |
+| `SMTP_TLS_CERT`, `SMTP_TLS_KEY`                 | Certificate for both SMTP servers.                                                                                                                                                |
+| `MAIL_HELO_NAME`, `MAIL_RECEIVING_HOST`         | The name this server gives itself, and the MX host that domains should point to.                                                                                                  |
+| `MAIL_SPF_INCLUDE`, `MAIL_RETURN_PATH_TARGET`   | What the DNS records of new domains should say.                                                                                                                                   |
+| `WORKER_PORT`                                   | Health and metrics of a server that runs only the jobs.                                                                                                                           |
+| `SHUTDOWN_TIMEOUT_MS`                           | How long a stopping server waits for answers about mail it has already handed over. A mail server may take five minutes, so keep 330000; give your process manager a little more. |
 
 ## Limits to know
 
@@ -146,6 +147,8 @@ Never run both engines at once: leave `FLARE_MAIL_ENGINE=typescript` until the R
 - An environment can have 25 webhooks. One is turned off only when an event runs out of attempts and nothing has succeeded for five days.
 - An A/B test without opens or clicks waits a second time, then sends its first variant and reports no winner.
 - Webhooks filtered by domain or tag do not receive broadcast events, which have neither.
+- If the server is killed while a mail server is answering, Flare cannot know whether the email arrived. It marks the email as failed, says so, and never repeats it on its own.
+- Bounces and complaints that arrive by email can be forged, so they never suspend an organization, and the suppressions they create can be removed. When one email went to several people at the same domain, its late bounces are ignored.
 - Mail without a `Message-ID` and a `Date` can be stored twice when its sender repeats it after a lost answer.
 - Captured mail does not count towards sending limits. Its content is erased after 30 days, or after the retention period of the environment when one is set.
 - `DELETE /test-inbox` hides captured mail; it does not erase it. Retention does.

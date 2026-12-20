@@ -18,6 +18,7 @@ pub struct Domain {
     pub dmarc_evidence: Value,
     pub dkim_selector: String,
     pub dkim_public: String,
+    pub dkim_private_cipher: String,
     pub return_path: Option<String>,
 }
 
@@ -137,7 +138,7 @@ impl Sender {
     pub async fn load(tx: &mut Tx, tenant: Tenant, domain_id: Uuid) -> sqlx::Result<Option<Self>> {
         let domain: Option<Domain> = sqlx::query_as(
             "select name, status, sending, enforce_tls, checked_at, records, dmarc_evidence,
-                dkim_selector, dkim_public, return_path
+                dkim_selector, dkim_public, dkim_private_cipher, return_path
              from domains where id = $1 for share",
         )
         .bind(domain_id)

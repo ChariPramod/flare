@@ -69,7 +69,10 @@ impl Handler for Mailbox {
 
 impl MailServer {
     pub async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Self::on(TcpListener::bind("127.0.0.1:0").await.unwrap())
+    }
+
+    pub fn on(listener: TcpListener) -> Self {
         let port = listener.local_addr().unwrap().port();
         let mailbox = Arc::new(Mailbox::default());
         let stop = CancellationToken::new();

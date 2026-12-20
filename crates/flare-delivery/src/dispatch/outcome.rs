@@ -7,7 +7,7 @@ use crate::{
     events::{Change, EventKind, apply, has_feedback},
     feedback::bounce,
     policy::{evaluate_feedback, lock_policy},
-    transports::Report,
+    transports::{Report, is_stopped},
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -21,7 +21,7 @@ use sqlx::types::Json;
 use std::time::Duration;
 use tokio::time::sleep;
 
-pub const AMBIGUOUS: &str = "The outcome of an earlier attempt is unknown. Check whether the email arrived before sending it again.";
+pub const AMBIGUOUS: &str = "It is unknown whether this email arrived: the connection ended before the server confirmed it. Check with the recipient before you send it again.";
 const MAX_ERROR: usize = 500;
 const SAVE_RETRIES: [u64; 6] = [0, 1, 2, 5, 10, 20];
 
@@ -132,6 +132,7 @@ impl Outcome {
             ),
             Verdict::Permanent if direct => add(EventKind::Bounced, bounced(result)),
             Verdict::Permanent => add(EventKind::Failed, failed()),
+            Verdict::Transient if is_stopped(result) => {}
             Verdict::Transient => {
                 let attempts = group.attempts(address);
                 let next = after_failure(attempts, group.last_transport, report.retry_after);
@@ -219,6 +220,9 @@ impl Outcome {
             .map(|result| result.reply.chars().take(MAX_ERROR).collect());
         let mut diagnostics = report.diagnostics.clone();
         diagnostics["recipient_scoped"] = true.into();
+        if self.results.iter().any(is_stopped) {
+            diagnostics["stopped"] = true.into();
+        }
         diagnostics["outcomes"] = serde_json::to_value(&self.results)?;
         sqlx::query(
             "update transport_attempts set status = $2, provider_ids = $3, diagnostics = $4, error = $5,

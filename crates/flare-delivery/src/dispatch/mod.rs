@@ -2,6 +2,7 @@ mod admission;
 mod audience;
 mod capture;
 mod claim;
+mod content;
 mod destinations;
 mod evidence;
 mod outcome;
@@ -17,7 +18,7 @@ use claim::Claim;
 use destinations::Destinations;
 use evidence::DnsEvidence;
 use flare_core::{App, config::Config};
-use futures::{FutureExt, future::join_all};
+use futures::{FutureExt, StreamExt, stream::iter};
 use outcome::Outcome;
 use std::{
     collections::HashMap,
@@ -39,6 +40,7 @@ const REFILL_WAIT: Duration = Duration::from_millis(50);
 const DESTINATION_WAIT: Duration = Duration::from_secs(5);
 const LEFTOVER_WAIT: Duration = Duration::from_secs(1);
 const MAX_NEEDS: usize = 6;
+const PARALLEL_GROUPS: usize = 10;
 
 type Gate = Arc<tokio::sync::Mutex<()>>;
 
@@ -118,9 +120,9 @@ impl Engine {
             for claim in claims {
                 let org_id = claim.tenant.org_id;
                 *running.by_organization.entry(org_id).or_default() += 1;
-                let (engine, app) = (self.clone(), app.clone());
+                let (engine, app, stop) = (self.clone(), app.clone(), stop.clone());
                 running.tasks.spawn(async move {
-                    let work = AssertUnwindSafe(engine.handle(&app, &claim));
+                    let work = AssertUnwindSafe(engine.handle(&app, &claim, &stop));
                     if work.catch_unwind().await.is_err() {
                         tracing::error!(message_id = %claim.id, "delivery panicked");
                     }
@@ -150,9 +152,9 @@ impl Engine {
         Ok(delivered)
     }
 
-    async fn handle(&self, app: &App, claim: &Claim) {
+    async fn handle(&self, app: &App, claim: &Claim, stop: &CancellationToken) {
         let result = tokio::select! {
-            result = self.deliver(app, claim) => result,
+            result = self.deliver(app, claim, stop) => result,
             () = claim.keep_alive(app) => return,
         };
         if let Err(error) = result {
@@ -161,11 +163,14 @@ impl Engine {
         app.events_ready.notify_waiters();
     }
 
-    async fn deliver(&self, app: &App, claim: &Claim) -> Result<()> {
+    async fn deliver(&self, app: &App, claim: &Claim, stop: &CancellationToken) -> Result<()> {
         if claim.sandbox {
             return capture::deliver(app, claim).await;
         }
         for _ in 0..MAX_NEEDS {
+            if stop.is_cancelled() {
+                return claim.postpone(app, Duration::ZERO).await;
+            }
             match self.admit(app, claim).await? {
                 Decision::Settled => return Ok(()),
                 Decision::Paced(wait) => return claim.postpone(app, wait).await,
@@ -180,7 +185,7 @@ impl Engine {
                         break;
                     }
                 }
-                Decision::Send(plan) => return self.send(app, claim, &plan).await,
+                Decision::Send(plan) => return self.send(app, claim, &plan, stop).await,
             }
         }
         claim.postpone(app, schedule::jittered(10)).await
@@ -207,18 +212,21 @@ impl Engine {
         gates.entry(org_id).or_default().clone()
     }
 
-    async fn send(&self, app: &App, claim: &Claim, plan: &Plan) -> Result<()> {
-        let raw = match &plan.mime_key {
-            Some(key) => app.store.get(key, app.config.mime_max_bytes).await,
-            None => Err(anyhow::anyhow!("the message content is gone")),
-        };
+    async fn send(
+        &self,
+        app: &App,
+        claim: &Claim,
+        plan: &Plan,
+        stop: &CancellationToken,
+    ) -> Result<()> {
+        let raw = content::load(app, claim, plan).await;
         let raw = raw.inspect_err(|error| {
             tracing::error!(message_id = %claim.id, error = %format!("{error:#}"), "stored message unavailable");
         });
         let raw = raw.as_deref().ok();
         let alone = plan.groups.len() == 1;
         let deliveries = plan.groups.iter().map(|group| async move {
-            let report = group.send(self, app, raw, plan).await;
+            let report = group.send(self, app, raw, plan, stop).await;
             let outcome = Outcome::of(claim, plan, group, &report);
             let wait = if plan.leftover {
                 LEFTOVER_WAIT
@@ -229,10 +237,12 @@ impl Engine {
             outcome.record(app, claim, group, &report, settle).await?;
             anyhow::Ok(wait)
         });
-        let waits: Vec<Duration> = join_all(deliveries)
-            .await
-            .into_iter()
-            .collect::<Result<_>>()?;
+        let deliveries: Vec<_> = deliveries.collect();
+        let waits: Vec<Result<Duration>> = iter(deliveries)
+            .buffer_unordered(PARALLEL_GROUPS)
+            .collect()
+            .await;
+        let waits = waits.into_iter().collect::<Result<Vec<_>>>()?;
         if !alone {
             let mut tx = app.tenant(claim.tenant).await?;
             let wait = waits.into_iter().max().unwrap_or_default();

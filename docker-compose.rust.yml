@@ -13,10 +13,10 @@ services:
       FLARE_UPSTREAM_URL: http://flare-api:4000
       SUBMISSION_SMTP_PORT: 2587
       INBOUND_SMTP_PORT: 2525
-      SHUTDOWN_TIMEOUT_MS: 30000
+      SHUTDOWN_TIMEOUT_MS: 330000
     volumes: ['./ops/certs:/app/ops/certs:ro']
     ports: ['127.0.0.1:4000:4000', '127.0.0.1:2587:2587', '127.0.0.1:2526:2525']
-    stop_grace_period: 45s
+    stop_grace_period: 345s
     depends_on:
       flare-migrate: { condition: service_completed_successfully }
       minio-init: { condition: service_completed_successfully }

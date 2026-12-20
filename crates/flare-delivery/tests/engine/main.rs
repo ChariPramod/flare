@@ -4,6 +4,7 @@ mod dispatch;
 mod events;
 mod live;
 mod provider;
+mod restart;
 mod retention;
 mod server;
 mod support;
