@@ -15,11 +15,13 @@ use flare_core::{
     db::{Tx, advisory_lock},
     outbox,
 };
+use futures::TryStreamExt;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use uuid::Uuid;
 
 const MAX_MATCHES: i64 = 1000;
+const MAX_TEXT: usize = 4000;
 
 #[derive(sqlx::FromRow)]
 struct Wait {
@@ -68,7 +70,8 @@ pub async fn wait_for_event(
             run.now + TimeDelta::seconds(config.timeout_seconds()),
         ));
     };
-    let arrived: Vec<(Uuid, Value)> = sqlx::query_as(
+    let mut matched = None;
+    let mut arrived = sqlx::query_as::<_, (Uuid, Value)>(
         "select id, data from automation_events
          where contact_id = $1 and name = $2 and created_at >= $3 and created_at <= $4 and id <> $5
          order by created_at, id limit $6",
@@ -79,20 +82,25 @@ pub async fn wait_for_event(
     .bind(wait.wake_at)
     .bind(run.event_id)
     .bind(MAX_MATCHES)
-    .fetch_all(&mut **tx)
-    .await?;
-    let matched = arrived.into_iter().find(|(_, data)| {
-        config.filter_rule.as_ref().is_none_or(|rule| {
-            let incoming = Scope {
-                contact: context.scope.contact.clone(),
-                event: data.clone(),
-                ..Scope::default()
-            };
-            rule.matches(&incoming, &context.scope)
-        })
-    });
+    .fetch(&mut **tx);
+    let mut incoming = Scope {
+        contact: context.scope.contact.clone(),
+        ..Scope::default()
+    };
+    while let Some((id, data)) = arrived.try_next().await? {
+        incoming.event = data;
+        let accepted = config
+            .filter_rule
+            .as_ref()
+            .is_none_or(|rule| rule.matches(&incoming, &context.scope));
+        if accepted {
+            matched = Some(id);
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
     Ok(match matched {
-        Some((id, _)) => Outcome::Done(
+        Some(id) => Outcome::Done(
             Branch::EventReceived,
             Record {
                 output: Some(json!({"event_name": config.event_name, "received": true})),
@@ -260,12 +268,22 @@ impl Changes {
                 changes.missing.push(name.to_owned());
                 return Ok(None);
             };
-            kind.coerce(&found).map(Some).ok_or_else(|| {
+            let invalid = |problem: String| {
                 Failure::fatal(
                     "invalid_contact_value",
-                    format!("The value for \"{name}\" has the wrong type."),
+                    format!("The value for \"{name}\" {problem}."),
                 )
-            })
+            };
+            let found = kind
+                .coerce(found)
+                .ok_or_else(|| invalid("has the wrong type".into()))?;
+            if found
+                .as_str()
+                .is_some_and(|text| text.chars().count() > MAX_TEXT)
+            {
+                return Err(invalid(format!("has more than {MAX_TEXT} characters")));
+            }
+            Ok(Some(found))
         };
         let text = |value: Value| value.as_str().unwrap_or_default().to_owned();
         let first_name = read("first_name", FieldType::String, &config.first_name)?.map(text);

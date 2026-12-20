@@ -1,6 +1,7 @@
 use crate::{
     condition::{Condition, Side, present},
     duration,
+    failure::Failure,
     schema::check_event_name,
     scope::reference,
 };
@@ -242,6 +243,17 @@ impl Action {
                 | Self::ContactDelete(_)
                 | Self::TopicUpdate(_)
         )
+    }
+
+    pub fn check_condition(&self) -> Result<(), Failure> {
+        let condition = match self {
+            Self::Condition(condition) => Some(condition),
+            Self::WaitForEvent(config) => config.filter_rule.as_ref(),
+            _ => None,
+        };
+        condition
+            .map_or(Ok(()), Condition::check)
+            .map_err(|message| Failure::fatal("invalid_condition", message))
     }
 
     pub fn check(&self) -> Result<(), String> {

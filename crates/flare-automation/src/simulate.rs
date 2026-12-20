@@ -3,10 +3,11 @@ use crate::{
     checks::{self, Template},
     contacts::{self, Contact},
     email,
+    events::MAX_PAYLOAD,
     failure::Failure,
     graph::{Branch, Graph},
     run::no_email_facts,
-    schema::{FieldType, Schema},
+    schema::{FieldType, Schema, check_text},
     scope::Scope,
     settings::Settings,
     step::{Action, EmailConfig, Step, Subscription, WaitConfig},
@@ -17,12 +18,13 @@ use chrono::{DateTime, TimeDelta, Utc};
 use flare_core::{ApiError, App, Body, Id, Principal, Result, db::Tx};
 use flare_delivery::submit::render_parts;
 use flare_mail::address::Mailbox;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 const SAMPLE_ADDRESS: &str = "contact@example.com";
+const MAX_CONTENT: usize = 20 * 1024 * 1024;
 
 pub fn router() -> Router<App> {
     Router::new().route("/automations/{id}/simulate", post(simulate))
@@ -43,7 +45,7 @@ struct Input {
     at: Option<DateTime<Utc>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ContactInput {
     first_name: Option<String>,
@@ -70,6 +72,7 @@ struct World {
     assumed: BTreeMap<String, Map<String, Value>>,
     at: DateTime<Utc>,
     emails: Vec<Value>,
+    rendered: usize,
 }
 
 struct Visit {
@@ -85,6 +88,15 @@ impl Visit {
             skipped: false,
             output,
         }
+    }
+}
+
+impl Input {
+    fn check(&self) -> Result<()> {
+        check_text("payload", &self.payload, MAX_PAYLOAD)?;
+        check_text("contact", &self.contact, MAX_PAYLOAD)?;
+        check_text("events", &self.events, MAX_PAYLOAD)?;
+        check_text("steps", &self.steps, MAX_PAYLOAD)
     }
 }
 
@@ -132,6 +144,7 @@ async fn simulate(
     Id(id): Id,
     Body(mut input): Body<Input>,
 ) -> Result<Json<Value>> {
+    input.check()?;
     let mut tx = app.tenant(principal.tenant).await?;
     let automation = store::find(&mut tx, id).await?;
     let graph = automation.graph()?;
@@ -147,10 +160,18 @@ async fn simulate(
     }
     let contact = sample_contact(&mut tx, &input).await?;
     let mut templates = HashMap::new();
+    let mut loaded = 0;
     for step in &graph.steps {
         if let Action::SendEmail(config) = &step.action
             && let Some(template) = checks::load_template(&mut tx, &config.template).await?
         {
+            loaded += template.html.len() + template.text_body.as_ref().map_or(0, String::len);
+            if loaded > MAX_CONTENT {
+                return Err(ApiError::validation(format!(
+                    "The templates of this automation total more than {} MiB, which is too large to simulate.",
+                    MAX_CONTENT / 1024 / 1024
+                )));
+            }
             templates.insert(step.key.clone(), template);
         }
     }
@@ -183,6 +204,7 @@ async fn simulate(
         assumed: input.steps,
         at: input.at.unwrap_or_else(Utc::now),
         emails: Vec::new(),
+        rendered: 0,
     };
     tx.commit().await?;
     Ok(Json(world.walk()))
@@ -248,6 +270,7 @@ impl World {
     }
 
     fn visit(&mut self, step: &Step) -> Result<Visit, Failure> {
+        step.action.check_condition()?;
         let scope = self.scope();
         match &step.action {
             Action::Trigger(_) => Ok(Visit::done(Value::Null)),
@@ -388,6 +411,16 @@ impl World {
             &variables,
         )
         .map_err(Failure::of_sending)?;
+        self.rendered += html.len() + text.as_ref().map_or(0, String::len);
+        if self.rendered > MAX_CONTENT {
+            return Err(Failure::fatal(
+                "simulation_too_large",
+                format!(
+                    "The simulated emails total more than {} MiB.",
+                    MAX_CONTENT / 1024 / 1024
+                ),
+            ));
+        }
         let subject = email::subject(config, &variables)?.unwrap_or(subject);
         self.emails.push(json!({
             "step": step.key,

@@ -172,8 +172,8 @@ impl Engine {
             .map_err(Failure::of_sending)?;
         let mut tx = app.tenant(claim.tenant).await?;
         lock_policy(&mut tx, claim.tenant).await?;
-        let Some(run) = run::lock(&mut tx, claim).await? else {
-            return Ok(false);
+        let Some(run) = run::lock_step(&mut tx, claim, step).await? else {
+            return Ok(true);
         };
         let outcome = flare_delivery::commit(app, &mut tx, &principal, prepared)
             .await

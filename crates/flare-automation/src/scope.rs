@@ -65,10 +65,10 @@ impl Scope {
         .filter(|value| !value.is_null())
     }
 
-    pub fn resolve(&self, value: &Value) -> Option<Value> {
+    pub fn resolve<'a>(&'a self, value: &'a Value) -> Option<&'a Value> {
         match reference(value) {
-            Some(path) => self.get(path).cloned(),
-            None => Some(value.clone()),
+            Some(path) => self.get(path),
+            None => Some(value),
         }
     }
 }
@@ -108,6 +108,6 @@ mod tests {
             assert_eq!(scope.get(path).cloned(), expected, "{path}");
         }
         assert_eq!(scope.resolve(&json!({"var": "event.gone"})), None);
-        assert_eq!(scope.resolve(&json!("fixed")), Some(json!("fixed")));
+        assert_eq!(scope.resolve(&json!("fixed")), Some(&json!("fixed")));
     }
 }

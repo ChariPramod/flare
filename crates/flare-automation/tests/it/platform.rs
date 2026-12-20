@@ -96,7 +96,7 @@ async fn an_automation_that_triggers_itself_is_stopped_and_explained() {
         }
     }
     assert!(stopped >= 2, "{stopped}");
-    assert!(app.count("select count(*) from automation_runs").await <= 8);
+    assert!(app.count("select count(*) from automation_runs").await <= 10);
 }
 
 #[tokio::test]

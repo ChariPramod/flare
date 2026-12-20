@@ -9,6 +9,7 @@ use std::cmp::Ordering;
 
 const MAX_DEPTH: usize = 10;
 const MAX_RULES: usize = 100;
+const MAX_NODES: usize = 500;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,7 +69,22 @@ pub fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Valu
 
 impl Condition {
     pub fn check(&self) -> Result<(), String> {
+        if self.nodes() > MAX_NODES {
+            return Err(format!(
+                "The condition is too large. It can have at most {MAX_NODES} rules, groups and expression values."
+            ));
+        }
         self.check_at(0)
+    }
+
+    fn nodes(&self) -> usize {
+        match self {
+            Self::Rule { .. } => 1,
+            Self::And { rules } | Self::Or { rules } => {
+                1 + rules.iter().map(Self::nodes).sum::<usize>()
+            }
+            Self::JsonLogic { expression } => json_logic::nodes(expression),
+        }
     }
 
     fn check_at(&self, depth: usize) -> Result<(), String> {
@@ -141,7 +157,7 @@ impl Condition {
                 let Some(expected) = values.resolve(value.as_ref().unwrap_or(&Value::Null)) else {
                     return false;
                 };
-                holds(found, *operator, &expected)
+                holds(found, *operator, expected)
             }
             Self::And { rules } => rules.iter().all(|rule| rule.matches(fields, values)),
             Self::Or { rules } => rules.iter().any(|rule| rule.matches(fields, values)),

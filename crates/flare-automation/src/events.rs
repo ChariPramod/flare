@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use sqlx::QueryBuilder;
 use uuid::Uuid;
 
-const MAX_PAYLOAD: usize = 64 * 1024;
+pub const MAX_PAYLOAD: usize = 64 * 1024;
 const MAX_KEY: usize = 256;
 const OPERATION: &str = "events.send";
 const SELECT: &str =
@@ -244,12 +244,7 @@ async fn send(
     let recipient = Recipient::of(&input)?;
     let key = idempotency_key(&headers, &input.event, &recipient)?;
     let mut payload = input.payload.unwrap_or_default();
-    let size = check_text(&payload)?;
-    if size > MAX_PAYLOAD {
-        return Err(ApiError::validation(
-            "The `payload` must be at most 64 KiB.",
-        ));
-    }
+    check_text("payload", &payload, MAX_PAYLOAD)?;
     let mut tx = app.tenant(principal.tenant).await?;
     if let Some(key) = &key
         && let Some(stored) = replay(&mut tx, &principal, key).await?

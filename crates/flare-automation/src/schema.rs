@@ -117,14 +117,20 @@ impl Schema {
     }
 }
 
-pub fn check_text(value: &impl Serialize) -> Result<usize> {
+pub fn check_text(field: &str, value: &impl Serialize, max: usize) -> Result<()> {
     let text = serde_json::to_string(value)?;
     if text.contains("\\u0000") {
         return Err(ApiError::validation(
             "The request contains a null character, which can't be stored.",
         ));
     }
-    Ok(text.len())
+    if text.len() > max {
+        return Err(ApiError::validation(format!(
+            "The `{field}` must be at most {} KiB.",
+            max / 1024
+        )));
+    }
+    Ok(())
 }
 
 pub fn check_event_name(name: &str) -> Result<(), String> {

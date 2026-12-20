@@ -31,12 +31,6 @@ use flare_core::{App, Job};
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(1);
-const RUN_JOBS: [&str; 4] = [
-    "automation-runs-1",
-    "automation-runs-2",
-    "automation-runs-3",
-    "automation-runs-4",
-];
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -53,7 +47,7 @@ pub fn public_router() -> Router<App> {
 
 pub fn jobs(app: &App) -> Vec<Job> {
     let ready = || app.events_ready.clone();
-    let mut jobs = vec![
+    vec![
         Job::new(
             "automation-platform-events",
             POLL,
@@ -61,11 +55,6 @@ pub fn jobs(app: &App) -> Vec<Job> {
         )
         .woken_by(ready()),
         Job::new("automation-events", POLL, dispatch::dispatch_events).woken_by(ready()),
-    ];
-    jobs.extend(
-        RUN_JOBS
-            .into_iter()
-            .map(|name| Job::new(name, POLL, engine::advance_one).woken_by(ready())),
-    );
-    jobs
+        Job::until_stopped("automation-runs", POLL, engine::advance_runs).woken_by(ready()),
+    ]
 }

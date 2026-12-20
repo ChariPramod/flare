@@ -144,8 +144,8 @@ impl Engine {
     async fn settle(&self, claim: &Claim, step: &Step, outcome: Outcome) -> Result<bool, Failure> {
         let tenant: Tenant = claim.tenant;
         let mut tx = self.app.tenant(tenant).await?;
-        let Some(run) = run::lock(&mut tx, claim).await? else {
-            return Ok(false);
+        let Some(run) = run::lock_step(&mut tx, claim, step).await? else {
+            return Ok(true);
         };
         let more = run::settle(&mut tx, &run, step, outcome).await?;
         tx.commit().await?;

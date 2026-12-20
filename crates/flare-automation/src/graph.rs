@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 const MAX_STEPS: usize = 150;
+const MAX_SIZE: usize = 1024 * 1024;
 const MAX_KEY: usize = 100;
 const CONTACT_FIELDS: &[&str] = &[
     "id",
@@ -127,7 +128,7 @@ impl Graph {
             .collect::<Result<_>>()?;
         let graph = Self { steps, connections };
         graph.check_shape()?;
-        check_text(&graph)?;
+        check_text("steps", &graph, MAX_SIZE)?;
         Ok(graph)
     }
 

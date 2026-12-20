@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 const LINK_DAYS: u64 = 365;
+const MAX_VARIABLES: usize = 256 * 1024;
 
 #[derive(Debug)]
 pub struct Links {
@@ -69,9 +70,20 @@ pub fn variables(
     for name in UNSUBSCRIBE_VARIABLES {
         values.insert(name.into(), json!(preferences_url));
     }
+    let mut copied = 0;
     for (name, value) in config.template.bindings() {
         if let Some(found) = scope.resolve(value) {
-            values.insert(name.clone(), found);
+            copied += found.to_string().len();
+            if copied > MAX_VARIABLES {
+                return Err(Failure::fatal(
+                    "template_render_failed",
+                    format!(
+                        "The template variables can total at most {} KiB.",
+                        MAX_VARIABLES / 1024
+                    ),
+                ));
+            }
+            values.insert(name.clone(), found.clone());
         } else if values.get(name).is_none_or(Value::is_null) {
             let path = reference(value).unwrap_or_default();
             return Err(Failure::fatal(
@@ -171,6 +183,25 @@ mod tests {
         assert_eq!(values["tier"], "basic");
         assert_eq!(values["note"], "fixed");
         assert_eq!(values["RESEND_UNSUBSCRIBE_URL"], "https://x/p");
+    }
+
+    #[test]
+    fn references_to_large_values_stop_before_they_fill_the_memory() {
+        let bindings: Map<String, Value> = (0..5)
+            .map(|index| (format!("copy{index}"), json!({"var": "event.text"})))
+            .collect();
+        let prepared = |size: usize| {
+            prepare(
+                json!({}),
+                bindings.clone().into(),
+                json!({"text": "x".repeat(size)}),
+            )
+        };
+        assert!(prepared(50 * 1024).is_ok());
+        let Err(Failure::Fatal { code, .. }) = prepared(60 * 1024) else {
+            panic!("expected a failure");
+        };
+        assert_eq!(code, "template_render_failed");
     }
 
     #[test]

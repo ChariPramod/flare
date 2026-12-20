@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const MAX_ATTEMPTS: i32 = 5;
+pub const MAX_ATTEMPTS: i32 = 5;
+const MAX_STEP_DATA: usize = 512 * 1024;
 const BACKOFF_SECONDS: [i64; 4] = [5, 30, 120, 600];
 
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +24,7 @@ pub struct Claim {
     pub tenant: Tenant,
     pub run_id: Uuid,
     pub claim_id: Uuid,
+    pub attempts: i32,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -130,6 +132,11 @@ pub async fn lock(tx: &mut Tx, claim: &Claim) -> Result<Option<Run>, Failure> {
     }))
 }
 
+pub async fn lock_step(tx: &mut Tx, claim: &Claim, step: &Step) -> Result<Option<Run>, Failure> {
+    let run = lock(tx, claim).await?;
+    Ok(run.filter(|run| run.current_step.as_ref() == Some(&step.key)))
+}
+
 pub async fn settle(
     tx: &mut Tx,
     run: &Run,
@@ -228,9 +235,9 @@ async fn save_step(tx: &mut Tx, run: &Run, step: &Step, record: &Record) -> sqlx
 
 async fn proceed(tx: &mut Tx, run: &Run, next: &str) -> sqlx::Result<()> {
     sqlx::query(
-        "update automation_runs set status = 'queued', current_step = $2, next_step_at = now(), attempts = 0,
+        "update automation_runs set status = 'queued', current_step = $2, next_step_at = now(), attempts = 1,
             error = null, status_reason = null, waiting_for = null,
-            lease_until = clock_timestamp() + interval '2 minutes', updated_at = now() where id = $1",
+            lease_until = clock_timestamp() + interval '2 minutes' + random() * interval '1 minute', updated_at = now() where id = $1",
     )
     .bind(run.id)
     .bind(next)
@@ -274,19 +281,18 @@ pub async fn record_failure(tx: &mut Tx, claim: &Claim, failure: Failure) -> sql
     };
     let (delay, attempts, message) = match failure {
         Failure::Pause { seconds, message } => (
-            Some(i64::try_from(seconds).unwrap_or(0)),
-            row.attempts,
+            i64::try_from(seconds).unwrap_or(0),
+            row.attempts - 1,
             message,
         ),
         Failure::Retry { code, message } => {
-            let delay = usize::try_from(row.attempts)
+            let delay = usize::try_from(row.attempts - 1)
                 .ok()
-                .and_then(|attempt| BACKOFF_SECONDS.get(attempt))
-                .copied();
-            let Some(delay) = delay.filter(|_| row.attempts + 1 < MAX_ATTEMPTS) else {
+                .and_then(|retry| BACKOFF_SECONDS.get(retry));
+            let Some(delay) = delay else {
                 return fail(tx, claim, &row, code, &message).await;
             };
-            (Some(delay), row.attempts + 1, message)
+            (*delay, row.attempts, message)
         }
         Failure::Fatal { code, message } => return fail(tx, claim, &row, code, &message).await,
     };
@@ -297,7 +303,7 @@ pub async fn record_failure(tx: &mut Tx, claim: &Claim, failure: Failure) -> sql
     .bind(claim.run_id)
     .bind(attempts)
     .bind(message)
-    .bind(delay.unwrap_or(0))
+    .bind(delay)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -332,7 +338,7 @@ async fn fail(
         .await?;
     }
     sqlx::query(
-        "update automation_runs set status = 'failed', status_reason = $2, error = $3, attempts = attempts + 1,
+        "update automation_runs set status = 'failed', status_reason = $2, error = $3,
             finished_at = clock_timestamp(), updated_at = now(), waiting_for = null, claim_id = null, lease_until = null
          where id = $1",
     )
@@ -354,9 +360,9 @@ async fn fail(
 #[derive(sqlx::FromRow)]
 struct StepRow {
     step_id: String,
-    output: Option<Value>,
+    output: Option<String>,
     event_name: Option<String>,
-    event_data: Option<Value>,
+    event_data: Option<String>,
     facts: Option<Value>,
 }
 
@@ -383,7 +389,7 @@ pub async fn load_context(tx: &mut Tx, run: &Run) -> Result<Context, Failure> {
         .fetch_one(&mut **tx)
         .await?;
     let rows: Vec<StepRow> = sqlx::query_as(
-        "select s.step_id, s.output, e.name as event_name, e.data as event_data, f.facts
+        "select s.step_id, s.output::text, e.name as event_name, e.data::text as event_data, f.facts
          from automation_steps s
          left join automation_events e on e.id = s.matched_event_id
          left join lateral (
@@ -403,15 +409,31 @@ pub async fn load_context(tx: &mut Tx, run: &Run) -> Result<Context, Failure> {
     .bind(run.id)
     .fetch_all(&mut **tx)
     .await?;
+    let size: usize = rows
+        .iter()
+        .flat_map(|row| [&row.output, &row.event_data])
+        .flatten()
+        .map(String::len)
+        .sum();
+    if size > MAX_STEP_DATA {
+        return Err(Failure::fatal(
+            "step_data_too_large",
+            format!(
+                "The answers and events that earlier steps received total more than {} KiB.",
+                MAX_STEP_DATA / 1024
+            ),
+        ));
+    }
+    let parse = |text: String| serde_json::from_str::<Value>(&text).map_err(anyhow::Error::from);
     let mut wait_events = BTreeMap::new();
     let mut steps = BTreeMap::new();
     for row in rows {
         if let (Some(name), Some(data)) = (row.event_name, row.event_data) {
-            wait_events.insert(name, data);
+            wait_events.insert(name, parse(data)?);
         }
         let data = match run.graph.step(&row.step_id).map(|step| &step.action) {
             Some(Action::SendEmail(_)) => Some(row.facts.unwrap_or_else(no_email_facts)),
-            Some(Action::Webhook(_)) => row.output,
+            Some(Action::Webhook(_)) => row.output.map(parse).transpose()?,
             _ => None,
         };
         steps.extend(data.map(|data| (row.step_id, data)));

@@ -12,10 +12,11 @@ use flare_core::{
 use flare_mail::address::Mailbox;
 use serde::Deserialize;
 use serde_json::Value;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-const TENANTS_PER_PASS: i64 = 1000;
-const BATCH: i64 = 200;
+const EVENTS_PER_TURN: i64 = 50;
+const TURN: Duration = Duration::from_millis(250);
 const RUNS_PER_HOUR: i64 = 100;
 const LOOP_REASON: &str = "loop_detected";
 
@@ -42,47 +43,59 @@ impl OutboxRow {
     }
 }
 
-pub async fn copy_platform_events(app: App) -> anyhow::Result<u64> {
-    let tenants: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "select org_id, environment_id from (
-            select org_id, environment_id, created_at from event_outbox
-            where automation_dispatched_at is null order by created_at limit $1
-         ) pending group by org_id, environment_id order by min(created_at)",
-    )
-    .bind(TENANTS_PER_PASS)
-    .fetch_all(&app.db)
-    .await?;
-    let mut seen = 0;
-    for (org_id, environment_id) in tenants {
-        let tenant = Tenant {
-            org_id,
-            environment_id,
-        };
-        let mut tx = app.tenant(tenant).await?;
-        seen += copy_batch(&mut tx, tenant).await?;
-        tx.commit().await?;
+fn tenant((org_id, environment_id): (Uuid, Uuid)) -> Tenant {
+    Tenant {
+        org_id,
+        environment_id,
     }
-    if seen > 0 {
-        app.events_ready.notify_waiters();
-    }
-    Ok(seen)
 }
 
-async fn copy_batch(tx: &mut Tx, tenant: Tenant) -> anyhow::Result<u64> {
+pub async fn copy_platform_events(app: App) -> anyhow::Result<u64> {
+    let tenants: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "with recursive tenants as (
+            (select org_id, environment_id from event_outbox where automation_dispatched_at is null
+             order by org_id, environment_id limit 1)
+            union all
+            select next.org_id, next.environment_id from tenants cross join lateral (
+                select o.org_id, o.environment_id from event_outbox o where o.automation_dispatched_at is null
+                    and (o.org_id, o.environment_id) > (tenants.org_id, tenants.environment_id)
+                order by o.org_id, o.environment_id limit 1
+            ) next
+         ) select org_id, environment_id from tenants",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let mut copied = 0;
+    for tenant in tenants.into_iter().map(tenant) {
+        match copy_batch(&app, tenant).await {
+            Ok(done) => copied += done,
+            Err(error) => {
+                tracing::error!(org = %tenant.org_id, error = %format!("{error:#}"), "events could not be copied");
+            }
+        }
+    }
+    if copied > 0 {
+        app.events_ready.notify_waiters();
+    }
+    Ok(copied)
+}
+
+async fn copy_batch(app: &App, tenant: Tenant) -> anyhow::Result<u64> {
+    let mut tx = app.tenant(tenant).await?;
     let rows: Vec<OutboxRow> = sqlx::query_as(
         "select id, type, data, target_endpoint_id is not null or test as internal from event_outbox
          where automation_dispatched_at is null order by created_at, id limit $1 for update skip locked",
     )
-    .bind(BATCH)
-    .fetch_all(&mut **tx)
+    .bind(EVENTS_PER_TURN)
+    .fetch_all(&mut *tx)
     .await?;
     let triggers: Vec<String> =
         sqlx::query_scalar("select distinct definition->>'trigger' from automations where enabled")
-            .fetch_all(&mut **tx)
+            .fetch_all(&mut *tx)
             .await?;
     for row in rows.iter().filter(|row| row.can_trigger()) {
         let wanted = triggers.contains(&row.kind);
-        let Some((contact_id, caused_by)) = subject_of(tx, tenant, row, wanted).await? else {
+        let Some((contact_id, caused_by)) = subject_of(&mut tx, tenant, row, wanted).await? else {
             continue;
         };
         sqlx::query(
@@ -96,14 +109,15 @@ async fn copy_batch(tx: &mut Tx, tenant: Tenant) -> anyhow::Result<u64> {
         .bind(contact_id)
         .bind(caused_by)
         .bind(wanted)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     }
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     sqlx::query("update event_outbox set automation_dispatched_at = now() where id = any($1)")
         .bind(&ids)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(ids.len() as u64)
 }
 
@@ -181,31 +195,57 @@ struct Event {
 }
 
 pub async fn dispatch_events(app: App) -> anyhow::Result<u64> {
-    let pending: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "select e.id, e.org_id, e.environment_id from automation_events e
-         where e.dispatched_at is null and not exists(select 1 from automation_events earlier
-            where earlier.dispatched_at is null and earlier.org_id = e.org_id and earlier.environment_id = e.environment_id
-                and earlier.contact_id = e.contact_id and (earlier.created_at, earlier.id) < (e.created_at, e.id))
-         order by e.created_at, e.id limit $1",
+    let tenants: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "with recursive tenants as (
+            (select org_id, environment_id from automation_events where dispatched_at is null
+             order by org_id, environment_id limit 1)
+            union all
+            select next.org_id, next.environment_id from tenants cross join lateral (
+                select e.org_id, e.environment_id from automation_events e where e.dispatched_at is null
+                    and (e.org_id, e.environment_id) > (tenants.org_id, tenants.environment_id)
+                order by e.org_id, e.environment_id limit 1
+            ) next
+         ) select org_id, environment_id from tenants",
     )
-    .bind(BATCH)
     .fetch_all(&app.db)
     .await?;
     let mut dispatched = 0;
-    for (id, org_id, environment_id) in pending {
-        let tenant = Tenant {
-            org_id,
-            environment_id,
-        };
-        match dispatch(&app, tenant, id).await {
+    for tenant in tenants.into_iter().map(tenant) {
+        let done = dispatch_batch(&app, tenant).await?;
+        if done > 0 {
+            app.events_ready.notify_waiters();
+        }
+        dispatched += done;
+    }
+    Ok(dispatched)
+}
+
+async fn dispatch_batch(app: &App, tenant: Tenant) -> sqlx::Result<u64> {
+    let started = Instant::now();
+    let first_of_each_contact: Vec<Uuid> = sqlx::query_scalar(
+        "select id from (
+            select distinct on (contact_id) id, created_at from (
+                select id, contact_id, created_at from automation_events
+                where org_id = $1 and environment_id = $2 and dispatched_at is null order by created_at, id limit $3
+            ) oldest order by contact_id, created_at, id
+         ) first order by created_at, id",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.environment_id)
+    .bind(EVENTS_PER_TURN)
+    .fetch_all(&app.db)
+    .await?;
+    let mut dispatched = 0;
+    for id in first_of_each_contact {
+        match dispatch(app, tenant, id).await {
             Ok(done) => dispatched += u64::from(done),
             Err(error) => {
                 tracing::error!(event = %id, error = %format!("{error:#}"), "event dispatch failed");
             }
         }
-    }
-    if dispatched > 0 {
-        app.events_ready.notify_waiters();
+        if started.elapsed() > TURN {
+            break;
+        }
     }
     Ok(dispatched)
 }
