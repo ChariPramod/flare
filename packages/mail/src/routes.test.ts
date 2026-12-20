@@ -346,6 +346,29 @@ it('supports multiple named instances of one provider without allowing plaintext
     /distinct SNS/,
   );
 });
+it('accepts direct delivery instances but leaves sending to the Rust engine', async () => {
+  for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value);
+  const direct = {
+    id: 'direct-a',
+    kind: 'direct',
+    server_id: 'flare-a',
+    pool_id: 'pool-a',
+    credential_version: 'v1',
+    helo_name: 'mx1.example.test',
+    source_ips: ['203.0.113.10', '2001:db8::10'],
+  };
+  vi.stubEnv('MAIL_TRANSPORTS', JSON.stringify([direct]));
+  vi.stubEnv('MAIL_SANDBOX', 'false');
+  const [adapter] = configuredTransports();
+  expect(adapter?.instance).toMatchObject({ id: 'direct-a', kind: 'direct' });
+  await expect(
+    adapter!.send({ raw: Buffer.from(''), from: 'a@example.test', to: [], requireTls: false }),
+  ).rejects.toMatchObject({ kind: 'transient' });
+  for (const change of [{ source_ips: [] }, { helo_name: 'localhost' }, { source_ips: ['pool'] }])
+    expect(() => parseNamedTransports(JSON.stringify([{ ...direct, ...change }]))).toThrow(
+      /invalid transport definition/,
+    );
+});
 it('permits sandbox bypass only for explicitly configured isolated Mailpit', () => {
   vi.stubEnv('MAIL_TRANSPORTS', '');
   vi.stubEnv('MAIL_SANDBOX', 'true');

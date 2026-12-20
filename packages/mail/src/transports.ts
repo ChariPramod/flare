@@ -258,6 +258,15 @@ export class SmtpAdapter implements TransportAdapter {
     }
   }
 }
+export class DirectAdapter implements TransportAdapter {
+  name = 'direct';
+  async supportsRequiredTls() {
+    return true;
+  }
+  async send(): Promise<Acceptance> {
+    throw new TransportError('Direct delivery requires FLARE_MAIL_ENGINE=rust', 'transient');
+  }
+}
 export function configuredTransports(): TransportAdapter[] {
   if (process.env.MAIL_SANDBOX === 'true') {
     const host = process.env.SMTP_HOST ?? '';
@@ -302,6 +311,7 @@ export function configuredTransports(): TransportAdapter[] {
             ? { sessionToken: secret(instance.session_token_env) }
             : {}),
         });
+      else if (instance.kind === 'direct') adapter = new DirectAdapter();
       else
         adapter = new SmtpAdapter({
           host: instance.host,

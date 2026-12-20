@@ -10,12 +10,8 @@ import {
 } from '@flare/shared';
 import { collectOperationalMetrics } from './operational-metrics.js';
 import { startPublicationWorker } from './publication.js';
-import { startInboundWorker } from './inbound.js';
-import { startAutomationWorker } from './automations.js';
-import { startBroadcastWorker } from './broadcasts.js';
 import { startWorkflowWorker } from './workflows.js';
-import { startWebhookWorker } from './webhooks.js';
-import { startMailWorker } from './mail.js';
+import { startEmailEngine } from './email-engine.js';
 import { createServer } from 'node:http';
 import { Redis } from 'ioredis';
 import { connectDatabase } from '@flare/db';
@@ -36,53 +32,12 @@ const publicationDispatch = periodicTask(
   () => publicationWorker.dispatch(),
   (err) => logger.error({ err }, 'Publication dispatch failed'),
 );
-const inboundWorker = startInboundWorker(
-  client,
-  redis,
-  config.FLARE_ENCRYPTION_KEY,
-  config.JWT_SECRET,
-);
-inboundWorker.worker.on('error', (err: Error) => logger.error({ err }, 'Inbound worker error'));
-const inboundDispatch = periodicTask(
-  1000,
-  () => inboundWorker.dispatch(),
-  (err) => logger.error({ err }, 'Inbound dispatch failed'),
-);
 const workflowWorker = startWorkflowWorker(client, redis, config.FLARE_ENCRYPTION_KEY);
-const mailWorker = startMailWorker(client, redis, config.FLARE_ENCRYPTION_KEY, config.JWT_SECRET);
-const broadcastWorker = startBroadcastWorker(
-  client,
-  redis,
-  config.FLARE_ENCRYPTION_KEY,
-  config.JWT_SECRET,
-);
-broadcastWorker.worker.on('error', (err: Error) => logger.error({ err }, 'Broadcast worker error'));
-const broadcastDispatch = periodicTask(
-  1000,
-  () => broadcastWorker.dispatch(),
-  (err) => logger.error({ err }, 'Broadcast dispatch failed'),
-);
-const automationWorker = startAutomationWorker(
-  client,
-  redis,
-  config.FLARE_ENCRYPTION_KEY,
-  config.JWT_SECRET,
-);
-automationWorker.worker.on('error', (err: Error) =>
-  logger.error({ err }, 'Automation worker error'),
-);
-const automationDispatch = periodicTask(
-  1000,
-  () => automationWorker.dispatch(),
-  (err) => logger.error({ err }, 'Automation dispatch failed'),
-);
-const webhookWorker = startWebhookWorker(client, redis, config.FLARE_ENCRYPTION_KEY);
-webhookWorker.worker.on('error', (err: Error) => logger.error({ err }, 'Webhook worker error'));
-const webhookDispatch = periodicTask(
-  2000,
-  () => webhookWorker.dispatch(),
-  (err) => logger.error({ err }, 'Webhook dispatch failed'),
-);
+const emailEngine =
+  config.FLARE_MAIL_ENGINE === 'typescript'
+    ? startEmailEngine(client, redis, config.FLARE_ENCRYPTION_KEY, config.JWT_SECRET, logger)
+    : undefined;
+if (!emailEngine) logger.info('Email work is left to the Rust engine');
 const retentionDays = Number(process.env.LOG_RETENTION_DAYS ?? 30);
 if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650)
   throw new Error('LOG_RETENTION_DAYS must be 1–3650');
@@ -99,17 +54,6 @@ const retention = periodicTask(
       await tx`delete from idempotency where ctid in (select ctid from idempotency where expires_at<now() for update skip locked limit 1000)`;
     }),
   (err) => logger.error({ err }, 'Request log retention failed'),
-);
-mailWorker.worker.on('error', (err: Error) => logger.error({ err }, 'Email worker error'));
-const mailDispatch = periodicTask(
-  2000,
-  () => mailWorker.dispatch(),
-  (err) => logger.error({ err }, 'Email dispatch failed'),
-);
-const domainPolling = periodicTask(
-  10000,
-  () => mailWorker.verifyDomains(),
-  (err) => logger.error({ err }, 'Domain verification failed'),
 );
 workflowWorker.worker.on('error', (err: Error) => logger.error({ err }, 'Workflow worker error'));
 const dispatch = periodicTask(
@@ -163,25 +107,16 @@ for (const signal of ['SIGTERM', 'SIGINT'])
     void Promise.all([
       backlogPoll.stop(),
       dispatch.stop(),
-      inboundDispatch.stop(),
       publicationDispatch.stop(),
-      mailDispatch.stop(),
-      domainPolling.stop(),
-      webhookDispatch.stop(),
       retention.stop(),
       objectCleanup.stop(),
-      broadcastDispatch.stop(),
-      automationDispatch.stop(),
+      emailEngine?.stop(),
     ])
       .then(() =>
         Promise.all([
           workflowWorker.close(),
-          inboundWorker.close(),
           publicationWorker.close(),
-          mailWorker.close(),
-          webhookWorker.close(),
-          broadcastWorker.close(),
-          automationWorker.close(),
+          emailEngine?.close(),
           healthClosed,
         ]),
       )

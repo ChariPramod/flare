@@ -48,6 +48,14 @@ export const namedTransportSchema = z.discriminatedUnion('kind', [
       password_env: environmentReference.optional(),
     })
     .strict(),
+  z
+    .object({
+      ...instanceBase,
+      kind: z.literal('direct'),
+      helo_name: z.string().regex(/^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/i),
+      source_ips: z.array(z.string().ip()).min(1),
+    })
+    .strict(),
 ]);
 export type NamedTransportConfig = z.infer<typeof namedTransportSchema>;
 export function parseNamedTransports(raw: string): NamedTransportConfig[] {
@@ -98,7 +106,7 @@ export function parseNamedTransports(raw: string): NamedTransportConfig[] {
 const instanceIdentitySchema = z
   .object({
     ...instanceBase,
-    kind: z.enum(['postal', 'ses', 'smtp']),
+    kind: z.enum(['postal', 'ses', 'smtp', 'direct']),
     config_fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
