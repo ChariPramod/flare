@@ -50,6 +50,13 @@ pub async fn timeline(
             data: json!({"reason": reason}),
         });
     }
+    if email.sandbox {
+        for entry in &mut entries {
+            if let Some(summary) = describe_captured(&entry.kind) {
+                summary.clone_into(&mut entry.summary);
+            }
+        }
+    }
     entries.sort_by_key(|entry| entry.at);
     Ok(Json(json!({
         "object": "email_timeline",
@@ -57,6 +64,14 @@ pub async fn timeline(
         "status": email.row.status,
         "data": entries,
     })))
+}
+
+fn describe_captured(kind: &str) -> Option<&'static str> {
+    match kind {
+        "email.sent" => Some("Captured in the test inbox; nothing left this server"),
+        "email.delivered" => Some("Marked as delivered for this test"),
+        _ => None,
+    }
 }
 
 fn describe(kind: &str, data: &Value) -> String {

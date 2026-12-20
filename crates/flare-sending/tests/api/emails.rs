@@ -1,5 +1,7 @@
 use crate::shared::{Api, email, ids};
 use axum::http::StatusCode;
+use chrono::Utc;
+use flare_delivery::events::{DeliveryEvent, EventKind, record};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -379,6 +381,36 @@ async fn the_timeline_merges_every_source_in_order() {
     );
     let content = api.get(&format!("/emails/{id}/content")).await;
     assert!(content["raw"].as_str().unwrap().contains("DKIM-Signature"));
+}
+
+#[tokio::test]
+async fn the_timeline_says_that_captured_mail_never_left() {
+    let api = Api::new().await;
+    let id = api.send(json!({})).await;
+    let sent = DeliveryEvent {
+        tenant: api.test.tenant(),
+        message_id: id,
+        recipient: None,
+        kind: EventKind::Sent,
+        source: "test".into(),
+        source_id: id.to_string(),
+        occurred_at: Utc::now(),
+        data: json!({}),
+    };
+    record(&api.test.app, sent).await.unwrap();
+    let summary = async || {
+        let timeline = api.get(&format!("/emails/{id}/timeline")).await;
+        let entries = timeline["data"].as_array().unwrap();
+        let sent = entries.iter().find(|entry| entry["type"] == "email.sent");
+        sent.unwrap()["summary"].as_str().unwrap().to_owned()
+    };
+    assert!(summary().await.contains("nothing left this server"));
+    sqlx::query("update messages set sandbox = false where id = $1")
+        .bind(id)
+        .execute(&api.test.app.db)
+        .await
+        .unwrap();
+    assert!(summary().await.contains("mail server"));
 }
 
 #[tokio::test]
