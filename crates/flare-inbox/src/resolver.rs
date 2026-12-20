@@ -2,11 +2,8 @@ use flare_core::dns::Dns;
 use futures::future::join_all;
 use mail_auth::{
     DnsCache, DnsError, DnssecStatus, Error, Mx, Negative, RecordSet, ResolverCache, TxtRecord,
-    dns::TxtRecordParser,
-    dkim::DomainKey,
-    dmarc::DmarcRecord,
-    hickory_resolver::proto::op::ResponseCode,
-    spf::SpfRecord,
+    dkim::DomainKey, dmarc::DmarcRecord, dns::TxtRecordParser,
+    hickory_resolver::proto::op::ResponseCode, spf::SpfRecord,
 };
 use std::{
     borrow::Borrow,

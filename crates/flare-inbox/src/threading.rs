@@ -25,6 +25,13 @@ pub enum Direction {
     Outbound,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Matching,
+    Thread(Uuid),
+    NewThread,
+}
+
 #[derive(Clone, Debug)]
 pub struct NewEmail {
     pub id: Uuid,
@@ -91,7 +98,7 @@ pub async fn file(
     tx: &mut Tx,
     tenant: Tenant,
     inbox_id: Uuid,
-    known_thread: Option<Uuid>,
+    placement: Placement,
     source: Source,
     email: NewEmail,
 ) -> anyhow::Result<Option<Email>> {
@@ -99,16 +106,18 @@ pub async fn file(
     if is_filed(tx, inbox_id, &email).await? {
         return Ok(None);
     }
-    let existing = match known_thread {
-        Some(id) => Some(id),
-        None if email.spam => None,
-        None => find_thread(tx, tenant, inbox_id, &email).await?,
+    let found = match placement {
+        Placement::Thread(id) => Some(id),
+        Placement::NewThread => None,
+        Placement::Matching if email.spam => None,
+        Placement::Matching => find_thread(tx, tenant, inbox_id, &email).await?,
+    };
+    let existing = match found {
+        Some(id) if revive(tx, tenant, inbox_id, id, &email).await? => Some(id),
+        _ => None,
     };
     let thread_id = match existing {
-        Some(id) => {
-            revive(tx, tenant, inbox_id, id, &email).await?;
-            id
-        }
+        Some(id) => id,
         None => create_thread(tx, tenant, inbox_id, &email).await?,
     };
     let filed = insert(tx, tenant, inbox_id, thread_id, &email).await?;
@@ -177,16 +186,20 @@ async fn find_by_subject(
     if key.is_empty() || !email.subject.as_deref().is_some_and(is_reply) {
         return Ok(None);
     }
+    let people: Vec<String> = match email.direction {
+        Direction::Inbound => vec![bare(&email.sender)],
+        Direction::Outbound => email.to.iter().map(|address| bare(address)).collect(),
+    };
     sqlx::query_scalar(
         "select t.id from inbox_threads t
          where t.inbox_id = $1 and md5(t.subject_key) = md5($2) and t.subject_key = $2
             and t.folder <> 'spam' and t.last_activity_at > now() - interval '30 days'
-            and exists(select 1 from inbox_emails e where e.thread_id = t.id and $3 = any(e.participants))
+            and exists(select 1 from inbox_emails e where e.thread_id = t.id and e.participants && $3)
          order by t.last_activity_at desc, t.id desc limit 1",
     )
     .bind(inbox_id)
     .bind(key)
-    .bind(bare(&email.sender))
+    .bind(people)
     .fetch_optional(&mut **tx)
     .await
 }
@@ -223,35 +236,36 @@ async fn revive(
     inbox_id: Uuid,
     thread_id: Uuid,
     email: &NewEmail,
-) -> sqlx::Result<()> {
-    let folder: String = sqlx::query_scalar(
-        "update inbox_threads t set last_activity_at = greatest(t.last_activity_at, $2)
-         where t.id = $1 returning t.folder",
+) -> sqlx::Result<bool> {
+    let inbound = email.direction == Direction::Inbound;
+    let folder: Option<String> = sqlx::query_scalar(
+        "update inbox_threads set last_activity_at = greatest(last_activity_at, $2),
+            claim_id = case when $3 then null else claim_id end,
+            claimed_until = case when $3 then null else claimed_until end
+         where id = $1 returning folder",
     )
     .bind(thread_id)
     .bind(email.at)
-    .fetch_one(&mut **tx)
+    .bind(inbound)
+    .fetch_optional(&mut **tx)
     .await?;
-    if email.direction == Direction::Outbound || matches!(folder.as_str(), "inbox" | "spam") {
-        return Ok(());
+    let Some(folder) = folder else {
+        return Ok(false);
+    };
+    if !inbound || matches!(folder.as_str(), "inbox" | "spam") {
+        return Ok(true);
     }
     sqlx::query("update inbox_threads set folder = 'inbox', delete_after = null where id = $1")
         .bind(thread_id)
         .execute(&mut **tx)
         .await?;
-    if folder == "sent" {
-        return Ok(());
+    if folder != "sent" {
+        let change = json!({"from": folder, "to": "inbox"});
+        let kind = "inbox.thread.folder.updated";
+        let source = Source::System;
+        events::thread(tx, tenant, kind, source, inbox_id, thread_id, change).await?;
     }
-    events::thread(
-        tx,
-        tenant,
-        "inbox.thread.folder.updated",
-        Source::System,
-        inbox_id,
-        thread_id,
-        json!({"from": folder, "to": "inbox"}),
-    )
-    .await
+    Ok(true)
 }
 
 async fn insert(
@@ -318,7 +332,10 @@ mod tests {
     #[test]
     fn subjects_are_compared_without_markers() {
         let key = subject_key(Some("Refund for order  1041"));
-        for subject in ["RE: refund for order 1041", "Fwd: Re[2]: Refund for order 1041"] {
+        for subject in [
+            "RE: refund for order 1041",
+            "Fwd: Re[2]: Refund for order 1041",
+        ] {
             assert_eq!(subject_key(Some(subject)), key);
         }
         for reply in ["Re: a", "RE[2]: a", "AW: a", "Rép : a"] {

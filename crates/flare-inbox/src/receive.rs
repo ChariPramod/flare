@@ -1,15 +1,18 @@
 use crate::{
     accept::{self, Arrival, Place, places},
     limits::Limits,
+    message::header_size,
 };
 use async_trait::async_trait;
 use bytes::Bytes;
 use flare_core::{App, config::Config};
+use flare_delivery::feedback;
 use flare_mail::{
     address::Mailbox,
     smtp_server::{Handler, Reply, Session},
 };
 use std::convert::Infallible;
+use uuid::Uuid;
 
 struct Receiver(App);
 
@@ -34,7 +37,11 @@ fn unknown_address() -> Reply {
 }
 
 fn relaying_denied() -> Reply {
-    reply(550, "5.7.1", "This server does not accept mail for that domain")
+    reply(
+        550,
+        "5.7.1",
+        "This server does not accept mail for that domain",
+    )
 }
 
 fn try_again(error: &anyhow::Error) -> Reply {
@@ -51,6 +58,20 @@ impl Receiver {
             return Err(relaying_denied());
         }
         Ok(places)
+    }
+
+    async fn is_absorbed_report(&self, from: &str, raw: &Bytes) -> Result<bool, Reply> {
+        let headers = String::from_utf8_lossy(&raw[..header_size(raw)]).to_ascii_lowercase();
+        let absorbed = if headers.contains("feedback-report") {
+            feedback::from_complaint(&self.0, raw).await
+        } else if from.is_empty() && headers.contains("delivery-status") {
+            feedback::from_dsn(&self.0, raw).await
+        } else {
+            Ok(0)
+        };
+        absorbed
+            .map(|absorbed| absorbed > 0)
+            .map_err(|error| try_again(&error.into()))
     }
 }
 
@@ -74,7 +95,11 @@ impl Handler for Receiver {
         _from: &str,
         to: &str,
     ) -> Result<(), Reply> {
-        self.destinations(&recipient_address(to)?).await.map(|_| ())
+        let address = recipient_address(to)?;
+        if feedback::parse_return_path(&self.0, &address).is_some() {
+            return Ok(());
+        }
+        self.destinations(&address).await.map(|_| ())
     }
 
     async fn message(
@@ -88,10 +113,23 @@ impl Handler for Receiver {
             return Err(reply(552, "5.3.4", "The message is too large"));
         }
         let mut deliveries = Vec::new();
+        let mut bounces = Vec::new();
         for recipient in to {
             let address = recipient_address(recipient)?;
-            let places = self.destinations(&address).await?;
-            deliveries.push((address, places));
+            if feedback::parse_return_path(&self.0, &address).is_some() {
+                bounces.push(address);
+            } else {
+                let places = self.destinations(&address).await?;
+                deliveries.push((address, places));
+            }
+        }
+        for address in &bounces {
+            feedback::from_return_path(&self.0, address, &raw)
+                .await
+                .map_err(|error| try_again(&error.into()))?;
+        }
+        if deliveries.is_empty() || self.is_absorbed_report(from, &raw).await? {
+            return Ok(Uuid::new_v4().to_string());
         }
         let remote_ip = session.peer.ip().to_canonical().to_string();
         let mut stored = None;

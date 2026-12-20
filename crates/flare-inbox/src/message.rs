@@ -76,7 +76,12 @@ pub fn parse(raw: &[u8], limits: &Limits) -> Result<Incoming, Unreadable> {
             .filter(|name| !name.trim().is_empty()),
         to: unique(message.all_to().flat_map(|list| list.mailboxes())),
         cc: unique(message.all_cc().flat_map(|list| list.mailboxes())),
-        reply_to: unique(message.reply_to().into_iter().flat_map(|list| list.mailboxes())),
+        reply_to: unique(
+            message
+                .reply_to()
+                .into_iter()
+                .flat_map(|list| list.mailboxes()),
+        ),
         received_for: received_for(&message),
         message_id: message.message_id().and_then(identifier),
         references: references(&message),

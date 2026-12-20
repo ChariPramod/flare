@@ -155,7 +155,10 @@ async fn evaluate(
         dmarc: dmarc_verdict(&dmarc),
     };
     Checked {
-        spam: judge(authentication, matches!(dmarc.result(), DmarcResult::Fail(_))),
+        spam: judge(
+            authentication,
+            matches!(dmarc.result(), DmarcResult::Fail(_)),
+        ),
         authentication,
     }
 }
@@ -170,7 +173,8 @@ fn spf_verdict(result: SpfResult) -> Verdict {
 }
 
 fn dkim_verdict(outputs: &[DkimOutput<'_>]) -> Verdict {
-    let any = |wanted: fn(&DkimResult) -> bool| outputs.iter().any(|output| wanted(output.result()));
+    let any =
+        |wanted: fn(&DkimResult) -> bool| outputs.iter().any(|output| wanted(output.result()));
     if outputs.is_empty() {
         Verdict::Gray
     } else if any(|result| matches!(result, DkimResult::Pass)) {
@@ -277,10 +281,16 @@ mod tests {
         .unwrap();
         let (authentication, _) = verdicts(&dns, &signed, "198.51.100.1").await;
         assert_eq!(
-            (authentication.spf, authentication.dkim, authentication.dmarc),
+            (
+                authentication.spf,
+                authentication.dkim,
+                authentication.dmarc
+            ),
             (Verdict::Fail, Verdict::Pass, Verdict::Pass)
         );
-        let tampered = String::from_utf8(signed).unwrap().replace("Hello", "Pay me");
+        let tampered = String::from_utf8(signed)
+            .unwrap()
+            .replace("Hello", "Pay me");
         let (authentication, spam) = verdicts(&dns, tampered.as_bytes(), "198.51.100.1").await;
         assert_eq!(authentication.dkim, Verdict::Fail);
         assert_eq!(authentication.dmarc, Verdict::Fail);
@@ -290,8 +300,7 @@ mod tests {
 
     #[tokio::test]
     async fn weak_policies_make_mail_suspicious_not_spam() {
-        let (authentication, spam) =
-            verdicts(&dns("v=DMARC1; p=none"), RAW, "198.51.100.1").await;
+        let (authentication, spam) = verdicts(&dns("v=DMARC1; p=none"), RAW, "198.51.100.1").await;
         assert_eq!(authentication.dmarc, Verdict::Gray);
         assert_eq!(spam.verdict, SpamVerdict::Suspicious);
         let (authentication, spam) = verdicts(&FakeDns::default(), RAW, "198.51.100.1").await;

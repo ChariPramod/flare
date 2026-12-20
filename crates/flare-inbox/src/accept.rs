@@ -74,7 +74,8 @@ pub async fn store(app: &App, place: Place, arrival: Arrival<'_>) -> anyhow::Res
     sqlx::query(
         "insert into inbound_messages(id, org_id, environment_id, domain_id, postal_id, content_hash,
             mail_from, rcpt_to, raw_key, size, remote_ip, helo, simulated, parse_at, next_attempt_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), '9999-12-31')",
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+            now() + case when $13 then interval '2 minutes' else interval '0' end, '9999-12-31')",
     )
     .bind(id)
     .bind(org_id)

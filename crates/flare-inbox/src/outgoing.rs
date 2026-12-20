@@ -2,7 +2,7 @@ use crate::{
     events::Source,
     reply_text::plain_text,
     thread_emails::Email,
-    threading::{self, Direction, NewEmail, own_message},
+    threading::{self, Direction, NewEmail, Placement, own_message},
 };
 use chrono::{DateTime, Utc};
 use flare_core::{App, Tenant, db::Tx};
@@ -33,28 +33,53 @@ pub async fn run(app: App) -> anyhow::Result<u64> {
             org_id,
             environment_id,
         };
-        let mut tx = app.tenant(tenant).await?;
-        let claimed: Option<bool> = sqlx::query_scalar(
-            "select exists(select 1 from inbound_forwards f where f.message_id = o.message_id)
-             from inbox_outgoing o where inbox_id = $1 and message_id = $2 for update skip locked",
-        )
-        .bind(inbox_id)
-        .bind(message_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(forwarded) = claimed else {
-            continue;
-        };
-        if forwarded {
-            forget(&mut tx, inbox_id, message_id).await?;
-        } else {
-            file(&mut tx, tenant, inbox_id, message_id, None, Source::System).await?;
+        match file_waiting(&app, tenant, inbox_id, message_id).await {
+            Ok(done) => filed += u64::from(done),
+            Err(error) => {
+                tracing::error!(%message_id, error = %format!("{error:#}"), "sent email could not be added to its inbox");
+            }
         }
-        tx.commit().await?;
+    }
+    if filed > 0 {
         app.events_ready.notify_waiters();
-        filed += 1;
     }
     Ok(filed)
+}
+
+async fn file_waiting(
+    app: &App,
+    tenant: Tenant,
+    inbox_id: Uuid,
+    message_id: Uuid,
+) -> anyhow::Result<bool> {
+    let mut tx = app.tenant(tenant).await?;
+    let claimed: Option<bool> = sqlx::query_scalar(
+        "select exists(select 1 from inbound_forwards f where f.message_id = o.message_id)
+         from inbox_outgoing o where inbox_id = $1 and message_id = $2 for update skip locked",
+    )
+    .bind(inbox_id)
+    .bind(message_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(forwarded) = claimed else {
+        return Ok(false);
+    };
+    if forwarded {
+        forget(&mut tx, inbox_id, message_id).await?;
+    } else {
+        let placement = Placement::Matching;
+        file(
+            &mut tx,
+            tenant,
+            inbox_id,
+            message_id,
+            placement,
+            Source::System,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 async fn forget(tx: &mut Tx, inbox_id: Uuid, message_id: Uuid) -> sqlx::Result<()> {
@@ -71,21 +96,20 @@ pub async fn file(
     tenant: Tenant,
     inbox_id: Uuid,
     message_id: Uuid,
-    thread_id: Option<Uuid>,
+    placement: Placement,
     source: Source,
 ) -> anyhow::Result<Option<Email>> {
     forget(tx, inbox_id, message_id).await?;
-    let sent: Sent = sqlx::query_as(
-        "select id, envelope_from, request, created_at from messages where id = $1",
-    )
-    .bind(message_id)
-    .fetch_one(&mut **tx)
-    .await?;
+    let sent: Sent =
+        sqlx::query_as("select id, envelope_from, request, created_at from messages where id = $1")
+            .bind(message_id)
+            .fetch_one(&mut **tx)
+            .await?;
     Box::pin(threading::file(
         tx,
         tenant,
         inbox_id,
-        thread_id,
+        placement,
         source,
         sent.into_email(),
     ))
@@ -109,7 +133,15 @@ pub async fn adopt(
     .fetch_all(&mut **tx)
     .await?;
     for message_id in &messages {
-        file(tx, tenant, inbox_id, *message_id, None, Source::System).await?;
+        file(
+            tx,
+            tenant,
+            inbox_id,
+            *message_id,
+            Placement::Matching,
+            Source::System,
+        )
+        .await?;
     }
     Ok(!messages.is_empty())
 }
@@ -125,19 +157,27 @@ fn strings(value: &Value) -> Vec<String> {
     }
 }
 
-impl Sent {
-    fn header(&self, name: &str) -> impl Iterator<Item = String> {
-        self.request["headers"]
+pub fn references(request: &Value) -> Vec<String> {
+    let ids = |name: &str| -> Vec<String> {
+        request["headers"]
             .as_object()
             .into_iter()
             .flatten()
             .filter(|(key, _)| key.eq_ignore_ascii_case(name))
             .flat_map(|(_, value)| value.as_str().unwrap_or_default().split_whitespace())
             .map(str::to_owned)
-            .collect::<Vec<_>>()
-            .into_iter()
+            .collect()
+    };
+    let mut references = ids("references");
+    for id in ids("in-reply-to") {
+        if !references.contains(&id) {
+            references.push(id);
+        }
     }
+    references
+}
 
+impl Sent {
     fn into_email(self) -> NewEmail {
         let text = |field: &str| self.request[field].as_str().map(str::to_owned);
         NewEmail {
@@ -149,23 +189,15 @@ impl Sent {
             bcc: strings(&self.request["bcc"]),
             reply_to: strings(&self.request["reply_to"]),
             subject: text("subject"),
-            message_id: Some(format!(
-                "<{}@{}>",
-                self.id,
-                domain_of(&self.envelope_from)
-            )),
-            references: self
-                .header("references")
-                .chain(self.header("in-reply-to"))
-                .collect(),
+            message_id: Some(format!("<{}@{}>", self.id, domain_of(&self.envelope_from))),
+            references: references(&self.request),
             filenames: self.request["attachments"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|file| file["filename"].as_str().unwrap_or("attachment").to_owned())
                 .collect(),
-            text: plain_text(text("text").as_deref(), text("html").as_deref())
-                .unwrap_or_default(),
+            text: plain_text(text("text").as_deref(), text("html").as_deref()).unwrap_or_default(),
             spam: false,
             at: self.created_at,
         }

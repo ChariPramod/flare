@@ -102,7 +102,11 @@ fn moment(field: &str, value: &str, time: NaiveTime) -> Result<DateTime<Utc>> {
         .parse::<NaiveDate>()
         .map(|date| date.and_time(time).and_utc());
     date.or_else(|_| DateTime::parse_from_rfc3339(value).map(|value| value.to_utc()))
-        .or_else(|_| value.parse::<chrono::NaiveDateTime>().map(|at| at.and_utc()))
+        .or_else(|_| {
+            value
+                .parse::<chrono::NaiveDateTime>()
+                .map(|at| at.and_utc())
+        })
         .map_err(|_| {
             ApiError::validation(format!(
                 "The `{field}` must be a date such as `2026-09-01` or an ISO 8601 timestamp."

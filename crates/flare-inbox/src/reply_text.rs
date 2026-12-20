@@ -27,7 +27,9 @@ static FORWARDED: LazyLock<Regex> = LazyLock::new(|| {
 static FROM: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)^\*?(from|de|von|da|van)\s?:\*?\s*\S"));
 static SENT: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)^\*?(sent|date|envoyé|gesendet|datum|enviado|fecha|inviato|data|verzonden)\s?:\*?\s*\S")
+    pattern(
+        r"(?i)^\*?(sent|date|envoyé|gesendet|datum|enviado|fecha|inviato|data|verzonden)\s?:\*?\s*\S",
+    )
 });
 
 enum Quote {
@@ -157,10 +159,7 @@ mod tests {
                 "Done.\n\n________________________________\nFrom: Ada <ada@example.org>\nSent: Monday, May 4, 2026 10:00\nTo: Support\nSubject: Refund\n\nPlease refund me",
                 "Done.",
             ),
-            (
-                "OK\n\n-----Original Message-----\nFrom: Ada\nHello",
-                "OK",
-            ),
+            ("OK\n\n-----Original Message-----\nFrom: Ada\nHello", "OK"),
             (
                 "On 4 May 2026, Ada <ada@example.org> wrote:\n> Which day?\n\nFriday.\n\n> What time?\nNoon.",
                 "Friday.\n\nNoon.",
