@@ -131,6 +131,7 @@ Never run both engines at once: leave `FLARE_MAIL_ENGINE=typescript` until the R
 | `FLARE_STORAGE_DIR`                           | Keeps files in a directory instead of S3.                                        |
 | `MAIL_DEFAULT_DELIVERY_MODE`                  | `live`, `capture` or `redirect` for environments without their own setting.      |
 | `MAIL_DISPATCH_CONCURRENCY`                   | Emails sent at the same time.                                                    |
+| `API_RATE_MAX`                                | The highest rate a team can give one of its own API keys.                        |
 | `SUBMISSION_SMTP_PORT`, `INBOUND_SMTP_PORT`   | Turn on the SMTP servers for sending and receiving.                              |
 | `SMTP_TLS_CERT`, `SMTP_TLS_KEY`               | Certificate for both SMTP servers.                                               |
 | `MAIL_HELO_NAME`, `MAIL_RECEIVING_HOST`       | The name this server gives itself, and the MX host that domains should point to. |

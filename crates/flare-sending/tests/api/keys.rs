@@ -128,6 +128,8 @@ async fn only_trusted_keys_manage_keys() {
         json!({"name": ""}),
         json!({"name": "x", "permission": "admin"}),
         json!({"name": "x", "rate_limit": 0}),
+        json!({"name": "x", "rate_limit": 101}),
+        json!({"name": "x", "rate_burst": 10_000}),
         json!({"name": "x", "expires_at": "2020-01-01T00:00:00Z"}),
         json!({"name": "x", "domain_id": api.test.domain_id}),
         json!({"name": "x", "permission": "sending_access", "can_manage_keys": true}),

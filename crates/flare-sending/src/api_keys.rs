@@ -16,7 +16,6 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 const MAX_NAME: usize = 120;
-const MAX_RATE: i32 = 10_000;
 const ALL: i64 = 1000;
 const DEFAULT_OVERLAP: Duration = Duration::hours(24);
 const MAX_OVERLAP: Duration = Duration::days(30);
@@ -72,12 +71,14 @@ fn check_name(name: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-fn check_rates(limit: Option<i32>, burst: Option<i32>) -> Result<()> {
+fn check_rates(app: &App, limit: Option<i32>, burst: Option<i32>) -> Result<()> {
+    let highest = app.config.rate_max;
     for (field, value) in [("rate_limit", limit), ("rate_burst", burst)] {
-        if value.is_some_and(|value| !(1..=MAX_RATE).contains(&value)) {
+        if value.is_some_and(|value| !(1..=highest).contains(&value)) {
             return Err(ApiError::validation(format!(
-                "The `{field}` field must be between 1 and {MAX_RATE} requests per second."
-            )));
+                "The `{field}` field must be between 1 and {highest} requests per second."
+            ))
+            .hint("The operator of the server sets the highest rate with API_RATE_MAX."));
         }
     }
     Ok(())
@@ -124,7 +125,7 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     principal.require_key_management()?;
     let name = check_name(&input.name)?;
-    check_rates(input.rate_limit, input.rate_burst)?;
+    check_rates(&app, input.rate_limit, input.rate_burst)?;
     check_expiry(input.expires_at)?;
     let permission = input.permission.unwrap_or_default();
     if input.domain_id.is_some() && permission != Permission::SendingAccess {
@@ -255,7 +256,7 @@ async fn update(
 ) -> Result<Json<Value>> {
     principal.require_key_management()?;
     let name = input.name.as_deref().map(check_name).transpose()?;
-    check_rates(input.rate_limit.flatten(), input.rate_burst.flatten())?;
+    check_rates(&app, input.rate_limit.flatten(), input.rate_burst.flatten())?;
     if name.is_none() && input.rate_limit.is_none() && input.rate_burst.is_none() {
         return Err(ApiError::missing_field("name")
             .hint("You can change `name`, `rate_limit` and `rate_burst`."));
