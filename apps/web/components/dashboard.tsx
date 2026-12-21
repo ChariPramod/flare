@@ -35,6 +35,9 @@ import {
   Box,
   Code2,
   LayoutDashboard,
+  Gauge,
+  Inbox,
+  BellRing,
   Menu as MenuIcon,
   X,
 } from 'lucide-react';
@@ -65,6 +68,9 @@ import { InboundPage } from './inbound-pages';
 import { AutomationsPage } from './automation-pages';
 import { WorkflowEditor } from './workflow-editor';
 import { OverviewPage } from './overview-page';
+import { MonitoringPage } from './monitoring-page';
+import { TestInboxPage } from './test-inbox-page';
+import { AlertsPage } from './alerts-page';
 const groups: NavigationGroup[] = [
   {
     name: 'WORKSPACE',
@@ -90,6 +96,9 @@ const groups: NavigationGroup[] = [
       ['templates', 'Templates', Code2],
       ['inbound', 'Received email', Mail],
       ['suppressions', 'Suppressions', ShieldBan],
+      ['monitoring', 'Monitoring', Gauge],
+      ['test-inbox', 'Test inbox', Inbox],
+      ['alerts', 'Alerts', BellRing],
       ['webhooks', 'Webhooks', Webhook],
       ['logs', 'Logs', FileText],
       ['metrics', 'Metrics', BarChart3],
@@ -267,6 +276,9 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
   else if (section === 'dead-letters') content = <DeadLettersPage writable={writable} />;
   else if (section === 'metrics' || section === 'analytics') content = <MetricsPage />;
   else if (section === 'suppressions') content = <Suppressions writable={writable} />;
+  else if (section === 'monitoring') content = <MonitoringPage />;
+  else if (section === 'test-inbox') content = <TestInboxPage id={id} writable={writable} />;
+  else if (section === 'alerts') content = <AlertsPage writable={writable} />;
   else content = <SettingsPages section={section} session={data} />;
   const navigation = (
     <>

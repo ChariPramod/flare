@@ -177,6 +177,29 @@ it('rolls back the entire failed batch and commits full backoff before a waiting
   expect(await observer`select * from messages where broadcast_id=${id}`).toHaveLength(2);
   expect(await observer`select * from event_outbox where type='broadcast.started'`).toHaveLength(1);
 });
+it('fills the audience of a broadcast that the Rust server scheduled', async () => {
+  const id = await setup(5);
+  await observer`delete from broadcast_recipients where broadcast_id=${id}`;
+  await observer`update broadcasts set audience_pending=true where id=${id}`;
+  expect(await dispatchBroadcast(base, id, preferenceBase)).toEqual({
+    processed: 3,
+    finished: true,
+  });
+  expect(
+    (await observer`select status,audience_pending from broadcasts where id=${id}`)[0],
+  ).toEqual({ status: 'sent', audience_pending: false });
+  expect(await observer`select * from messages where broadcast_id=${id}`).toHaveLength(3);
+});
+it('leaves an A/B test to the Rust server', async () => {
+  const id = await setup(5);
+  await observer`update broadcasts set variants='[{"name":"A","subject":"a"},{"name":"B","subject":"b"}]' where id=${id}`;
+  await expect(dispatchBroadcast(base, id, preferenceBase)).rejects.toThrow('Rust server');
+  expect((await observer`select status,error from broadcasts where id=${id}`)[0]).toEqual({
+    status: 'scheduled',
+    error: 'This A/B test continues when the Rust server runs again',
+  });
+  expect(await observer`select * from messages where broadcast_id=${id}`).toHaveLength(0);
+});
 it('starts pacing after batch completion rather than transaction start', async () => {
   const id = await setup();
   const started = gate(),

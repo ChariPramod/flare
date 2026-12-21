@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
 import { dashboardBackend, DashboardProxyError } from '../../../lib/dashboard-backend';
+import { platformPath } from '../../../lib/platform-paths';
 import { isPrivateDashboardPath } from '../../../lib/private-paths';
 export const runtime = 'nodejs';
 const names = { token: 'flare_session', org: 'flare_org', env: 'flare_environment' };
@@ -21,6 +22,9 @@ async function handler(req: NextRequest, context: { params: Promise<{ path: stri
     return NextResponse.json({ message: 'Not found' }, { status: 404 });
   if (path.some((p) => !p || p === '.' || p === '..' || p.includes('/') || p.includes('\\')))
     return NextResponse.json({ message: 'Invalid API path' }, { status: 400 });
+  const platform = platformPath(path);
+  if (path[0] === 'platform' && !platform)
+    return NextResponse.json({ message: 'Not found' }, { status: 404 });
   let backend: ReturnType<typeof dashboardBackend>;
   try {
     backend = dashboardBackend(req);
@@ -140,7 +144,7 @@ async function handler(req: NextRequest, context: { params: Promise<{ path: stri
     if (req.headers.get('idempotency-key'))
       headers['Idempotency-Key'] = req.headers.get('idempotency-key')!;
     if (req.headers.get('traceparent')) headers.traceparent = req.headers.get('traceparent')!;
-    const response = await backend.fetch(`/v1/${endpoint}${req.nextUrl.search}`, {
+    const response = await backend.fetch(`${platform ?? `/v1/${endpoint}`}${req.nextUrl.search}`, {
       method: req.method,
       headers,
       body,

@@ -270,7 +270,7 @@ export async function deliverEmail(options: PipelineOptions, id: string) {
           await tx`select id from messages where id=${id} for update`;
           await tx`update transport_attempts set status=${result.accepted.length ? 'accepted' : result.retryableRejected?.length ? 'transient_failure' : 'permanent_failure'},provider_ids=${tx.json(result.ids)},diagnostics=${tx.json(toJson({ ...result.diagnostics, recipient_scoped: true }))},finished_at=now() where id=${attempt.id} and status='started'`;
           for (const recipient of result.accepted) {
-            await tx`update message_recipients set status='sent' where message_id=${id} and address=${recipient} and status='queued'`;
+            await tx`update message_recipients set status='sent',sent_at=coalesce(sent_at,now()) where message_id=${id} and address=${recipient} and status='queued'`;
             await outbox(tx, tenant, 'email.sent', {
               email_id: id,
               recipient,

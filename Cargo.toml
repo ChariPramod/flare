@@ -1,0 +1,92 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace.dependencies]
+flare-core = { path = "crates/flare-core" }
+flare-mail = { path = "crates/flare-mail" }
+flare-delivery = { path = "crates/flare-delivery" }
+flare-sending = { path = "crates/flare-sending" }
+flare-audience = { path = "crates/flare-audience" }
+flare-observe = { path = "crates/flare-observe" }
+flare-automation = { path = "crates/flare-automation" }
+flare-inbox = { path = "crates/flare-inbox" }
+aes-gcm = "0.10"
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+chrono-tz = "0.10"
+clap = { version = "4", features = ["derive", "env"] }
+csv = "1"
+dashmap = "6"
+futures = "0.3"
+hex = "0.4"
+hickory-resolver = "0.26"
+hmac = "0.12"
+http-body-util = "0.1"
+hyper = "1"
+hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+include_dir = "0.7"
+interim = { version = "0.2", features = ["chrono_0_4"] }
+idna = "1"
+jsonschema = { version = "0.66", default-features = false }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+lol_html = "2"
+mail-auth = { version = "0.17", features = ["generate"] }
+mail-builder = { version = "2", default-features = false }
+mail-parser = "1"
+minijinja = { version = "2", features = ["fuel", "json"] }
+mime_guess = { version = "2", default-features = false }
+object_store = { version = "0.14", default-features = false, features = ["aws", "fs"] }
+psl = "2"
+rand = "0.9"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2", "query", "form"] }
+rpassword = "7"
+rsa = { version = "0.9", features = ["pem"] }
+rustls = "0.23"
+rustls-pki-types = { version = "1", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+sha2 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = "0.26"
+tokio-tungstenite = "0.29"
+tokio-util = { version = "0.7", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "limit", "timeout", "trace", "catch-panic", "request-id", "compression-gzip"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+webpki-roots = "1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+[profile.dev.package.rsa]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

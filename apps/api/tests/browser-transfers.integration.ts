@@ -399,3 +399,13 @@ it('never promotes an API key or transfer token to ordinary session authority an
     expect(preflight.headers.get('access-control-allow-origin')).toBe(webOrigin);
   }
 });
+it('refuses an API key once it has expired', async () => {
+  const status = async () =>
+    (await call('/v1/auth/me', { headers: { authorization: `Bearer ${apiKey}` } })).status;
+  await sql`update api_keys set expires_at=now()+interval '1 hour' where id=${apiKeyId}`;
+  expect(await status()).toBe(200);
+  await sql`update api_keys set expires_at=now()-interval '1 second' where id=${apiKeyId}`;
+  expect(await status()).toBe(401);
+  await sql`update api_keys set expires_at=null where id=${apiKeyId}`;
+  expect(await status()).toBe(200);
+});

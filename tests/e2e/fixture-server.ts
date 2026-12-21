@@ -10,6 +10,7 @@ import {
 import { parseContactFile } from '../../packages/platform/src/contact-import.js';
 import { automationSchema } from '../../packages/shared/src/automations.js';
 import { workflowSchema } from '../../packages/shared/src/workflows.js';
+import { platformFixture, platformIds } from './platform-fixture.js';
 const org = '00000000-0000-4000-8000-000000000001',
   dev = '00000000-0000-4000-8000-000000000002',
   prod = '00000000-0000-4000-8000-000000000003';
@@ -36,6 +37,7 @@ let operatorAllowed = false,
   operatorRevoked = false,
   operatorUntil = 0;
 let fixtureRole: 'owner' | 'viewer' = 'owner';
+let platform: ReturnType<typeof platformFixture> | undefined;
 const operatorAudit: Record<string, unknown>[] = [];
 const operatorRoutes = new Map<string, Record<string, unknown>>();
 const operatorEvidenceDomain = '00000000-0000-4000-8000-000000000099';
@@ -126,6 +128,7 @@ const server = createServer(async (req, res) => {
       operatorAllowed = false;
       operatorRevoked = false;
       fixtureRole = 'owner';
+      platform = undefined;
       operatorUntil = 0;
       operatorAudit.length = 0;
       operatorRoutes.clear();
@@ -304,6 +307,59 @@ const server = createServer(async (req, res) => {
         });
       }
       return reply({ count: emails.size });
+    }
+    if (path === '/fixtures/platform' && method === 'POST') {
+      fixtureRole = body.viewer ? 'viewer' : 'owner';
+      if (body.running !== false) platform = platformFixture();
+      const created_at = new Date().toISOString();
+      domains.set(platformIds.domain, {
+        id: platformIds.domain,
+        name: 'mail.acme.test',
+        region: 'us-east-1',
+        status: 'verified',
+        sending: true,
+        receiving: false,
+        open_tracking: true,
+        click_tracking: true,
+        tracking_subdomain: 'track',
+        enforce_tls: false,
+        created_at,
+        checked_at: created_at,
+        records: [
+          {
+            type: 'TXT',
+            name: 'flare1a2b._domainkey.mail.acme.test',
+            value: 'v=DKIM1; k=rsa; p=browser-test-fixture',
+            purpose: 'dkim',
+            required: true,
+            status: 'verified',
+          },
+        ],
+      });
+      emails.set(platformIds.bouncedEmail, {
+        id: platformIds.bouncedEmail,
+        domain_id: platformIds.domain,
+        from: 'hello@mail.acme.test',
+        subject: 'Your order has shipped',
+        status: 'bounced',
+        delivery_started_at: created_at,
+        scheduled_at: created_at,
+        created_at,
+        request: {
+          from: 'hello@mail.acme.test',
+          to: ['nobody@gmail.com', 'sam@gmail.com'],
+          subject: 'Your order has shipped',
+          text: 'It is on its way.',
+          attachments: [],
+        },
+        recipients: [
+          { address: 'nobody@gmail.com', kind: 'to', status: 'bounced' },
+          { address: 'sam@gmail.com', kind: 'to', status: 'delivered' },
+        ],
+        events: [{ type: 'bounced', recipient: 'nobody@gmail.com', created_at }],
+        attempts: [{ provider: 'direct', ordinal: 1, status: 'accepted', started_at: created_at }],
+      });
+      return reply(platformIds);
     }
     if (path === '/fixtures/domain-readiness' && method === 'POST') {
       fixtureRole = 'viewer';
@@ -1677,6 +1733,8 @@ const server = createServer(async (req, res) => {
         publications.get(path.split('/')[1]!) ?? {},
         publications.has(path.split('/')[1]!) ? 200 : 404,
       );
+    if (platform && path.startsWith('/'))
+      return reply(...platform(method!, path, url.searchParams, body, fixtureRole === 'viewer'));
     return reply({ message: `No browser fixture for ${method} ${path}` }, 404);
   } catch (error) {
     reply({ message: error instanceof Error ? error.message : String(error) }, 400);

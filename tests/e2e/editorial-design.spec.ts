@@ -133,7 +133,7 @@ test('every sidebar module renders in both themes without overflow on desktop an
     .getByRole('navigation', { name: 'Workspace pages' })
     .getByRole('link')
     .evaluateAll((links) => links.map((link) => link.getAttribute('href')!));
-  expect(pages).toHaveLength(25);
+  expect(pages).toHaveLength(28);
   expect(new Set(pages).size).toBe(pages.length);
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => localStorage.setItem('flare-theme', value), theme);

@@ -25,6 +25,7 @@ export const createLogger = (name: string) =>
   });
 
 export const infrastructureConfig = z.object({
+  FLARE_MAIL_ENGINE: z.enum(['typescript', 'rust']).default('typescript'),
   FLARE_OPERATOR_USER_IDS: z
     .string()
     .default('')

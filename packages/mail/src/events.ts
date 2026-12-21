@@ -403,7 +403,21 @@ export async function recordEvent(sql: Sql, tenant: Tenant, event: DeliveryEvent
         await protectSuppression(tx, tenant, event.recipient, reason);
       }
     }
-    if (!['opened', 'clicked'].includes(event.type)) {
+    const is = (type: DeliveryEvent['type']) => event.type === type;
+    await tx`
+      update message_recipients set
+        sent_at=coalesce(sent_at,${is('delivered') ? tx`now()` : tx`null`}),
+        delivered_at=coalesce(delivered_at,${is('delivered') ? tx`now()` : tx`null`}),
+        bounced_at=coalesce(bounced_at,${is('bounced') ? tx`now()` : tx`null`}),
+        complained_at=coalesce(complained_at,${is('complained') ? tx`now()` : tx`null`}),
+        opened_at=coalesce(opened_at,${is('opened') ? tx`now()` : tx`null`}),
+        clicked_at=coalesce(clicked_at,${is('clicked') ? tx`now()` : tx`null`}),
+        open_count=open_count+${is('opened') ? 1 : 0},
+        click_count=click_count+${is('clicked') ? 1 : 0}
+      where message_id=${event.messageId} and (${event.recipient ?? null}::text is null or address=${event.recipient ?? null})`;
+    if (['opened', 'clicked'].includes(event.type)) {
+      await tx`update messages set last_event=${event.type} where id=${event.messageId} and status in ('sent','delivered') and last_event is distinct from 'clicked'`;
+    } else {
       const target = event.type as MailState;
       const [uncertain] =
         await tx`select id from transport_attempts where message_id=${event.messageId} and status='ambiguous' limit 1`;
@@ -441,7 +455,7 @@ export async function recordEvent(sql: Sql, tenant: Tenant, event: DeliveryEvent
           ? 'sent'
           : (message.status as MailState);
       if (current === aggregate || canTransition(current, aggregate))
-        await tx`update messages set status=${aggregate},updated_at=now() where id=${event.messageId}`;
+        await tx`update messages set status=${aggregate},last_event=case when ${aggregate} in ('sent','delivered','delivery_delayed') and last_event in ('opened','clicked') then last_event else ${aggregate} end,updated_at=now() where id=${event.messageId}`;
     }
     await outbox(tx, tenant, `email.${event.type}`, {
       email_id: event.messageId,

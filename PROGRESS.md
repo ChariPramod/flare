@@ -1,8 +1,20 @@
 # Flare progress
 
-Updated: 2026-10-23, America/Los_Angeles.
+Updated: 2026-12-20, America/Chicago.
 
-## Current release — v0.1.0-rc.1 stabilization
+## Current work — Rust email platform
+
+- Branch **`claude/rust-email-platform`**, based on `d8a1266`. Local commits only: nothing is pushed, and no CI run exists yet.
+- `flare-server` (Rust) answers Resend's HTTP API on Flare's own PostgreSQL and forwards every other path to the existing API. `FLARE_MAIL_ENGINE` chooses which engine sends; it stays `typescript` by default, so nothing changes until an operator switches. See [the guide](docs/product/rust-email-platform.md).
+- The code is in `crates/`: `flare-core` (settings, database, keys), `flare-mail` (MIME, DKIM, SMTP, templates), `flare-delivery` (queue, routing, feedback), `flare-sending`, `flare-audience`, `flare-automation`, `flare-inbox`, `flare-observe` (webhooks, metrics, alerts), `flare-server`, `flare-sdk` and `flare-cli`.
+- Migrations `0020` to `0033` are new and unreleased. Each file is now its own transaction, and files that end in `.concurrent.sql` build indexes without blocking writes. With 300,000 messages, 834,000 events and steady traffic, the upgrade took 10 to 13 seconds and no request waited longer than about 0.1 seconds.
+- A security review found 16 problems and a reliability review 19. Their fixes are in separate commits with regression tests.
+- **Local verification:** 460 Rust tests, 978 TypeScript unit and database tests, 96 integration tests, 25 evals, lint, types, docs, OpenAPI and package checks pass. Resend's Node SDK 6.50.0 makes every call the server supports without an error. The full local stack sends, receives, runs campaigns and automations, and signs webhooks, with both APIs showing the same mail. Killing the server in the middle of 1,000 emails sent none twice; the two in flight were marked failed with an unknown outcome. Switching engines on the running stack: a worker set to `typescript` waited while Rust held email work, took over 28 seconds after Rust stopped, Rust waited in turn and took back over 31 seconds after the worker was switched back, and an engine that lost its lease shut down.
+- **Next.js:** version 16.4.1 has seven published advisories of moderate severity; affected versions end at 16.4.4. `next build` sometimes stops because of them, and running it again works. The version is unchanged.
+- **Not verified:** delivery to real mailboxes from a real address, SES and Postal accounts, MTA-STS over public HTTPS, the Docker image and `docker-compose.rust.yml`, and any Linux run.
+- **Next:** push the branch, let CI run, build the image, then send to a few real mailboxes from a host with port 25 and reverse DNS.
+
+## Previous checkpoint — v0.1.0-rc.1 stabilization
 
 - Freeze product scope on `codex/release-0.1.0`, based on `f19ed88`. The parent [CI run 39854140673](https://github.com/ChariPramod/flare/actions/runs/39854140673) passed all five jobs, including Linux browser and full-stack acceptance. Unrelated local documentation and demo data remain preserved; no agents are used.
 - Prepare a pinned controlled-staging release with [deployment instructions](DEPLOY.md) and [dependency review](docs/operations/release-security.md). Keep existing API/database compatibility and the Vercel plus persistent-backend architecture. No hosting has been purchased or deployed.

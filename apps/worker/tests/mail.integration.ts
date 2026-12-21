@@ -421,6 +421,82 @@ it('deduplicates concurrent inbound receipts and recovers parsing and forwarding
   }
 });
 
+it('lets one engine do email work at a time', async () => {
+  const { holdMailEngine } = await import('../src/mail-engine.js');
+  await sql`delete from mail_engine`;
+  expect(await holdMailEngine(sql, 'rust')).toBe(true);
+  expect(await holdMailEngine(sql, 'typescript')).toBe(false);
+  expect(await holdMailEngine(sql, 'rust')).toBe(true);
+  await sql`update mail_engine set renewed_at=now()-interval '31 seconds'`;
+  expect(await holdMailEngine(sql, 'typescript')).toBe(true);
+  expect(await holdMailEngine(sql, 'rust')).toBe(false);
+  await sql`delete from mail_engine`;
+});
+
+it('counts Postal receipts toward the daily limit and reports mail it gives up parsing', async () => {
+  const { acceptInbound, parseInbound, PARSE_ATTEMPTS } = await import('@flare/platform');
+  const [domain] =
+    await sql`update domains set receiving=true,status='verified',checked_at=now(),records=${sql.json([{ purpose: 'receiving', type: 'MX', name: 'example.com', value: 'postal.example.com', status: 'verified' }])} where org_id=${org} and environment_id=${env} returning id`;
+  const domainId = String(domain!.id),
+    store = objectStore();
+  const receipt = (id: string) => {
+    const raw = Buffer.from(
+      `From: sender@example.net\r\nTo: support@example.com\r\nSubject: ${id}\r\n\r\nLimit.`,
+    );
+    return {
+      id,
+      mail_from: 'sender@example.net',
+      rcpt_to: 'support@example.com',
+      message: raw.toString('base64'),
+      base64: true,
+      size: raw.length,
+    };
+  };
+  const previous = process.env.INBOUND_DAILY_MESSAGES;
+  process.env.INBOUND_DAILY_MESSAGES = '1000';
+  try {
+    await sql`insert into inbound_usage(org_id,day,messages,bytes) values(${org},(now() at time zone 'utc')::date,1000,0) on conflict(org_id,day) do update set messages=1000`;
+    await expect(acceptInbound(sql, store, domainId, receipt('over-limit'))).rejects.toMatchObject({
+      status: 503,
+    });
+    expect(await sql`select id from inbound_messages where postal_id='over-limit'`).toHaveLength(0);
+    await sql`update inbound_usage set messages=999 where org_id=${org}`;
+    const accepted = await acceptInbound(sql, store, domainId, receipt('last-of-the-day'));
+    expect(accepted.duplicate).toBe(false);
+    expect(await acceptInbound(sql, store, domainId, receipt('last-of-the-day'))).toMatchObject({
+      id: accepted.id,
+      duplicate: true,
+    });
+    const [usage] = await sql`select messages from inbound_usage where org_id=${org}`;
+    expect(Number(usage!.messages)).toBe(1000);
+    await expect(acceptInbound(sql, store, domainId, receipt('one-more'))).rejects.toMatchObject({
+      status: 503,
+    });
+    await sql`update inbound_messages set attempts=${PARSE_ATTEMPTS - 2},next_attempt_at=now() where id=${accepted.id}`;
+    const broken = Object.assign(Object.create(store), {
+      get: async () => {
+        throw new Error('storage is down');
+      },
+    });
+    await expect(parseInbound(sql, broken, accepted.id)).rejects.toThrow('storage is down');
+    const [waiting] = await sql`select status from inbound_messages where id=${accepted.id}`;
+    expect(waiting!.status).toBe('pending');
+    await sql`update inbound_messages set next_attempt_at=now() where id=${accepted.id}`;
+    await expect(parseInbound(sql, broken, accepted.id)).rejects.toThrow('storage is down');
+    const [failed] =
+      await sql`select status,attempts from inbound_messages where id=${accepted.id}`;
+    expect(failed).toMatchObject({ status: 'failed', attempts: PARSE_ATTEMPTS });
+    const events =
+      await sql`select data from event_outbox where type='email.receiving_failed' and data->>'email_id'=${accepted.id}`;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.data).toMatchObject({ to: ['support@example.com'], domain_id: domainId });
+  } finally {
+    if (previous === undefined) delete process.env.INBOUND_DAILY_MESSAGES;
+    else process.env.INBOUND_DAILY_MESSAGES = previous;
+    await sql`delete from inbound_usage where org_id=${org}`;
+  }
+});
+
 it('reconciles a publication after engine acceptance and Redis loss on real PostgreSQL', async () => {
   const { createServer } = await import('node:http');
   const { encrypt, workflowSchema } = await import('@flare/shared');

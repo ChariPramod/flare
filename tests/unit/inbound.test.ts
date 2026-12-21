@@ -238,7 +238,12 @@ it('rejects unverified domains, mismatched recipients and malformed encoding; st
   expect(
     (await sql`select status,attempts from inbound_messages where id=${result.id}`)[0],
   ).toMatchObject({ status: 'failed', attempts: 1 });
-  expect(await sql`select * from event_outbox`).toHaveLength(0);
+  expect(await sql`select type,data from event_outbox`).toMatchObject([
+    {
+      type: 'email.receiving_failed',
+      data: { email_id: result.id, reason: 'Missing or oversized MIME headers' },
+    },
+  ]);
 });
 it('requires fresh verified receiving MX separately from domain ownership', async () => {
   await sql`update domains set checked_at=now()-interval '25 hours' where id=${domainId}`;

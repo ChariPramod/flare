@@ -204,3 +204,37 @@ it('keeps a reviewed legacy complaint with no classification in the same logical
     (await sql`select state from sending_policies where org_id=${tenant.orgId}`)[0]!.state,
   ).toBe('suspended');
 });
+it('fills the timestamps and counters the monitoring API reads', async () => {
+  const messageId = await message();
+  const send = (type: DeliveryEvent['type'], sourceId: string) =>
+    recordEvent(sql, tenant, {
+      source: 'postal:transactional',
+      sourceId,
+      messageId,
+      recipient,
+      type,
+    });
+  await send('delivered', 'delivered');
+  await send('opened', 'opened');
+  await send('opened', 'opened');
+  await send('clicked', 'clicked');
+  const [row] =
+    await sql`select sent_at is not null as sent,delivered_at is not null as delivered,opened_at is not null as opened,clicked_at is not null as clicked,bounced_at,complained_at,open_count,click_count from message_recipients where message_id=${messageId}`;
+  expect(row).toEqual({
+    sent: true,
+    delivered: true,
+    opened: true,
+    clicked: true,
+    bounced_at: null,
+    complained_at: null,
+    open_count: 1,
+    click_count: 1,
+  });
+  expect(await sql`select status,last_event from messages where id=${messageId}`).toEqual([
+    { status: 'delivered', last_event: 'clicked' },
+  ]);
+  await send('complained', 'complained');
+  expect(await sql`select status,last_event from messages where id=${messageId}`).toEqual([
+    { status: 'complained', last_event: 'complained' },
+  ]);
+});

@@ -6,6 +6,7 @@ Start with the [website and backend guide](website-and-backend-guide.md). It map
 | ------------------------------------------------------------------------------ | -------------------------------------------------- |
 | Dashboard, authentication and workflow canvas                                  | [Dashboard](dashboard.md)                          |
 | Outbound email, domains, attachments and delivery outcomes                     | [Email pipeline](email-pipeline.md)                |
+| Rust server: Resend-compatible API, test inbox, live monitoring and SMTP       | [Rust email platform](rust-email-platform.md)      |
 | Operator approval, quotas, routes, sender readiness and protected suppressions | [Sender reputation controls](sender-reputation.md) |
 | Contacts, preferences, templates and broadcasts                                | [Audience](audience.md)                            |
 | Durable contact sequences, waits and event recovery                            | [Automations](automations.md)                      |

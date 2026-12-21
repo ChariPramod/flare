@@ -23,7 +23,7 @@ test('navigation breakpoints and mobile policy status remain usable', async ({ p
       await expect(drawer).toBeVisible();
       await expect(
         drawer.getByRole('navigation', { name: 'Workspace pages' }).getByRole('link'),
-      ).toHaveCount(25);
+      ).toHaveCount(28);
       await page.keyboard.press('Escape');
       await expect(drawer).toBeHidden();
     }

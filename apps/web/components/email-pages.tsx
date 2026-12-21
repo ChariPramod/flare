@@ -16,6 +16,11 @@ import {
   ErrorBox,
   Loading,
 } from './ui';
+import { DomainHealth, DomainRecords, DomainStatus } from './domain-details';
+import { EmailTimeline } from './email-timeline';
+import type { TimelineEntry } from '../lib/email-timeline';
+import type { DomainDetails } from './domain-details';
+import styles from './platform.module.css';
 type Domain = {
   id: string;
   name: string;
@@ -270,7 +275,8 @@ function DomainReadiness({ domain }: { domain: Domain }) {
 }
 function DomainDetail({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<Domain>(`domains/${id}`, 5000),
-    verify = useAction(`domains/${id}/verify`, 'POST', false, {
+    details = useApi<DomainDetails>(`platform/domains/${id}`, 5000),
+    verify = useAction(`${details.data ? 'platform/' : ''}domains/${id}/verify`, 'POST', false, {
       successMessage: 'Domain verification checked',
     }),
     update = useAction(`domains/${id}`, 'PATCH');
@@ -288,7 +294,11 @@ function DomainDetail({ id, writable }: { id: string; writable: boolean }) {
         description="Publish these records with your DNS provider, then verify."
         actions={
           <>
-            <Badge>{domain?.status ?? 'loading'}</Badge>
+            {details.data ? (
+              <DomainStatus status={details.data.status} />
+            ) : (
+              <Badge>{domain?.status ?? 'loading'}</Badge>
+            )}
             <Button disabled={!writable || verify.isPending} onClick={() => verify.mutate({})}>
               <RefreshCw size={15} />
               {verify.isPending ? 'Requesting…' : 'Verify DNS records'}
@@ -300,72 +310,79 @@ function DomainDetail({ id, writable }: { id: string; writable: boolean }) {
       {domain && (
         <>
           <DomainReadiness domain={domain} />
-          <div className="panel">
-            <div className="panel-heading">
-              <div>
-                <h2>DNS records</h2>
-                <p>Keep these records in place. Flare checks verified domains hourly.</p>
+          {details.data ? (
+            <div className={`${styles.stack} ${styles.wide}`}>
+              <DomainRecords domain={details.data} writable={writable} />
+              <DomainHealth id={id} />
+            </div>
+          ) : (
+            <div className="panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>DNS records</h2>
+                  <p>Keep these records in place. Flare checks verified domains hourly.</p>
+                </div>
+                <span className="muted small">Last checked {date(domain.checked_at)}</span>
               </div>
-              <span className="muted small">Last checked {date(domain.checked_at)}</span>
-            </div>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Type</th>
-                    <th>Name</th>
-                    <th>Value</th>
-                    <th>Status</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {domain.records.map((record) => (
-                    <tr key={`${record.type}/${record.name}`}>
-                      <td>
-                        <Badge>{record.type}</Badge>
-                        <small className="muted block">{record.purpose.replace('_', ' ')}</small>
-                      </td>
-                      <td>
-                        <code>{record.name}</code>
-                      </td>
-                      <td>
-                        <code className="dns-value" title={record.value}>
-                          {record.value}
-                        </code>
-                      </td>
-                      <td>
-                        <Badge>{record.required ? record.status : 'Optional'}</Badge>
-                      </td>
-                      <td>
-                        <button
-                          className="icon-button"
-                          aria-label={`Copy ${record.purpose} record`}
-                          onClick={() => {
-                            setCopyError(undefined);
-                            void navigator.clipboard.writeText(record.value).then(
-                              () => {
-                                setCopied(record.purpose);
-                                setTimeout(() => setCopied(''), 2000);
-                              },
-                              () =>
-                                setCopyError(
-                                  new Error(
-                                    'The record could not be copied. Select and copy the DNS value manually.',
-                                  ),
-                                ),
-                            );
-                          }}
-                        >
-                          {copied === record.purpose ? '✓' : <Copy size={15} />}
-                        </button>
-                      </td>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Type</th>
+                      <th>Name</th>
+                      <th>Value</th>
+                      <th>Status</th>
+                      <th />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {domain.records.map((record) => (
+                      <tr key={`${record.type}/${record.name}`}>
+                        <td>
+                          <Badge>{record.type}</Badge>
+                          <small className="muted block">{record.purpose.replace('_', ' ')}</small>
+                        </td>
+                        <td>
+                          <code>{record.name}</code>
+                        </td>
+                        <td>
+                          <code className="dns-value" title={record.value}>
+                            {record.value}
+                          </code>
+                        </td>
+                        <td>
+                          <Badge>{record.required ? record.status : 'Optional'}</Badge>
+                        </td>
+                        <td>
+                          <button
+                            className="icon-button"
+                            aria-label={`Copy ${record.purpose} record`}
+                            onClick={() => {
+                              setCopyError(undefined);
+                              void navigator.clipboard.writeText(record.value).then(
+                                () => {
+                                  setCopied(record.purpose);
+                                  setTimeout(() => setCopied(''), 2000);
+                                },
+                                () =>
+                                  setCopyError(
+                                    new Error(
+                                      'The record could not be copied. Select and copy the DNS value manually.',
+                                    ),
+                                  ),
+                              );
+                            }}
+                          >
+                            {copied === record.purpose ? '✓' : <Copy size={15} />}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
           <div className="detail-grid">
             <section className="panel">
               <h2>Tracking</h2>
@@ -880,6 +897,7 @@ function Compose({ close }: { close: () => void }) {
 }
 function EmailDetail({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<Email>(`emails/${id}`, 5000),
+    timeline = useApi<{ data: TimelineEntry[] }>(`platform/emails/${id}/timeline`, 5000),
     cancel = useAction(`emails/${id}/cancel`, 'POST', false, {
       successMessage: 'Email cancellation requested',
     }),
@@ -991,6 +1009,7 @@ function EmailDetail({ id, writable }: { id: string; writable: boolean }) {
           </div>
         </section>
       )}
+      {message && timeline.data && <EmailTimeline entries={timeline.data.data} />}
       {message && (
         <div className="detail-grid">
           <section className="panel">
@@ -1062,35 +1081,39 @@ function EmailDetail({ id, writable }: { id: string; writable: boolean }) {
                   </ConfirmButton>
                 </div>
               )}
-            <h3>Timeline</h3>
-            <div className="timeline">
-              <div>
-                <i />
-                <strong>Accepted by Flare</strong>
-                <small>{date(message.created_at)}</small>
-              </div>
-              {message.attempts.map((attempt) => (
-                <div key={attempt.ordinal}>
-                  <i />
-                  <strong>
-                    {attempt.provider} · {attempt.status.replace('_', ' ')}
-                  </strong>
-                  <small>
-                    {date(attempt.started_at)}
-                    {attempt.error && ` · ${attempt.error}`}
-                  </small>
+            {!timeline.data && (
+              <>
+                <h3>Timeline</h3>
+                <div className="timeline">
+                  <div>
+                    <i />
+                    <strong>Accepted by Flare</strong>
+                    <small>{date(message.created_at)}</small>
+                  </div>
+                  {message.attempts.map((attempt) => (
+                    <div key={attempt.ordinal}>
+                      <i />
+                      <strong>
+                        {attempt.provider} · {attempt.status.replace('_', ' ')}
+                      </strong>
+                      <small>
+                        {date(attempt.started_at)}
+                        {attempt.error && ` · ${attempt.error}`}
+                      </small>
+                    </div>
+                  ))}
+                  {message.events.map((event, index) => (
+                    <div key={index}>
+                      <i />
+                      <strong>{event.type}</strong>
+                      <small>
+                        {date(event.created_at)} · {event.recipient}
+                      </small>
+                    </div>
+                  ))}
                 </div>
-              ))}
-              {message.events.map((event, index) => (
-                <div key={index}>
-                  <i />
-                  <strong>{event.type}</strong>
-                  <small>
-                    {date(event.created_at)} · {event.recipient}
-                  </small>
-                </div>
-              ))}
-            </div>
+              </>
+            )}
           </section>
           <section className="panel">
             <div className="section-tabs" role="group" aria-label="Sent email content">

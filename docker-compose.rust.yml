@@ -1,0 +1,42 @@
+services:
+  flare-rust:
+    restart: unless-stopped
+    env_file: .env
+    init: true
+    security_opt: ['no-new-privileges:true']
+    user: '${FLARE_UID:-1000}:${FLARE_GID:-1000}'
+    build:
+      context: .
+      dockerfile: Dockerfile.rust
+    environment:
+      PORT: 4000
+      FLARE_UPSTREAM_URL: http://flare-api:4000
+      SUBMISSION_SMTP_PORT: 2587
+      INBOUND_SMTP_PORT: 2525
+      SHUTDOWN_TIMEOUT_MS: 330000
+    volumes: ['./ops/certs:/app/ops/certs:ro']
+    ports: ['127.0.0.1:4000:4000', '127.0.0.1:2587:2587', '127.0.0.1:2526:2525']
+    stop_grace_period: 345s
+    depends_on:
+      flare-migrate: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      flare-api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, /usr/local/bin/flare-server, healthcheck]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+  flare-api:
+    ports: !reset []
+    environment:
+      TRUST_PROXY: uniquelocal
+  flare-worker:
+    environment:
+      FLARE_MAIL_ENGINE: rust
+  flare-web:
+    environment:
+      FLARE_API_URL: http://flare-rust:4000
+    depends_on:
+      flare-rust: { condition: service_healthy }

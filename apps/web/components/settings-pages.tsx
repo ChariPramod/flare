@@ -4,6 +4,7 @@ import { Plus, Copy, Trash2, KeyRound, ShieldCheck } from 'lucide-react';
 import { useApi, useAction, api, date, pretty } from '../lib/api';
 import type { Session } from '../lib/api';
 import { PageHeader, DataTable, Button, ConfirmButton, Badge, Modal, Field, ErrorBox } from './ui';
+import { DeliveryMode } from './delivery-mode';
 type ApiKey = {
   id: string;
   name: string;
@@ -490,6 +491,7 @@ function Account({ session }: { session: Session }) {
   return (
     <>
       <PageHeader title="Settings" description="Your account and workspace security." />
+      <DeliveryMode session={session} />
       <div className="detail-grid">
         <section className="panel">
           <h2>Profile</h2>

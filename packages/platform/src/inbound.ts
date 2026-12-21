@@ -27,8 +27,12 @@ export function inboundLimits() {
     attachments: limit('INBOUND_ATTACHMENT_LIMIT', 10 * 1024 * 1024),
     count: limit('INBOUND_ATTACHMENT_COUNT', 100),
     headers: limit('INBOUND_HEADER_LIMIT', 128 * 1024),
+    dailyMessages: limit('INBOUND_DAILY_MESSAGES', 100_000),
+    dailyBytes: limit('INBOUND_DAILY_BYTES', 20 * 1024 * 1024 * 1024),
   };
 }
+export const PARSE_ATTEMPTS = 128;
+export const parsePause = (attempts: number) => Math.min(3600, 5 * 2 ** Math.min(attempts, 10));
 export const forwardingRuleSchema = z
   .object({
     domain_id: z.string().uuid(),
@@ -109,10 +113,18 @@ export async function acceptInbound(sql: Sql, store: ObjectStore, domainId: stri
       input.data.rcpt_to.split('@')[1] !== current.name
     )
       throw new MailError(403, 'Verified receiving domain required');
+    const [full] =
+      await tx`select 1 from inbound_usage where org_id=${tenant.orgId} and day=(now() at time zone 'utc')::date and (messages>=${limits.dailyMessages} or bytes+${mime.length}>${limits.dailyBytes})`;
+    if (full)
+      throw new MailError(503, 'The daily limit of received mail is reached; try again later');
     const id = randomUUID();
     const uploaded = `${tenant.orgId}/${tenant.environmentId}/inbound/${id}/raw.eml`;
     await putManagedObject(sql, tx, store, tenant, uploaded, mime, 'message/rfc822');
     await tx`insert into inbound_messages(id,org_id,environment_id,domain_id,postal_id,content_hash,mail_from,rcpt_to,raw_key,size) values(${id},${tenant.orgId},${tenant.environmentId},${domainId},${input.data.id},${hash},${input.data.mail_from},${input.data.rcpt_to},${uploaded},${mime.length})`;
+    const [usage] =
+      await tx`insert into inbound_usage as usage(org_id,day,messages,bytes) values(${tenant.orgId},(now() at time zone 'utc')::date,1,${mime.length}) on conflict(org_id,day) do update set messages=usage.messages+1,bytes=usage.bytes+excluded.bytes returning messages<=${limits.dailyMessages} and bytes<=${limits.dailyBytes} as ok`;
+    if (!usage?.ok)
+      throw new MailError(503, 'The daily limit of received mail is reached; try again later');
     return { id, status: 'pending', duplicate: false };
   });
 }
@@ -191,13 +203,25 @@ export async function parseInbound(sql: Sql, store: ObjectStore, id: string) {
   } catch (error) {
     await withTenant(sql, tenant, async (tx) => {
       const [row] =
-        await tx`select attempts from inbound_messages where id=${id} and status='pending' for update`;
+        await tx`select attempts,created_at,mail_from,rcpt_to,domain_id,size,simulated from inbound_messages where id=${id} and status='pending' for update`;
       if (!row) return;
       const attempts = Number(row.attempts) + 1,
-        permanent = error instanceof MailError && error.status < 500;
+        permanent = error instanceof MailError && error.status < 500,
+        last = permanent || attempts >= PARSE_ATTEMPTS;
       const message = permanent ? error.message : 'Inbound parsing or storage failed';
       await tx`insert into inbound_attempts(org_id,environment_id,inbound_id,ordinal,status,error) values(${tenant.orgId},${tenant.environmentId},${id},${attempts},'failed',${message})`;
-      await tx`update inbound_messages set attempts=${attempts},status=${permanent || attempts >= 5 ? 'failed' : 'pending'},error=${message},next_attempt_at=now()+${Math.min(3600, 5 * 2 ** attempts)}*interval '1 second' where id=${id}`;
+      await tx`update inbound_messages set attempts=${attempts},status=${last ? 'failed' : 'pending'},error=${message},next_attempt_at=now()+${parsePause(attempts)}*interval '1 second' where id=${id}`;
+      if (last)
+        await outbox(tx, tenant, 'email.receiving_failed', {
+          email_id: id,
+          created_at: row.created_at,
+          from: row.mail_from,
+          to: [row.rcpt_to],
+          domain_id: row.domain_id,
+          size: Number(row.size),
+          reason: message,
+          simulated: Boolean(row.simulated),
+        });
     });
     throw error;
   }

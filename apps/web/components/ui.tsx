@@ -10,6 +10,8 @@ import {
   ChevronLeft,
   ChevronRight,
   RefreshCw,
+  Check,
+  Copy,
 } from 'lucide-react';
 import {
   flexRender,
@@ -65,6 +67,47 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
       <h3>{title}</h3>
       <p>{children}</p>
     </div>
+  );
+}
+export function EngineMissing() {
+  return (
+    <section className="panel">
+      <Empty title="The Rust email engine is not running">
+        This page reads from Flare’s Rust email engine, which this deployment does not run. Start
+        it, then reload the page. Everything else in the dashboard keeps working without it.
+      </Empty>
+    </section>
+  );
+}
+export function WithCode({ text }: { text: string }) {
+  return text.split('`').map((part, index) => (index % 2 ? <code key={index}>{part}</code> : part));
+}
+export function CopyButton({ value, label }: { value: string; label: string }) {
+  const [state, setState] = useState<'ready' | 'copied' | 'failed'>('ready');
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={label}
+        onClick={() => {
+          void navigator.clipboard.writeText(value).then(
+            () => {
+              setState('copied');
+              setTimeout(() => setState('ready'), 2000);
+            },
+            () => setState('failed'),
+          );
+        }}
+      >
+        {state === 'copied' ? <Check size={15} /> : <Copy size={15} />}
+      </button>
+      {state === 'failed' && (
+        <small className="danger" role="alert">
+          Copying is blocked here. Select the text and copy it.
+        </small>
+      )}
+    </>
   );
 }
 export function PageHeader({
