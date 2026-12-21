@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 // Baselines are generated with ops/Dockerfile.browser-tests, never on macOS.
 test.skip(process.platform !== 'linux', 'Visual baselines use the pinned Linux browser');
@@ -19,6 +20,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.clock.setFixedTime(new Date('2026-10-21T12:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.addInitScript((value) => localStorage.setItem('flare-theme', value), theme);
+    await startInDeveloperView(page);
     await page.goto('/login');
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await snapshot(page, `login-${theme}.png`);

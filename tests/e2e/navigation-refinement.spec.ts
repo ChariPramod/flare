@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
@@ -21,10 +23,10 @@ test('page search includes all modules, announces selection and navigates using 
   const dialog = page.getByRole('dialog', { name: 'Search workspace', exact: true });
   const search = dialog.getByRole('combobox', { name: 'Search pages', exact: true });
   await expect(search).toBeFocused();
-  await expect(dialog.getByRole('option')).toHaveCount(28);
-  await expect(dialog.getByRole('group', { name: 'WORKSPACE', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('option')).toHaveCount(29);
+  await expect(dialog.getByRole('group', { name: 'NOTIFICATIONS', exact: true })).toBeVisible();
   await expect(dialog.getByRole('group', { name: 'EMAIL', exact: true })).toBeAttached();
-  await expect(dialog.getByRole('group', { name: 'DEVELOPER', exact: true })).toBeAttached();
+  await expect(dialog.getByRole('group', { name: 'CONFIGURATION', exact: true })).toBeAttached();
   await expect(dialog.getByRole('option', { name: 'Overview', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -38,7 +40,7 @@ test('page search includes all modules, announces selection and navigates using 
   );
   await search.press('ArrowUp');
   await search.press('ArrowUp');
-  await expect(dialog.getByRole('option', { name: 'Settings', exact: true })).toHaveAttribute(
+  await expect(dialog.getByRole('option', { name: 'Home', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
@@ -75,7 +77,7 @@ test('page search handles no matches, resets on reopen and returns keyboard focu
   await dialog.getByRole('button', { name: 'Show all pages', exact: true }).click();
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
-  await expect(dialog.getByRole('option')).toHaveCount(28);
+  await expect(dialog.getByRole('option')).toHaveCount(29);
   await search.fill('preferences');
   await expect(dialog.getByRole('option', { name: 'Subscribers', exact: true })).toBeVisible();
   await search.press('Escape');
@@ -83,7 +85,7 @@ test('page search handles no matches, resets on reopen and returns keyboard focu
   await expect(trigger).toBeFocused();
   await trigger.click();
   await expect(search).toHaveValue('');
-  await expect(dialog.getByRole('option')).toHaveCount(28);
+  await expect(dialog.getByRole('option')).toHaveCount(29);
   await page.keyboard.press('ControlOrMeta+k');
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -147,7 +149,11 @@ test('blocked browser preference storage does not break navigation or theme chan
   });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await login(page);
+  await page.goto('/login');
+  await page.getByLabel('Work email').fill('tester@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Toggle sidebar', exact: true })).toHaveAttribute(
     'aria-expanded',

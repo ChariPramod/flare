@@ -5,7 +5,7 @@ async function openCampaign(page: Page) {
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page).toHaveURL(/\/overview$/);
+  await expect(page).toHaveURL(/\/home$/);
   const response = await page.request.post('/api/broadcasts', {
     headers,
     data: {

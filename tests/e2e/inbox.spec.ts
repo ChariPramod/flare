@@ -1,10 +1,12 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:4311/reset');
 });
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');

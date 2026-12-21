@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 async function textContrast(locator: Locator) {
   const colors = await locator.evaluate((element) => {
@@ -28,6 +29,7 @@ async function textContrast(locator: Locator) {
 }
 
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');

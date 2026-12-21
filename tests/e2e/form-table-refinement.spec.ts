@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
@@ -94,7 +96,7 @@ test('preference retries keep selected choices, lock pending changes and clear s
     return route.continue();
   });
   await page.goto('/preferences/browser-fixture-link');
-  const unsubscribe = page.getByRole('checkbox', { name: /Unsubscribe from all broadcasts/ });
+  const unsubscribe = page.getByRole('checkbox', { name: /Unsubscribe from all marketing emails/ });
   await unsubscribe.check();
   await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
   await expect(page.getByRole('main').getByRole('alert')).toContainText(

@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
@@ -304,7 +306,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await login(page);
-  await page.getByRole('link', { name: 'Audience', exact: true }).click();
+  await page.getByRole('link', { name: 'Contacts', exact: true }).click();
   await page.getByRole('button', { name: 'Add contact', exact: true }).click();
   await page.getByLabel('Email address', { exact: true }).fill('alex@example.test');
   await page.getByLabel('First name', { exact: true }).fill('Alex');
@@ -316,13 +318,14 @@ test('audience preferences, template preview/version and scheduled broadcast can
   const publicPage = await publicContext.newPage();
   await publicPage.goto(preference);
   await expect(publicPage.getByRole('heading', { name: 'Email preferences' })).toBeVisible();
-  await publicPage.getByRole('checkbox', { name: /Unsubscribe from all broadcasts/ }).check();
+  await publicPage.getByRole('checkbox', { name: /Unsubscribe from all marketing emails/ }).check();
   await publicPage.getByRole('button', { name: 'Save preferences', exact: true }).click();
   await expect(publicPage.getByRole('status')).toContainText('saved');
   await publicPage.screenshot({ path: 'test-results/preference-page.png', fullPage: true });
   await publicContext.close();
   await page.getByRole('link', { name: 'Templates', exact: true }).click();
   await page.getByRole('button', { name: 'Create template', exact: true }).click();
+  await page.getByRole('dialog').getByText('HTML code', { exact: true }).click();
   await page.getByLabel('Template name').fill('Monthly news');
   await page.getByLabel('Template identifier').fill('monthly-news');
   await page
@@ -348,7 +351,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
       })
     ).ok(),
   ).toBe(true);
-  await page.getByRole('link', { name: 'Broadcasts', exact: true }).click();
+  await page.getByRole('link', { name: 'Campaigns', exact: true }).click();
   await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
   await page.getByLabel('Campaign name').fill('October news');
   await page.getByLabel('From address').fill('news@example.test');
@@ -364,10 +367,10 @@ test('audience preferences, template preview/version and scheduled broadcast can
   await page.getByLabel('Send date and time').fill(local);
   await page.getByRole('button', { name: 'Review schedule', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('scheduled');
+  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Scheduled');
   await page.getByRole('button', { name: 'Cancel campaign', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('canceled');
+  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Cancelled');
   expect(errors).toEqual([]);
 });
 

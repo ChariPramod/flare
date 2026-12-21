@@ -4,7 +4,22 @@ async function login(page: Page) {
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page).not.toHaveURL(/\/login/);
+}
+async function verify(page: Page) {
+  await page.getByLabel('Operator authenticator or recovery code').fill('654321');
+  await page.getByRole('button', { name: 'Verify operator access' }).click();
+  await expect(page.getByRole('navigation', { name: 'Platform console' })).toBeVisible();
+}
+async function openTab(page: Page, name: 'Summary' | 'Sending policy' | 'Staff actions') {
+  await page
+    .getByRole('group', { name: 'Organization details' })
+    .getByRole('button', { name, exact: true })
+    .click();
+}
+async function openPolicy(page: Page) {
+  await page.getByRole('link', { name: 'Browser test workspace', exact: true }).click();
+  await openTab(page, 'Sending policy');
 }
 test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:4311/reset');
@@ -15,7 +30,8 @@ test('tenant owner cannot open platform policy controls', async ({ page }) => {
   await expect(page.locator('.error-box[role="alert"]')).toContainText(
     'Platform operator access is required',
   );
-  await expect(page.getByLabel('Organization sending policy')).toHaveCount(0);
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Platform console' })).toHaveCount(0);
 });
 test('operator stepup gates policy edits, rejects stale changes and records restoration', async ({
   page,
@@ -24,25 +40,31 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
   const fixture = await request.post('http://127.0.0.1:4311/fixtures/operator', {
     data: { allowed: true },
   });
-  const { org_id } = await fixture.json();
+  expect(fixture.ok()).toBe(true);
   await login(page);
   await page.goto('/operator');
   await expect(page.getByRole('heading', { name: 'Verify operator access' })).toBeVisible();
-  await expect(page.getByLabel('Organization sending policy')).toHaveCount(0);
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Platform console' })).toHaveCount(0);
   await page.getByLabel('Operator authenticator or recovery code').fill('wrong');
   await page.getByRole('button', { name: 'Verify operator access' }).click();
   await expect(page.locator('.error-box[role="alert"]')).toContainText('fresh authenticator');
-  await page.getByLabel('Operator authenticator or recovery code').fill('654321');
-  await page.getByRole('button', { name: 'Verify operator access' }).click();
-  await page.getByLabel('Organization sending policy').selectOption(org_id);
+  await verify(page);
+  await openPolicy(page);
   await page.getByLabel('Sending state').selectOption('approved');
   await page
     .getByLabel('Policy change reason')
     .fill('Reviewed domain ownership and pilot recipients.');
   await page.getByRole('button', { name: 'Save sending policy' }).click();
   await expect(page.getByText('Revision 1', { exact: false })).toBeVisible();
-  await expect(page.locator('pre').filter({ hasText: 'sending_policy.updated' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('operator-policy.png'), fullPage: true });
+  await openTab(page, 'Staff actions');
+  const audit = page.getByRole('region', { name: 'Staff actions' });
+  await expect(audit).toContainText('Changed the sending policy');
+  await expect(audit).toContainText('Reviewed domain ownership and pilot recipients.');
+  await expect(audit).toContainText('Sending: Not approved → Approved');
+  await expect(audit).toContainText('tester@example.test');
+  await openTab(page, 'Sending policy');
   await request.post('http://127.0.0.1:4311/fixtures/operator', {
     data: { allowed: true, stale: true },
   });
@@ -53,14 +75,15 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
   await page.getByRole('button', { name: 'Save sending policy' }).click();
   await expect(page.locator('.error-box[role="alert"]')).toContainText('revision changed');
   await page.reload();
-  await page.getByLabel('Organization sending policy').selectOption(org_id);
+  await openTab(page, 'Sending policy');
   await expect(page.getByLabel('Daily recipient limit')).toHaveValue('100');
   await page.getByLabel('Suppressed email').fill('reader@example.test');
   await page
     .getByLabel('Restoration reason')
     .fill('Reviewed corrected mailbox and documented recipient request.');
   await page.getByRole('button', { name: 'Restore suppression' }).click();
-  await expect(page.locator('pre').filter({ hasText: 'suppression.restored' })).toBeVisible();
+  await openTab(page, 'Staff actions');
+  await expect(audit).toContainText('Restored a suppressed address');
   await request.post('http://127.0.0.1:4311/fixtures/operator', {
     data: { allowed: true, expired: true },
   });
@@ -109,9 +132,8 @@ test('operator publishes and disables route revisions with explicit evidence', a
 }) => {
   await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
   await login(page);
-  await page.goto('/operator');
-  await page.getByLabel('Operator authenticator or recovery code').fill('654321');
-  await page.getByRole('button', { name: 'Verify operator access' }).click();
+  await page.goto('/operator/routes');
+  await verify(page);
   const registry = page.getByRole('region', { name: 'Provider route registry' });
   await registry.getByText('Create or revise a provider route', { exact: true }).click();
   await page.getByLabel('Provider route name', { exact: true }).fill('Pilot transactional route');
@@ -166,14 +188,16 @@ test('operator polling removes cached controls after session revocation', async 
   await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
   await login(page);
   await page.goto('/operator');
-  await page.getByLabel('Operator authenticator or recovery code').fill('654321');
-  await page.getByRole('button', { name: 'Verify operator access' }).click();
-  await expect(page.getByLabel('Organization sending policy')).toBeVisible();
+  await verify(page);
+  await expect(
+    page.getByRole('link', { name: 'Browser test workspace', exact: true }),
+  ).toBeVisible();
   await request.post('http://127.0.0.1:4311/fixtures/operator', {
     data: { allowed: true, revoked: true },
   });
   await expect(page).toHaveURL(/\/login$/, { timeout: 25000 });
-  await expect(page.getByLabel('Organization sending policy')).toHaveCount(0);
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Platform console' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Provider route registry' })).toHaveCount(0);
 });
 
@@ -184,15 +208,13 @@ test('operator records and revokes domain evidence without bypassing readiness b
   const fixture = await request.post('http://127.0.0.1:4311/fixtures/operator', {
     data: { allowed: true },
   });
-  const { org_id, domain_id } = await fixture.json();
+  const { domain_id } = await fixture.json();
   await login(page);
   await page.goto('/operator');
-  await page.getByLabel('Operator authenticator or recovery code').fill('654321');
-  await page.getByRole('button', { name: 'Verify operator access' }).click();
-  await page.getByLabel('Organization sending policy').selectOption(org_id);
+  await verify(page);
+  await openPolicy(page);
   const panel = page.getByRole('region', { name: 'Domain transport evidence' });
-  await panel.getByLabel('Evidence domain ID').fill(domain_id);
-  await panel.getByRole('button', { name: 'Load domain evidence' }).click();
+  await panel.getByLabel('Evidence domain', { exact: true }).selectOption(domain_id);
   await expect(panel).toContainText('transport evidence missing');
   await expect(panel).toContainText('operator attestations');
   await panel.getByLabel('Evidence transport instance').selectOption('fixture-postal');
@@ -263,10 +285,12 @@ test('operator can suspend an organization while preserving its disabled route b
   const { org_id } = await fixture.json();
   await login(page);
   await page.goto('/operator');
-  await page.getByLabel('Operator authenticator or recovery code').fill('654321');
-  await page.getByRole('button', { name: 'Verify operator access' }).click();
-  await page.getByLabel('Organization sending policy').selectOption(org_id);
-  const boundId = await page.getByLabel('transactional route ID', { exact: true }).inputValue();
+  await verify(page);
+  await openPolicy(page);
+  const route = page.getByLabel('Transactional route', { exact: true });
+  await expect(route).toContainText('Previously approved route · revision 1 · not active');
+  const bound = await route.inputValue();
+  const [boundId] = bound.split('/');
   await page.getByLabel('Sending state').selectOption('suspended');
   await page
     .getByLabel('Policy change reason')
@@ -286,16 +310,167 @@ test('operator can suspend an organization while preserving its disabled route b
     route_bindings: { transactional: { id: boundId, revision: 1 } },
   });
   await expect(page.getByLabel('Sending state')).toHaveValue('suspended');
-  await expect(page.getByLabel('transactional route ID', { exact: true })).toHaveValue(boundId);
+  await expect(route).toHaveValue(bound);
   expect(payload).toEqual({
     expected_revision: 0,
     reason: 'Suspend this organization during provider review.',
     state: 'suspended',
   });
-  await page.getByLabel('transactional route revision', { exact: true }).fill('2');
+  await page.getByLabel('Trust tier').selectOption('pareto');
   await page
     .getByLabel('Policy change reason')
-    .fill('Attempt to bind a revision that has not been reviewed.');
+    .fill('Attempt to move the disabled route to another trust tier.');
   await page.getByRole('button', { name: 'Save sending policy' }).click();
   await expect(page.locator('.error-box[role="alert"]')).toContainText('active verified revision');
+});
+
+test('operator finds, sorts and opens organizations', async ({ page, request }) => {
+  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await login(page);
+  await page.goto('/operator');
+  await verify(page);
+  const row = page.getByRole('row').filter({ hasText: 'Browser test workspace' });
+  await expect(row).toContainText('Not approved');
+  await expect(row).toContainText('1,200');
+  await expect(row).toContainText('0.25%');
+  await page.getByRole('button', { name: /^Complaints/ }).click();
+  await expect(row).toBeVisible();
+  await page.getByPlaceholder('Search organizations…').fill('no such client');
+  await expect(row).toHaveCount(0);
+  await page.getByPlaceholder('Search organizations…').fill('browser');
+  await row.getByRole('link').click();
+  await expect(page.getByRole('region', { name: 'Members' })).toContainText('tester@example.test');
+  await expect(page.getByRole('region', { name: 'Environments' })).toContainText(
+    'Capture (nothing leaves)',
+  );
+  await expect(page.getByRole('region', { name: 'Domains' })).toContainText('example.test');
+});
+
+test('operator onboards a client and sends the owner a new invitation', async ({
+  page,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await login(page);
+  await page.goto('/operator');
+  await verify(page);
+  const dialog = page.getByRole('dialog');
+  const create = async () => {
+    await page.getByRole('button', { name: 'New organization' }).click();
+    await dialog.getByLabel('Organization name').fill('Harbour Books');
+    await dialog.getByLabel('First owner’s email').fill('owner@harbour.test');
+    await dialog.getByRole('button', { name: 'Create and invite' }).click();
+  };
+  await create();
+  await expect(dialog).toContainText('Harbour Books is ready');
+  await expect(dialog).toContainText('We emailed the invitation to owner@harbour.test');
+  await expect(dialog.locator('code')).toContainText('/invite?token=');
+  await page.keyboard.press('Escape');
+  await create();
+  await expect(dialog.locator('.error-box')).toContainText('already exists');
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Harbour Books', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Open invitations' })).toContainText(
+    'owner@harbour.test',
+  );
+  const owner = page.getByRole('region', { name: 'First owner' });
+  await owner.getByLabel('Owner’s email').fill('director@harbour.test');
+  await owner.getByRole('button', { name: 'Send a new invitation' }).click();
+  await expect(owner).toContainText('We emailed the invitation to director@harbour.test');
+});
+
+test('operator suspends with a reason and resumes sending', async ({ page, request }) => {
+  await request.post('http://127.0.0.1:4311/fixtures/operator', {
+    data: { allowed: true, disabled_binding: true },
+  });
+  await login(page);
+  await page.goto('/operator');
+  await verify(page);
+  await page.getByRole('link', { name: 'Browser test workspace', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Suspend sending' }).click();
+  await dialog.getByRole('button', { name: 'Suspend sending' }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Reason').fill('Purchased list reported by a provider.');
+  await dialog.getByRole('button', { name: 'Suspend sending' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Sending is suspended.')).toBeVisible();
+  await expect(page.getByText('Purchased list reported by a provider.')).toBeVisible();
+  await page.getByRole('button', { name: 'Resume sending' }).click();
+  await dialog.getByLabel('Reason').fill('The client removed the purchased list.');
+  await dialog.getByRole('button', { name: 'Resume sending' }).click();
+  await expect(page.getByRole('button', { name: 'Suspend sending' })).toBeVisible();
+  await openTab(page, 'Staff actions');
+  const audit = page.getByRole('region', { name: 'Staff actions' });
+  await expect(audit).toContainText('Sending: Approved → Suspended');
+  await expect(audit).toContainText('Sending: Suspended → Approved');
+});
+
+test('operator can still suspend after the policy changed elsewhere, and is told what changed', async ({
+  page,
+  request,
+}) => {
+  const elsewhere = (policy: object) =>
+    request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true, policy } });
+  await elsewhere({ state: 'approved' });
+  await login(page);
+  await page.goto('/operator');
+  await verify(page);
+  await page.getByRole('link', { name: 'Browser test workspace', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Suspend sending' })).toBeVisible();
+  await elsewhere({ daily_limit: 250 });
+  await page.getByRole('button', { name: 'Suspend sending' }).click();
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: 'Suspend sending' });
+  await expect(dialog.getByRole('status')).toContainText('Daily limit: 100 → 250');
+  await dialog.getByLabel('Reason').fill('Purchased list reported by a provider.');
+  await elsewhere({ per_minute_limit: 5 });
+  await submit.click();
+  await expect(dialog.getByRole('alert')).toContainText('Nothing was saved');
+  await expect(dialog.getByRole('status')).toContainText('Per-minute limit: 10 → 5');
+  await expect(dialog.getByLabel('Reason')).toHaveValue('Purchased list reported by a provider.');
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Sending is suspended.')).toBeVisible();
+  await openTab(page, 'Sending policy');
+  await elsewhere({ daily_limit: 300 });
+  await page.getByLabel('Recipients per minute').fill('7');
+  await page.getByLabel('Policy change reason').fill('Lower the rate during the review.');
+  await page.getByRole('button', { name: 'Save sending policy' }).click();
+  await expect(page.getByText('Daily limit: 250 → 300')).toBeVisible();
+  await expect(page.getByLabel('Daily recipient limit')).toHaveValue('300');
+  await page.getByLabel('Recipients per minute').fill('7');
+  await page.getByLabel('Policy change reason').fill('Lower the rate during the review.');
+  await page.getByRole('button', { name: 'Save sending policy' }).click();
+  await expect(page.getByText('Daily limit: 250 → 300')).toHaveCount(0);
+  await expect(page.getByLabel('Recipients per minute')).toHaveValue('7');
+});
+
+test('operator pages through many organizations', async ({ page, request }) => {
+  const clients = Array.from({ length: 30 }, (_, index) => `Client ${index + 1}`);
+  await request.post('http://127.0.0.1:4311/fixtures/operator', {
+    data: { allowed: true, clients },
+  });
+  await login(page);
+  await page.goto('/operator');
+  await verify(page);
+  await expect(page.getByText('1–25 of 31 organizations')).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('26–31 of 31 organizations')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Client 30', exact: true })).toBeVisible();
+  await page.getByPlaceholder('Search organizations…').fill('client 12');
+  await expect(page.getByText('1–1 of 1 organization', { exact: true })).toBeVisible();
+});
+
+test('operator reads platform health', async ({ page, request }) => {
+  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await login(page);
+  await page.goto('/operator/health');
+  await verify(page);
+  await expect(page.getByText('Rust engine')).toBeVisible();
+  await expect(page.getByText('oldest', { exact: false })).toBeVisible();
+  const transports = page.getByRole('region', { name: 'Transports' });
+  await expect(transports).toContainText('Failing');
+  await expect(transports).toContainText('Provider refused the connection');
+  await expect(page.getByRole('region', { name: 'Open alerts' })).toContainText('No open alerts.');
 });

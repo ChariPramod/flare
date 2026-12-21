@@ -7,7 +7,7 @@ async function login(page: Page) {
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page).toHaveURL(/\/overview$/);
+  await expect(page).toHaveURL(/\/home$/);
 }
 async function openImport(page: Page) {
   await page.goto('/audience/contacts');
@@ -27,6 +27,7 @@ async function createContact(page: Page, email: string, extra: Record<string, un
 async function writeCampaign(page: Page, name = 'Product news') {
   await page.getByLabel('Campaign name', { exact: true }).fill(name);
   await page.getByLabel('From address', { exact: true }).fill('news@example.test');
+  await page.getByRole('button', { name: 'Write HTML instead', exact: true }).click();
   await page.getByLabel('Email subject', { exact: true }).fill('Hello {{first_name}}');
   await page
     .getByLabel('Email HTML', { exact: true })
@@ -100,12 +101,12 @@ test('reviews multi-format imports, preserves opt-outs and creates a campaign fo
   await expect(review).toContainText('1 unsubscribed');
   await expect(review).toContainText('new@example.test');
   await expect(review).not.toContainText('outside-list@example.test');
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('draft');
+  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Draft');
   await page.getByRole('button', { name: 'Review and send now', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('1 contact is currently eligible');
+  await expect(page.getByRole('dialog')).toContainText('1 person gets this email');
   // Opening review is not sending; the explicit confirmation remains necessary.
   await page.getByRole('button', { name: 'Keep it', exact: true }).click();
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('draft');
+  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Draft');
   await page.getByLabel('Delivery timing').selectOption('later');
   const future = new Date(Date.now() + 7200000);
   await page
@@ -115,7 +116,7 @@ test('reviews multi-format imports, preserves opt-outs and creates a campaign fo
     );
   await page.getByRole('button', { name: 'Review schedule', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('scheduled');
+  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Scheduled');
 });
 
 test('import failure retains file, mapping and list choices for retry at a mobile width', async ({
