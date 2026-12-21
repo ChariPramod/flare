@@ -1,6 +1,7 @@
 const sections = new Set([
   'activity',
   'alerts',
+  'broadcasts',
   'domains',
   'emails',
   'health',

@@ -4,9 +4,26 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, Send, Pencil, Eye, Users, Copy } from 'lucide-react';
+import { Plus, Send, Pencil, Eye, Copy, Trash2 } from 'lucide-react';
 import { api, useApi, date, type Session } from '../lib/api';
+import {
+  campaignStatus,
+  firstSubject,
+  percent,
+  readAbTest,
+  saveAbTest,
+  testGroups,
+  versionVariables,
+  waitSeconds,
+  type AbDraft,
+  type BasicStats,
+  type Counts,
+  type MainEmail,
+  type SavedAbTest,
+} from '../lib/campaign-report';
+import { AbTestFields, useAbTests } from './campaign-ab';
 import { CampaignPreflight } from './campaign-preflight';
+import { CampaignReport, DeliveryNotice, useTestModeText } from './campaign-report';
 import { DraftNotice, useEditorDraft, useDrafts } from './drafts';
 import {
   PageHeader,
@@ -21,23 +38,27 @@ import {
 } from './ui';
 import type { ContactList } from './contact-import';
 import styles from './campaign-import.module.css';
+import report from './campaign-report.module.css';
 import {
-  CampaignStarters,
+  CampaignEmailEditor,
   PreviewRecipient,
   CampaignPreviewPanel,
+  type CampaignEmail,
   type CampaignPreview,
   type PreviewContact,
 } from './campaign-studio';
+import { fillFields } from './email-builder/render';
 
 type Named = { id: string; name: string };
-type Template = Named & { current_version: number };
+type Template = Named & { current_version: number; identifier: string };
 type Content = {
   subject: string;
   html: string;
   text_body?: string | null;
   variables: Record<string, unknown>;
+  design?: CampaignEmail['design'];
 };
-type Broadcast = {
+type Broadcast = Partial<SavedAbTest> & {
   id: string;
   name: string;
   sender: string;
@@ -47,14 +68,16 @@ type Broadcast = {
   segment_id: string | null;
   topic_id: string | null;
   rate_per_second: number;
+  updated_at?: string;
   status: string;
   scheduled_at: string | null;
+  finished_at?: string | null;
+  decide_at?: string | null;
+  winner?: number | null;
   error: string | null;
-  stats: {
-    recipients: { status: string; count: number }[];
-    messages: { status: string; count: number }[];
-    events: { type: string; count: number }[];
-  };
+  design?: CampaignEmail['design'];
+  results?: Counts | null;
+  stats: BasicStats;
 };
 type AudiencePreview = {
   total: number;
@@ -79,11 +102,18 @@ type CampaignDraft = {
   html: string;
   text: string;
   variables: Record<string, unknown>;
+  design: CampaignEmail['design'];
+  ab?: AbDraft;
+  updated_at?: string;
   request?: { body: string; key: string };
 };
-const starter =
-  '<p>Hi {{first_name}},</p>\n<p>Write your message here.</p>\n<p><a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Manage your preferences or unsubscribe</a></p>';
-function initialDraft(production: boolean, broadcast?: Broadcast, list = ''): CampaignDraft {
+function initialDraft(
+  production: boolean,
+  broadcast?: Broadcast,
+  list = '',
+  content?: Content,
+): CampaignDraft {
+  const ab = broadcast && readAbTest(broadcast, content?.variables);
   return {
     name: broadcast?.name ?? '',
     sender: broadcast?.sender ?? '',
@@ -92,19 +122,23 @@ function initialDraft(production: boolean, broadcast?: Broadcast, list = ''): Ca
     segment_id: broadcast?.segment_id ?? '',
     topic_id: broadcast?.topic_id ?? '',
     rate_per_second: broadcast?.rate_per_second ?? 10,
-    mode: broadcast || production ? 'template' : 'compose',
-    composed: !broadcast && !production,
+    mode: content || (!broadcast && !production) ? 'compose' : 'template',
+    composed: Boolean(content) || (!broadcast && !production),
     template_id: broadcast?.template_id ?? '',
     template_version: broadcast?.template_version ?? 1,
-    subject: '',
-    html: starter,
-    text: '',
-    variables: {},
+    subject: content?.subject ?? '',
+    html: content?.html ?? '',
+    text: content?.text_body ?? '',
+    variables: content?.variables ?? {},
+    design: (content && broadcast?.design) || null,
+    ...(ab ? { ab } : {}),
   };
 }
+const rate = (row: Broadcast, key: 'opened' | 'clicked') =>
+  row.results?.sent ? percent(row.results[key], row.results.delivered) : '—';
 
 export function BroadcastsPage({ id, writable }: { id?: string; writable: boolean }) {
-  const query = useApi<Broadcast[]>('broadcasts', 5000);
+  const query = useApi<Broadcast[]>('broadcasts', 10000);
   const [creating, setCreating] = useState(false);
   const [listId, setListId] = useState('');
   const router = useRouter();
@@ -114,10 +148,11 @@ export function BroadcastsPage({ id, writable }: { id?: string; writable: boolea
     if (writable && params.get('create') === '1') setCreating(true);
   }, [id, writable]);
   if (id) return <BroadcastDetail id={id} writable={writable} />;
+  const uncounted = query.data?.some((row) => row.status !== 'draft' && !row.results);
   return (
     <>
       <PageHeader
-        title="Broadcasts"
+        title="Campaigns"
         description="Plan email campaigns, choose exactly who receives them, and send when you are ready."
         actions={
           <Button className="primary" disabled={!writable} onClick={() => setCreating(true)}>
@@ -125,6 +160,7 @@ export function BroadcastsPage({ id, writable }: { id?: string; writable: boolea
           </Button>
         }
       />
+      <DeliveryNotice />
       <div className={styles.note}>
         Start with an imported contact list or an audience segment. Campaigns stay as drafts until
         you explicitly send or schedule them.
@@ -151,16 +187,51 @@ export function BroadcastsPage({ id, writable }: { id?: string; writable: boolea
           {
             accessorKey: 'status',
             header: 'Status',
-            cell: ({ getValue }) => <Badge>{String(getValue())}</Badge>,
+            cell: ({ row }) => {
+              const status = campaignStatus(row.original);
+              return <Badge tone={status.tone}>{status.label}</Badge>;
+            },
           },
-          { accessorKey: 'sender', header: 'From' },
           {
-            accessorKey: 'scheduled_at',
-            header: 'Scheduled',
+            id: 'sent',
+            header: 'Date',
+            accessorFn: (row) => row.finished_at ?? row.scheduled_at ?? '',
             cell: ({ getValue }) => date(getValue()),
+          },
+          {
+            id: 'recipients',
+            header: 'Recipients',
+            accessorFn: (row) => row.results?.recipients ?? 0,
+            cell: ({ row }) => row.original.results?.recipients.toLocaleString() ?? '—',
+          },
+          {
+            id: 'delivered',
+            header: 'Delivered',
+            accessorFn: (row) => row.results?.delivered ?? 0,
+            cell: ({ row: { original } }) =>
+              original.results?.sent
+                ? percent(original.results.delivered, original.results.sent)
+                : '—',
+          },
+          {
+            id: 'opened',
+            header: 'Opened (estimate)',
+            accessorFn: (row) => row.results?.opened ?? 0,
+            cell: ({ row }) => rate(row.original, 'opened'),
+          },
+          {
+            id: 'clicked',
+            header: 'Clicked',
+            accessorFn: (row) => row.results?.clicked ?? 0,
+            cell: ({ row }) => rate(row.original, 'clicked'),
           },
         ]}
       />
+      {uncounted && (
+        <p className="small muted">
+          Numbers are shown for your latest campaigns. Open an older one to see its results.
+        </p>
+      )}
       {creating && (
         <CampaignComposer
           listId={listId}
@@ -194,14 +265,50 @@ function CampaignComposer({
   complete: (id: string) => void;
 }) {
   const session = useApi<Session>('session');
-  if (!session.data)
+  const templates = useApi<Template[]>('templates');
+  const source = broadcast ?? copyFrom;
+  const production = session.data?.principal.production;
+  const owned = Boolean(
+    source &&
+    production === false &&
+    (source.design ||
+      templates.data?.find((item) => item.id === source.template_id)?.identifier ===
+        `campaign-${source.id}` ||
+      (templates.data && !templates.data.some((item) => item.id === source.template_id))),
+  );
+  const [content, setContent] = useState<Content>();
+  const [error, setError] = useState<unknown>();
+  const [attempt, setAttempt] = useState(0);
+  const path = owned ? `templates/${source!.template_id}?version=${source!.template_version}` : '';
+  useEffect(() => {
+    if (!path) return;
+    let current = true;
+    setError(undefined);
+    api<Content>(path).then(
+      (value) => current && setContent(value),
+      (error) => current && setError(error),
+    );
+    return () => {
+      current = false;
+    };
+  }, [path, attempt]);
+  const settled = !source || production || !templates.isPending;
+  const failure = session.error || error;
+  if (!session.data || !settled || (owned && !content))
     return (
       <Modal open onOpenChange={(open) => !open && close()} title="Campaign editor">
-        <ErrorBox error={session.error} />
-        {session.isPending ? (
-          <Loading />
+        <ErrorBox error={failure} />
+        {failure ? (
+          <Button
+            onClick={() => {
+              if (session.error) void session.refetch();
+              setAttempt(attempt + 1);
+            }}
+          >
+            Try again
+          </Button>
         ) : (
-          <Button onClick={() => void session.refetch()}>Retry account context</Button>
+          <Loading />
         )}
       </Modal>
     );
@@ -210,6 +317,7 @@ function CampaignComposer({
       production={session.data.principal.production}
       broadcast={broadcast}
       copyFrom={copyFrom}
+      content={content}
       listId={listId}
       close={close}
       complete={complete}
@@ -220,6 +328,7 @@ function CampaignForm({
   production,
   broadcast,
   copyFrom,
+  content: savedContent,
   listId,
   close,
   complete,
@@ -227,6 +336,7 @@ function CampaignForm({
   production: boolean;
   broadcast?: Broadcast;
   copyFrom?: Broadcast;
+  content?: Content;
   listId: string;
   close: () => void;
   complete: (id: string) => void;
@@ -237,8 +347,8 @@ function CampaignForm({
   const lists = useApi<ContactList[]>('contact-lists');
   const segments = useApi<Named[]>('audience-segments');
   const topics = useApi<Named[]>('audience-topics');
-  const properties = useApi<{ name: string }[]>('contact-properties');
-  const initial = initialDraft(production, broadcast ?? copyFrom, listId);
+  const initial = initialDraft(production, broadcast ?? copyFrom, listId, savedContent);
+  if (broadcast) initial.updated_at = broadcast.updated_at;
   if (copyFrom) initial.name = `${copyFrom.name.slice(0, 111)} — copy`;
   const draft = useEditorDraft<CampaignDraft>(
     `campaign:${broadcast?.id ?? (copyFrom ? `copy:${copyFrom.id}` : `new:${listId || 'all'}`)}`,
@@ -248,27 +358,6 @@ function CampaignForm({
   const [error, setError] = useState<unknown>();
   const [preview, setPreview] = useState<CampaignPreview>();
   const [previewContact, setPreviewContact] = useState<PreviewContact>();
-  const [mergeField, setMergeField] = useState('first_name');
-  const [fieldTarget, setFieldTarget] = useState<'subject' | 'html' | 'text'>('html');
-  const fields = useRef<
-    Record<'subject' | 'html' | 'text', HTMLInputElement | HTMLTextAreaElement | null>
-  >({ subject: null, html: null, text: null });
-  const selection = useRef({
-    field: 'html' as 'subject' | 'html' | 'text',
-    start: value.html.length,
-    end: value.html.length,
-  });
-  const rememberSelection = (
-    field: 'subject' | 'html' | 'text',
-    element: HTMLInputElement | HTMLTextAreaElement,
-  ) => {
-    selection.current = {
-      field,
-      start: element.selectionStart ?? value[field].length,
-      end: element.selectionEnd ?? value[field].length,
-    };
-    setFieldTarget(field);
-  };
   const [previewBusy, setPreviewBusy] = useState(false);
   const [copyBusy, setCopyBusy] = useState(false);
   const pending = useRef(false);
@@ -287,6 +376,16 @@ function CampaignForm({
       setPreviewContact(undefined);
     draft.setValue({ ...value, ...change });
   };
+  const sameSource =
+    value.mode === initial.mode &&
+    (value.mode === 'compose' ||
+      (value.template_id === initial.template_id &&
+        value.template_version === initial.template_version));
+  const mainEmail = (subject: string): MainEmail => ({
+    subject,
+    subjectChanged: !sameSource || value.subject !== initial.subject,
+    bodyChanged: !sameSource || value.html !== initial.html || value.text !== initial.text,
+  });
   const optionsError = templates.error || lists.error || segments.error || topics.error;
   async function compose() {
     if (production || busy || value.mode === 'compose') return;
@@ -300,8 +399,6 @@ function CampaignForm({
       const content = await api<Content>(
         `templates/${value.template_id}?version=${value.template_version}`,
       );
-      selection.current = { field: 'html', start: content.html.length, end: content.html.length };
-      setFieldTarget('html');
       update({
         mode: 'compose',
         composed: true,
@@ -309,6 +406,7 @@ function CampaignForm({
         html: content.html,
         text: content.text_body ?? '',
         variables: content.variables ?? {},
+        design: content.design ?? null,
       });
     } catch (error) {
       setError(error);
@@ -388,12 +486,56 @@ function CampaignForm({
       )}
       <form
         className={styles.flow}
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
           if (pending.current || busy) return;
+          if (value.mode === 'compose' && !(value.subject.trim() && value.html.trim())) {
+            setError('Write your email first: it needs a subject and content.');
+            return;
+          }
+          const wait = value.ab ? waitSeconds(value.ab) : 60;
+          if (wait < 60 || wait > 2_592_000) {
+            setError('Choose an A/B test wait between 1 minute and 30 days.');
+            return;
+          }
           pending.current = true;
           setError(undefined);
           const generation = drafts.generation();
+          let subject = value.subject;
+          let variables = value.variables;
+          if (value.ab) {
+            try {
+              if (value.mode === 'template')
+                subject = (
+                  await api<Content>(
+                    `templates/${value.template_id}?version=${value.template_version}`,
+                  )
+                ).subject;
+              else {
+                const { renderSaved } = await import('./email-builder/prepare');
+                variables = versionVariables(
+                  value.ab,
+                  {
+                    subject: firstSubject(value.ab, mainEmail(subject)),
+                    design: value.design,
+                    variables,
+                  },
+                  renderSaved,
+                );
+              }
+            } catch (error) {
+              pending.current = false;
+              setError(error);
+              return;
+            }
+            if (drafts.generation() !== generation) return;
+          }
+          const main = mainEmail(subject);
+          const sameTest =
+            broadcast &&
+            !main.subjectChanged &&
+            !main.bodyChanged &&
+            JSON.stringify(value.ab) === JSON.stringify(initial.ab);
           const body = {
             name: value.name.trim(),
             sender: value.sender.trim(),
@@ -401,14 +543,17 @@ function CampaignForm({
             segment_id: value.audience === 'segment' ? value.segment_id : null,
             topic_id: value.topic_id || null,
             rate_per_second: value.rate_per_second,
+            ...(sameTest ? {} : saveAbTest(value.ab, main)),
+            ...(broadcast ? { updated_at: value.updated_at } : {}),
             ...(value.mode === 'compose'
               ? {
                   content: {
                     subject: value.subject,
                     html: value.html,
                     text: value.text,
-                    variables: value.variables,
+                    variables,
                   },
+                  design: value.design,
                 }
               : { template_id: value.template_id, template_version: value.template_version }),
           };
@@ -420,7 +565,7 @@ function CampaignForm({
           const submitted = broadcast ? value : { ...value, request };
           if (!broadcast) draft.setValue(submitted);
           const finish = draft.startSaving();
-          void api<{ id: string }>(
+          void api<{ id: string; updated_at?: string }>(
             broadcast ? `broadcasts/${broadcast.id}` : 'broadcasts',
             broadcast ? 'PATCH' : 'POST',
             body,
@@ -428,7 +573,10 @@ function CampaignForm({
           )
             .then((saved) => {
               if (drafts.generation() !== generation) return;
-              draft.saved(submitted, broadcast ? submitted : initial);
+              draft.saved(
+                submitted,
+                broadcast ? { ...submitted, updated_at: saved.updated_at } : initial,
+              );
               void client.invalidateQueries({ queryKey: ['api'] });
               complete(saved.id);
             }, setError)
@@ -587,120 +735,16 @@ function CampaignForm({
             )}
             {value.mode === 'compose' ? (
               <>
-                <CampaignStarters
-                  apply={(content) => {
-                    selection.current = {
-                      field: 'html',
-                      start: content.html.length,
-                      end: content.html.length,
-                    };
-                    setFieldTarget('html');
-                    update(content);
+                <CampaignEmailEditor
+                  value={{
+                    subject: value.subject,
+                    html: value.html,
+                    text: value.text,
+                    variables: value.variables,
+                    design: value.design,
                   }}
+                  onChange={update}
                 />
-                <div className={styles.studioTools}>
-                  <Field
-                    label="Personalization field"
-                    hint={`Insert at your last cursor position in ${fieldTarget === 'subject' ? 'the subject' : fieldTarget === 'html' ? 'the HTML' : 'plain text'}. Custom fields use their configured defaults when available.`}
-                  >
-                    <select
-                      value={mergeField}
-                      onChange={(event) => setMergeField(event.target.value)}
-                    >
-                      {[
-                        ...new Set([
-                          'first_name',
-                          'last_name',
-                          'email',
-                          ...(properties.data ?? []).map((item) => item.name),
-                        ]),
-                      ].map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      const { field, start, end } = selection.current;
-                      const token = `{{${mergeField}}}`;
-                      const content = value[field];
-                      const position = Math.min(start, content.length);
-                      update({
-                        [field]:
-                          content.slice(0, position) +
-                          token +
-                          content.slice(Math.min(end, content.length)),
-                      });
-                      selection.current = {
-                        field,
-                        start: position + token.length,
-                        end: position + token.length,
-                      };
-                      requestAnimationFrame(() => {
-                        const element = fields.current[field];
-                        element?.focus();
-                        element?.setSelectionRange(
-                          position + token.length,
-                          position + token.length,
-                        );
-                      });
-                    }}
-                  >
-                    Insert field
-                  </Button>
-                </div>
-                {properties.error && (
-                  <div>
-                    <ErrorBox error={properties.error} />
-                    <Button type="button" onClick={() => void properties.refetch()}>
-                      Retry personalization fields
-                    </Button>
-                  </div>
-                )}
-                <Field label="Email subject">
-                  <input
-                    required
-                    maxLength={998}
-                    ref={(element) => {
-                      fields.current.subject = element;
-                    }}
-                    onSelect={(event) => rememberSelection('subject', event.currentTarget)}
-                    value={value.subject}
-                    onChange={(event) => update({ subject: event.target.value })}
-                  />
-                </Field>
-                <Field
-                  label="Email HTML"
-                  hint="Personalize with {{first_name}}. Keep the FLARE_UNSUBSCRIBE_URL link so recipients can opt out."
-                >
-                  <textarea
-                    required
-                    ref={(element) => {
-                      fields.current.html = element;
-                    }}
-                    onSelect={(event) => rememberSelection('html', event.currentTarget)}
-                    value={value.html}
-                    onChange={(event) => update({ html: event.target.value })}
-                    spellCheck={false}
-                  />
-                </Field>
-                <Field
-                  label="Plain-text alternative"
-                  hint="Optional text version for mail clients that do not display HTML."
-                >
-                  <textarea
-                    className={styles.plainText}
-                    ref={(element) => {
-                      fields.current.text = element;
-                    }}
-                    onSelect={(event) => rememberSelection('text', event.currentTarget)}
-                    value={value.text}
-                    onChange={(event) => update({ text: event.target.value })}
-                  />
-                </Field>
               </>
             ) : (
               <Field
@@ -755,6 +799,21 @@ function CampaignForm({
             </div>
             {preview && <CampaignPreviewPanel preview={preview} recipient={previewContact} />}
           </section>
+          <AbTestFields
+            value={value.ab}
+            onChange={(ab) => {
+              const { ab: _previous, ...rest } = value;
+              draft.setValue(ab ? { ...rest, ab } : rest);
+            }}
+            templates={value.mode === 'compose' ? templates.data : undefined}
+            mainSubject={
+              value.mode === 'compose' || (value.ab?.first && sameSource)
+                ? value.ab
+                  ? firstSubject(value.ab, mainEmail(value.subject))
+                  : value.subject
+                : undefined
+            }
+          />
         </fieldset>
         <ErrorBox error={error || optionsError} />
         {optionsError && (
@@ -781,16 +840,83 @@ function CampaignForm({
   );
 }
 
+const samplePerson = {
+  first_name: 'Alex',
+  last_name: 'Morgan',
+  email: 'alex@example.test',
+  FLARE_UNSUBSCRIBE_URL: 'https://example.test/preferences/preview',
+};
+function CampaignEmailView({ campaign, close }: { campaign: Broadcast; close: () => void }) {
+  const query = useApi<Content>(
+    `templates/${campaign.template_id}?version=${campaign.template_version}`,
+  );
+  const [shown, setShown] = useState(0);
+  const versions = campaign.variants ?? [];
+  const version = versions[shown];
+  const body = version?.html
+    ? { html: version.html, text: version.text }
+    : { html: query.data?.html ?? '', text: query.data?.text_body };
+  const values = {
+    ...Object.fromEntries(
+      Object.entries(query.data?.variables ?? {}).map(([name, value]) => [
+        name,
+        String(value ?? ''),
+      ]),
+    ),
+    ...samplePerson,
+  };
+  return (
+    <Modal
+      open
+      wide
+      onOpenChange={(open) => !open && close()}
+      title="Campaign email"
+      description={
+        campaign.status === 'draft'
+          ? 'This is the saved email. Close this and choose Edit draft to change it.'
+          : 'This is the email of this campaign. It can no longer be changed.'
+      }
+    >
+      <ErrorBox error={query.error} />
+      {query.isPending && <Loading />}
+      {versions.length > 0 && (
+        <Field label="Version">
+          <select value={shown} onChange={(event) => setShown(Number(event.target.value))}>
+            {versions.map((item, index) => (
+              <option key={item.name} value={index}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {query.data && (
+        <CampaignPreviewPanel
+          preview={{
+            subject: fillFields(version?.subject ?? query.data.subject, values, false),
+            html: fillFields(body.html, values, true),
+            text: body.text ? fillFields(body.text, values, false) : null,
+          }}
+        />
+      )}
+    </Modal>
+  );
+}
+
 function BroadcastDetail({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<Broadcast>(`broadcasts/${id}`, 3000);
   const audience = useApi<AudiencePreview>(`broadcasts/${id}/audience-preview`, 10000);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<Broadcast>();
+  const [viewing, setViewing] = useState(false);
   const [copying, setCopying] = useState(false);
   const router = useRouter();
   const [error, setError] = useState<unknown>();
   const [scheduled, setScheduled] = useState('');
   const [mode, setMode] = useState<'now' | 'later'>('now');
   const [success, setSuccess] = useState('');
+  const client = useQueryClient();
+  const testMode = useTestModeText();
+  const removable = useAbTests();
   const b = query.data;
   if (query.isPending) return <Loading />;
   const scheduledDate = scheduled ? new Date(scheduled) : undefined;
@@ -799,111 +925,147 @@ function BroadcastDetail({ id, writable }: { id: string; writable: boolean }) {
     (!scheduledDate ||
       !Number.isFinite(scheduledDate.getTime()) ||
       scheduledDate.getTime() <= Date.now());
+  const status = b ? campaignStatus(b) : undefined;
+  const upcoming = b ? ['draft', 'scheduled'].includes(b.status) : false;
+  const versions = b?.variants?.length ?? 0;
+  const groups =
+    versions && b?.test_percent
+      ? testGroups(audience.data?.eligible ?? 0, b.test_percent, versions)
+      : undefined;
   const excluded = audience.data ? audience.data.total - audience.data.eligible : 0;
   return (
     <>
       <Link className="back-link" href="/broadcasts">
-        ← Broadcasts
+        ← Campaigns
       </Link>
       <PageHeader
         title={b?.name ?? 'Campaign'}
-        description={
-          b
-            ? `${b.sender} · template v${b.template_version} · up to ${b.rate_per_second} messages/second`
-            : 'Campaign unavailable'
-        }
+        description={b ? `From ${b.sender}` : 'Campaign unavailable'}
         actions={
           b && writable ? (
-            <>
+            <div className={report.actions}>
               <Button onClick={() => setCopying(true)}>
                 <Copy size={15} /> Duplicate as draft
               </Button>
               {b.status === 'draft' && (
-                <Button onClick={() => setEditing(true)}>
+                <Button onClick={() => setEditing(b)}>
                   <Pencil size={15} /> Edit draft
                 </Button>
               )}
-            </>
+              {b.status === 'draft' && removable && (
+                <ConfirmButton
+                  title="Delete this draft?"
+                  description="The draft is removed for good. No email has been sent from it."
+                  onConfirm={async () => {
+                    await api(`platform/broadcasts/${id}`, 'DELETE');
+                    router.push('/broadcasts');
+                    void client.invalidateQueries({ queryKey: ['api', 'broadcasts'], exact: true });
+                  }}
+                >
+                  <Trash2 size={15} /> Delete draft{' '}
+                </ConfirmButton>
+              )}{' '}
+            </div>
           ) : undefined
         }
       />
+      <DeliveryNotice />
       <ErrorBox error={error || query.error || b?.error} />
       {query.error && <Button onClick={() => void query.refetch()}>Retry campaign</Button>}
-      {success && (
-        <p className="info-banner" role="status">
-          {success}
-        </p>
-      )}
       {b && (
         <div className={styles.flow}>
-          <div className="inline-tags">
-            <Badge>{b.status}</Badge>
+          {success && (
+            <p className={styles.note} role="status">
+              {success}
+            </p>
+          )}
+          <div className={`inline-tags ${report.facts}`}>
+            <Badge tone={status!.tone}>{status!.label}</Badge>
             <span className="small muted">
-              {b.scheduled_at ? date(b.scheduled_at) : 'Draft · not scheduled'}
+              {b.status === 'draft'
+                ? 'Not scheduled'
+                : b.status === 'scheduled'
+                  ? `Goes out ${date(b.scheduled_at)}`
+                  : b.finished_at
+                    ? date(b.finished_at)
+                    : `Started ${date(b.scheduled_at)}`}
             </span>
-            <Link href={`/templates/${b.template_id}?version=${b.template_version}`}>
-              View pinned email
-            </Link>
+            <Button className="compact" onClick={() => setViewing(true)}>
+              <Eye size={14} aria-hidden="true" /> View email
+            </Button>
             {b.list_id && <span className="small muted">Audience: contact list</span>}
           </div>
-          <CampaignPreflight
-            key={`${id}:${b.template_version}:${b.sender}:${b.topic_id}:${b.list_id}:${b.segment_id}`}
-            id={id}
-            writable={writable}
-          />
-          <section className="panel" aria-label="Campaign audience">
-            <div className="panel-heading">
-              <h2>
-                <Users size={19} /> Audience review
-              </h2>
-              <Button disabled={audience.isFetching} onClick={() => void audience.refetch()}>
-                {audience.isFetching ? 'Refreshing…' : 'Refresh audience'}
-              </Button>
-            </div>
-            <ErrorBox error={audience.error} />
-            {audience.isPending && <Loading />}
-            {audience.data && (
-              <>
-                <div className={styles.summary}>
-                  <div className={styles.stat}>
-                    <strong>{audience.data.total}</strong>
-                    <span>Contacts in audience</span>
-                  </div>
-                  <div className={styles.stat}>
-                    <strong>{audience.data.eligible}</strong>
-                    <span>Currently eligible</span>
-                  </div>
-                  <div className={styles.stat}>
-                    <strong>{excluded}</strong>
-                    <span>Excluded by preferences or suppression</span>
-                  </div>
+          {!upcoming && <CampaignReport campaign={b} />}
+          {upcoming && (
+            <>
+              <CampaignPreflight
+                key={`${id}:${b.template_version}:${b.sender}:${b.topic_id}:${b.list_id}:${b.segment_id}`}
+                id={id}
+                writable={writable}
+              />
+              <section className="panel" aria-label="Campaign audience">
+                <div className="panel-heading">
+                  <h2>Who gets it</h2>
+                  <Button disabled={audience.isFetching} onClick={() => void audience.refetch()}>
+                    {audience.isFetching ? 'Refreshing…' : 'Refresh audience'}
+                  </Button>
                 </div>
-                <p className="small muted">
-                  {audience.data.excluded.unsubscribed} unsubscribed ·{' '}
-                  {audience.data.excluded.suppressed} suppressed ·{' '}
-                  {audience.data.excluded.topic_opt_out} topic opt-outs ·{' '}
-                  {audience.data.excluded.deleted ?? 0} deleted
-                </p>
-                <p className="small muted">
-                  {audience.data.snapshot
-                    ? 'This audience was frozen when scheduled.'
-                    : 'The current audience is a preview; membership is frozen when you schedule.'}{' '}
-                  Preferences are checked again before delivery. Organization approval, readiness
-                  and limits still apply.
-                </p>
-                {!!audience.data.sample.length && (
-                  <p className="small muted">
-                    Eligible sample:{' '}
-                    {audience.data.sample.map((contact) => contact.email).join(', ')}
-                  </p>
+                <ErrorBox error={audience.error} />
+                {audience.isPending && <Loading />}
+                {audience.data && (
+                  <>
+                    <div className={styles.summary}>
+                      <div className={styles.stat}>
+                        <strong>{audience.data.total}</strong>
+                        <span>Contacts in audience</span>
+                      </div>
+                      <div className={styles.stat}>
+                        <strong>{audience.data.eligible}</strong>
+                        <span>Will get this email</span>
+                      </div>
+                      <div className={styles.stat}>
+                        <strong>{excluded}</strong>
+                        <span>Left out</span>
+                      </div>
+                    </div>
+                    <div className={report.details}>
+                      <p className="small muted">
+                        {' '}
+                        {audience.data.excluded.unsubscribed} unsubscribed ·{' '}
+                        {audience.data.excluded.suppressed} blocked ·{' '}
+                        {audience.data.excluded.topic_opt_out} topic opt-outs ·{' '}
+                        {audience.data.excluded.deleted ?? 0} deleted
+                      </p>
+                      <p className="small muted">
+                        {audience.data.snapshot
+                          ? 'This audience was fixed when you scheduled the campaign.'
+                          : 'The audience is fixed at the moment you send or schedule.'}{' '}
+                        People who unsubscribe before the email goes out are skipped.
+                      </p>
+                      {!!audience.data.sample.length && (
+                        <p className="small muted">
+                          For example:{' '}
+                          {audience.data.sample.map((contact) => contact.email).join(', ')}{' '}
+                        </p>
+                      )}
+                    </div>
+                  </>
                 )}
-              </>
-            )}
-            {audience.error && (
-              <Button onClick={() => void audience.refetch()}>Retry audience review</Button>
-            )}
-          </section>
-          {['draft', 'scheduled'].includes(b.status) && (
+                {audience.error && (
+                  <Button onClick={() => void audience.refetch()}>Retry audience review</Button>
+                )}
+              </section>
+            </>
+          )}
+          {upcoming && groups && !!audience.data?.eligible && (
+            <p className={styles.note}>
+              A/B test: about {groups.tested} {groups.tested === 1 ? 'person gets' : 'people get'}{' '}
+              one of {versions} versions first, and {groups.rest} get the winner.
+              {groups.tested < versions &&
+                ' The test group is too small for every version. Raise the test share or choose a larger audience.'}
+            </p>
+          )}
+          {upcoming && (
             <section className="panel">
               <h2>
                 {b.status === 'scheduled' ? 'Change delivery time' : 'Send when you are ready'}
@@ -944,7 +1106,7 @@ function BroadcastDetail({ id, writable }: { id: string; writable: boolean }) {
                     invalidSchedule
                   }
                   title={mode === 'now' ? 'Send this campaign now?' : 'Schedule this campaign?'}
-                  description={`${audience.data?.eligible ?? 0} ${audience.data?.eligible === 1 ? 'contact is' : 'contacts are'} currently eligible. ${mode === 'now' ? 'Delivery will start as soon as sending policy allows.' : scheduledDate && !invalidSchedule ? `Delivery is scheduled for ${scheduledDate.toLocaleString()}.` : 'Choose a future delivery time.'} Preferences and suppressions will be checked again before every delivery.`}
+                  description={`${testMode}${audience.data?.eligible ?? 0} ${audience.data?.eligible === 1 ? 'person gets' : 'people get'} this email. ${mode === 'now' ? 'Sending starts right away.' : scheduledDate && !invalidSchedule ? `Delivery is scheduled for ${scheduledDate.toLocaleString()}.` : 'Choose a future delivery time.'} Anyone who unsubscribes before then is skipped.`}
                   onConfirm={async () => {
                     setError(undefined);
                     await api(
@@ -954,7 +1116,7 @@ function BroadcastDetail({ id, writable }: { id: string; writable: boolean }) {
                     );
                     setSuccess(
                       mode === 'now'
-                        ? 'Campaign accepted for delivery. Follow its progress below.'
+                        ? 'Your campaign is on its way. Follow the results below.'
                         : 'Campaign scheduled. You can change the time or cancel before delivery starts.',
                     );
                     await query.refetch();
@@ -977,67 +1139,15 @@ function BroadcastDetail({ id, writable }: { id: string; writable: boolean }) {
               )}
             </section>
           )}
-          <div className="detail-grid">
-            <section className="panel">
-              <h2>Audience progress</h2>
-              <DataTable
-                searchMode="none"
-                paginate={false}
-                data={b.stats.recipients}
-                columns={[
-                  {
-                    accessorKey: 'status',
-                    header: 'State',
-                    cell: ({ getValue }) => <Badge>{String(getValue())}</Badge>,
-                  },
-                  { accessorKey: 'count', header: 'Contacts' },
-                ]}
-              />
-            </section>
-            <section className="panel">
-              <h2>Email outcomes</h2>
-              <DataTable
-                searchMode="none"
-                paginate={false}
-                data={b.stats.messages}
-                columns={[
-                  {
-                    accessorKey: 'status',
-                    header: 'State',
-                    cell: ({ getValue }) => <Badge>{String(getValue())}</Badge>,
-                  },
-                  { accessorKey: 'count', header: 'Messages' },
-                ]}
-              />
-              <p className="small muted">
-                Submission complete does not establish delivery. Provider acceptance and
-                receiving-server delivery remain separate outcomes.
-              </p>
-            </section>
-          </div>
-          <section className="panel">
-            <h2>Engagement events</h2>
-            <DataTable
-              searchMode="none"
-              paginate={false}
-              data={b.stats.events}
-              columns={[
-                { accessorKey: 'type', header: 'Event' },
-                { accessorKey: 'count', header: 'Unique messages' },
-              ]}
-            />
-          </section>
-          {!['sent', 'canceled'].includes(b.status) && (
+          {['scheduled', 'sending'].includes(b.status) && (
             <div>
               <ConfirmButton
                 disabled={!writable}
                 title="Cancel campaign?"
-                description="Pending audience work and emails that have not started delivery will be canceled. An active provider request may finish."
+                description="Emails that have not gone out yet are stopped. Emails already on their way still arrive."
                 onConfirm={async () => {
                   await api(`broadcasts/${id}/cancel`, 'POST', {});
-                  setSuccess(
-                    'Campaign canceled. Already submitted provider work may still finish.',
-                  );
+                  setSuccess('Campaign cancelled. Emails already on their way may still arrive.');
                   await query.refetch();
                   await audience.refetch();
                 }}
@@ -1058,12 +1168,13 @@ function BroadcastDetail({ id, writable }: { id: string; writable: boolean }) {
           }}
         />
       )}
-      {editing && b && (
+      {viewing && b && <CampaignEmailView campaign={b} close={() => setViewing(false)} />}
+      {editing && (
         <CampaignComposer
-          broadcast={b}
-          close={() => setEditing(false)}
+          broadcast={editing}
+          close={() => setEditing(undefined)}
           complete={() => {
-            setEditing(false);
+            setEditing(undefined);
             void query.refetch();
             void audience.refetch();
           }}
