@@ -5,6 +5,7 @@ Start with the [website and backend guide](website-and-backend-guide.md). It map
 | Area                                                                           | Guide                                              |
 | ------------------------------------------------------------------------------ | -------------------------------------------------- |
 | Dashboard, authentication and workflow canvas                                  | [Dashboard](dashboard.md)                          |
+| Campaigns view, Home, contacts, the visual editor, results and A/B tests       | [Campaign console](campaign-console.md)            |
 | Outbound email, domains, attachments and delivery outcomes                     | [Email pipeline](email-pipeline.md)                |
 | Rust server: Resend-compatible API, test inbox, live monitoring and SMTP       | [Rust email platform](rust-email-platform.md)      |
 | Operator approval, quotas, routes, sender readiness and protected suppressions | [Sender reputation controls](sender-reputation.md) |

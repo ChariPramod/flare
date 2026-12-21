@@ -1,18 +1,34 @@
 # Flare progress
 
-Updated: 2026-12-20, America/Chicago.
+Updated: 2026-12-21, America/Chicago.
 
-## Current work — Rust email platform
+## Current work — campaign console and platform console
 
-- Branch **`claude/rust-email-platform`**, based on `d8a1266`. Local commits only: nothing is pushed, and no CI run exists yet.
+- Branch **`claude/campaign-console`**, stacked on `claude/rust-email-platform`. See the [campaign console guide](docs/product/campaign-console.md) and the [platform console section](docs/product/sender-reputation.md#platform-console).
+- **For clients:** a Campaigns view with a short menu and a Home page, a visual email editor for templates and campaigns, A/B tests from the dashboard, a report per campaign, contact management without JSON, emailed team invitations and password reset. The Developer view keeps every existing page.
+- **For the hosting team:** `/operator` lists client organizations with usage and rates, onboards a client with an emailed owner invitation, suspends and resumes sending with a reason the client reads, and shows platform health. The allowlist, two-factor, step-up and audit rules are unchanged.
+- Migrations `0034` to `0041` are new and unreleased: `design` on broadcasts and template versions, the `owner` role on invitations, `contacts.unsubscribed_at`, password resets, three indexes built without blocking writes, and the `mail_delivered` function that every campaign count now shares.
+- Two independent reviews of the new code found 24 defects; none crossed tenants and none sent a campaign twice. All are fixed with tests except the ones listed under "Known limits".
+- **Local verification:** 464 Rust tests, 1,094 TypeScript unit and database tests, 183 fixture browser tests, lint, types, docs and OpenAPI checks pass. Nine scripts drive the real local stack in a browser, with the Rust engine sending to a local mail viewer: create, design, test, send, schedule, cancel, A/B test, report and CSV; contacts, import and segments; invitation and password reset; onboarding, approval, suspension and resume in the platform console.
+- **Not verified:** the editor's output in real Outlook, Gmail and Apple Mail; Safari and Firefox; real mailboxes; the integration and acceptance suites on this branch, which run in CI.
+- **Known limits:**
+  - `GET /v1/sending-policy` still returns the whole policy row to the client, including route ids and thresholds.
+  - Delivery counts outside campaigns (metrics, deliverability, automations) still read `delivered_at` only, so with a relay that reports no delivery events they can differ from campaign reports.
+  - A name used only in an A/B version's subject gets no fallback when the campaign uses a saved template; the pre-send checklist warns about it.
+  - Every campaign written directly also appears as a template named `campaign-…` on the Templates page.
+  - The platform console's organization list is sorted by name, and its column sorting covers the page shown.
+  - There is no password reset for an account whose email no longer works; staff can only invite an owner again while an organization has no members.
+
+## Rust email platform
+
+- Branch **`claude/rust-email-platform`**, based on `d8a1266`, is pull request 7. Its first CI run passed every job, including the Linux Rust job, integration and acceptance.
 - `flare-server` (Rust) answers Resend's HTTP API on Flare's own PostgreSQL and forwards every other path to the existing API. `FLARE_MAIL_ENGINE` chooses which engine sends; it stays `typescript` by default, so nothing changes until an operator switches. See [the guide](docs/product/rust-email-platform.md).
 - The code is in `crates/`: `flare-core` (settings, database, keys), `flare-mail` (MIME, DKIM, SMTP, templates), `flare-delivery` (queue, routing, feedback), `flare-sending`, `flare-audience`, `flare-automation`, `flare-inbox`, `flare-observe` (webhooks, metrics, alerts), `flare-server`, `flare-sdk` and `flare-cli`.
 - Migrations `0020` to `0033` are new and unreleased. Each file is now its own transaction, and files that end in `.concurrent.sql` build indexes without blocking writes. With 300,000 messages, 834,000 events and steady traffic, the upgrade took 10 to 13 seconds and no request waited longer than about 0.1 seconds.
 - A security review found 16 problems and a reliability review 19. Their fixes are in separate commits with regression tests.
 - **Local verification:** 460 Rust tests, 978 TypeScript unit and database tests, 96 integration tests, 25 evals, lint, types, docs, OpenAPI and package checks pass. Resend's Node SDK 6.50.0 makes every call the server supports without an error. The full local stack sends, receives, runs campaigns and automations, and signs webhooks, with both APIs showing the same mail. Killing the server in the middle of 1,000 emails sent none twice; the two in flight were marked failed with an unknown outcome. Switching engines on the running stack: a worker set to `typescript` waited while Rust held email work, took over 28 seconds after Rust stopped, Rust waited in turn and took back over 31 seconds after the worker was switched back, and an engine that lost its lease shut down.
-- **Next.js:** version 16.4.1 has seven published advisories of moderate severity; affected versions end at 16.4.4. `next build` sometimes stops because of them, and running it again works. The version is unchanged.
-- **Not verified:** delivery to real mailboxes from a real address, SES and Postal accounts, MTA-STS over public HTTPS, the Docker image and `docker-compose.rust.yml`, and any Linux run.
-- **Next:** push the branch, let CI run, build the image, then send to a few real mailboxes from a host with port 25 and reverse DNS.
+- **Not verified:** delivery to real mailboxes from a real address, SES and Postal accounts, MTA-STS over public HTTPS, and the Docker image and `docker-compose.rust.yml`.
+- **Next:** build the image, then send to a few real mailboxes from a host with port 25 and reverse DNS.
 
 ## Previous checkpoint — v0.1.0-rc.1 stabilization
 

@@ -16,6 +16,10 @@ Browse the [documentation index](README.md).
 
 [Open this section](product/sender-reputation.md#bootstrap-a-platform-operator).
 
+## Platform console
+
+[Open this section](product/sender-reputation.md#platform-console).
+
 ## Configure named transport instances
 
 [Open this section](product/sender-reputation.md#configure-named-transport-instances).
