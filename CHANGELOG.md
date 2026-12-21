@@ -8,6 +8,9 @@
 - Monitoring: metrics by domain, provider, tag, template and broadcast, live events, request logs, alert rules, deliverability advice and Prometheus metrics. The dashboard gains Monitoring, Test inbox and Alerts pages and a delivery mode setting.
 - Receiving, shared inboxes, contacts, segments, topics, templates, broadcasts with A/B tests, and automations run on the Rust engine.
 - Upgrades no longer block a busy database: each migration is its own transaction with a short lock wait, and indexes on large tables are built while writes continue. An upgrade that fails now keeps the files applied before the failure.
+- Only one engine does email work at a time. The TypeScript worker and `flare-server` each hold a 30-second lease; a starting engine waits while the other holds it, and an engine that loses it stops, so a wrong `FLARE_MAIL_ENGINE` can no longer send mail twice.
+- Received mail from Postal counts toward the daily limit, which Postal is told to retry later, and the TypeScript parser retries for about five days instead of five attempts before reporting `email.receiving_failed`.
+- A slow webhook endpoint can no longer hold up others: endpoints whose last answer took more than 3 seconds share 8 of the 32 delivery workers. Batch sends render and sign on blocking threads.
 
 - Freeze the first controlled-staging release candidate with pinned deployment and rollback guidance. Upgrade affected mail/ORM/sanitizer/request-processing dependencies and backport bounded Zod 3 collection rejection with ESM/CommonJS regressions. Keep feature scope and existing HTTP/database contracts intact.
 
