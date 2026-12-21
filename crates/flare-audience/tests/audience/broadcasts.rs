@@ -389,9 +389,11 @@ async fn the_winning_variant_goes_to_the_rest() {
         .get(&format!("/broadcasts/{broadcast}/statistics"))
         .await;
     assert_eq!(statistics["recipients"], 20);
-    assert_eq!(statistics["variants"][1]["recipients"], 16);
+    let shares = |row: &Value| (row["recipients"].as_i64(), row["clicked"].as_i64());
+    assert_eq!(shares(&statistics["variants"][0]), (Some(4), Some(0)));
+    assert_eq!(shares(&statistics["variants"][1]), (Some(4), Some(4)));
     assert_eq!(statistics["variants"][1]["winner"], true);
-    assert_eq!(statistics["variants"][0]["clicked"], 0);
+    assert_eq!(shares(&statistics["rest"]), (Some(12), Some(0)));
 }
 
 #[tokio::test]
@@ -409,6 +411,10 @@ async fn without_a_result_the_first_variant_is_sent_after_a_longer_wait() {
     started(&app).await;
     due(&app).await;
     app.run("broadcasts").await;
+    sqlx::query("update messages set created_at = now() - interval '3 hours'")
+        .execute(&app.app.db)
+        .await
+        .unwrap();
     let path = format!("/broadcasts/{broadcast}");
     for (passed, sent_then) in [("90 minutes", 4), ("121 minutes", 10)] {
         sqlx::query("update broadcasts set decide_at = now() + interval '1 hour' - $1::interval, next_dispatch_at = now()")
@@ -432,6 +438,9 @@ async fn without_a_result_the_first_variant_is_sent_after_a_longer_wait() {
         events,
         [json!({"id": broadcast, "name": found["name"], "winner": null, "sent": "A"})]
     );
+    let statistics = app.get(&format!("{path}/statistics")).await;
+    assert_eq!(statistics["variants"][0]["recipients"], 2);
+    assert_eq!(statistics["rest"]["recipients"], 6);
 }
 
 #[tokio::test]
@@ -974,4 +983,158 @@ async fn recipients_and_links_are_reported() {
         ),
         (Some(3), Some(0.25))
     );
+    let activity = &statistics["activity"];
+    assert_eq!(
+        (
+            activity["unit"].as_str(),
+            activity["data"][0]["delivered"].as_i64(),
+            activity["data"][0]["clicked"].as_i64()
+        ),
+        (Some("minute"), Some(3), Some(2))
+    );
+    let everyone = app.get(&format!("{path}/recipients")).await;
+    let mut outcomes: Vec<(&str, &str)> = everyone["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["email"].as_str().unwrap(),
+                row["outcome"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    outcomes.sort_unstable();
+    assert_eq!(
+        outcomes,
+        [
+            ("p0@example.org", "clicked"),
+            ("p1@example.org", "clicked"),
+            ("p2@example.org", "delivered"),
+            ("p3@example.org", "bounced")
+        ]
+    );
+    assert_eq!(
+        app.get(&format!("{path}/recipients?type=unsent")).await["data"],
+        json!([])
+    );
+    let file = app
+        .call(
+            &app.router,
+            "GET",
+            &format!("{path}/recipients?format=csv"),
+            None,
+        )
+        .await;
+    let text = String::from_utf8(file.bytes.to_vec()).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert!(lines[0].starts_with("email,outcome,reason,version,"));
+    assert!(lines[1].starts_with("\"p0@example.org\",clicked,"));
+}
+
+#[tokio::test]
+async fn delivered_means_handed_over_without_a_bounce_everywhere() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.people(news, 4).await;
+    let broadcast = app.broadcast(news, json!({"send": true})).await;
+    app.drain().await;
+    sqlx::query(
+        "update message_recipients set sent_at = case when address <> 'p3@example.org' then now() end,
+            bounced_at = case when address = 'p2@example.org' then now() end",
+    )
+    .execute(&app.app.db)
+    .await
+    .unwrap();
+    let path = format!("/broadcasts/{broadcast}");
+    let statistics = app.get(&format!("{path}/statistics")).await;
+    assert_eq!(
+        (
+            statistics["sent"].as_i64(),
+            statistics["delivered"].as_i64()
+        ),
+        (Some(3), Some(2))
+    );
+    assert_eq!(statistics["activity"]["data"][0]["delivered"], 2);
+    assert_eq!(statistics["rest"], Value::Null);
+    let delivered = app.get(&format!("{path}/recipients?type=delivered")).await;
+    let mut found = emails(&delivered);
+    found.sort();
+    assert_eq!(found, ["p0@example.org", "p1@example.org"]);
+    assert_eq!(delivered["data"][0]["outcome"], "delivered");
+    let file = app
+        .call(
+            &app.router,
+            "GET",
+            &format!("{path}/recipients?format=csv&type=delivered&email=p1"),
+            None,
+        )
+        .await;
+    let text = String::from_utf8(file.bytes.to_vec()).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(text.contains("\"p1@example.org\",delivered,"));
+}
+
+#[tokio::test]
+async fn a_very_long_export_asks_for_a_filter() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.crowd(news, 50_001).await;
+    let broadcast = app.broadcast(news, json!({})).await;
+    sqlx::query(
+        "insert into broadcast_recipients(org_id, environment_id, broadcast_id, contact_id)
+         select org_id, environment_id, $1, id from contacts",
+    )
+    .bind(broadcast)
+    .execute(&app.app.db)
+    .await
+    .unwrap();
+    let path = format!("/broadcasts/{broadcast}/recipients?format=csv");
+    let error = app.request("GET", &path, None, 422).await;
+    assert!(error["message"].as_str().unwrap().contains("50,000"));
+    let file = app
+        .call(&app.router, "GET", &format!("{path}&email=p5000"), None)
+        .await;
+    let text = String::from_utf8(file.bytes.to_vec()).unwrap();
+    assert_eq!(text.lines().count(), 1 + 3);
+}
+
+#[tokio::test]
+async fn a_visual_design_is_copied_and_dropped_when_the_html_changes() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    let broadcast = app.broadcast(news, json!({})).await;
+    sqlx::query("update broadcasts set design = '{\"blocks\": []}'")
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+    let copy = app
+        .post(&format!("/broadcasts/{broadcast}/duplicate"), json!({}))
+        .await;
+    let copy = copy["id"].as_str().unwrap();
+    let designs = async || -> Vec<bool> {
+        sqlx::query_scalar("select design is not null from broadcasts order by id = $1::uuid")
+            .bind(copy)
+            .fetch_all(&app.app.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(designs().await, [true, true]);
+    let pinned: bool = sqlx::query_scalar(
+        "select v.design is not null from broadcasts b join template_versions v
+            on v.template_id = b.template_id and v.version = b.template_version where b.id = $1::uuid",
+    )
+    .bind(copy)
+    .fetch_one(&app.app.db)
+    .await
+    .unwrap();
+    assert!(pinned);
+    let path = format!("/broadcasts/{copy}");
+    app.request("PATCH", &path, Some(json!({"name": "Renamed"})), 200)
+        .await;
+    assert_eq!(designs().await, [true, true]);
+    app.request("PATCH", &path, Some(json!({"html": "<p>New</p>"})), 200)
+        .await;
+    assert_eq!(designs().await, [true, false]);
 }

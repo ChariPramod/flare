@@ -4652,7 +4652,7 @@
           {
             "name": "type",
             "in": "query",
-            "required": true,
+            "description": "Leave it out to list every recipient",
             "schema": {
               "type": "string",
               "enum": [
@@ -4663,9 +4663,16 @@
                 "bounced",
                 "complained",
                 "unsubscribed",
-                "suppressed"
+                "suppressed",
+                "unsent"
               ]
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`csv` returns every matching recipient as one file, up to 50,000",
+            "schema": { "type": "string", "enum": ["json", "csv"] }
           },
           { "name": "email", "in": "query", "schema": { "type": "string" } },
           {
@@ -4692,6 +4699,12 @@
                           "id": { "type": "string", "format": "uuid" },
                           "contact_id": { "type": "string", "format": "uuid" },
                           "email": { "type": "string" },
+                          "outcome": {
+                            "type": "string",
+                            "description": "The furthest point this recipient reached"
+                          },
+                          "reason": { "type": ["string", "null"] },
+                          "variant": { "type": ["string", "null"] },
                           "count": { "type": "integer" },
                           "clicked_links": {
                             "type": "array",
@@ -4709,13 +4722,14 @@
                             "enum": ["permanent", "transient", "undetermined"]
                           }
                         },
-                        "required": ["id", "contact_id", "email"]
+                        "required": ["id", "contact_id", "email", "outcome", "reason", "variant"]
                       }
                     }
                   },
                   "required": ["object", "has_more", "data"]
                 }
-              }
+              },
+              "text/csv": { "schema": { "type": "string" } }
             }
           },
           "default": { "$ref": "#/components/responses/Error" }
@@ -4787,7 +4801,10 @@
                     "failed": { "type": "integer" },
                     "canceled": { "type": "integer" },
                     "sent": { "type": "integer" },
-                    "delivered": { "type": "integer" },
+                    "delivered": {
+                      "type": "integer",
+                      "description": "Handed over to the receiving server without a bounce"
+                    },
                     "opened": { "type": "integer" },
                     "clicked": { "type": "integer" },
                     "bounced": { "type": "integer" },
@@ -4798,6 +4815,30 @@
                     "click_rate": { "type": ["number", "null"] },
                     "bounce_rate": { "type": ["number", "null"] },
                     "unsubscribe_rate": { "type": ["number", "null"] },
+                    "activity": {
+                      "type": "object",
+                      "properties": {
+                        "unit": {
+                          "type": ["string", "null"],
+                          "enum": ["minute", "hour", "day", null]
+                        },
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "at": { "type": "string", "format": "date-time" },
+                              "delivered": { "type": "integer" },
+                              "opened": { "type": "integer" },
+                              "clicked": { "type": "integer" },
+                              "unsubscribed": { "type": "integer" }
+                            },
+                            "required": ["at", "delivered", "opened", "clicked", "unsubscribed"]
+                          }
+                        }
+                      },
+                      "required": ["unit", "data"]
+                    },
                     "reasons": {
                       "type": "array",
                       "items": {
@@ -4811,6 +4852,7 @@
                     },
                     "variants": {
                       "type": "array",
+                      "description": "One entry per version. With a test group, only its recipients count here",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -4858,6 +4900,50 @@
                           "unsubscribe_rate"
                         ]
                       }
+                    },
+                    "rest": {
+                      "type": ["object", "null"],
+                      "description": "Everyone outside the test group, who got the winning version. Null without a test group",
+                      "properties": {
+                        "recipients": { "type": "integer" },
+                        "pending": { "type": "integer" },
+                        "queued": { "type": "integer" },
+                        "skipped": { "type": "integer" },
+                        "failed": { "type": "integer" },
+                        "canceled": { "type": "integer" },
+                        "sent": { "type": "integer" },
+                        "delivered": { "type": "integer" },
+                        "opened": { "type": "integer" },
+                        "clicked": { "type": "integer" },
+                        "bounced": { "type": "integer" },
+                        "complained": { "type": "integer" },
+                        "unsubscribed": { "type": "integer" },
+                        "delivery_rate": { "type": ["number", "null"] },
+                        "open_rate": { "type": ["number", "null"] },
+                        "click_rate": { "type": ["number", "null"] },
+                        "bounce_rate": { "type": ["number", "null"] },
+                        "unsubscribe_rate": { "type": ["number", "null"] }
+                      },
+                      "required": [
+                        "recipients",
+                        "pending",
+                        "queued",
+                        "skipped",
+                        "failed",
+                        "canceled",
+                        "sent",
+                        "delivered",
+                        "opened",
+                        "clicked",
+                        "bounced",
+                        "complained",
+                        "unsubscribed",
+                        "delivery_rate",
+                        "open_rate",
+                        "click_rate",
+                        "bounce_rate",
+                        "unsubscribe_rate"
+                      ]
                     }
                   },
                   "required": [
@@ -4881,8 +4967,10 @@
                     "click_rate",
                     "bounce_rate",
                     "unsubscribe_rate",
+                    "activity",
                     "reasons",
-                    "variants"
+                    "variants",
+                    "rest"
                   ]
                 }
               }
