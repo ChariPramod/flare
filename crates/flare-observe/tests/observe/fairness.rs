@@ -87,6 +87,46 @@ async fn hanging_endpoints_do_not_hold_back_another_customer() {
 }
 
 #[tokio::test]
+async fn slow_endpoints_of_many_customers_leave_room_for_others() {
+    let (hanging, healthy) = (Receiver::start().await, Receiver::start().await);
+    let bench = Bench::with(&[&hanging, &healthy]).await;
+    hanging.delay(Duration::from_secs(4));
+    for _ in 0..5 {
+        let customer = bench.customer().await;
+        bench.endpoints(customer, &hanging.url, 20).await;
+        bench.emit_as(customer, "contact.created", json!({})).await;
+    }
+    bench.sql("update webhook_endpoints set slow = true").await;
+    bench.webhook(&healthy.url, &["contact.created"]).await;
+    while_running(&bench, async {
+        until(|| hanging.inner.most_active.load(Ordering::SeqCst) >= 8).await;
+        sleep(Duration::from_millis(500)).await;
+        bench.emit("contact.created", json!({})).await;
+        timeout(Duration::from_secs(2), until(|| healthy.hooks().len() == 1))
+            .await
+            .unwrap();
+    })
+    .await;
+    assert_eq!(hanging.inner.most_active.load(Ordering::SeqCst), 8);
+}
+
+#[tokio::test]
+async fn an_endpoint_is_slow_while_its_answers_take_long() {
+    let receiver = Receiver::start().await;
+    let bench = Bench::with(&[&receiver]).await;
+    bench.webhook(&receiver.url, &["contact.created"]).await;
+    let slow = "select count(*) from webhook_endpoints where slow";
+    receiver.delay(Duration::from_millis(3_200));
+    bench.emit("contact.created", json!({})).await;
+    bench.deliver().await;
+    assert_eq!(bench.count(slow).await, 1);
+    receiver.delay(Duration::ZERO);
+    bench.emit("contact.created", json!({})).await;
+    bench.deliver().await;
+    assert_eq!(bench.count(slow).await, 0);
+}
+
+#[tokio::test]
 async fn one_hanging_endpoint_does_not_use_up_its_owners_share() {
     let (hanging, healthy) = (Receiver::start().await, Receiver::start().await);
     let bench = Bench::with(&[&hanging, &healthy]).await;

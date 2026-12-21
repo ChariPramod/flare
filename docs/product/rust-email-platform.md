@@ -145,6 +145,7 @@ Never run both engines at once: leave `FLARE_MAIL_ENGINE=typescript` until the R
 - The request limit counts per server process. Two servers allow twice the rate.
 - Webhook events can arrive out of order. Use their `created_at`.
 - An environment can have 25 webhooks. One is turned off only when an event runs out of attempts and nothing has succeeded for five days.
+- A webhook whose last answer took more than 3 seconds shares 8 delivery workers with every other slow webhook, so slow endpoints never hold up fast ones. It leaves that group as soon as it answers in time.
 - An A/B test without opens or clicks waits a second time, then sends its first variant and reports no winner.
 - Webhooks filtered by domain or tag do not receive broadcast events, which have neither.
 - If the server is killed while a mail server is answering, Flare cannot know whether the email arrived. It marks the email as failed, says so, and never repeats it on its own.

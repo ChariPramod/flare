@@ -27,6 +27,8 @@ const FAILING_DAYS: i32 = 5;
 const MAX_BATCHES: i64 = 2;
 const WORKERS: usize = 32;
 const ORGANIZATION_SHARE: i64 = 8;
+const SLOW_SHARE: i64 = 8;
+const SLOW_MS: i32 = 3_000;
 const CANDIDATES: i64 = 16;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const DEADLINE: Duration = Duration::from_secs(25);
@@ -73,36 +75,52 @@ pub struct Outcome {
 }
 
 #[derive(Default)]
-struct Busy(Mutex<HashMap<Uuid, i64>>);
+struct Workers {
+    organizations: HashMap<Uuid, i64>,
+    slow: i64,
+}
+
+#[derive(Default)]
+struct Busy(Mutex<Workers>);
 
 struct Slot<'a> {
     busy: &'a Busy,
     org_id: Uuid,
+    slow: bool,
 }
 
 impl Busy {
-    fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, i64>> {
+    fn lock(&self) -> MutexGuard<'_, Workers> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn enter(&self, org_id: Uuid) -> Option<Slot<'_>> {
-        let mut organizations = self.lock();
-        let workers = organizations.entry(org_id).or_default();
-        if *workers >= ORGANIZATION_SHARE {
+    fn enter(&self, org_id: Uuid, slow: bool) -> Option<Slot<'_>> {
+        let mut workers = self.lock();
+        if slow && workers.slow >= SLOW_SHARE {
             return None;
         }
-        *workers += 1;
-        Some(Slot { busy: self, org_id })
+        let owned = workers.organizations.entry(org_id).or_default();
+        if *owned >= ORGANIZATION_SHARE {
+            return None;
+        }
+        *owned += 1;
+        workers.slow += i64::from(slow);
+        Some(Slot {
+            busy: self,
+            org_id,
+            slow,
+        })
     }
 }
 
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        let mut organizations = self.busy.lock();
-        if let Some(workers) = organizations.get_mut(&self.org_id) {
-            *workers -= 1;
-            if *workers == 0 {
-                organizations.remove(&self.org_id);
+        let mut workers = self.busy.lock();
+        workers.slow -= i64::from(self.slow);
+        if let Some(owned) = workers.organizations.get_mut(&self.org_id) {
+            *owned -= 1;
+            if *owned == 0 {
+                workers.organizations.remove(&self.org_id);
             }
         }
     }
@@ -134,10 +152,16 @@ pub fn jobs(app: &App) -> Vec<Job> {
 }
 
 async fn work(app: &App, wake: &Notify, busy: &Busy) -> Result<u64> {
-    let (organizations, workers): (Vec<Uuid>, Vec<i64>) = busy.lock().clone().into_iter().unzip();
-    let candidates: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+    let ((organizations, workers), slow_room): ((Vec<Uuid>, Vec<i64>), bool) = {
+        let state = busy.lock();
+        (
+            state.organizations.clone().into_iter().unzip(),
+            state.slow < SLOW_SHARE,
+        )
+    };
+    let candidates: Vec<(Uuid, Uuid, Uuid, bool)> = sqlx::query_as(
         "with due as (
-            select e.id, e.org_id, e.environment_id, coalesce(b.workers, 0)
+            select e.id, e.org_id, e.environment_id, e.slow, coalesce(b.workers, 0)
                 + row_number() over (partition by e.org_id order by random()) as place
             from webhook_endpoints e
             cross join lateral (select from webhook_deliveries d
@@ -145,9 +169,9 @@ async fn work(app: &App, wake: &Notify, busy: &Busy) -> Result<u64> {
             cross join lateral (select count(*) as requests, count(distinct claim_id) as batches
                 from webhook_deliveries where endpoint_id = e.id and status = 'delivering') f
             left join unnest($4::uuid[], $5::bigint[]) as b(org_id, workers) on b.org_id = e.org_id
-            where e.enabled and f.requests < $1 and f.batches < $2
+            where e.enabled and (not e.slow or $7) and f.requests < $1 and f.batches < $2
          )
-         select id, org_id, environment_id from due where place <= $3 order by place, random() limit $6",
+         select id, org_id, environment_id, slow from due where place <= $3 order by place, random() limit $6",
     )
     .bind(MAX_IN_FLIGHT)
     .bind(MAX_BATCHES)
@@ -155,14 +179,15 @@ async fn work(app: &App, wake: &Notify, busy: &Busy) -> Result<u64> {
     .bind(&organizations)
     .bind(&workers)
     .bind(CANDIDATES)
+    .bind(slow_room)
     .fetch_all(&app.db)
     .await?;
-    for (id, org_id, environment_id) in candidates {
+    for (id, org_id, environment_id, slow) in candidates {
         let tenant = Tenant {
             org_id,
             environment_id,
         };
-        let Some(_slot) = busy.enter(org_id) else {
+        let Some(_slot) = busy.enter(org_id, slow) else {
             continue;
         };
         let attempts = claim(app, tenant, id).await?;
@@ -415,11 +440,12 @@ fn explain(error: &anyhow::Error) -> String {
 pub async fn finish(app: &App, attempt: &Attempt, outcome: &Outcome) -> sqlx::Result<()> {
     let mut tx = app.tenant(attempt.tenant).await?;
     sqlx::query(
-        "update webhook_endpoints set failing_since = case when $2 then now() end
-         where id = $1 and (failing_since is null) = $2",
+        "update webhook_endpoints set failing_since = case when $2 then coalesce(failing_since, now()) end, slow = $3
+         where id = $1 and ((failing_since is null) = $2 or slow <> $3)",
     )
     .bind(attempt.target.id)
     .bind(outcome.error.is_some())
+    .bind(outcome.latency_ms > SLOW_MS)
     .execute(&mut *tx)
     .await?;
     let held: Option<(bool, Option<DateTime<Utc>>)> = sqlx::query_as(
