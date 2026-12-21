@@ -4,6 +4,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Post,
   Req,
   Res,
@@ -32,9 +33,10 @@ import {
   verifyTotp,
 } from '@flare/shared';
 import type { Action, Role } from '@flare/shared';
-import { config, parse, redis, sql } from './context.js';
+import { config, logger, parse, redis, sql } from './context.js';
 import type { AuthRequest } from './context.js';
 import { withMfaProof } from './mfa-proof.js';
+import { confirmPasswordReset, requestPasswordReset } from './password-reset.js';
 import { verifiedDashboardClientAddress } from './dashboard-forwarding.js';
 import { redeemBrowserTransfer } from './browser-transfers-auth.js';
 import type { BrowserTransferOperation } from './browser-transfers-auth.js';
@@ -218,8 +220,17 @@ export class AuthController {
       !user?.password_hash
     )
       throw new UnauthorizedException('Invalid credentials');
-    return withMfaProof(sql, String(user.id), input.code, config.FLARE_ENCRYPTION_KEY, (tx) =>
-      issueSession(String(user.id), tx),
+    return withMfaProof(
+      sql,
+      String(user.id),
+      input.code,
+      config.FLARE_ENCRYPTION_KEY,
+      async (tx) => {
+        const [current] = await tx`select password_hash from users where id = ${user.id}`;
+        if (current?.password_hash !== user.password_hash)
+          throw new UnauthorizedException('Invalid credentials');
+        return issueSession(String(user.id), tx);
+      },
     );
   }
   @Access('read') @Post('logout') async logout(@Req() req: AuthRequest) {
@@ -423,5 +434,29 @@ export class AuthController {
       return issueSession(String(user!.id), tx);
     });
     return result;
+  }
+  @Public() @HttpCode(202) @Post('password-reset') async passwordReset(
+    @Res({ passthrough: true }) res: Response,
+    @Body() body: unknown,
+  ) {
+    const { email } = parse(z.object({ email: z.string().email().toLowerCase() }).strict(), body);
+    await enforceLimit(res, `password-reset:${hashToken(email)}`, 1 / 600, 3);
+    void requestPasswordReset(sql, email).catch((error: unknown) =>
+      logger.error(
+        { reason: error instanceof Error ? error.message : 'unknown' },
+        'Password reset request failed',
+      ),
+    );
+    return { success: true };
+  }
+  @Public() @Post('password-reset/confirm') async confirmReset(@Body() body: unknown) {
+    const { token, password } = parse(
+      z
+        .object({ token: z.string().min(32).max(256), password: z.string().min(12).max(256) })
+        .strict(),
+      body,
+    );
+    await confirmPasswordReset(sql, token, password);
+    return { success: true };
   }
 }

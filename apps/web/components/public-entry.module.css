@@ -185,3 +185,26 @@
     font-size: 32px;
   }
 }
+
+.textButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.account {
+  margin-bottom: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.aside {
+  margin-top: var(--space-4);
+}
+
+.forgot {
+  color: var(--accent);
+}
