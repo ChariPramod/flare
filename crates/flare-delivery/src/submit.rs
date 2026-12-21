@@ -286,7 +286,18 @@ async fn prepare_one(
     let request = EmailRequest::parse(request)?;
     let draft = draft(app, principal, request, now, new_domains).await?;
     let files = load_files(app, &draft.request).await?;
-    let raw = render_mime(app, principal.tenant, &draft, &files, submission, now)?;
+    let (draft, files, raw) = {
+        let app = app.clone();
+        let tenant = principal.tenant;
+        let forwarded = submission.forwarded_id;
+        tokio::task::spawn_blocking(move || {
+            let raw = render_mime(&app, tenant, &draft, &files, forwarded, now);
+            (draft, files, raw)
+        })
+        .await
+        .context("rendering stopped")?
+    };
+    let raw = raw?;
     if raw.len() > app.config.mime_max_bytes {
         return Err(ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -487,17 +498,26 @@ async fn apply_template(tx: &mut Tx, request: &mut EmailRequest) -> Result<Optio
         ))
         .hint("Add them to `template.variables`, or give them a fallback value in the template."));
     }
-    let (subject, html, text) = render_parts(
-        &row.subject,
-        &row.html,
-        row.text_body.as_deref(),
-        &variables,
-    )?;
+    let TemplateRow {
+        template_id,
+        version,
+        subject,
+        html,
+        text_body,
+        sender,
+        reply_to,
+        ..
+    } = row;
+    let (subject, html, text) = tokio::task::spawn_blocking(move || {
+        render_parts(&subject, &html, text_body.as_deref(), &variables)
+    })
+    .await
+    .context("rendering stopped")??;
     if request.from.is_empty() {
-        request.from = row.sender.ok_or_else(|| ApiError::missing_field("from"))?;
+        request.from = sender.ok_or_else(|| ApiError::missing_field("from"))?;
     }
     if request.reply_to.is_empty() {
-        request.reply_to = row.reply_to;
+        request.reply_to = reply_to;
     }
     if request.subject.is_none() {
         if subject.trim().is_empty() {
@@ -507,7 +527,7 @@ async fn apply_template(tx: &mut Tx, request: &mut EmailRequest) -> Result<Optio
     }
     request.html = Some(html);
     request.text = text;
-    Ok(Some((row.template_id, row.version)))
+    Ok(Some((template_id, version)))
 }
 
 pub fn render_parts(
@@ -606,7 +626,7 @@ fn render_mime(
     tenant: Tenant,
     draft: &Draft,
     files: &[File],
-    submission: &Submission,
+    forwarded: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> Result<Vec<u8>> {
     let request = &draft.request;
@@ -637,7 +657,7 @@ fn render_mime(
         })
         .transpose()?;
     let mut headers = request.headers.clone();
-    if let Some(id) = submission.forwarded_id {
+    if let Some(id) = forwarded {
         headers.insert("X-Flare-Forwarded".into(), id.to_string());
     }
     let raw = mime::build(&mime::Message {
