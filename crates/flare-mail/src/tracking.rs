@@ -32,6 +32,7 @@ pub struct Rewrite<'a> {
     pub opens: bool,
     pub clicks: bool,
     pub base_url: &'a str,
+    pub untracked_prefix: &'a str,
     pub secret: &'a str,
     pub now: DateTime<Utc>,
 }
@@ -81,7 +82,7 @@ pub fn rewrite_html(html: &str, options: &Rewrite<'_>) -> Result<String> {
         let handlers = vec![element!("a[href]", |anchor| {
             let href = anchor.get_attribute("href").unwrap_or_default();
             let href = href.trim().replace("&amp;", "&");
-            if trackable(&href) {
+            if trackable(&href) && !href.starts_with(options.untracked_prefix) {
                 anchor.set_attribute("href", &link(Kind::Click, Some(href)))?;
             }
             Ok(())
@@ -122,6 +123,7 @@ mod tests {
             opens: true,
             clicks: true,
             base_url: "https://track.example.com/",
+            untracked_prefix: "https://api.example.com/unsubscribe/",
             secret: SECRET,
             now,
         }
@@ -144,6 +146,14 @@ mod tests {
             Some("https://example.com/?a=1&b=2")
         );
         assert_eq!(tokens[1].kind, Kind::Open);
+    }
+
+    #[test]
+    fn unsubscribe_links_are_left_alone() {
+        let html = r#"<a href="https://api.example.com/unsubscribe/abc">stop</a><a href="https://example.com/">go</a>"#;
+        let output = rewrite_html(html, &options(Utc::now())).unwrap();
+        assert!(output.contains(r#"href="https://api.example.com/unsubscribe/abc""#));
+        assert!(!output.contains(r#"href="https://example.com/""#));
     }
 
     #[test]

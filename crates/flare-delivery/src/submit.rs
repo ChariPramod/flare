@@ -631,7 +631,8 @@ fn render_mime(
 ) -> Result<Vec<u8>> {
     let request = &draft.request;
     let date = draft.scheduled_at.unwrap_or(now);
-    let base_url = if draft.sandbox {
+    let local = !app.config.production && app.config.tracking_url.starts_with("http://");
+    let base_url = if draft.sandbox || local {
         app.config.tracking_url.clone()
     } else {
         format!(
@@ -639,6 +640,10 @@ fn render_mime(
             draft.domain.tracking_subdomain, draft.domain.name
         )
     };
+    let unsubscribe_pages = format!(
+        "{}/unsubscribe/",
+        app.config.public_api_url.trim_end_matches('/')
+    );
     let html = request
         .html
         .as_deref()
@@ -650,6 +655,7 @@ fn render_mime(
                     opens: draft.domain.open_tracking,
                     clicks: draft.domain.click_tracking,
                     base_url: &base_url,
+                    untracked_prefix: &unsubscribe_pages,
                     secret: &app.config.jwt_secret,
                     now: date,
                 },
