@@ -276,10 +276,23 @@ async fn the_rate_limits_each_second() {
         .await;
     app.run("broadcasts").await;
     assert_eq!(sent(&app, broadcast).await.len(), 3);
-    assert_eq!(app.run("broadcasts").await, 0);
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    app.run("broadcasts").await;
-    assert_eq!(sent(&app, broadcast).await.len(), 6);
+    for _ in 0..200 {
+        if sent(&app, broadcast).await.len() == 7 {
+            break;
+        }
+        app.run("broadcasts").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let waits: Vec<f64> = sqlx::query_scalar(
+        "select extract(epoch from m.created_at - b.scheduled_at)::float8 from messages m
+         join broadcasts b on b.id = m.broadcast_id where b.id = $1 order by m.created_at",
+    )
+    .bind(broadcast)
+    .fetch_all(&app.app.db)
+    .await
+    .unwrap();
+    assert_eq!(waits.len(), 7);
+    assert!(waits[3] >= 1.0 && waits[6] >= 2.0, "{waits:?}");
 }
 
 #[tokio::test]
