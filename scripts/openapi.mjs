@@ -345,7 +345,8 @@ for (const file of readdirSync('apps/api/src').filter(
               }
             : {}),
           responses: {
-            [http === 'post' ? '201' : '200']: {
+            [deco(method, 'HttpCode')?.arguments[0]?.getText() ??
+            (http === 'post' ? '201' : '200')]: {
               description: 'Success',
               content: {
                 [response.contentType ?? 'application/json']: { schema: response.schema ?? json },

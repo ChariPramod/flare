@@ -12,16 +12,6 @@
         "query": {
           "type": "object",
           "properties": {
-            "page": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100000
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            },
             "q": {
               "type": "string",
               "maxLength": 120
@@ -33,6 +23,24 @@
             "list_id": {
               "type": "string",
               "format": "uuid"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "subscribed",
+                "unsubscribed",
+                "blocked"
+              ]
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           },
           "required": [],
@@ -44,6 +52,153 @@
         }
       },
       "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_contactTotals",
+    "method": "GET",
+    "path": "/v1/contacts/summary",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_contactExport",
+    "method": "GET",
+    "path": "/v1/contacts/export",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "q": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "segment_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "list_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "subscribed",
+                "unsubscribed",
+                "blocked"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_bulk",
+    "method": "POST",
+    "path": "/v1/contacts/bulk",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "add_to_list",
+                    "remove_from_list"
+                  ]
+                },
+                "ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                },
+                "list_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "action",
+                "ids",
+                "list_id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "unsubscribe",
+                    "delete"
+                  ]
+                },
+                "ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "action",
+                "ids"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
       "additionalProperties": false
     }
   },
@@ -196,6 +351,9 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 120
+                },
+                "skip_invalid": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -321,6 +479,124 @@
     }
   },
   {
+    "id": "AudienceController_createList",
+    "method": "POST",
+    "path": "/v1/contact-lists",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_renameList",
+    "method": "PATCH",
+    "path": "/v1/contact-lists/{id}",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "body": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path",
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_removeList",
+    "method": "DELETE",
+    "path": "/v1/contact-lists/{id}",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "AudienceController_draftPreview",
     "method": "POST",
     "path": "/v1/template-preview",
@@ -409,6 +685,40 @@
     "id": "AudienceController_contact",
     "method": "GET",
     "path": "/v1/contacts/{id}",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_activity",
+    "method": "GET",
+    "path": "/v1/contacts/{id}/activity",
     "access": "read",
     "public": false,
     "sessionOnly": false,
@@ -835,6 +1145,135 @@
     }
   },
   {
+    "id": "AudienceController_countSegment",
+    "method": "POST",
+    "path": "/v1/audience-segments/preview",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "all",
+                    "any"
+                  ]
+                },
+                "rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "pattern": "^(email|first_name|last_name|unsubscribed|properties\\.[a-zA-Z][a-zA-Z0-9_]{0,63})$"
+                      },
+                      "op": {
+                        "type": "string",
+                        "enum": [
+                          "eq",
+                          "neq",
+                          "contains",
+                          "gt",
+                          "lt",
+                          "exists"
+                        ]
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 4000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "enum": [
+                              "null"
+                            ],
+                            "nullable": true
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "op"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 20
+                }
+              },
+              "required": [
+                "rules"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "definition"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_removeSegment",
+    "method": "DELETE",
+    "path": "/v1/audience-segments/{id}",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "AudienceController_segment",
     "method": "PATCH",
     "path": "/v1/audience-segments/{id}",
@@ -1006,6 +1445,40 @@
       },
       "required": [
         "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_removeTopic",
+    "method": "DELETE",
+    "path": "/v1/audience-topics/{id}",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     }
@@ -1450,6 +1923,77 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 50
+            },
+            "design": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": {}
+            },
+            "variants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50
+                  },
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 998
+                  },
+                  "html": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500000
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 500000
+                  },
+                  "weight": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "name",
+                  "subject"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 5
+            },
+            "test_percent": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 99
+            },
+            "winner_metric": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "open",
+                "click"
+              ]
+            },
+            "decide_after_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 60,
+              "maximum": 2592000
             }
           },
           "required": [
@@ -1619,6 +2163,81 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 50
+            },
+            "design": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": {}
+            },
+            "variants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50
+                  },
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 998
+                  },
+                  "html": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500000
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 500000
+                  },
+                  "weight": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "name",
+                  "subject"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 5
+            },
+            "test_percent": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 99
+            },
+            "winner_metric": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "open",
+                "click"
+              ]
+            },
+            "decide_after_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 60,
+              "maximum": 2592000
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
             }
           },
           "required": [
@@ -2294,6 +2913,81 @@
           "required": [
             "token",
             "name",
+            "password"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AuthController_passwordReset",
+    "method": "POST",
+    "path": "/v1/auth/password-reset",
+    "access": "write",
+    "public": true,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string",
+              "format": "email"
+            }
+          },
+          "required": [
+            "email"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AuthController_confirmReset",
+    "method": "POST",
+    "path": "/v1/auth/password-reset/confirm",
+    "access": "write",
+    "public": true,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 256
+            },
+            "password": {
+              "type": "string",
+              "minLength": 12,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "token",
             "password"
           ],
           "additionalProperties": false
@@ -7280,6 +7974,190 @@
         "path",
         "body"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "OperatorController_organizations",
+    "method": "GET",
+    "path": "/v1/operator/organizations",
+    "access": "operator",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "q": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "OperatorController_onboard",
+    "method": "POST",
+    "path": "/v1/operator/organizations",
+    "access": "operator",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "^[^\\p{C}]*$"
+            },
+            "owner_email": {
+              "type": "string",
+              "format": "email",
+              "maxLength": 254
+            }
+          },
+          "required": [
+            "name",
+            "owner_email"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "OperatorController_organization",
+    "method": "GET",
+    "path": "/v1/operator/organizations/{orgId}",
+    "access": "operator",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "orgId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "orgId"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "OperatorController_ownerInvite",
+    "method": "POST",
+    "path": "/v1/operator/organizations/{orgId}/owner-invite",
+    "access": "operator",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "orgId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "orgId"
+          ],
+          "additionalProperties": false
+        },
+        "body": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string",
+              "format": "email",
+              "maxLength": 254
+            }
+          },
+          "required": [
+            "email"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path",
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "OperatorController_health",
+    "method": "GET",
+    "path": "/v1/operator/health",
+    "access": "operator",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
       "additionalProperties": false
     }
   },
