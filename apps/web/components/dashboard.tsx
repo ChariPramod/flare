@@ -64,7 +64,20 @@ import { HomePage } from './home-page';
 import { MonitoringPage } from './monitoring-page';
 import { TestInboxPage } from './test-inbox-page';
 import { AlertsPage } from './alerts-page';
-export function Dashboard({ section, id }: { section?: string; id?: string }) {
+export function Dashboard(props: { section?: string; id?: string }) {
+  const [signedOut, setSignedOut] = useState(false);
+  if (signedOut) return <Loading />;
+  return <Shell {...props} setSignedOut={setSignedOut} />;
+}
+function Shell({
+  section,
+  id,
+  setSignedOut,
+}: {
+  section?: string;
+  id?: string;
+  setSignedOut: (value: boolean) => void;
+}) {
   const session = useApi<Session>('session');
   const operator = useApi<unknown>('operator/session');
   const [chosenView, setChosenView] = useState<WorkspaceView>();
@@ -121,8 +134,9 @@ export function Dashboard({ section, id }: { section?: string; id?: string }) {
       clearAll();
       client.clear();
       router.replace('/login?reason=session-expired');
+      setSignedOut(true);
     }
-  }, [sessionRejected, client, router, clearAll]);
+  }, [sessionRejected, client, router, clearAll, setSignedOut]);
   useEffect(() => {
     const container = navigationOpen ? drawerNavigation.current : desktopNavigation.current;
     const active = container?.querySelector<HTMLElement>('[aria-current="page"]');
