@@ -347,3 +347,71 @@ it('authorizes cached tests against their original sender after campaign edits',
     ),
   ).toEqual(result);
 });
+
+it('uses the fallback of the email in the checklist and keeps the test notice inside the page', async () => {
+  await sql`insert into contact_properties(org_id,environment_id,name,type) values(${org},${env},'city','string')`;
+  const page = (city: object) =>
+    draft({
+      content: {
+        ...content,
+        html: '<!DOCTYPE html><html><head></head><body style="margin:0"><p>City: {{city}}</p><a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Leave</a></body></html>',
+        variables: city,
+      },
+    });
+  const campaign = await createCampaign(sql, principal, page({ city: 'your city' }));
+  const id = String(campaign.id);
+  const check = await campaignPreflight(options, principal, id);
+  expect(check.checks.find((item) => item.id === 'content')?.status).toBe('pass');
+  await sendCampaignTest(
+    options,
+    principal,
+    id,
+    { revision: check.revision, sandbox: true, recipients: ['reviewer@example.net'] },
+    randomUUID(),
+  );
+  const [sent] = await sql`select request->>'html' as html from messages`;
+  expect(sent!.html).toMatch(/^<!DOCTYPE html>/);
+  expect(sent!.html).toContain('<body style="margin:0"><p><strong>Flare test email.');
+  expect(sent!.html).toContain('City: your city');
+  await updateCampaign(sql, principal, id, page({}));
+  const empty = await campaignPreflight(options, principal, id);
+  expect(empty.checks.find((item) => item.id === 'content')?.status).toBe('warning');
+});
+
+it('checks tracking for an A/B test and sends one test email for each version', async () => {
+  const campaign = await createCampaign(
+    sql,
+    principal,
+    draft({
+      variants: [
+        { name: 'A', subject: 'Plain' },
+        { name: 'B', subject: 'Bright' },
+      ],
+      test_percent: 50,
+      winner_metric: 'click',
+      decide_after_seconds: 60,
+    }),
+  );
+  const id = String(campaign.id);
+  const tracking = async () =>
+    (await campaignPreflight(options, principal, id)).checks.find(
+      (check) => check.id === 'tracking',
+    );
+  await sql`update domains set open_tracking=true,click_tracking=false`;
+  expect((await tracking())?.status).toBe('blocked');
+  const check = await campaignPreflight(options, principal, id);
+  expect(check.can_test).toBe(true);
+  await sendCampaignTest(
+    options,
+    principal,
+    id,
+    { revision: check.revision, sandbox: true, recipients: ['reviewer@example.net'] },
+    randomUUID(),
+  );
+  const sent = await sql`select request->>'subject' as subject from messages order by 1`;
+  expect(sent.map((row) => row.subject)).toEqual(['[TEST A] Plain', '[TEST B] Bright']);
+  await sql`update domains set open_tracking=false,click_tracking=true`;
+  expect((await tracking())?.status).toBe('warning');
+  await sql`update domains set open_tracking=true,click_tracking=true`;
+  expect((await tracking())?.status).toBe('pass');
+});

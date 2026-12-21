@@ -11,12 +11,20 @@ import { generateDomain } from '../../packages/mail/src/index.js';
 import { upsertContact } from '../../packages/platform/src/audience.js';
 import {
   campaignDraftSchema,
+  campaignUpdateSchema,
   createCampaign,
   previewCampaignAudience,
   updateCampaign,
 } from '../../packages/platform/src/campaigns.js';
-import { previewTemplateContent } from '../../packages/platform/src/campaign-content.js';
-import { dispatchBroadcast, scheduleBroadcast } from '../../packages/platform/src/broadcasts.js';
+import {
+  campaignRecipientValues,
+  previewTemplateContent,
+} from '../../packages/platform/src/campaign-content.js';
+import {
+  dispatchBroadcast,
+  listBroadcasts,
+  scheduleBroadcast,
+} from '../../packages/platform/src/broadcasts.js';
 
 const org = randomUUID(),
   environmentId = randomUUID(),
@@ -418,4 +426,187 @@ it('rejects foreign, other-environment and deleted preview contacts without fall
     await expect(
       previewTemplateContent(sql, principal, { content, contact_id: String(row.id) }),
     ).rejects.toMatchObject({ status: 404 });
+});
+
+const abTest = {
+  variants: [
+    { name: 'A', subject: 'First' },
+    { name: 'B', subject: 'Second', html: content.html },
+  ],
+  test_percent: 20,
+  winner_metric: 'open',
+  decide_after_seconds: 3600,
+};
+
+it('keeps a visual design until it is saved without one, and limits its size', async () => {
+  const design = { blocks: [{ type: 'text', text: 'Hi' }] };
+  const created = await createCampaign(sql, principal, draft({ design }));
+  expect(created.design).toEqual(design);
+  expect(await sql`select design from template_versions`).toEqual([{ design }]);
+  const updated = await updateCampaign(sql, principal, String(created.id), draft());
+  expect(updated.design).toBeNull();
+  expect(() => draft({ design: { text: 'x'.repeat(256 * 1024) } })).toThrow('256 KB');
+  expect(() => draft({ design: [] })).toThrow();
+});
+
+it('stores a complete A/B test and refuses a partial one', async () => {
+  const created = await createCampaign(sql, principal, draft(abTest));
+  expect(created).toMatchObject({
+    variants: [
+      { name: 'A', subject: 'First', weight: 1 },
+      { name: 'B', subject: 'Second', html: content.html, weight: 1 },
+    ],
+    test_percent: 20,
+    winner_metric: 'open',
+    decide_after_seconds: 3600,
+  });
+  const id = String(created.id);
+  const renamed = await updateCampaign(sql, principal, id, draft({ name: 'Renamed' }));
+  expect(renamed).toMatchObject({
+    name: 'Renamed',
+    variants: created.variants,
+    test_percent: 20,
+    winner_metric: 'open',
+    decide_after_seconds: 3600,
+  });
+  const updated = await updateCampaign(sql, principal, id, draft({ variants: [] }));
+  expect(updated).toMatchObject({
+    variants: [],
+    test_percent: null,
+    winner_metric: null,
+    decide_after_seconds: null,
+  });
+  for (const wrong of [
+    { variants: [abTest.variants[0]] },
+    { variants: [abTest.variants[0], abTest.variants[0]] },
+    { test_percent: null },
+    { variants: [] },
+    { decide_after_seconds: 59 },
+  ])
+    expect(() => draft({ ...abTest, ...wrong })).toThrow();
+  await expect(
+    createCampaign(
+      sql,
+      principal,
+      draft({ ...abTest, variants: [abTest.variants[0], { name: 'B', subject: '{{#each a}}' }] }),
+    ),
+  ).rejects.toThrow('Version B');
+});
+
+it('schedules an A/B test only while the Rust engine runs and every version can be left', async () => {
+  await contact('reader@example.net');
+  const created = await createCampaign(sql, principal, draft(abTest));
+  await expect(scheduleBroadcast(sql, principal, String(created.id))).rejects.toMatchObject({
+    status: 409,
+  });
+  await sql`insert into mail_engine(id,engine,renewed_at) values(1,'rust',now())`;
+  try {
+    expect(await scheduleBroadcast(sql, principal, String(created.id))).toMatchObject({
+      status: 'scheduled',
+    });
+    const closed = await createCampaign(
+      sql,
+      principal,
+      draft({
+        ...abTest,
+        variants: [abTest.variants[0], { name: 'B', subject: 'B', html: '<p>No way out</p>' }],
+      }),
+    );
+    await expect(scheduleBroadcast(sql, principal, String(closed.id))).rejects.toThrow('Version B');
+  } finally {
+    await sql`delete from mail_engine`;
+  }
+});
+
+it('lists campaigns of one environment with their results and without their designs', async () => {
+  const reader = await contact('reader@example.net');
+  await contact('other@example.net');
+  const created = await createCampaign(sql, principal, draft({ design: { blocks: [] } }));
+  await createCampaign(sql, foreign, draft());
+  const quiet = await createCampaign(sql, principal, draft({ name: 'Quiet' }));
+  await scheduleBroadcast(sql, principal, String(created.id), 'in 1 hour');
+  await sql`update broadcast_recipients set status='failed' where contact_id=${reader.id}`;
+  const rows = await listBroadcasts(sql, principal);
+  expect(rows.map((row) => row.id).sort()).toEqual([String(created.id), String(quiet.id)].sort());
+  const row = rows.find((item) => item.id === created.id)!;
+  expect(row).not.toHaveProperty('design');
+  expect(row.results).toMatchObject({ recipients: 2, pending: 1, failed: 1, delivered: 0 });
+  expect(rows.find((item) => item.id === quiet.id)!.results).toBeNull();
+});
+
+it('counts everything handed over without a bounce as delivered, for the newest campaigns only', async () => {
+  for (const name of ['one', 'two', 'three', 'four']) await contact(`${name}@example.net`);
+  const created = await createCampaign(sql, principal, draft());
+  const id = String(created.id);
+  await scheduleBroadcast(sql, principal, id, 'in 1 hour');
+  await sql`update broadcasts set status='sent' where id=${id}`;
+  const outcomes = {
+    'one@example.net': ['now()', 'now()', 'null'],
+    'two@example.net': ['now()', 'null', 'null'],
+    'three@example.net': ['now()', 'null', 'now()'],
+  };
+  for (const [email, [sent, delivered, bounced]] of Object.entries(outcomes)) {
+    const messageId = randomUUID();
+    await sql`insert into messages(id,org_id,environment_id,domain_id,request,mime_key,envelope_from,status) select ${messageId},org_id,environment_id,id,'{}','key','news@example.com','sent' from domains where org_id=${org}`;
+    await sql`insert into message_recipients(org_id,environment_id,message_id,address,kind,status,sent_at,delivered_at,bounced_at) values(${org},${environmentId},${messageId},${email},'to','sent',${sql.unsafe(sent!)},${sql.unsafe(delivered!)},${sql.unsafe(bounced!)})`;
+    await sql`update broadcast_recipients set status='queued',message_id=${messageId} where contact_id=(select id from contacts where email=${email} and org_id=${org})`;
+  }
+  const [row] = await listBroadcasts(sql, principal);
+  expect(row!.results).toMatchObject({ recipients: 4, sent: 3, delivered: 2 });
+  const [slow] = await listBroadcasts(sql, principal, 0);
+  expect(slow).toMatchObject({ id, results: null });
+  await sql`insert into broadcasts(org_id,environment_id,name,sender,template_id,template_version,status) select org_id,environment_id,'Newer','news@example.com',template_id,template_version,'sent' from broadcasts, generate_series(1,25) where id=${id}`;
+  const rows = await listBroadcasts(sql, principal);
+  expect(rows.filter((item) => item.results)).toHaveLength(25);
+  expect(rows.find((item) => item.id === id)!.results).toBeNull();
+});
+
+it('refuses to overwrite a newer version of a draft', async () => {
+  const created = await createCampaign(sql, principal, draft());
+  const id = String(created.id);
+  const change = (name: string, updated_at?: string) =>
+    updateCampaign(
+      sql,
+      principal,
+      id,
+      campaignUpdateSchema.parse({ name, sender: 'news@example.com', content, updated_at }),
+    );
+  const opened = created.updated_at.toISOString();
+  const saved = await change('First', opened);
+  await expect(change('Second', opened)).rejects.toMatchObject({ status: 409 });
+  expect((await change('Second', saved.updated_at.toISOString())).name).toBe('Second');
+  expect((await change('Third')).name).toBe('Third');
+});
+
+const free = 'free';
+it.each([
+  ['the email default without anything else', { plan: free }, {}, {}, free],
+  ['the email default over a field without a fallback', { plan: free }, { plan: null }, {}, free],
+  ['the field fallback over the email default', { plan: free }, { plan: 'basic' }, {}, 'basic'],
+  ['the contact over both', { plan: free }, { plan: 'basic' }, { plan: 'pro' }, 'pro'],
+  ['the field fallback for an empty contact', {}, { plan: 'basic' }, { plan: null }, 'basic'],
+  ['the email default for a blank contact', { plan: free }, { plan: 'basic' }, { plan: '' }, free],
+  ['a blank without an email default', {}, { plan: 'basic' }, { plan: '' }, ''],
+  ['a blank over an empty email default', { plan: null }, {}, { plan: '' }, ''],
+  ['spaces as a value', { plan: free }, {}, { plan: ' ' }, ' '],
+  ['false as a value', { plan: true }, {}, { plan: false }, false],
+  ['zero as a value', { plan: 3 }, { plan: 2 }, { plan: 0 }, 0],
+  ['nothing when nothing is known', {}, { plan: null }, { plan: null }, undefined],
+])('resolves %s like the Rust sender', (_name, defaults, fallbacks, properties, expected) => {
+  const person = { id: 'c1', email: 'a@example.net', first_name: '', last_name: 'Lee', properties };
+  const values = campaignRecipientValues(
+    { first_name: 'there', last_name: 'x', email: 'x', ...defaults },
+    fallbacks,
+    person,
+    'https://example.test/leave',
+  );
+  expect((values as Record<string, unknown>).plan).toEqual(expected);
+  expect(values).toMatchObject({
+    first_name: 'there',
+    last_name: 'Lee',
+    email: 'a@example.net',
+    FIRST_NAME: '',
+    UNSUBSCRIBE_URL: 'https://example.test/leave',
+    contact: { id: 'c1', first_name: '', last_name: 'Lee' },
+  });
 });

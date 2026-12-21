@@ -20,6 +20,7 @@ import {
 } from '@flare/mail';
 import type { PipelineOptions, TransportAdapter } from '@flare/mail';
 import { campaignAudienceMatch, campaignAudienceSummary } from './campaigns.js';
+import type { CampaignVariant } from './campaigns.js';
 import { campaignRecipientValues } from './campaign-content.js';
 import { sendingPause } from './sending-pause.js';
 export const unsubscribeVariable = '{{{FLARE_UNSUBSCRIBE_URL}}}';
@@ -65,8 +66,53 @@ async function fillAudience(
   await tx`insert into broadcast_recipients(org_id,environment_id,broadcast_id,contact_id) select c.org_id,c.environment_id,${id},c.id from contacts c where c.deleted_at is null and ${match}`;
   await tx`update broadcasts set audience_pending=false where id=${id}`;
 }
+const listedResults = 25;
+const resultsBudget = 1000;
+const countingResults = new Map<string, Promise<Map<string, unknown>>>();
+async function countResults(sql: Sql, tenant: Tenant, budget: number) {
+  const results = new Map<string, unknown>();
+  const end = performance.now() + budget;
+  try {
+    await withTenant(sql, tenant, async (tx) => {
+      const started =
+        await tx`select id from broadcasts where status<>'draft' order by created_at desc,id desc limit ${listedResults}`;
+      for (const { id } of started) {
+        const left = Math.floor(end - performance.now());
+        if (left < 1) return;
+        await tx`select set_config('statement_timeout',${`${left}ms`},true)`;
+        const [row] =
+          await tx`select json_build_object('recipients',count(*),'pending',count(*) filter(where r.status='pending'),'failed',count(*) filter(where r.status='failed'),'queued',count(*) filter(where r.status='queued'),'sent',count(m.sent_at),'delivered',count(*) filter(where mail_delivered(m.sent_at,m.delivered_at,m.bounced_at)),'opened',count(m.opened_at),'clicked',count(m.clicked_at)) as results
+            from broadcast_recipients r left join message_recipients m on m.org_id=r.org_id and m.environment_id=r.environment_id and m.message_id=r.message_id
+            where r.broadcast_id=${id}`;
+        results.set(String(id), row!.results);
+      }
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code !== '57014') throw error;
+  }
+  return results;
+}
+export async function listBroadcasts(sql: Sql, tenant: Tenant, budget = resultsBudget) {
+  const rows = await withTenant(
+    sql,
+    tenant,
+    (tx) =>
+      tx`select id,org_id,environment_id,name,sender,template_id,template_version,list_id,segment_id,topic_id,rate_per_second,status,scheduled_at,next_dispatch_at,started_at,finished_at,error,variants,test_percent,winner_metric,decide_after_seconds,decide_at,winner,created_at,updated_at
+        from broadcasts order by created_at desc,id desc limit 100`,
+  );
+  const key = `${tenant.orgId}/${tenant.environmentId}`;
+  let counting = countingResults.get(key);
+  if (!counting) {
+    counting = countResults(sql, tenant, budget).finally(() => countingResults.delete(key));
+    countingResults.set(key, counting);
+  }
+  const results = await counting;
+  return rows.map((row) => ({ ...row, results: results.get(String(row.id)) ?? null }));
+}
 export async function scheduleBroadcast(sql: Sql, p: Principal, id: string, at?: string) {
   checkBroadcastOrigins();
+  const [engine] =
+    await sql`select engine from mail_engine where id=1 and engine='rust' and renewed_at>now()-interval '30 seconds'`;
   return withTenant(sql, p, async (tx) => {
     const [row] = await tx`select * from broadcasts where id=${id} for update`;
     if (!row) throw new MailError(404, 'Broadcast not found');
@@ -76,6 +122,12 @@ export async function scheduleBroadcast(sql: Sql, p: Principal, id: string, at?:
       await tx`select * from template_versions where template_id=${row.template_id} and version=${row.template_version}`;
     if (!template || !String(template.html).includes(unsubscribeVariable))
       throw new MailError(422, `Broadcast HTML must include ${unsubscribeVariable}`);
+    const variants = row.variants as CampaignVariant[];
+    if (variants.length && !engine)
+      throw new MailError(409, 'A/B tests need the Rust email engine, which is not running');
+    for (const variant of variants)
+      if (variant.html && !variant.html.includes(unsubscribeVariable))
+        throw new MailError(422, `Version ${variant.name} must include ${unsubscribeVariable}`);
     const domainName = address(String(row.sender)).split('@')[1]!;
     const [domain] =
       await tx`select id from domains where name=${domainName} and status='verified' and sending=true`;
@@ -192,9 +244,10 @@ export async function dispatchBroadcast(
                 template.variables,
                 fallback,
                 {
-                  email: contact.email,
-                  first_name: contact.first_name,
-                  last_name: contact.last_name,
+                  id: String(contact.id),
+                  email: String(contact.email),
+                  first_name: String(contact.first_name),
+                  last_name: String(contact.last_name),
                   properties: contact.properties,
                 },
                 preferenceUrl,

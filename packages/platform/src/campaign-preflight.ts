@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { toJson, withTenant } from '@flare/db';
 import type { Transaction } from '@flare/db';
@@ -13,6 +14,7 @@ import {
 } from '@flare/mail';
 import type { PipelineOptions } from '@flare/mail';
 import { campaignAudienceSummary } from './campaigns.js';
+import type { CampaignVariant } from './campaigns.js';
 import { campaignRecipientValues, renderContentPreview } from './campaign-content.js';
 import { checkBroadcastOrigins, unsubscribeVariable } from './broadcasts.js';
 
@@ -51,6 +53,7 @@ async function savedCampaign(tx: Transaction, id: string) {
       list_id: campaign.list_id,
       segment_id: campaign.segment_id,
       content: template ?? null,
+      ...(campaign.variants.length ? { variants: campaign.variants } : {}),
     }),
   );
   return { campaign, template, revision };
@@ -83,7 +86,7 @@ async function sampleEmail(
       campaignRecipientValues(
         content.variables,
         Object.fromEntries(properties.map((p) => [String(p.name), p.fallback])),
-        { email, first_name: 'Test', last_name: 'Recipient', properties: {} },
+        { id: randomUUID(), email, first_name: 'Test', last_name: 'Recipient', properties: {} },
         // A test must never carry a real contact's unsubscribe capability.
         'https://example.test/preferences/test-email',
       ),
@@ -91,6 +94,30 @@ async function sampleEmail(
   } catch {
     throw new MailError(422, 'Pinned email content could not be rendered');
   }
+}
+
+const notice =
+  '<p><strong>Flare test email.</strong> Sample personalization; preference links are disabled.</p>';
+function withNotice(html: string) {
+  const body = /<body(?:\s[^>]*)?>/i.exec(html);
+  const at = body ? body.index + body[0].length : 0;
+  return `${html.slice(0, at)}${notice}${html.slice(at)}`;
+}
+
+function versions(
+  campaign: Record<string, unknown>,
+  template: Record<string, unknown> | undefined,
+) {
+  const variants = campaign.variants as CampaignVariant[];
+  if (!variants.length || !template) return [{ label: '', template }];
+  return variants.map((variant) => ({
+    label: ` ${variant.name}`,
+    template: {
+      ...template,
+      subject: variant.subject,
+      ...(variant.html ? { html: variant.html, text_body: variant.text ?? null } : {}),
+    },
+  }));
 }
 
 export type CampaignCheck = {
@@ -118,8 +145,8 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
       'permission',
       can(p, 'write') ? 'pass' : 'blocked',
       can(p, 'write')
-        ? 'Your role can submit campaign tests.'
-        : 'A writable campaign role is required to send.',
+        ? 'You are allowed to send campaigns.'
+        : 'Your role is view-only. Ask an owner or admin to send this campaign.',
       '/settings',
     );
     add(
@@ -131,7 +158,11 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
           : 'blocked',
       sandbox
         ? 'Mailpit sandbox: messages stay local. This does not prove real deliverability.'
-        : `Organization: ${policy?.state ?? 'unavailable'}. Marketing ${policy?.marketing_enabled ? 'approved' : 'requires approval'}.`,
+        : policy?.state === 'approved' && policy.marketing_enabled
+          ? 'Your workspace is approved for campaigns.'
+          : policy?.state === 'suspended'
+            ? 'Sending is paused for your workspace. Contact the platform team.'
+            : 'The platform team still has to approve your workspace for campaigns.',
       '/emails',
     );
     try {
@@ -147,7 +178,7 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
         'pass',
         sandbox
           ? 'Sender ownership and sandbox transport requirements pass.'
-          : 'Sender ownership, approved marketing route, TLS and authentication freshness pass.',
+          : 'The From address belongs to your verified domain.',
         '/domains',
       );
     } catch (error) {
@@ -155,21 +186,30 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
       checks.push({
         id: 'sender',
         status: 'blocked',
-        message: error.message,
+        message:
+          error instanceof SendingPolicyError && error.code === 'sender_not_ready'
+            ? 'The DNS records of your sending domain need a new check. Open the domain and verify it again.'
+            : error.message,
         href: '/domains',
         ...(error instanceof SendingPolicyError ? { code: error.code } : {}),
       });
     }
     try {
-      const preview = await sampleEmail(tx, template, 'test@example.test');
+      const previews = [];
+      for (const version of versions(campaign, template))
+        previews.push(await sampleEmail(tx, version.template, 'test@example.test'));
+      const preview = {
+        missing_variable_count: Math.max(...previews.map((item) => item.missing_variable_count)),
+        text: previews.every((item) => item.text),
+      };
       add(
         'content',
         preview.missing_variable_count || !preview.text ? 'warning' : 'pass',
         preview.missing_variable_count
-          ? `${preview.missing_variable_count} sample values are empty; review personalization before sending.`
+          ? `${preview.missing_variable_count} personal details have no fallback, so they stay empty for contacts without them.`
           : !preview.text
-            ? 'HTML is valid. Add a plain-text alternative for broader compatibility.'
-            : 'Pinned content and preference marker are valid.',
+            ? 'The email is valid. Adding a plain-text version helps some mail apps.'
+            : 'The email is valid and has an unsubscribe link.',
         `/templates/${campaign.template_id}?version=${campaign.template_version}`,
       );
     } catch (error) {
@@ -178,6 +218,25 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
         'blocked',
         error instanceof MailError ? error.message : 'Pinned content could not be rendered.',
         `/templates/${campaign.template_id}`,
+      );
+    }
+    const [tracked] =
+      await tx`select id,open_tracking,click_tracking from domains where name=${address(String(campaign.sender)).split('@')[1]!}`;
+    if (tracked) {
+      const off = [
+        ...(tracked.open_tracking ? [] : ['open']),
+        ...(tracked.click_tracking ? [] : ['click']),
+      ];
+      const decides = off.includes(String(campaign.winner_metric));
+      add(
+        'tracking',
+        decides ? 'blocked' : off.length ? 'warning' : 'pass',
+        decides
+          ? `The A/B test picks its winner by ${campaign.winner_metric}s, but ${campaign.winner_metric} tracking is off for this sending domain.`
+          : off.length
+            ? `Results will not show ${off.map((name) => `${name}s`).join(' or ')}: tracking is off for this sending domain.`
+            : 'Opens and clicks are tracked.',
+        `/domains/${tracked.id}`,
       );
     }
     let audience: Awaited<ReturnType<typeof campaignAudienceSummary>> | null = null;
@@ -190,7 +249,7 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
       add(
         'audience',
         audience.eligible ? 'pass' : 'blocked',
-        `${audience.eligible} eligible; ${audience.total - audience.eligible} excluded by preferences, suppression or deletion.`,
+        `${audience.eligible} ${audience.eligible === 1 ? 'person gets' : 'people get'} this email. ${audience.total - audience.eligible} left out: unsubscribed, blocked or deleted.`,
         '/audience',
       );
     } catch (error) {
@@ -208,17 +267,12 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
             : 'pass',
       sandbox
         ? 'Isolated sandbox tests do not consume real sending allowance.'
-        : `${remaining} recipients available now; ${policy?.per_minute_limit ?? 0}/minute dispatch limit. Capacity is checked again when work is accepted.`,
+        : `You can send ${remaining} more emails today, up to ${policy?.per_minute_limit ?? 0} per minute.`,
       '/emails',
     );
     try {
       checkBroadcastOrigins(options.transports);
-      add(
-        'links',
-        'pass',
-        'Preference-link origins are configured for this environment.',
-        '/settings',
-      );
+      add('links', 'pass', 'Unsubscribe links work.', '/settings');
     } catch (error) {
       if (!(error instanceof MailError)) throw error;
       add('links', 'blocked', error.message, '/settings');
@@ -236,7 +290,8 @@ export async function campaignPreflight(options: PipelineOptions, p: Principal, 
       },
       ready: checks.every((check) => check.status !== 'blocked'),
       can_test: checks.every(
-        (check) => ['audience', 'links'].includes(check.id) || check.status !== 'blocked',
+        (check) =>
+          ['audience', 'links', 'tracking'].includes(check.id) || check.status !== 'blocked',
       ),
     };
   });
@@ -302,39 +357,41 @@ export async function sendCampaignTest(
             throw new MailError(422, 'A test recipient has not opted into this topic');
         }
       }
-      const rendered = await sampleEmail(tx, template, recipient);
-      const accepted = await submitEmails(
-        options,
-        p,
-        [
+      for (const version of versions(campaign, template)) {
+        const rendered = await sampleEmail(tx, version.template, recipient);
+        const accepted = await submitEmails(
+          options,
+          p,
+          [
+            {
+              from: String(campaign.sender),
+              to: [recipient],
+              subject: `[TEST${version.label}] ${rendered.subject}`,
+              html: withNotice(rendered.html),
+              ...(rendered.text == null
+                ? {}
+                : { text: `Flare test email. Preference links are disabled.\n\n${rendered.text}` }),
+              traffic_class: 'marketing',
+              tags: [{ name: 'campaign_test', value: id }],
+              headers: { 'X-Campaign-Test': id },
+            },
+          ],
           {
-            from: String(campaign.sender),
-            to: [recipient],
-            subject: `[TEST] ${rendered.subject}`,
-            html: `<p><strong>Flare test email.</strong> Sample personalization; preference links are disabled.</p>${rendered.html}`,
-            ...(rendered.text == null
-              ? {}
-              : { text: `Flare test email. Preference links are disabled.\n\n${rendered.text}` }),
-            traffic_class: 'marketing',
-            tags: [{ name: 'campaign_test', value: id }],
-            headers: { 'X-Campaign-Test': id },
+            transaction: tx,
+            ...(contact
+              ? {
+                  campaign: {
+                    contactId: String(contact.id),
+                    topicId: campaign.topic_id ? String(campaign.topic_id) : null,
+                  },
+                }
+              : {}),
           },
-        ],
-        {
-          transaction: tx,
-          ...(contact
-            ? {
-                campaign: {
-                  contactId: String(contact.id),
-                  topicId: campaign.topic_id ? String(campaign.topic_id) : null,
-                },
-              }
-            : {}),
-        },
-      );
-      const messageId = accepted.data[0]!.id;
-      const [message] = await tx`select status from messages where id=${messageId}`;
-      data.push({ id: messageId, status: String(message!.status) });
+        );
+        const messageId = accepted.data[0]!.id;
+        const [message] = await tx`select status from messages where id=${messageId}`;
+        data.push({ id: messageId, status: String(message!.status) });
+      }
     }
     const response: CampaignTestResult = {
       data,
