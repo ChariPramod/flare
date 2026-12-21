@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   SetMetadata,
   UseGuards,
@@ -34,6 +35,33 @@ import {
 } from './operator-auth.js';
 import type { OperatorRequest } from './operator-auth.js';
 import type { Transaction } from '@flare/db';
+import {
+  getOrganization,
+  inviteOwner,
+  listOrganizations,
+  onboardOrganization,
+} from './operator-organizations.js';
+import { platformHealth } from './operator-health.js';
+
+export const onboardSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[^\p{C}]*$/u),
+    owner_email: z.string().trim().email().max(254).toLowerCase(),
+  })
+  .strict();
+export const organizationPageSchema = z.object({
+  q: z.string().max(120).default(''),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+const ownerInviteSchema = z
+  .object({ email: z.string().trim().email().max(254).toLowerCase() })
+  .strict();
 
 // Public bypasses tenant membership authorization only. Every route is protected
 // by the independent operator guard; API keys and tenant owners receive no grant.
@@ -41,6 +69,30 @@ import type { Transaction } from '@flare/db';
 @UseGuards(OperatorGuard)
 @Controller('v1/operator')
 export class OperatorController {
+  @Get('organizations') async organizations(@Query() query: unknown) {
+    return listOrganizations(sql, parse(organizationPageSchema, query));
+  }
+  @Post('organizations') async onboard(@Req() req: OperatorRequest, @Body() body: unknown) {
+    return onboardOrganization(sql, this.actor(req), parse(onboardSchema, body));
+  }
+  @Get('organizations/:orgId') async organization(@Param('orgId') raw: string) {
+    return getOrganization(sql, parse(z.string().uuid(), raw));
+  }
+  @Post('organizations/:orgId/owner-invite') async ownerInvite(
+    @Req() req: OperatorRequest,
+    @Param('orgId') raw: string,
+    @Body() body: unknown,
+  ) {
+    return inviteOwner(
+      sql,
+      this.actor(req),
+      parse(z.string().uuid(), raw),
+      parse(ownerInviteSchema, body).email,
+    );
+  }
+  @Get('health') async health() {
+    return platformHealth(sql, this.transports());
+  }
   @Get('mail-routes') async routes() {
     return listMailRoutes(sql);
   }
@@ -127,6 +179,16 @@ export class OperatorController {
       body,
     );
     return restoreProtectedSuppression(sql, this.actor(req), parse(z.string().uuid(), raw), input);
+  }
+  private transports() {
+    try {
+      return configuredTransports().map((item) => ({
+        id: item.instance?.id ?? item.name,
+        kind: item.instance?.kind ?? item.name,
+      }));
+    } catch {
+      return null;
+    }
   }
   private actor(req: OperatorRequest) {
     return {
