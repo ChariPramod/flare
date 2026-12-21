@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useAction, useApi, date } from '../lib/api';
 import { Badge, Button, ErrorBox, Field, Loading, Modal } from './ui';
+import type { OrganizationDomain } from './operator-types';
 
 type Evidence = {
   proof_reference: string;
@@ -32,7 +33,13 @@ type Result = {
   policy_revision: number;
   evidence: Instance[];
 };
-export function OperatorEvidencePanel({ org }: { org: string }) {
+export function OperatorEvidencePanel({
+  org,
+  domains,
+}: {
+  org: string;
+  domains: OrganizationDomain[];
+}) {
   const [domain, setDomain] = useState('');
   return (
     <section className="panel" aria-label="Domain transport evidence">
@@ -42,24 +49,20 @@ export function OperatorEvidencePanel({ org }: { org: string }) {
         operator attestations, not automatic cryptographic verification. Sending approval and route
         isolation remain separate requirements.
       </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          setDomain(String(new FormData(e.currentTarget).get('domain')).trim());
-        }}
-      >
-        <Field
-          label="Evidence domain ID"
-          hint="Use a registered domain ID belonging to the selected organization."
-        >
-          <input
-            name="domain"
-            required
-            pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-          />
+      {domains.length ? (
+        <Field label="Evidence domain">
+          <select value={domain} onChange={(e) => setDomain(e.target.value)}>
+            <option value="">Choose a domain</option>
+            {domains.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.environment}
+              </option>
+            ))}
+          </select>
         </Field>
-        <Button>Load domain evidence</Button>
-      </form>
+      ) : (
+        <p className="muted">This organization has no domains yet.</p>
+      )}
       {domain && <DomainEvidence key={domain} org={org} domain={domain} />}
     </section>
   );

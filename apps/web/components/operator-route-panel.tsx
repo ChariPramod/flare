@@ -2,31 +2,18 @@
 import { useState } from 'react';
 import { useApi, useAction, date } from '../lib/api';
 import { Badge, Button, Field, ErrorBox, Modal } from './ui';
-type Route = {
-  id: string;
-  revision: number;
-  name: string;
-  traffic_class: 'transactional' | 'marketing';
-  trust_tier: 'customer' | 'pareto';
-  critical: boolean;
-  transport_instances: string[];
-  physical_ips: string[];
-  proof_reference: string | null;
-  verified_at: string | null;
-  disabled_at: string | null;
-  created_at: string;
-};
+import type { MailRoute } from './operator-types';
 const list = (value: FormDataEntryValue | null) =>
   String(value ?? '')
     .split(/[\n,]/)
     .map((v) => v.trim())
     .filter(Boolean);
 export function OperatorRoutePanel() {
-  const query = useApi<Route[]>('operator/mail-routes');
+  const query = useApi<MailRoute[]>('operator/mail-routes');
   const create = useAction('operator/mail-routes');
   const [selected, setSelected] = useState('');
-  const [disable, setDisable] = useState<Route | null>(null);
-  const latest = new Map<string, Route>();
+  const [disable, setDisable] = useState<MailRoute | null>(null);
+  const latest = new Map<string, MailRoute>();
   for (const route of query.data ?? [])
     if (!latest.has(route.id) || latest.get(route.id)!.revision < route.revision)
       latest.set(route.id, route);
@@ -218,7 +205,7 @@ export function OperatorRoutePanel() {
     </section>
   );
 }
-function DisableRoute({ route, close }: { route: Route; close: () => void }) {
+function DisableRoute({ route, close }: { route: MailRoute; close: () => void }) {
   const disable = useAction(`operator/mail-routes/${route.id}/${route.revision}/disable`);
   return (
     <Modal
