@@ -421,6 +421,18 @@ it('deduplicates concurrent inbound receipts and recovers parsing and forwarding
   }
 });
 
+it('lets one engine do email work at a time', async () => {
+  const { holdMailEngine } = await import('../src/mail-engine.js');
+  await sql`delete from mail_engine`;
+  expect(await holdMailEngine(sql, 'rust')).toBe(true);
+  expect(await holdMailEngine(sql, 'typescript')).toBe(false);
+  expect(await holdMailEngine(sql, 'rust')).toBe(true);
+  await sql`update mail_engine set renewed_at=now()-interval '31 seconds'`;
+  expect(await holdMailEngine(sql, 'typescript')).toBe(true);
+  expect(await holdMailEngine(sql, 'rust')).toBe(false);
+  await sql`delete from mail_engine`;
+});
+
 it('counts Postal receipts toward the daily limit and reports mail it gives up parsing', async () => {
   const { acceptInbound, parseInbound, PARSE_ATTEMPTS } = await import('@flare/platform');
   const [domain] =

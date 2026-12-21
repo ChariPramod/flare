@@ -12,6 +12,7 @@ import { collectOperationalMetrics } from './operational-metrics.js';
 import { startPublicationWorker } from './publication.js';
 import { startWorkflowWorker } from './workflows.js';
 import { startEmailEngine } from './email-engine.js';
+import { holdMailEngine } from './mail-engine.js';
 import { createServer } from 'node:http';
 import { Redis } from 'ioredis';
 import { connectDatabase } from '@flare/db';
@@ -33,11 +34,34 @@ const publicationDispatch = periodicTask(
   (err) => logger.error({ err }, 'Publication dispatch failed'),
 );
 const workflowWorker = startWorkflowWorker(client, redis, config.FLARE_ENCRYPTION_KEY);
-const emailEngine =
+let emailEngine: ReturnType<typeof startEmailEngine> | undefined;
+const takeMailTurn = async () => {
+  if (await holdMailEngine(client, 'typescript')) {
+    emailEngine ??= startEmailEngine(
+      client,
+      redis,
+      config.FLARE_ENCRYPTION_KEY,
+      config.JWT_SECRET,
+      logger,
+    );
+    return;
+  }
+  if (!emailEngine) {
+    logger.warn(
+      'The Rust engine is doing email work; waiting. Set FLARE_MAIL_ENGINE=rust to leave it there.',
+    );
+    return;
+  }
+  logger.error('The Rust engine took over email work; stopping');
+  process.kill(process.pid, 'SIGTERM');
+};
+const mailTurn =
   config.FLARE_MAIL_ENGINE === 'typescript'
-    ? startEmailEngine(client, redis, config.FLARE_ENCRYPTION_KEY, config.JWT_SECRET, logger)
+    ? periodicTask(10000, takeMailTurn, (err) => logger.error({ err }, 'Email engine turn failed'))
     : undefined;
-if (!emailEngine) logger.info('Email work is left to the Rust engine');
+if (mailTurn)
+  await takeMailTurn().catch((err: unknown) => logger.error({ err }, 'Email engine turn failed'));
+else logger.info('Email work is left to the Rust engine');
 const retentionDays = Number(process.env.LOG_RETENTION_DAYS ?? 30);
 if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650)
   throw new Error('LOG_RETENTION_DAYS must be 1–3650');
@@ -105,6 +129,7 @@ for (const signal of ['SIGTERM', 'SIGINT'])
     shutdownDeadline();
     const healthClosed = new Promise<void>((resolve) => server.close(() => resolve()));
     void Promise.all([
+      mailTurn?.stop(),
       backlogPoll.stop(),
       dispatch.stop(),
       publicationDispatch.stop(),

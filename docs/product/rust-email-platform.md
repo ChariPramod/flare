@@ -123,7 +123,7 @@ Direct delivery needs port 25 open towards the internet and reverse DNS for each
 docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build
 ```
 
-Never run both engines at once: leave `FLARE_MAIL_ENGINE=typescript` until the Rust server is running. To go back, stop `flare-server`, set the value back, and restart the worker.
+Only one engine does email work at a time. Each one holds the work for 30 seconds and renews it every 10 seconds. While the TypeScript worker holds it, `flare-server` serves the API, logs a warning every 10 seconds and waits. When you set `FLARE_MAIL_ENGINE=rust` and restart the worker, the Rust server takes over within 30 seconds. To go back, stop `flare-server`, set the value back, and restart the worker. An engine that finds the other one holding the work after it started stops, so a mistake costs a restart instead of mail sent twice.
 
 | Setting                                         | Meaning                                                                                                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
