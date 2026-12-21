@@ -2,11 +2,22 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, useApi } from '../../lib/api';
+import { api, ApiError, useApi, type Session } from '../../lib/api';
 import { Button, ErrorBox, Field, Loading } from '../../components/ui';
 import styles from '../../components/public-entry.module.css';
+
+async function openJoinedWorkspace(before: Session) {
+  const after = await api<Session>('session');
+  const joined = after.organizations.find(
+    ({ id }) => !before.organizations.some((organization) => organization.id === id),
+  );
+  const environment = joined?.environments[0];
+  if (joined && environment)
+    await api('session/switch', 'POST', { orgId: joined.id, environmentId: environment.id });
+}
+
 export default function Invite() {
-  const session = useApi('session');
+  const session = useApi<Session>('session');
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null),
     [error, setError] = useState<unknown>(),
@@ -17,6 +28,25 @@ export default function Invite() {
   const sessionUnavailable = Boolean(
     session.error && (!('status' in session.error) || session.error.status !== 401),
   );
+  const signIn = `/login?next=${encodeURIComponent(`/invite?token=${token}`)}`;
+  const rejected = error instanceof ApiError && error.status === 400;
+  const accept = async (data: Record<string, FormDataEntryValue>) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api(session.data ? 'team/accept-invite' : 'auth/accept-invite', 'POST', {
+        ...data,
+        token,
+      });
+      if (session.data) await openJoinedWorkspace(session.data).catch(() => undefined);
+      router.replace('/');
+      router.refresh();
+    } catch (error) {
+      setError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <main className={styles.page}>
       <header className={styles.header}>
@@ -28,7 +58,11 @@ export default function Invite() {
       <section className={styles.card}>
         <p className={styles.eyebrow}>BETTER TOGETHER</p>
         <h1>Join your team</h1>
-        <p className={styles.description}>Accept your invitation to a Flare workspace.</p>
+        <p className={styles.description}>
+          {session.data
+            ? 'Accept to add this workspace to your account.'
+            : 'Choose a password and you are in. You sign in with the email address that was invited.'}
+        </p>
         {token === null || session.isPending ? (
           <Loading />
         ) : !token ? (
@@ -55,25 +89,16 @@ export default function Invite() {
         ) : (
           <form
             aria-busy={busy || undefined}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (busy) return;
-              setBusy(true);
-              setError(undefined);
-              const data = Object.fromEntries(new FormData(e.currentTarget));
-              void api(session.data ? 'team/accept-invite' : 'auth/accept-invite', 'POST', {
-                ...data,
-                token,
-              })
-                .then(() => {
-                  router.replace('/overview');
-                  router.refresh();
-                })
-                .catch(setError)
-                .finally(() => setBusy(false));
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy) void accept(Object.fromEntries(new FormData(event.currentTarget)));
             }}
           >
-            {!session.data && (
+            {session.data ? (
+              <p className={styles.account}>
+                You are signed in as <strong>{session.data.user.email}</strong>.
+              </p>
+            ) : (
               <>
                 <Field label="Your name">
                   <input name="name" required maxLength={120} autoComplete="name" disabled={busy} />
@@ -92,20 +117,37 @@ export default function Invite() {
               </>
             )}
             <ErrorBox error={error} />
-            <Button className="primary full" disabled={!token || busy || session.isPending}>
+            {rejected && (
+              <p className={`small muted ${styles.account}`}>
+                A link works once, for seven days, and only for the address it was sent to. If yours
+                no longer works, ask your workspace owner for a new one.
+              </p>
+            )}
+            <Button className="primary full" disabled={busy}>
               {busy ? 'Joining…' : 'Accept invitation'}
             </Button>
           </form>
         )}
-        {token && !sessionUnavailable && !session.isPending && !session.data && (
-          <p className="small muted">
-            Already have an account?{' '}
-            <Link
-              className="strong"
-              href={`/login?next=${encodeURIComponent(`/invite?token=${token}`)}`}
-            >
-              Sign in first
-            </Link>
+        {token && !sessionUnavailable && !session.isPending && (
+          <p className={`small muted ${styles.aside}`}>
+            {session.data ? 'Invited with another address?' : 'Already have an account?'}{' '}
+            {session.data ? (
+              <button
+                type="button"
+                className={styles.textButton}
+                disabled={busy}
+                onClick={() => {
+                  setError(undefined);
+                  void api('auth/logout', 'POST', {}).then(() => session.refetch(), setError);
+                }}
+              >
+                Sign out
+              </button>
+            ) : (
+              <Link className="strong" href={signIn}>
+                Sign in first
+              </Link>
+            )}
             .
           </p>
         )}

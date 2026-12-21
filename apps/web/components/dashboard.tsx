@@ -9,20 +9,6 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import { useTheme } from './theme-provider';
 import { useDrafts } from './drafts';
 import {
-  Send,
-  Workflow,
-  Users,
-  Layers,
-  Activity,
-  Plug,
-  Mail,
-  Globe,
-  ShieldBan,
-  Webhook,
-  FileText,
-  BarChart3,
-  KeyRound,
-  Settings,
   ChevronsUpDown,
   Search,
   Sun,
@@ -32,12 +18,9 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeft,
-  Box,
-  Code2,
-  LayoutDashboard,
-  Gauge,
-  Inbox,
-  BellRing,
+  Plug,
+  Settings,
+  ShieldCheck,
   Menu as MenuIcon,
   X,
 } from 'lucide-react';
@@ -45,7 +28,16 @@ import { api, useApi } from '../lib/api';
 import type { Session } from '../lib/api';
 import { Button, Badge, ErrorBox, Loading } from './ui';
 import { CommandPalette } from './command-palette';
-import type { NavigationGroup } from './command-palette';
+import {
+  landingPage,
+  menuGroups,
+  pageTitle,
+  roleLabel,
+  savedView,
+  saveView,
+  searchGroups,
+  type WorkspaceView,
+} from './navigation';
 import navigationStyles from './command-palette.module.css';
 import styles from './dashboard.module.css';
 import {
@@ -68,56 +60,15 @@ import { InboundPage } from './inbound-pages';
 import { AutomationsPage } from './automation-pages';
 import { WorkflowEditor } from './workflow-editor';
 import { OverviewPage } from './overview-page';
+import { HomePage } from './home-page';
 import { MonitoringPage } from './monitoring-page';
 import { TestInboxPage } from './test-inbox-page';
 import { AlertsPage } from './alerts-page';
-const groups: NavigationGroup[] = [
-  {
-    name: 'WORKSPACE',
-    items: [
-      ['overview', 'Overview', LayoutDashboard],
-      ['workflows', 'Workflows', Workflow],
-      ['subscribers', 'Subscribers', Users],
-      ['topics', 'Topics', Layers],
-      ['activity', 'Activity feed', Activity],
-      ['integrations', 'Integrations', Plug],
-      ['layouts', 'Layouts', Layers],
-      ['translations', 'Translations', FileText],
-    ],
-  },
-  {
-    name: 'EMAIL',
-    items: [
-      ['emails', 'Emails', Mail],
-      ['domains', 'Domains', Globe],
-      ['audience', 'Audience', Users],
-      ['broadcasts', 'Broadcasts', Send],
-      ['automations', 'Automations', Workflow],
-      ['templates', 'Templates', Code2],
-      ['inbound', 'Received email', Mail],
-      ['suppressions', 'Suppressions', ShieldBan],
-      ['monitoring', 'Monitoring', Gauge],
-      ['test-inbox', 'Test inbox', Inbox],
-      ['alerts', 'Alerts', BellRing],
-      ['webhooks', 'Webhooks', Webhook],
-      ['logs', 'Logs', FileText],
-      ['metrics', 'Metrics', BarChart3],
-      ['dead-letters', 'Dead letters', ShieldBan],
-    ],
-  },
-  {
-    name: 'DEVELOPER',
-    items: [
-      ['api-keys', 'API keys', KeyRound],
-      ['environments', 'Environments', Box],
-      ['bridge', 'Bridge', Code2],
-      ['team', 'Team', Users],
-      ['settings', 'Settings', Settings],
-    ],
-  },
-];
-export function Dashboard({ section, id }: { section: string; id?: string }) {
+export function Dashboard({ section, id }: { section?: string; id?: string }) {
   const session = useApi<Session>('session');
+  const operator = useApi<unknown>('operator/session');
+  const [chosenView, setChosenView] = useState<WorkspaceView>();
+  const view = chosenView ?? (session.data ? savedView(session.data.user.id) : 'campaigns');
   const environments =
     useApi<{ id: string; name: string; novu_configured: boolean; bridge_url: string | null }[]>(
       'environments',
@@ -183,6 +134,10 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
     else if (item.bottom > viewport.bottom - 12)
       container.scrollTop += item.bottom - viewport.bottom + 12;
   }, [section, collapsed, navigationOpen, session.data]);
+  const landing = session.data && !section ? `/${landingPage(view)}` : undefined;
+  useEffect(() => {
+    if (landing) router.replace(landing);
+  }, [landing, router]);
   if (session.isPending || sessionRejected) return <Loading />;
   if (!session.data)
     return (
@@ -191,11 +146,14 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
         <Link href="/login">Return to sign in</Link>
       </main>
     );
+  if (!section) return <Loading />;
+  const developer = view === 'developer';
   const data = session.data,
     organization = data.organizations.find((v) => v.id === data.principal.orgId),
     environment = organization?.environments.find((v) => v.id === data.principal.environmentId);
   const writable = data.principal.role !== 'viewer';
-  const canPublish = ['owner', 'admin'].includes(data.principal.role) && !data.principal.production;
+  const canPublish =
+    developer && ['owner', 'admin'].includes(data.principal.role) && !data.principal.production;
   const activeEnvironment = environments.data?.find((v) => v.id === data.principal.environmentId);
   const change = async (orgId: string, environmentId: string) => {
     if (
@@ -229,9 +187,18 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
       /* Keep this session usable. */
     }
   };
-  const title = groups.flatMap((g) => g.items).find((v) => v[0] === section)?.[1] ?? 'Workspace';
+  const switchView = (next: WorkspaceView) => {
+    if (next === view) return;
+    const leaving = section === landingPage(view);
+    if (leaving && !confirmNavigation()) return;
+    saveView(data.user.id, next);
+    setChosenView(next);
+    if (leaving) router.push(`/${landingPage(next)}`);
+  };
+  const title = pageTitle(view, section);
   let content: React.ReactNode;
-  if (section === 'overview')
+  if (section === 'home') content = <HomePage session={data} />;
+  else if (section === 'overview')
     content = (
       <OverviewPage
         session={data}
@@ -283,9 +250,9 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
   const navigation = (
     <>
       <Link
-        href="/overview"
+        href={`/${landingPage(view)}`}
         className={`brand ${styles.brand}`}
-        aria-label="Flare overview"
+        aria-label="Flare home"
         onClick={() => setNavigationOpen(false)}
       >
         <span className={`brand-mark ${styles.monogram}`} aria-hidden="true">
@@ -341,8 +308,25 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
           <ChevronsUpDown size={12} />
         </label>
       </div>
+      <div className={styles.viewSwitch} role="group" aria-label="Dashboard view">
+        {(
+          [
+            ['campaigns', 'Campaigns'],
+            ['developer', 'Developer'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={view === value}
+            onClick={() => switchView(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <nav aria-label="Workspace pages">
-        {groups.map((group, index) => (
+        {menuGroups(view).map((group, index) => (
           <div className={`nav-group ${styles.group}`} key={group.name}>
             <div className={`nav-label ${styles.groupLabel}`}>
               <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
@@ -505,7 +489,7 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
               <span className={styles.breadcrumbRoot}>Workspace</span>{' '}
               <ChevronRight size={12} aria-hidden="true" />
               <span>{title}</span>
-              {id && (
+              {id && view === 'developer' && (
                 <>
                   <ChevronRight size={13} />
                   <span className="mono">{id}</span>
@@ -552,7 +536,7 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
                     <div className="menu-user">
                       <strong>{data.user.name}</strong>
                       <small>{data.user.email}</small>
-                      <Badge>{data.principal.role}</Badge>
+                      <Badge>{roleLabel(data.principal.role)}</Badge>
                     </div>
                     <Menu.Item
                       className="menu-item"
@@ -563,6 +547,17 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
                       <Settings size={15} />
                       Account settings
                     </Menu.Item>
+                    {operator.isSuccess && (
+                      <Menu.Item
+                        className="menu-item"
+                        onSelect={() => {
+                          if (confirmNavigation()) router.push('/operator');
+                        }}
+                      >
+                        <ShieldCheck size={15} />
+                        Platform console
+                      </Menu.Item>
+                    )}
                     <Menu.Item
                       className="menu-item"
                       onSelect={() => {
@@ -597,23 +592,25 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
               {environment?.name ?? 'Environment unavailable'}
             </span>
             <span className={styles.contextRole}>
-              <span className={styles.contextLabel}>Role</span> {data.principal.role}
+              <span className={styles.contextLabel}>Role</span> {roleLabel(data.principal.role)}
             </span>
             {switching && (
               <span className={styles.switchStatus} role="status">
                 Switching workspace…
               </span>
             )}
-            <span className={styles.bridge}>
-              <Plug size={13} aria-hidden="true" />
-              {environments.isError
-                ? 'Bridge status unavailable'
-                : activeEnvironment?.bridge_url
-                  ? 'Bridge configured'
-                  : environments.isPending
-                    ? 'Checking bridge'
-                    : 'No bridge configured'}
-            </span>
+            {developer && (
+              <span className={styles.bridge}>
+                <Plug size={13} aria-hidden="true" />
+                {environments.isError
+                  ? 'Bridge status unavailable'
+                  : activeEnvironment?.bridge_url
+                    ? 'Bridge configured'
+                    : environments.isPending
+                      ? 'Checking bridge'
+                      : 'No bridge configured'}
+              </span>
+            )}
           </div>
           <ErrorBox error={error} />
           <main
@@ -627,7 +624,7 @@ export function Dashboard({ section, id }: { section: string; id?: string }) {
         </div>
         {search && (
           <CommandPalette
-            groups={groups}
+            groups={searchGroups(view)}
             section={section}
             returnTarget={searchReturnTarget.current}
             onClose={() => setSearch(false)}

@@ -89,8 +89,11 @@ export function PreferencePage({ token }: { token: string }) {
                 ))}
                 <label className={styles.preferenceRow}>
                   <span>
-                    <strong>Unsubscribe from all broadcasts</strong>
-                    <small>This overrides individual topic choices.</small>
+                    <strong>Unsubscribe from all marketing emails</strong>
+                    <small>
+                      You receive none of the topics above. Account emails, such as receipts, still
+                      arrive.
+                    </small>
                   </span>
                   <input
                     type="checkbox"

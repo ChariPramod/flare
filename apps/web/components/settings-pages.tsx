@@ -3,8 +3,20 @@ import { useState } from 'react';
 import { Plus, Copy, Trash2, KeyRound, ShieldCheck } from 'lucide-react';
 import { useApi, useAction, api, date, pretty } from '../lib/api';
 import type { Session } from '../lib/api';
-import { PageHeader, DataTable, Button, ConfirmButton, Badge, Modal, Field, ErrorBox } from './ui';
+import {
+  PageHeader,
+  DataTable,
+  Button,
+  ConfirmButton,
+  CopyButton,
+  Badge,
+  Modal,
+  Field,
+  ErrorBox,
+} from './ui';
 import { DeliveryMode } from './delivery-mode';
+import { roleLabel, roles } from './navigation';
+import { suspensionReason, type SendingPolicy } from '../lib/campaign-home';
 type ApiKey = {
   id: string;
   name: string;
@@ -335,19 +347,20 @@ function Environments({ bridgeOnly, canManage }: { bridgeOnly: boolean; canManag
   );
 }
 type Member = { id: string; name: string; email: string; role: string; created_at: string };
+type Invitation = { email: string; accept_url: string; email_sent?: boolean };
 function Team({ canManage }: { canManage: boolean }) {
   const query = useApi<Member[]>('team'),
-    invite = useAction<{ accept_url: string }>('team/invites', 'POST', false, {
+    invite = useAction<Invitation>('team/invites', 'POST', false, {
       successMessage: 'Invitation created',
     });
   const [open, setOpen] = useState(false),
-    [link, setLink] = useState(''),
+    [invitation, setInvitation] = useState<Invitation>(),
     [error, setError] = useState<unknown>();
   return (
     <>
       <PageHeader
         title="Team"
-        description="Build your notification experience together."
+        description="The people who work in this workspace, and what each of them can do."
         actions={
           <Button className="primary" disabled={!canManage} onClick={() => setOpen(true)}>
             <Plus size={15} />
@@ -395,7 +408,9 @@ function Team({ canManage }: { canManage: boolean }) {
                 }}
               >
                 {['owner', 'admin', 'developer', 'viewer'].map((role) => (
-                  <option key={role}>{role}</option>
+                  <option key={role} value={role}>
+                    {roleLabel(role)}
+                  </option>
                 ))}
               </select>
             ),
@@ -426,14 +441,14 @@ function Team({ canManage }: { canManage: boolean }) {
         onOpenChange={setOpen}
         pending={invite.isPending}
         title="Invite a teammate"
-        description="Create a secure invitation link to share with your teammate."
+        description="They choose their own password from a private link that works once, for seven days."
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
             invite.mutate(Object.fromEntries(new FormData(e.currentTarget)), {
               onSuccess: (result) => {
-                setLink(result.accept_url);
+                setInvitation(result);
                 setOpen(false);
               },
             });
@@ -444,11 +459,21 @@ function Team({ canManage }: { canManage: boolean }) {
           </Field>
           <Field label="Role">
             <select name="role">
-              <option value="developer">Developer</option>
-              <option value="admin">Admin</option>
-              <option value="viewer">Viewer</option>
+              {['developer', 'admin', 'viewer'].map((role) => (
+                <option key={role} value={role}>
+                  {roleLabel(role)}
+                </option>
+              ))}
             </select>
           </Field>
+          <dl className="small muted">
+            {['developer', 'admin', 'viewer'].map((role) => (
+              <div key={role}>
+                <dt>{roleLabel(role)}</dt>
+                <dd>{roles[role]?.help}</dd>
+              </div>
+            ))}
+          </dl>
           <ErrorBox error={invite.error} />
           <div className="dialog-actions">
             <Button className="primary" disabled={invite.isPending}>
@@ -458,21 +483,35 @@ function Team({ canManage }: { canManage: boolean }) {
         </form>
       </Modal>
       <Modal
-        open={Boolean(link)}
-        onOpenChange={(v) => !v && setLink('')}
+        open={Boolean(invitation)}
+        onOpenChange={(value) => !value && setInvitation(undefined)}
         title="Invitation ready"
-        description="Share this link directly with your teammate."
+        description={
+          invitation?.email_sent
+            ? `We emailed the link to ${invitation.email}. You can also share it yourself.`
+            : `No email was sent. Send this link to ${invitation?.email} yourself.`
+        }
       >
-        <div className="secret-box">
-          <code>{link}</code>
-          <button
-            className="icon-button"
-            aria-label="Copy invitation"
-            onClick={() => void navigator.clipboard.writeText(link)}
-          >
-            <Copy size={16} />
-          </button>
-        </div>
+        {invitation && (
+          <>
+            <div className="secret-box">
+              <code>{invitation.accept_url}</code>
+              <CopyButton value={invitation.accept_url} label="Copy invitation" />
+            </div>
+            <p className="small muted">
+              Anyone who has this link can join as {invitation.email}, so send it to that person
+              only. It is shown once.
+            </p>
+            <div className="dialog-actions">
+              <a
+                className="button primary"
+                href={`mailto:${encodeURIComponent(invitation.email)}?subject=${encodeURIComponent('Join our Flare workspace')}&body=${encodeURIComponent(`Open this link to choose your password and join our workspace:\n\n${invitation.accept_url}\n\nThe link works once, for seven days.`)}`}
+              >
+                Write the email
+              </a>
+            </div>
+          </>
+        )}
       </Modal>
     </>
   );
@@ -488,10 +527,22 @@ function Account({ session }: { session: Session }) {
   const [password, setPassword] = useState(''),
     [code, setCode] = useState('');
   const audit = useApi<{ id: string; action: string; created_at: string }[]>('audit-logs');
+  const policy = useApi<SendingPolicy>('sending-policy', 30000);
   return (
     <>
       <PageHeader title="Settings" description="Your account and workspace security." />
-      <DeliveryMode session={session} />
+      <div className="stack">
+        {policy.data?.state === 'suspended' && (
+          <section className="panel" aria-label="Sending is paused">
+            <h2>Sending is paused</h2>
+            <p>The platform team paused sending for your workspace. Contact them to resume.</p>
+            {policy.data.suspension_reason && (
+              <p>Reason: {suspensionReason(policy.data.suspension_reason)}</p>
+            )}
+          </section>
+        )}
+        <DeliveryMode session={session} />
+      </div>
       <div className="detail-grid">
         <section className="panel">
           <h2>Profile</h2>
@@ -507,7 +558,7 @@ function Account({ session }: { session: Session }) {
             <div>
               <dt>Role</dt>
               <dd>
-                <Badge>{session.principal.role}</Badge>
+                <Badge>{roleLabel(session.principal.role)}</Badge>
               </dd>
             </div>
           </dl>

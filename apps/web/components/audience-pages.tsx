@@ -1,391 +1,103 @@
 'use client';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Plus, Upload, Copy } from 'lucide-react';
-import { api, useApi, date, pretty } from '../lib/api';
-import { ContactImport, type ContactList } from './contact-import';
-import campaignStyles from './campaign-import.module.css';
+import { Plus } from 'lucide-react';
+import { api, date, useApi } from '../lib/api';
+import {
+  describeSegment,
+  segmentFields,
+  type CustomField,
+  type SegmentDefinition,
+} from '../lib/segment-rules';
+import { ContactDetail } from './contact-detail';
+import { Contacts } from './contacts-page';
+import { customInput, fieldTypes, readCustomValue, type CustomFieldRow } from './custom-fields';
+import { SegmentBuilder } from './segment-builder';
+import type { ContactList } from './contact-import';
 export { BroadcastsPage } from './campaign-pages';
 export { TemplatesPage, SafeEmailPreview } from './template-pages';
-import {
-  PageHeader,
-  Button,
-  Modal,
-  Field,
-  ErrorBox,
-  DataTable,
-  Badge,
-  Loading,
-  ConfirmButton,
-} from './ui';
-type Contact = {
-  id: string;
-  email: string;
-  first_name: string;
-  last_name: string;
-  properties: Record<string, unknown>;
-  unsubscribed: boolean;
-  created_at: string;
-  topics?: { id: string; name: string; enabled: boolean }[];
-};
-type Definition = {
-  id: string;
-  name: string;
-  type?: string;
-  fallback?: unknown;
-  definition?: unknown;
-  description?: string;
-  default_opt_in?: boolean;
-};
+import { PageHeader, Button, Modal, Field, ErrorBox, DataTable, ConfirmButton } from './ui';
+
 const tabs = [
   ['contacts', 'Contacts'],
-  ['properties', 'Properties'],
+  ['lists', 'Lists'],
   ['segments', 'Segments'],
   ['topics', 'Topics'],
+  ['properties', 'Custom fields'],
 ] as const;
 export function AudiencePage({ id, writable }: { id?: string; writable: boolean }) {
   const [section, contact] = id?.split('/') ?? ['contacts'];
   return (
     <>
       <PageHeader
-        title="Audience"
-        description="One contact profile across your segments and audience topics."
+        title="Contacts"
+        description="The people you write to, and how you group them for campaigns."
       />
       <div className="section-tabs">
         {tabs.map(([key, label]) => (
-          <Link className={section === key ? 'active' : ''} key={key} href={`/audience/${key}`}>
+          <Link
+            className={section === key ? 'active' : ''}
+            aria-current={section === key ? 'page' : undefined}
+            key={key}
+            href={`/audience/${key}`}
+          >
             {label}
           </Link>
         ))}
       </div>
-      {section === 'contacts' ? (
-        contact ? (
-          <ContactDetail id={contact} writable={writable} />
-        ) : (
-          <Contacts writable={writable} />
-        )
+      {section === 'lists' ? (
+        <Lists writable={writable} />
+      ) : section === 'segments' ? (
+        <Segments writable={writable} />
+      ) : section === 'topics' ? (
+        <Topics writable={writable} />
+      ) : section === 'properties' ? (
+        <CustomFields writable={writable} />
+      ) : contact ? (
+        <ContactDetail id={contact} writable={writable} />
       ) : (
-        <Definitions key={section} section={section ?? 'properties'} writable={writable} />
+        <Contacts writable={writable} />
       )}
     </>
   );
 }
-function Contacts({ writable }: { writable: boolean }) {
-  const [page, setPage] = useState(1),
-    [search, setSearch] = useState(''),
-    [segment, setSegment] = useState(''),
-    [list, setList] = useState(''),
-    [editing, setEditing] = useState(false),
-    [importing, setImporting] = useState(false),
-    [error, setError] = useState<unknown>(),
-    [busy, setBusy] = useState(false);
-  const query = useApi<{ data: Contact[] }>(
-      `contacts?limit=25&page=${page}&q=${encodeURIComponent(search)}${segment ? `&segment_id=${segment}` : ''}${list ? `&list_id=${list}` : ''}`,
-    ),
-    segments = useApi<Definition[]>('audience-segments'),
-    lists = useApi<ContactList[]>('contact-lists');
-  return (
-    <>
-      <div className={`panel-heading ${campaignStyles.contactToolbar}`}>
-        <div className="actions">
-          <select
-            aria-label="Contact segment"
-            value={segment}
-            onChange={(e) => {
-              setSegment(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All contacts</option>
-            {segments.data?.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Contact list filter"
-            value={list}
-            onChange={(event) => {
-              setList(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All lists</option>
-            {lists.data?.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} · {item.contact_count}
-              </option>
-            ))}
-          </select>
-          {list && writable && (
-            <Link
-              className="button"
-              href={`/broadcasts?create=1&list_id=${encodeURIComponent(list)}`}
-            >
-              Create campaign for list
-            </Link>
-          )}
-        </div>
-        <div className="actions">
-          <Button disabled={!writable} onClick={() => setImporting(true)}>
-            <Upload size={15} />
-            Import contacts
-          </Button>
-          <Button className="primary" disabled={!writable} onClick={() => setEditing(true)}>
-            <Plus size={15} />
-            Add contact
-          </Button>
-        </div>
-      </div>
-      <ErrorBox error={error} />
-      <DataTable
-        label="Contacts"
-        searchMode="external"
-        searchPlaceholder="Search contacts"
-        searchValue={search}
-        onSearchChange={(value) => {
-          setSearch(value);
-          setPage(1);
-        }}
-        loading={query.isPending}
-        refreshing={query.isFetching && !query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        onRefresh={() => void query.refetch()}
-        paginate={false}
-        data={query.data?.data ?? []}
-        columns={[
-          {
-            accessorKey: 'email',
-            header: 'Email',
-            cell: ({ row }) => (
-              <Link className="strong" href={`/audience/contacts/${row.original.id}`}>
-                {row.original.email}
-              </Link>
-            ),
-          },
-          { accessorKey: 'first_name', header: 'First name' },
-          { accessorKey: 'last_name', header: 'Last name' },
-          {
-            accessorKey: 'unsubscribed',
-            header: 'Subscription',
-            cell: ({ getValue }) => <Badge>{getValue() ? 'Unsubscribed' : 'Subscribed'}</Badge>,
-          },
-          { accessorKey: 'created_at', header: 'Added', cell: ({ getValue }) => date(getValue()) },
-        ]}
-      />
-      <div className="server-pages">
-        <span>Page {page}</span>
-        <Button disabled={page === 1 || query.isFetching} onClick={() => setPage(page - 1)}>
-          Previous
-        </Button>
-        <Button
-          disabled={query.isFetching || query.data?.data.length !== 25}
-          onClick={() => setPage(page + 1)}
-        >
-          Next
-        </Button>
-      </div>
-      <Modal
-        pending={busy}
-        open={editing}
-        onOpenChange={setEditing}
-        title="Add contact"
-        description="Existing email addresses are updated without changing opt-out status."
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setBusy(true);
-            const form = Object.fromEntries(new FormData(e.currentTarget));
-            void api('contacts', 'POST', form)
-              .then(() => {
-                setEditing(false);
-                void query.refetch();
-              }, setError)
-              .finally(() => setBusy(false));
-          }}
-        >
-          <Field label="Email address">
-            <input name="email" required type="email" />
-          </Field>
-          <Field label="First name">
-            <input name="first_name" />
-          </Field>
-          <Field label="Last name">
-            <input name="last_name" />
-          </Field>
-          <ErrorBox error={error} />
-          <Button disabled={busy} className="primary">
-            Save contact
-          </Button>
-        </form>
-      </Modal>
-      {importing && (
-        <ContactImport
-          close={() => setImporting(false)}
-          complete={(listId) => {
-            if (listId) {
-              setList(listId);
-              setPage(1);
-            }
-            void query.refetch();
-            void lists.refetch();
-          }}
-        />
-      )}
-    </>
-  );
+
+function useSaving(done: () => void) {
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  const save = (path: string, method: string, body: unknown) => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    void api(path, method, body)
+      .then(done, setError)
+      .finally(() => setBusy(false));
+  };
+  return { error, busy, save, reset: () => setError(undefined) };
 }
-function ContactDetail({ id, writable }: { id: string; writable: boolean }) {
-  const query = useApi<Contact>(`contacts/${id}`),
-    [error, setError] = useState<unknown>(),
-    [busy, setBusy] = useState(false),
-    [link, setLink] = useState('');
-  const router = useRouter();
-  if (query.isPending) return <Loading />;
-  const contact = query.data;
-  return (
-    <>
-      <Link className="back-link" href="/audience/contacts">
-        ← Contacts
-      </Link>
-      <ErrorBox error={error || query.error} />
-      {contact && (
-        <div className="detail-grid">
-          <section className="panel">
-            <h2>{contact.email}</h2>
-            <form
-              key={JSON.stringify(contact)}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const form = Object.fromEntries(new FormData(e.currentTarget));
-                setBusy(true);
-                try {
-                  void api(`contacts/${id}`, 'PATCH', {
-                    first_name: form.first_name,
-                    last_name: form.last_name,
-                    properties: JSON.parse(String(form.properties)),
-                    unsubscribed: form.unsubscribed === 'on',
-                  })
-                    .then(() => query.refetch(), setError)
-                    .finally(() => setBusy(false));
-                } catch (error) {
-                  setError(error);
-                  setBusy(false);
-                }
-              }}
-            >
-              <Field label="First name">
-                <input name="first_name" defaultValue={contact.first_name} />
-              </Field>
-              <Field label="Last name">
-                <input name="last_name" defaultValue={contact.last_name} />
-              </Field>
-              <Field
-                label="Custom properties"
-                hint="Define property types before assigning values."
-              >
-                <textarea
-                  name="properties"
-                  className="mono"
-                  rows={6}
-                  defaultValue={pretty(contact.properties)}
-                />
-              </Field>
-              <label className="inline-check">
-                <input type="checkbox" name="unsubscribed" defaultChecked={contact.unsubscribed} />
-                Unsubscribed from all broadcasts
-              </label>
-              <Button disabled={!writable || busy} className="primary">
-                Save profile
-              </Button>
-            </form>
-          </section>
-          <section className="panel">
-            <h2>Topic preferences</h2>
-            {contact.topics?.map((t) => (
-              <label className="preference-row" key={t.id}>
-                <span>{t.name}</span>
-                <input
-                  type="checkbox"
-                  aria-label={t.name}
-                  checked={t.enabled}
-                  disabled={!writable}
-                  onChange={(e) =>
-                    void api(`contacts/${id}/preferences`, 'PATCH', {
-                      topics: { [t.id]: e.target.checked },
-                    }).then(() => query.refetch(), setError)
-                  }
-                />
-              </label>
-            ))}
-            <Button
-              disabled={!writable}
-              onClick={() =>
-                void api<{ url: string }>(`contacts/${id}/preference-link`, 'POST', {}).then(
-                  (r) => setLink(r.url),
-                  setError,
-                )
-              }
-            >
-              Create preference link
-            </Button>
-            {link && (
-              <div className="secret-box">
-                <input readOnly aria-label="Preference link" value={link} />
-                <Button onClick={() => void navigator.clipboard.writeText(link)}>
-                  <Copy size={15} />
-                </Button>
-              </div>
-            )}
-            <p className="small muted">
-              Anyone with the preference link can change this contact’s subscription choices.
-            </p>
-            <ConfirmButton
-              disabled={!writable}
-              title="Delete contact?"
-              description="This contact will stop receiving broadcasts. Delivery history remains available."
-              onConfirm={async () => {
-                await api(`contacts/${id}`, 'DELETE');
-                router.push('/audience/contacts');
-              }}
-            >
-              Delete contact
-            </ConfirmButton>
-          </section>
-        </div>
-      )}
-    </>
-  );
-}
-function Definitions({ section, writable }: { section: string; writable: boolean }) {
-  const kind = section === 'properties' ? 'property' : section === 'segments' ? 'segment' : 'topic',
-    endpoint = section === 'properties' ? 'contact-properties' : `audience-${section}`;
-  const query = useApi<Definition[]>(endpoint),
-    [editing, setEditing] = useState<Definition | null | undefined>(),
-    [error, setError] = useState<unknown>(),
-    [busy, setBusy] = useState(false);
+
+function Lists({ writable }: { writable: boolean }) {
+  const query = useApi<(ContactList & { created_at: string })[]>('contact-lists');
+  const [editing, setEditing] = useState<ContactList | null>();
+  const saving = useSaving(() => {
+    setEditing(undefined);
+    void query.refetch();
+  });
   return (
     <>
       <div className="panel-heading">
         <p className="muted">
-          {kind === 'property'
-            ? 'Typed fields and fallback values for personalized emails.'
-            : kind === 'segment'
-              ? 'Rules select contacts at the moment a broadcast is scheduled.'
-              : 'These topics appear on the hosted preference page.'}
+          A list holds the people you put in it: an import, or contacts you pick by hand.
         </p>
-        <Button disabled={!writable} className="primary" onClick={() => setEditing(null)}>
-          <Plus size={15} />
-          Add {kind}
+        <Button className="primary" disabled={!writable} onClick={() => setEditing(null)}>
+          <Plus size={15} aria-hidden="true" />
+          Create list
         </Button>
       </div>
-      <ErrorBox error={error} />
       <DataTable
+        label="Lists"
         searchMode="local"
+        searchPlaceholder="Search lists"
         loading={query.isPending}
         refreshing={query.isFetching && !query.isPending}
         error={query.error}
@@ -393,24 +105,393 @@ function Definitions({ section, writable }: { section: string; writable: boolean
         onRefresh={() => void query.refetch()}
         data={query.data ?? []}
         columns={[
-          { accessorKey: 'name', header: 'Name' },
           {
-            id: 'details',
-            header: 'Details',
+            accessorKey: 'name',
+            header: 'List',
+            cell: ({ row }) => (
+              <Link className="strong" href={`/audience/contacts?list_id=${row.original.id}`}>
+                {row.original.name}
+              </Link>
+            ),
+          },
+          { accessorKey: 'contact_count', header: 'Contacts' },
+          {
+            accessorKey: 'created_at',
+            header: 'Created',
+            cell: ({ getValue }) => date(getValue()),
+          },
+          {
+            id: 'actions',
+            header: 'Actions',
+            cell: ({ row }) => (
+              <div className="actions">
+                <Button
+                  className="compact"
+                  disabled={!writable}
+                  aria-label={`Rename ${row.original.name}`}
+                  onClick={() => setEditing(row.original)}
+                >
+                  Rename
+                </Button>
+                <ConfirmButton
+                  className="compact danger"
+                  disabled={!writable}
+                  aria-label={`Delete ${row.original.name}`}
+                  title={`Delete “${row.original.name}”?`}
+                  description="Only the list goes away. Its contacts stay in your audience, and past campaigns keep their results."
+                  onConfirm={async () => {
+                    await api(`contact-lists/${row.original.id}`, 'DELETE');
+                    await query.refetch();
+                  }}
+                >
+                  Delete
+                </ConfirmButton>
+              </div>
+            ),
+          },
+        ]}
+      />
+      <Modal
+        pending={saving.busy}
+        open={editing !== undefined}
+        onOpenChange={(open) => {
+          if (open) return;
+          setEditing(undefined);
+          saving.reset();
+        }}
+        title={editing ? 'Rename list' : 'Create a list'}
+        description={
+          editing
+            ? 'Campaigns that use this list keep using it.'
+            : 'Then add people to it from the Contacts tab, or import a file into it.'
+        }
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = new FormData(event.currentTarget).get('name');
+            saving.save(
+              editing ? `contact-lists/${editing.id}` : 'contact-lists',
+              editing ? 'PATCH' : 'POST',
+              { name },
+            );
+          }}
+        >
+          <Field label="List name">
+            <input name="name" required maxLength={120} defaultValue={editing?.name} />
+          </Field>
+          <ErrorBox error={saving.error} />
+          <div className="dialog-actions">
+            <Button className="primary" disabled={saving.busy}>
+              Save list
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+type Segment = { id: string; name: string; definition: SegmentDefinition };
+function Segments({ writable }: { writable: boolean }) {
+  const query = useApi<Segment[]>('audience-segments');
+  const custom = useApi<CustomField[]>('contact-properties');
+  const [editing, setEditing] = useState<Segment | null>();
+  const fields = segmentFields(custom.data ?? []);
+  return (
+    <>
+      <div className="panel-heading">
+        <p className="muted">
+          A segment fills itself with everyone who matches your conditions at the moment a campaign
+          goes out.
+        </p>
+        <Button className="primary" disabled={!writable} onClick={() => setEditing(null)}>
+          <Plus size={15} aria-hidden="true" />
+          Create segment
+        </Button>
+      </div>
+      <DataTable
+        label="Segments"
+        searchMode="local"
+        searchPlaceholder="Search segments"
+        loading={query.isPending || custom.isPending}
+        refreshing={query.isFetching && !query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        onRefresh={() => void query.refetch()}
+        data={query.data ?? []}
+        columns={[
+          {
+            accessorKey: 'name',
+            header: 'Segment',
+            cell: ({ row }) => (
+              <Link className="strong" href={`/audience/contacts?segment_id=${row.original.id}`}>
+                {row.original.name}
+              </Link>
+            ),
+          },
+          {
+            id: 'conditions',
+            header: 'Who is in it',
             cell: ({ row }) => (
               <span className="muted small">
-                {kind === 'property'
-                  ? `${row.original.type} · fallback ${JSON.stringify(row.original.fallback)}`
-                  : kind === 'topic'
-                    ? row.original.description
-                    : pretty(row.original.definition)}
+                {describeSegment(row.original.definition, fields)}
               </span>
             ),
           },
           {
-            id: 'edit',
+            id: 'actions',
+            header: 'Actions',
             cell: ({ row }) => (
-              <Button disabled={!writable} onClick={() => setEditing(row.original)}>
+              <div className="actions">
+                <Button
+                  className="compact"
+                  disabled={!writable}
+                  aria-label={`Edit ${row.original.name}`}
+                  onClick={() => setEditing(row.original)}
+                >
+                  Edit
+                </Button>
+                <ConfirmButton
+                  className="compact danger"
+                  disabled={!writable}
+                  aria-label={`Delete ${row.original.name}`}
+                  title={`Delete “${row.original.name}”?`}
+                  description="Only the segment goes away. Your contacts stay, and past campaigns keep their results."
+                  onConfirm={async () => {
+                    await api(`audience-segments/${row.original.id}`, 'DELETE');
+                    await query.refetch();
+                  }}
+                >
+                  Delete
+                </ConfirmButton>
+              </div>
+            ),
+          },
+        ]}
+      />
+      {editing !== undefined && (
+        <SegmentBuilder
+          segment={editing}
+          close={() => setEditing(undefined)}
+          saved={() => {
+            setEditing(undefined);
+            void query.refetch();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+type Topic = { id: string; name: string; description: string; default_opt_in: boolean };
+function Topics({ writable }: { writable: boolean }) {
+  const query = useApi<Topic[]>('audience-topics');
+  const [editing, setEditing] = useState<Topic | null>();
+  const saving = useSaving(() => {
+    setEditing(undefined);
+    void query.refetch();
+  });
+  return (
+    <>
+      <div className="panel-heading">
+        <p className="muted">
+          Topics let people choose what they hear about. They see them on the page your unsubscribe
+          link opens, and can leave one topic without leaving everything.
+        </p>
+        <Button className="primary" disabled={!writable} onClick={() => setEditing(null)}>
+          <Plus size={15} aria-hidden="true" />
+          Create topic
+        </Button>
+      </div>
+      <DataTable
+        label="Topics"
+        searchMode="local"
+        searchPlaceholder="Search topics"
+        loading={query.isPending}
+        refreshing={query.isFetching && !query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        onRefresh={() => void query.refetch()}
+        data={query.data ?? []}
+        columns={[
+          {
+            accessorKey: 'name',
+            header: 'Topic',
+            cell: ({ row }) => (
+              <>
+                <strong>{row.original.name}</strong>
+                <br />
+                <small className="muted">{row.original.description}</small>
+              </>
+            ),
+          },
+          {
+            accessorKey: 'default_opt_in',
+            header: 'New contacts',
+            cell: ({ getValue }) => (getValue() ? 'Receive it' : 'Choose it first'),
+          },
+          {
+            id: 'actions',
+            header: 'Actions',
+            cell: ({ row }) => (
+              <div className="actions">
+                <Button
+                  className="compact"
+                  disabled={!writable}
+                  aria-label={`Edit ${row.original.name}`}
+                  onClick={() => setEditing(row.original)}
+                >
+                  Edit
+                </Button>
+                <ConfirmButton
+                  className="compact danger"
+                  disabled={!writable}
+                  aria-label={`Delete ${row.original.name}`}
+                  title={`Delete “${row.original.name}”?`}
+                  description="People no longer see this topic, and their choice for it is forgotten."
+                  onConfirm={async () => {
+                    await api(`audience-topics/${row.original.id}`, 'DELETE');
+                    await query.refetch();
+                  }}
+                >
+                  Delete
+                </ConfirmButton>
+              </div>
+            ),
+          },
+        ]}
+      />
+      <Modal
+        pending={saving.busy}
+        open={editing !== undefined}
+        onOpenChange={(open) => {
+          if (open) return;
+          setEditing(undefined);
+          saving.reset();
+        }}
+        title={editing ? 'Edit topic' : 'Create a topic'}
+        description="Contacts see this name and description when they manage their preferences."
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            saving.save(
+              editing ? `audience-topics/${editing.id}` : 'audience-topics',
+              editing ? 'PATCH' : 'POST',
+              {
+                name: form.get('name'),
+                description: form.get('description'),
+                default_opt_in: form.get('default_opt_in') === 'on',
+              },
+            );
+          }}
+        >
+          <Field label="Topic name">
+            <input
+              name="name"
+              required
+              maxLength={120}
+              defaultValue={editing?.name}
+              placeholder="Product news"
+            />
+          </Field>
+          <Field label="Description">
+            <textarea
+              name="description"
+              maxLength={1000}
+              defaultValue={editing?.description}
+              placeholder="What is new, once a month."
+            />
+          </Field>
+          <label className="inline-check">
+            <input
+              type="checkbox"
+              name="default_opt_in"
+              defaultChecked={editing?.default_opt_in ?? true}
+            />
+            Everyone receives this topic until they opt out
+          </label>
+          <ErrorBox error={saving.error} />
+          <div className="dialog-actions">
+            <Button className="primary" disabled={saving.busy}>
+              Save topic
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+function CustomFields({ writable }: { writable: boolean }) {
+  const query = useApi<CustomFieldRow[]>('contact-properties');
+  const [editing, setEditing] = useState<CustomFieldRow | null>();
+  const [type, setType] = useState<string>('string');
+  const [badValue, setBadValue] = useState<unknown>();
+  const saving = useSaving(() => {
+    setEditing(undefined);
+    void query.refetch();
+  });
+  const open = (row: CustomFieldRow | null) => {
+    setType(row?.type ?? 'string');
+    setBadValue(undefined);
+    setEditing(row);
+  };
+  return (
+    <>
+      <div className="panel-heading">
+        <p className="muted">
+          Extra details you keep about people, such as a city or a plan. Use them in segments and to
+          personalize emails.
+        </p>
+        <Button className="primary" disabled={!writable} onClick={() => open(null)}>
+          <Plus size={15} aria-hidden="true" />
+          Create field
+        </Button>
+      </div>
+      <DataTable
+        label="Custom fields"
+        searchMode="local"
+        searchPlaceholder="Search fields"
+        loading={query.isPending}
+        refreshing={query.isFetching && !query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        onRefresh={() => void query.refetch()}
+        data={query.data ?? []}
+        columns={[
+          { accessorKey: 'name', header: 'Field' },
+          {
+            accessorKey: 'type',
+            header: 'Kind',
+            cell: ({ row }) => fieldTypes[row.original.type] ?? row.original.type,
+          },
+          {
+            id: 'fallback',
+            header: 'Used when empty',
+            cell: ({ row }) => {
+              const { fallback } = row.original;
+              return fallback === null || fallback === undefined
+                ? '—'
+                : typeof fallback === 'boolean'
+                  ? fallback
+                    ? 'Yes'
+                    : 'No'
+                  : String(fallback);
+            },
+          },
+          {
+            id: 'actions',
+            header: 'Actions',
+            cell: ({ row }) => (
+              <Button
+                className="compact"
+                disabled={!writable}
+                aria-label={`Edit ${row.original.name}`}
+                onClick={() => open(row.original)}
+              >
                 Edit
               </Button>
             ),
@@ -418,114 +499,69 @@ function Definitions({ section, writable }: { section: string; writable: boolean
         ]}
       />
       <Modal
-        pending={busy}
+        pending={saving.busy}
         open={editing !== undefined}
-        onOpenChange={(v) => !v && setEditing(undefined)}
-        title={`${editing ? 'Edit' : 'Add'} ${kind}`}
-        description="Changes are scoped to the selected environment."
+        onOpenChange={(value) => {
+          if (value) return;
+          setEditing(undefined);
+          saving.reset();
+        }}
+        title={editing ? 'Edit field' : 'Create a field'}
+        description="The name and kind of a field cannot change later."
       >
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = Object.fromEntries(new FormData(e.currentTarget));
-            setBusy(true);
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
             try {
-              const body =
-                kind === 'property'
-                  ? {
-                      name: form.name,
-                      type: form.type,
-                      fallback: form.fallback ? JSON.parse(String(form.fallback)) : null,
-                    }
-                  : kind === 'segment'
-                    ? { name: form.name, definition: JSON.parse(String(form.definition)) }
-                    : {
-                        name: form.name,
-                        description: form.description,
-                        default_opt_in: form.default_opt_in === 'on',
-                      };
-              void api(
-                kind === 'property' || !editing ? endpoint : `${endpoint}/${editing.id}`,
-                kind === 'property' || !editing ? 'POST' : 'PATCH',
-                body,
-              )
-                .then(() => {
-                  setEditing(undefined);
-                  void query.refetch();
-                }, setError)
-                .finally(() => setBusy(false));
+              setBadValue(undefined);
+              saving.save('contact-properties', 'POST', {
+                name: editing?.name ?? form.get('name'),
+                type,
+                fallback: readCustomValue(type, form.get('fallback')),
+              });
             } catch (error) {
-              setError(error);
-              setBusy(false);
+              setBadValue(error);
             }
           }}
         >
-          <Field label={kind === 'property' ? 'Property name' : 'Name'}>
+          <Field
+            label="Field name"
+            hint="Letters, numbers and underscores, starting with a letter. For example: city"
+          >
             <input
               name="name"
               required
+              pattern="[a-zA-Z][a-zA-Z0-9_]{0,63}"
               defaultValue={editing?.name}
-              readOnly={kind === 'property' && Boolean(editing)}
+              disabled={Boolean(editing)}
             />
           </Field>
-          {kind === 'property' ? (
-            <>
-              <Field label="Type">
-                <select
-                  name="type"
-                  defaultValue={editing?.type ?? 'string'}
-                  disabled={Boolean(editing)}
-                >
-                  {['string', 'number', 'boolean', 'date'].map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </select>
-                {editing && <input type="hidden" name="type" value={editing.type} />}
-              </Field>
-              <Field label="Fallback (JSON)" hint={'Examples: "friend", 0, true, null'}>
-                <input
-                  name="fallback"
-                  className="mono"
-                  defaultValue={JSON.stringify(editing?.fallback ?? null)}
-                />
-              </Field>
-            </>
-          ) : kind === 'segment' ? (
-            <Field
-              label="Segment rules"
-              hint={'Use all/any with field, op (eq, neq, contains, gt, lt, exists), and value.'}
+          <Field label="Kind">
+            <select
+              value={type}
+              disabled={Boolean(editing)}
+              onChange={(event) => setType(event.target.value)}
             >
-              <textarea
-                name="definition"
-                rows={10}
-                className="mono"
-                defaultValue={pretty(
-                  editing?.definition ?? {
-                    mode: 'all',
-                    rules: [{ field: 'unsubscribed', op: 'eq', value: false }],
-                  },
-                )}
-              />
-            </Field>
-          ) : (
-            <>
-              <Field label="Description">
-                <textarea name="description" defaultValue={editing?.description} />
-              </Field>
-              <label className="inline-check">
-                <input
-                  type="checkbox"
-                  name="default_opt_in"
-                  defaultChecked={editing?.default_opt_in ?? true}
-                />
-                Subscribe contacts by default
-              </label>
-            </>
-          )}
-          <ErrorBox error={error} />
-          <Button className="primary" disabled={busy}>
-            Save {kind}
-          </Button>
+              {Object.entries(fieldTypes).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Use this when a contact has no value"
+            hint="Optional. For example “there” makes “Hello there” when the name is missing."
+          >
+            {customInput('fallback', type, editing?.type === type ? editing.fallback : null)}
+          </Field>
+          <ErrorBox error={badValue || saving.error} />
+          <div className="dialog-actions">
+            <Button className="primary" disabled={saving.busy}>
+              Save field
+            </Button>
+          </div>
         </form>
       </Modal>
     </>

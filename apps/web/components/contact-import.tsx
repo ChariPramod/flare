@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { ArrowRight, FileUp, CheckCircle2 } from 'lucide-react';
 import { api, useApi } from '../lib/api';
+import { fieldName } from '../lib/segment-rules';
 import { useEditorDraft, DraftNotice } from './drafts';
 import { Button, Field, Modal, ErrorBox } from './ui';
 import styles from './campaign-import.module.css';
@@ -17,6 +18,7 @@ type Validation = {
   error_count: number;
   existing: number;
   skipped_deleted: number;
+  opt_outs?: number;
 };
 type Preview = {
   headers: string[];
@@ -35,6 +37,7 @@ type ImportDraft = {
   listName: string;
   listId: string;
   reviewed: boolean;
+  skipInvalid?: boolean;
 };
 type ImportResult = {
   imported: number;
@@ -42,8 +45,16 @@ type ImportResult = {
   created: number;
   updated: number;
   skipped_deleted: number;
+  skipped_invalid?: number;
+  opt_outs_kept?: number;
   list_id: string | null;
   list_name: string | null;
+};
+const fieldLabels: Record<string, string> = {
+  email: 'Email',
+  first_name: 'First name',
+  last_name: 'Last name',
+  unsubscribed: 'Unsubscribed (yes or no)',
 };
 const empty: ImportDraft = {
   filename: '',
@@ -183,12 +194,26 @@ export function ContactImport({
     });
     if (preview) draft.setValue({ ...value, preview, reviewed: true });
   }
+  async function addField(header: string, name: string) {
+    let created = false;
+    await run('Creating field…', async () => {
+      await api('contact-properties', 'POST', { name, type: 'string', fallback: null });
+      await properties.refetch();
+      created = true;
+    });
+    if (created)
+      draft.setValue({
+        ...value,
+        reviewed: false,
+        mapping: { ...value.mapping, [header]: `properties.${name}` },
+      });
+  }
   const validation = value.reviewed ? value.preview?.validation : undefined;
   const errors = validation?.error_count ?? validation?.errors.length ?? 0;
+  const usable = !!validation && (validation.valid > 0 || !!validation.opt_outs);
   const canImport =
-    !!validation &&
-    errors === 0 &&
-    validation.valid > 0 &&
+    usable &&
+    (errors === 0 || !!value.skipInvalid) &&
     (value.listMode === 'new' ? !!value.listName.trim() : !!value.listId);
   return (
     <Modal
@@ -196,7 +221,7 @@ export function ContactImport({
       onOpenChange={(open) => !open && close()}
       pending={busy}
       title="Import contacts"
-      description="CSV, TSV, JSON or Excel (.xlsx). Review the columns and save this audience as a reusable list."
+      description="Bring in a CSV, TSV, JSON or Excel (.xlsx) file and keep it as a list you can send to."
       wide
     >
       {result ? (
@@ -205,16 +230,25 @@ export function ContactImport({
           <h2>Contacts are ready</h2>
           <p>
             {result.imported} {result.imported === 1 ? 'contact' : 'contacts'} saved to{' '}
-            <strong>{result.list_name ?? 'your audience'}</strong>.
+            <strong>{result.list_name ?? 'your contacts'}</strong>.
           </p>
           <p className="muted">
             {result.created} new · {result.updated} updated · {result.duplicates} duplicate rows
             merged
             {result.skipped_deleted ? ` · ${result.skipped_deleted} deleted contacts skipped` : ''}
+            {result.skipped_invalid
+              ? ` · ${result.skipped_invalid} rows with problems skipped`
+              : ''}
           </p>
+          {!!result.opt_outs_kept && (
+            <p>
+              {result.opt_outs_kept} {result.opt_outs_kept === 1 ? 'opt-out' : 'opt-outs'} kept from
+              skipped rows: campaigns do not reach these addresses.
+            </p>
+          )}
           <p>
-            Existing opt-outs stay in place. Your campaign will check preferences and suppressions
-            again before delivery.
+            People who unsubscribed stay unsubscribed. Campaigns skip them, and skip blocked
+            addresses.
           </p>
           <div className="actions">
             <Link
@@ -282,8 +316,8 @@ export function ContactImport({
                   <span>2</span> Match your columns
                 </h3>
                 <p className="small muted">
-                  Map one email column. Skip fields you do not need. Custom fields must already
-                  exist in Audience → Properties.
+                  Choose which column holds the email address. Skip the columns you do not need, or
+                  keep them as custom fields.
                 </p>
                 <div className={styles.mapping}>
                   {value.preview.headers.map((header, index) => (
@@ -295,20 +329,30 @@ export function ContactImport({
                       <select
                         value={value.mapping[header] ?? ''}
                         disabled={busy}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          if (event.target.value === 'create') {
+                            void addField(header, fieldName(header));
+                            return;
+                          }
                           draft.setValue({
                             ...value,
                             reviewed: false,
                             mapping: { ...value.mapping, [header]: event.target.value },
-                          })
-                        }
+                          });
+                        }}
                       >
                         <option value="">Skip column</option>
                         {fields.map((field) => (
                           <option key={field} value={field}>
-                            {field.replace('properties.', 'Property: ').replaceAll('_', ' ')}
+                            {fieldLabels[field] ?? field.replace('properties.', 'Custom field: ')}
                           </option>
                         ))}
+                        {fieldName(header) &&
+                          !fields.includes(`properties.${fieldName(header)}`) && (
+                            <option value="create">
+                              Create custom field “{fieldName(header)}”
+                            </option>
+                          )}
                       </select>
                     </Field>
                   ))}
@@ -337,7 +381,7 @@ export function ContactImport({
                   {value.listMode === 'new' ? (
                     <Field
                       label="List name"
-                      hint="If a list with this name already exists, contacts will be added to it. Retrying an import does not create another list."
+                      hint="If you already have a list with this name, the contacts are added to it."
                     >
                       <input
                         required
@@ -370,15 +414,14 @@ export function ContactImport({
                   )}
                 </div>
                 <p className="small muted">
-                  A list keeps this group together so you can target it in a campaign. Importing
-                  does not send email.
+                  Importing does not send any email. Only import people who agreed to hear from you.
                 </p>
               </section>
               {validation && (
                 <section className={styles.review} aria-label="Import review" aria-live="polite">
                   <h3>Review before importing</h3>
                   <p>
-                    <strong>{validation.valid}</strong> valid rows ·{' '}
+                    <strong>{validation.valid}</strong> contacts to import ·{' '}
                     <strong>{validation.duplicates}</strong> duplicate rows ·{' '}
                     <strong>{validation.existing}</strong> existing contacts
                   </p>
@@ -388,8 +431,9 @@ export function ContactImport({
                   {errors > 0 ? (
                     <div role="alert">
                       <p>
-                        {errors} row errors. Correct the file and upload it again; no contacts have
-                        been imported.
+                        {errors} {errors === 1 ? 'row has' : 'rows have'} a problem. Correct the
+                        file and upload it again, or skip {errors === 1 ? 'this row' : 'these rows'}
+                        . Nothing has been imported yet.
                       </p>
                       <ul>
                         {validation.errors.map((error, index) => (
@@ -398,11 +442,35 @@ export function ContactImport({
                           </li>
                         ))}
                       </ul>
+                      {errors > validation.errors.length && (
+                        <p>…and {errors - validation.errors.length} more.</p>
+                      )}
+                      {!!validation.opt_outs && (
+                        <p>
+                          {validation.opt_outs}{' '}
+                          {validation.opt_outs === 1 ? 'opt-out is' : 'opt-outs are'} kept even if
+                          you skip: campaigns will not reach{' '}
+                          {validation.opt_outs === 1 ? 'that address' : 'those addresses'}.
+                        </p>
+                      )}
+                      {usable && (
+                        <label className="inline-check">
+                          <input
+                            type="checkbox"
+                            checked={!!value.skipInvalid}
+                            disabled={busy}
+                            onChange={(event) =>
+                              draft.setValue({ ...value, skipInvalid: event.target.checked })
+                            }
+                          />
+                          Skip {errors === 1 ? 'this row' : 'these rows'} and import the rest
+                        </label>
+                      )}
                     </div>
                   ) : (
                     <p>
-                      Ready to import. Duplicate email addresses are merged, and existing opt-outs
-                      are preserved.
+                      Ready to import. Duplicate addresses are merged, and people who unsubscribed
+                      stay unsubscribed.
                     </p>
                   )}
                 </section>
@@ -435,6 +503,7 @@ export function ContactImport({
                   const saved = await api<ImportResult>('contacts/import', 'POST', {
                     source: value.source,
                     mapping: mapped(value.mapping),
+                    ...(errors > 0 && value.skipInvalid ? { skip_invalid: true } : {}),
                     ...(value.listMode === 'new'
                       ? { list_name: value.listName.trim() }
                       : { list_id: value.listId }),
