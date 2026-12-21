@@ -6,7 +6,7 @@ test.skip(process.platform !== 'linux', 'Visual baselines use the pinned Linux b
 
 async function snapshot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await expect(page).toHaveScreenshot(name, {
+  await expect.soft(page).toHaveScreenshot(name, {
     animations: 'disabled',
     caret: 'hide',
     maxDiffPixelRatio: 0.005,
