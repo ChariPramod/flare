@@ -70,7 +70,7 @@ export function OperatorHealth() {
     ['Mail waiting', count(mail.waiting), oldest(mail.waiting, mail.oldest_seconds)],
     ['Failed in the last hour', count(mail.failed_last_hour), 'emails'],
     ['Held', count(mail.held), 'by approval, limits or readiness'],
-    ['Scheduled for later', count(mail.scheduled), `${count(mail.in_progress)} being sent now`],
+    ['Emails scheduled for later', count(mail.scheduled), `${count(mail.in_progress)} being sent now`],
     [
       'Webhooks waiting',
       count(webhooks.waiting),
