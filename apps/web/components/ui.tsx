@@ -5,6 +5,8 @@ import {
   X,
   LoaderCircle,
   ArrowUpDown,
+  CircleAlert,
+  Inbox,
   Search,
   SearchX,
   ChevronLeft,
@@ -42,15 +44,16 @@ export function Badge({ children, tone = '' }: { children: ReactNode; tone?: str
 }
 export function ErrorBox({ error }: { error: unknown }) {
   return error ? (
-    <div className="error-box" role="alert">
-      {error instanceof Error ? error.message : String(error)}
+    <div className={`error-box ${styles.error}`} role="alert">
+      <CircleAlert size={18} aria-hidden="true" />
+      <span>{error instanceof Error ? error.message : String(error)}</span>
     </div>
   ) : null;
 }
 export function Loading() {
   return (
     <div className="empty" role="status" aria-live="polite">
-      <LoaderCircle className="spin" size={22} aria-hidden="true" />
+      <LoaderCircle className="spin" size={20} aria-hidden="true" />
       <div className="skeleton-lines" aria-hidden="true">
         <i />
         <i />
@@ -63,7 +66,9 @@ export function Loading() {
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
-      <div className="empty-mark">✳</div>
+      <span className="empty-mark">
+        <Inbox size={20} aria-hidden="true" />
+      </span>
       <h3>{title}</h3>
       <p>{children}</p>
     </div>
@@ -100,7 +105,7 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
           );
         }}
       >
-        {state === 'copied' ? <Check size={15} /> : <Copy size={15} />}
+        {state === 'copied' ? <Check size={16} /> : <Copy size={16} />}
       </button>
       {state === 'failed' && (
         <small className="danger" role="alert">
@@ -389,6 +394,18 @@ export function DataTable<T>({
     pageKey,
     error,
   ]);
+  const loadedRows = table.getCoreRowModel().rows;
+  const numericColumns = new Set(
+    table
+      .getAllLeafColumns()
+      .filter(({ id, accessorFn }) => {
+        if (!accessorFn || id === 'status') return false;
+        const sample = loadedRows.find((row) => row.getValue(id) != null);
+        return typeof sample?.getValue(id) === 'number';
+      })
+      .map(({ id }) => id),
+  );
+  const numeric = (id: string) => (numericColumns.has(id) ? styles.numeric : undefined);
   const visibleFilter =
     searchMode === 'external' ? searchValue : searchMode === 'local' ? filter : '';
   return (
@@ -396,7 +413,7 @@ export function DataTable<T>({
       <div className={`table-toolbar ${styles.toolbar}`}>
         {searchMode !== 'none' && (
           <div className={`search-field ${styles.search}`}>
-            <Search size={15} aria-hidden="true" />
+            <Search size={16} aria-hidden="true" />
             <input
               ref={searchInput}
               aria-label={searchPlaceholder}
@@ -421,7 +438,7 @@ export function DataTable<T>({
                 onClick={clearSearch}
                 aria-label="Clear search"
               >
-                <X size={14} aria-hidden="true" />
+                <X size={16} aria-hidden="true" />
               </button>
             )}
           </div>
@@ -453,7 +470,7 @@ export function DataTable<T>({
             onClick={onRefresh}
             aria-label={`Refresh ${label ?? 'table'}`}
           >
-            <RefreshCw size={14} aria-hidden="true" />
+            <RefreshCw size={16} aria-hidden="true" />
             {refreshing ? 'Refreshing…' : 'Refresh'}
           </Button>
         )}
@@ -482,6 +499,7 @@ export function DataTable<T>({
                   <th
                     key={header.id}
                     scope="col"
+                    className={numeric(header.column.id)}
                     aria-sort={
                       !header.column.getCanSort()
                         ? undefined
@@ -495,7 +513,7 @@ export function DataTable<T>({
                     {header.column.getCanSort() ? (
                       <button type="button" onClick={header.column.getToggleSortingHandler()}>
                         {flexRender(header.column.columnDef.header, header.getContext())}
-                        <ArrowUpDown size={11} aria-hidden="true" />
+                        <ArrowUpDown size={14} aria-hidden="true" />
                       </button>
                     ) : (
                       flexRender(header.column.columnDef.header, header.getContext())
@@ -509,7 +527,9 @@ export function DataTable<T>({
             {table.getRowModel().rows.map((row) => (
               <tr key={row.id}>
                 {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
+                  <td key={cell.id} className={numeric(cell.column.id)}>
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </td>
                 ))}
               </tr>
             ))}
@@ -522,8 +542,8 @@ export function DataTable<T>({
         !table.getRowModel().rows.length &&
         (visibleFilter && (searchMode === 'external' || data.length > 0) ? (
           <div className={`empty ${styles.noResults}`}>
-            <span className={styles.emptyIcon}>
-              <SearchX size={24} aria-hidden="true" />
+            <span className="empty-mark">
+              <SearchX size={20} aria-hidden="true" />
             </span>
             <h3>No matching results</h3>
             <p>
@@ -568,28 +588,30 @@ export function DataTable<T>({
               ? '…'
               : `Page ${pagination.pageIndex + 1} of ${Math.max(1, table.getPageCount())}`}
           </span>
-          <Button
-            className="compact"
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Previous"
             disabled={loading || !table.getCanPreviousPage()}
             onClick={() => {
               table.previousPage();
               syncUrl(filter, pagination.pageIndex - 1, true);
             }}
           >
-            <ChevronLeft size={14} aria-hidden="true" />
-            Previous
-          </Button>
-          <Button
-            className="compact"
+            <ChevronLeft size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Next"
             disabled={loading || !table.getCanNextPage()}
             onClick={() => {
               table.nextPage();
               syncUrl(filter, pagination.pageIndex + 1, true);
             }}
           >
-            Next
-            <ChevronRight size={14} aria-hidden="true" />
-          </Button>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
         </div>
       )}
     </div>
@@ -601,6 +623,7 @@ export function ConfirmButton({
   description,
   onConfirm,
   children,
+  className = '',
   ...props
 }: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {
   title: string;
@@ -612,7 +635,12 @@ export function ConfirmButton({
     [error, setError] = useState<unknown>();
   return (
     <>
-      <Button {...props} type="button" onClick={() => setOpen(true)}>
+      <Button
+        {...props}
+        className={className.replace(/\bdanger\b/, 'danger-soft')}
+        type="button"
+        onClick={() => setOpen(true)}
+      >
         {children}
       </Button>
       <Modal

@@ -4,21 +4,19 @@ import localFont from 'next/font/local';
 import './globals.css';
 import { Providers } from '../components/providers';
 const sans = localFont({
-  src: './fonts/dm-sans-normal.woff2',
+  src: './fonts/geist-variable.woff2',
   variable: '--font-sans',
-  weight: '100 1000',
+  weight: '100 900',
   display: 'swap',
   fallback: ['Arial', 'sans-serif'],
 });
-const display = localFont({
-  src: [
-    { path: './fonts/source-serif-4-normal.woff2', weight: '200 900', style: 'normal' },
-    { path: './fonts/source-serif-4-italic.woff2', weight: '200 900', style: 'italic' },
-  ],
-  variable: '--font-display',
+const mono = localFont({
+  src: './fonts/geist-mono-variable.woff2',
+  variable: '--font-mono',
+  weight: '100 900',
   display: 'swap',
-  fallback: ['Georgia', 'serif'],
-  preload: false,
+  fallback: ['ui-monospace', 'Menlo', 'monospace'],
+  adjustFontFallback: false,
 });
 export const metadata: Metadata = {
   title: 'Flare · Pareto Labs',
@@ -26,7 +24,7 @@ export const metadata: Metadata = {
 };
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${display.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         {/* Intentionally parser-blocking: restore the theme before any body content paints.
             A same-origin asset works with script-src 'self' without allowing inline code. */}

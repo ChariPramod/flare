@@ -1,10 +1,10 @@
 # Local typefaces
 
-Flare serves these unmodified Latin variable font subsets through `next/font/local`.
-Builds and page views require no font-service requests. Other scripts use system fallbacks.
+Flare serves these unmodified variable fonts through `next/font/local`.
+Builds and page views require no font-service requests. Scripts the fonts do not cover use system fallbacks.
 
-- **DM Sans**, weight 100–1000, normal; Fontsource package `@fontsource-variable/dm-sans` 5.3.0.
-- **Source Serif 4**, weight 200–900, normal and italic; Fontsource package `@fontsource-variable/source-serif-4` 5.3.1.
+- **Geist**, weight 100–900, normal: `geist-variable.woff2`, from `dist/fonts/geist-sans/Geist-Variable.woff2`.
+- **Geist Mono**, weight 100–900, normal: `geist-mono-variable.woff2`, from `dist/fonts/geist-mono/GeistMono-Variable.woff2`.
 
-The files come from each package's `files/*-latin-wght-*.woff2` assets on the npm registry.
-Each typeface's SIL Open Font License is included beside the font files. Keep these notices when redistributing the assets.
+Both files come from the npm package `geist` 1.10.0.
+Its SIL Open Font License 1.1 is included as `geist-LICENSE.txt`. Keep this notice when redistributing the assets.
