@@ -51,6 +51,8 @@ test('starter replacement is deliberate and personalization inserts into the sel
   await expect(form.getByLabel('Email HTML', { exact: true })).toHaveValue('<p>Keep my work</p>');
   const subject = form.getByLabel('Email subject', { exact: true });
   await subject.fill('Hello team');
+  await expect(confirm).toHaveCount(0);
+  await expect(subject).toBeFocused();
   for (let index = 0; index < 8; index++) await subject.press('ArrowLeft');
   expect(await subject.evaluate((element: HTMLInputElement) => element.selectionStart)).toBe(2);
   await form.getByRole('button', { name: 'Insert contact detail', exact: true }).click();

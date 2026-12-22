@@ -12,6 +12,11 @@ export function openerOf(element: Element | null) {
   return opener instanceof HTMLElement && opener !== document.body ? opener : null;
 }
 
+function hasMovedOn() {
+  const current = document.activeElement;
+  return current instanceof HTMLElement && current !== document.body && current.tabIndex >= 0;
+}
+
 export function useReturnFocus({
   onOpenAutoFocus,
   onCloseAutoFocus,
@@ -29,7 +34,7 @@ export function useReturnFocus({
       onCloseAutoFocus?.(event);
       if (event.defaultPrevented || !opener.current?.isConnected) return;
       event.preventDefault();
-      opener.current.focus();
+      if (!hasMovedOn()) opener.current.focus();
     },
   };
 }
