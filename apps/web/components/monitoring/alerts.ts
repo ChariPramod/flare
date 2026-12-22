@@ -1,0 +1,107 @@
+import { plural } from '../side-panel/sections/numbers';
+
+export type Alert = {
+  id: string;
+  kind: string;
+  message: string;
+  rule_id: string | null;
+  created_at: string;
+  resolved_at: string | null;
+};
+export type Unit = 'percent' | 'seconds' | 'count';
+export type Rule = {
+  id: string;
+  name: string;
+  metric: string;
+  threshold: number;
+  window_minutes: number;
+  minimum_sent: number;
+  emails: string[];
+  enabled: boolean;
+  last_value: number | null;
+  evaluated_at: string | null;
+  unit: Unit;
+};
+export type Measure = {
+  label: string;
+  hint: string;
+  unit: Unit;
+  threshold: number;
+  window?: number;
+  rate?: boolean;
+};
+
+export const measures: Record<string, Measure> = {
+  bounce_rate: {
+    label: 'Bounce rate',
+    hint: 'Share of emails that receiving servers refused. Keep it under 2%.',
+    unit: 'percent',
+    threshold: 4,
+    window: 60,
+    rate: true,
+  },
+  complaint_rate: {
+    label: 'Spam complaint rate',
+    hint: 'Share of delivered emails marked as spam. Keep it under 0.1%.',
+    unit: 'percent',
+    threshold: 0.1,
+    window: 1440,
+    rate: true,
+  },
+  delivery_latency: {
+    label: 'Delivery time',
+    hint: 'Time in which 95% of emails were accepted by the receiving server.',
+    unit: 'seconds',
+    threshold: 300,
+    window: 60,
+  },
+  queue_depth: {
+    label: 'Emails waiting',
+    hint: 'Emails that are due but not sent yet.',
+    unit: 'count',
+    threshold: 1000,
+  },
+  webhook_failures: {
+    label: 'Failed webhook deliveries',
+    hint: 'Attempts your endpoints did not accept.',
+    unit: 'count',
+    threshold: 10,
+    window: 60,
+  },
+  quota_usage: {
+    label: 'Daily limit used',
+    hint: 'Share of your daily sending limit that is already used.',
+    unit: 'percent',
+    threshold: 80,
+  },
+};
+
+export const units = { percent: '%', seconds: ' seconds', count: '' };
+export const amount = (value: number, unit: Unit) =>
+  `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}${units[unit]}`;
+const spell = (value: number) =>
+  value % 60 ? `${value} minutes` : value === 60 ? 'hour' : `${value / 60} hours`;
+
+export function ruleText({ metric, threshold, unit, window_minutes }: Rule) {
+  const measure = measures[metric];
+  return `${measure?.label ?? metric} reaches ${amount(threshold, unit)}${
+    measure?.window ? ` over the last ${spell(window_minutes)}` : ''
+  }`;
+}
+
+export function alertName(alert: Alert, rules: Rule[] = []) {
+  const words = alert.kind.replaceAll(/[._-]/g, ' ');
+  return (
+    rules.find(({ id }) => id === alert.rule_id)?.name ??
+    measures[alert.kind]?.label ??
+    words.charAt(0).toUpperCase() + words.slice(1)
+  );
+}
+
+export function openFor({ created_at, resolved_at }: Alert) {
+  if (!resolved_at) return '';
+  const minutes = Math.max(1, Math.round((Date.parse(resolved_at) - Date.parse(created_at)) / 6e4));
+  if (minutes < 90) return plural(minutes, 'minute');
+  if (minutes < 2880) return plural(Math.round(minutes / 60), 'hour');
+  return plural(Math.round(minutes / 1440), 'day');
+}

@@ -1,0 +1,31 @@
+.section {
+  min-width: 0;
+  scroll-margin-top: var(--spacing-16);
+}
+.top {
+  display: grid;
+  gap: var(--spacing-3);
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-0-5) var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3) var(--spacing-1);
+}
+.heading h2 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-subheading);
+  letter-spacing: var(--tracking-subheading);
+}
+.heading p {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.heading > div {
+  margin-left: auto;
+}

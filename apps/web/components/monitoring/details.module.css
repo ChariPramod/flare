@@ -1,0 +1,127 @@
+.outcomes {
+  container: outcomes / inline-size;
+  display: grid;
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-3);
+}
+@container outcomes (max-width: 719px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.tile {
+  display: grid;
+  gap: var(--spacing-1);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.tile strong {
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-title);
+  letter-spacing: var(--tracking-title);
+  text-overflow: ellipsis;
+}
+.tile small {
+  font-size: var(--text-xs);
+  line-height: var(--leading-label);
+  letter-spacing: 0;
+}
+.summary {
+  margin-bottom: var(--spacing-3);
+  color: var(--color-ink-soft);
+}
+.domains {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.domains > li {
+  padding-block: var(--spacing-3);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.domains > li:last-child {
+  padding-bottom: 0;
+}
+.domain {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-1);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-body);
+}
+.domain > a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.steps {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: var(--spacing-2) 0 0;
+  padding: 0 0 0 var(--spacing-4);
+  color: var(--color-ink-soft);
+}
+.providers {
+  margin-top: var(--spacing-2);
+}
+.scroll {
+  overflow-x: auto;
+}
+.scroll:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.scroll table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.scroll :is(th, td) {
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border: 0;
+  background: none;
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--leading-small);
+  text-align: right;
+  white-space: nowrap;
+}
+.scroll thead th {
+  color: var(--color-muted);
+}
+.scroll :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+}
+.scroll td {
+  font-variant-numeric: tabular-nums;
+}
+.quota {
+  margin-bottom: var(--spacing-4);
+}
+.quota p {
+  margin-top: var(--spacing-1-5);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.facts {
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--color-line);
+}
