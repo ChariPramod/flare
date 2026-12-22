@@ -16,6 +16,7 @@ export type View = {
   q: string;
   from: string;
   to: string;
+  assignee: string;
   labels: string[];
   unread: boolean;
   attachment: boolean;
@@ -45,6 +46,7 @@ export function readView(params: { get: (name: string) => string | null }): View
     q: text('q'),
     from: text('from'),
     to: text('to'),
+    assignee: text('assignee'),
     labels: text('labels')
       .split(',')
       .filter((value) => uuid.test(value)),
@@ -74,6 +76,7 @@ export const closed = { thread: '', draft: '', write: '', email: '' } as const;
 export const noFilters = {
   from: '',
   to: '',
+  assignee: '',
   labels: [],
   unread: false,
   attachment: false,
@@ -82,8 +85,9 @@ export const noFilters = {
 } satisfies Partial<View>;
 
 export const filterCount = (view: View) =>
-  [view.from, view.to, view.unread, view.attachment, view.start, view.end].filter(Boolean).length +
-  view.labels.length;
+  [view.from, view.to, view.assignee, view.unread, view.attachment, view.start, view.end].filter(
+    Boolean,
+  ).length + view.labels.length;
 
 const everywhere = 'inbox,archive,sent';
 export const searchesWide = (view: View) =>
@@ -93,6 +97,7 @@ export function threadsQuery(view: View, limit: number, after?: string) {
   const query = new URLSearchParams({ limit: String(limit) });
   query.set('folders', searchesWide(view) ? everywhere : view.folder);
   if (view.labels.length) query.set('labels', view.labels.join(','));
+  if (view.assignee) query.set('assignee', view.assignee);
   if (view.unread) query.set('read', 'false');
   if (view.q) query.set('query', view.q);
   if (view.from) query.set('from', view.from);

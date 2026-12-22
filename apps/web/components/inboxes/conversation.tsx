@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, isMissing, useApi } from '../../lib/api';
+import { api, isMissing, useApi, type Session } from '../../lib/api';
 import { Button, IconButton } from '../ds/button';
 import { useDelayed } from '../ds/delayed';
 import { EmptyPicture } from '../ds/empty-picture';
@@ -27,6 +27,7 @@ import { toast } from '../ds/toast';
 import { Tooltip } from '../ds/tooltip';
 import { message, ProblemBanner } from '../sending-parts';
 import { PendingDraft } from './approval';
+import { AssignMenu } from './assign-menu';
 import { Composer } from './composer';
 import styles from './conversation.module.css';
 import {
@@ -41,7 +42,7 @@ import {
 import { LabelChip } from './label-chip';
 import { LabelMenu, useLabelling } from './label-menu';
 import type { AppliedLabel } from './labels';
-import { Message } from './message';
+import { Message, trouble } from './message';
 import { answerTo, listNames } from './people';
 import type { View, Write } from './view';
 import { plural } from './words';
@@ -133,6 +134,8 @@ export function Conversation({
   const emails = list.data?.data;
   const ours = [inbox.email_address, inbox.receiving_address];
   const label = useLabelling(inbox.id, view.thread);
+  const me = useApi<Session>('session').data?.user.id;
+  const [assigning, setAssigning] = useState(false);
   const [labelling, setLabelling] = useState(false);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [everything, setEverything] = useState(false);
@@ -203,6 +206,7 @@ export function Conversation({
   usePageKey(typing ? undefined : 'f', () => start('forward'));
   usePageKey('e', file);
   usePageKey('u', () => void markUnread());
+  usePageKey('i', () => writable && setAssigning(true));
   usePageKey('l', () => writable && setLabelling(true));
   usePageKey('#', () => {
     if (folder !== 'trash') move({ folder: 'trash', done: 'Moved to the trash' });
@@ -260,7 +264,7 @@ export function Conversation({
     (email.id === last?.id || email.id === view.email || Boolean(unread?.has(email.id)));
   const folded = emails.length > manyEmails && !everything;
   const middle = folded ? emails.slice(1, -2) : [];
-  const hidden = middle.some(isOpen) ? 0 : middle.length;
+  const hidden = middle.some((email) => isOpen(email) || trouble(email)) ? 0 : middle.length;
   const shown = hidden ? [emails[0]!, ...emails.slice(-2)] : emails;
   const target = view.write && view.write !== 'new' && answered;
   const written = target
@@ -300,6 +304,13 @@ export function Conversation({
                   <Trash2 size={16} aria-hidden="true" />
                 </Action>
               )}
+              <AssignMenu
+                inbox={inbox.id}
+                thread={view.thread}
+                assignee={thread.data.assignee}
+                open={assigning}
+                onOpenChange={setAssigning}
+              />
               <LabelMenu
                 inbox={inbox.id}
                 thread={view.thread}
@@ -358,6 +369,11 @@ export function Conversation({
             <h2 ref={heading} tabIndex={-1} className={styles.title}>
               {thread.data.subject || '(No subject)'}
             </h2>
+            {thread.data.assignee && (
+              <p className={styles.assigned}>
+                Assigned to {thread.data.assignee.id === me ? 'you' : thread.data.assignee.name}
+              </p>
+            )}
             {thread.data.labels.length > 0 && (
               <div className={styles.labels}>
                 {thread.data.labels.map((applied) => (

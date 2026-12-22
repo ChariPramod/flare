@@ -5,11 +5,13 @@ import { Checkbox, CheckboxGroup } from '../ds/checkbox';
 import { DatePicker } from '../ds/date-picker';
 import { formatDay } from '../ds/dates';
 import { Popover, PopoverContent, PopoverTrigger } from '../ds/popover';
+import { Select, SelectItem } from '../ds/select';
 import { Field, Input } from '../ds/text-field';
 import { useTyped } from '../sending-list';
 import styles from './filter-button.module.css';
 import { LabelDot } from './label-chip';
 import type { AppliedLabel } from './labels';
+import { useTeam } from './use-team';
 import { filterCount, noFilters, type View } from './view';
 
 type Change = (patch: Partial<View>) => void;
@@ -33,6 +35,27 @@ function TextFilter({
         value={typed}
         onChange={(event) => type(event.target.value)}
       />
+    </Field>
+  );
+}
+
+function AssigneeFilter({ value, onValue }: { value: string; onValue: (value: string) => void }) {
+  const { members } = useTeam();
+  return (
+    <Field label="Assigned to">
+      <Select
+        size="sm"
+        value={value || 'anyone'}
+        onValueChange={(next) => onValue(next === 'anyone' ? '' : next)}
+      >
+        <SelectItem value="anyone">Anyone</SelectItem>
+        <SelectItem value="none">Nobody</SelectItem>
+        {members.map(({ id, name, email }) => (
+          <SelectItem key={id} value={email}>
+            {name}
+          </SelectItem>
+        ))}
+      </Select>
     </Field>
   );
 }
@@ -75,6 +98,7 @@ export function FilterButton({
           </div>
           <TextFilter label="From" value={view.from} onValue={(from) => onChange({ from })} />
           <TextFilter label="To" value={view.to} onValue={(to) => onChange({ to })} />
+          <AssigneeFilter value={view.assignee} onValue={(assignee) => onChange({ assignee })} />
           <div className={styles.dates}>
             <Field label="Received after">
               <DatePicker
@@ -141,11 +165,21 @@ export function FilterList({
   labels: AppliedLabel[];
   onChange: Change;
 }) {
+  const { members } = useTeam();
+  const person = members.find(({ email }) => email === view.assignee)?.name ?? view.assignee;
   const items: { text: string; off: Partial<View> }[] = [
     ...(view.unread ? [{ text: 'Unread', off: { unread: false } }] : []),
     ...(view.attachment ? [{ text: 'Has files', off: { attachment: false } }] : []),
     ...(view.from ? [{ text: `From ${view.from}`, off: { from: '' } }] : []),
     ...(view.to ? [{ text: `To ${view.to}`, off: { to: '' } }] : []),
+    ...(view.assignee
+      ? [
+          {
+            text: view.assignee === 'none' ? 'Assigned to nobody' : `Assigned to ${person}`,
+            off: { assignee: '' },
+          },
+        ]
+      : []),
     ...(view.start ? [{ text: `After ${formatDay(view.start)}`, off: { start: '' } }] : []),
     ...(view.end ? [{ text: `Before ${formatDay(view.end)}`, off: { end: '' } }] : []),
     ...view.labels.map((id) => ({

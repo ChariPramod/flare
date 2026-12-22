@@ -14,10 +14,13 @@ export type Inbox = InboxRow & {
   drafts: number;
   receiving_address: string | null;
 };
+export type Member = { id: string; name: string; email: string };
 export type MailFolder = 'inbox' | 'archive' | 'spam' | 'sent' | 'trash';
 export type Thread = {
   id: string;
   subject: string | null;
+  snippet: string | null;
+  assignee: Member | null;
   from: string | null;
   to: string[];
   cc: string[];
@@ -37,6 +40,7 @@ export type ThreadDetail = {
   folder: MailFolder;
   labels: AppliedLabel[];
   read: boolean;
+  assignee: Member | null;
 };
 export type MailFile = { id: string; filename: string | null; size: number | null };
 export type Email = {
@@ -52,10 +56,14 @@ export type Email = {
   attachments: MailFile[];
   read: boolean;
   received_at: string;
+  email_id: string | null;
+  last_event: string | null;
   html: string | null;
   text: string | null;
   reply_text: string | null;
 };
+export type StoredFile = { id: string; filename: string; size: number };
+export type DraftAuthor = { type: 'person' | 'api_key'; id: string; name: string } | null;
 export type DraftSummary = {
   id: string;
   type: 'reply' | 'standalone';
@@ -66,9 +74,10 @@ export type DraftSummary = {
   thread_id: string | null;
   reply_to_email_id: string | null;
   author: 'agent' | 'user';
+  created_by: DraftAuthor;
   needs_approval: boolean;
   updated_at: string;
-  attachments: { id: string; filename: string; size: number }[];
+  attachments: StoredFile[];
   snippet: string | null;
 };
 export type Draft = DraftSummary & { html: string | null; text: string | null };

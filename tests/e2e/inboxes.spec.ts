@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureUrl } from './origins';
+import { inboxIds, inboxTeam } from './inboxes-fixture';
 import { startInDeveloperView } from './workspace-view';
 
 const support = '00000000-0000-4000-8000-000000000901';
@@ -12,18 +13,38 @@ const message = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 const notice = (page: Page) => page.getByRole('region', { name: 'Notifications' });
 const param = (page: Page, name: string) => new URL(page.url()).searchParams.get(name);
 
+const file = (name: string) => ({
+  name,
+  mimeType: 'text/plain',
+  buffer: Buffer.from(`The content of ${name}`),
+});
+const picker = (page: Page) => page.getByLabel('Files to add');
+const files = (page: Page) => page.getByRole('list', { name: 'Files' }).getByRole('listitem');
+
 test.describe.configure({ mode: 'parallel' });
 test.use({ actionTimeout: 10_000 });
 
 type State = {
   sends: number;
-  drafts: { id: string; text: string | null }[];
-  agent: { auto_send: boolean; instructions: string | null };
+  drafts: { id: string; text: string | null; attachments: { filename: string }[] }[];
+  agent: {
+    auto_send: boolean;
+    include_read: boolean;
+    instructions: string | null;
+    actions: string[];
+  };
   threads: {
     id: string;
     folder: string;
     labels: string[];
-    emails: { to: string[]; cc: string[]; text: string; read: boolean }[];
+    assignee?: { email: string };
+    emails: {
+      to: string[];
+      cc: string[];
+      text: string;
+      read: boolean;
+      attachments: { filename: string }[];
+    }[];
   }[];
 };
 const state = async (page: Page) =>
@@ -36,6 +57,7 @@ async function start(page: Page, data: { empty?: boolean; viewer?: boolean } = {
   if (data.viewer)
     await page.request.post(`${fixtureUrl}/fixtures/platform`, { data: { viewer: true } });
   await page.request.post(`${fixtureUrl}/fixtures/inboxes`, { data });
+  await page.route('**/api/team', (route) => route.fulfill({ json: inboxTeam }));
   await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
@@ -74,6 +96,8 @@ test('shows which inbox needs somebody, and new mail without a reload', async ({
     .click();
   await expect(row(page, order)).toContainText('Unread');
   await expect(row(page, invoice)).toContainText('Needs approval');
+  await expect(row(page, invoice)).toContainText('Priya Raman');
+  await expect(row(page, order)).toContainText('The two blue ones.');
   await page.request.post(`${fixtureUrl}/fixtures/inboxes`, { data: { arrive: 'Just came in' } });
   await expect(page.getByText('Just came in')).toBeVisible({ timeout: 12_000 });
 });
@@ -92,8 +116,12 @@ test('keeps search, filters and the open conversation in the address', async ({ 
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Invoice for October' })).toBeHidden();
 
+  await page.getByRole('searchbox', { name: 'Search mail' }).fill('inv');
+  await expect(page.locator('[data-row]')).toHaveCount(1);
+  await expect(row(page, invoice)).toBeVisible();
   await page.getByRole('searchbox', { name: 'Search mail' }).fill('zzz');
   await expect(page.getByText('Nothing found for “zzz”')).toBeVisible();
+  await expect(page.getByText(/beginning of each word/)).toBeVisible();
   await button(page, 'Clear the search').click();
   await expect(page.locator('[data-row]')).toHaveCount(3);
   await button(page, 'Filter').click();
@@ -151,7 +179,7 @@ test('keeps an answer while it is written and sends it once', async ({ page }) =
   await expect(message(page)).toHaveText('Two new cups are on the way. j e r');
   await message(page).click();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('heading', { name: 'Draft, not sent' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your draft, not sent' })).toBeVisible();
   await button(page, 'Continue writing').click();
   await expect(message(page)).toHaveText('Two new cups are on the way. j e r');
   await button(page, /^Send/).evaluate((element: HTMLButtonElement) => {
@@ -162,7 +190,11 @@ test('keeps an answer while it is written and sends it once', async ({ page }) =
   const found = await state(page);
   expect(found.sends).toBe(1);
   const last = found.threads.find((item) => item.id === order)!.emails.at(-1)!;
-  expect(last).toMatchObject({ to: ['ana@example.test'], cc: ['ben@example.test'] });
+  expect(last).toMatchObject({
+    to: ['Ana Customer <ana@example.test>'],
+    cc: ['Ben Stock <ben@example.test>'],
+  });
+  await expect(row(page, order)).toContainText('Ana Customer');
   expect(found.drafts).toHaveLength(1);
 });
 
@@ -232,6 +264,7 @@ test('lets a person read, edit and send what the assistant wrote', async ({ page
   await page.locator('[data-row]').click();
   const card = page.getByRole('region', { name: 'Answer waiting for approval' });
   await expect(card.getByText('The invoice is in your account now.')).toBeVisible();
+  await expect(card.getByText(/with the API key “Answer robot”/)).toBeVisible();
   expect((await state(page)).sends).toBe(0);
   await card.getByRole('button', { name: 'Edit' }).click();
   await message(page).click();
@@ -274,13 +307,131 @@ test('says what sending without approval means before it is on', async ({ page }
   await alone.click();
   await question.getByRole('button', { name: 'Send without approval' }).click();
   await expect(alone).toBeChecked();
+  await expect(panel.getByRole('checkbox', { name: /Forward/ })).toBeHidden();
+  await expect(panel.getByRole('region', { name: 'Node code' })).toContainText(inboxIds.urgent);
+  await expect(panel.getByRole('region', { name: 'Node code' })).toContainText(
+    'claim.instructions',
+  );
+  await panel.getByRole('checkbox', { name: 'Archive' }).click();
+  await panel.getByRole('checkbox', { name: /mail that somebody has read/ }).click();
   await panel.getByLabel('Instructions').fill('Never promise a refund.');
   await button(page, 'Save assistant').click();
   await expect(panel).toBeHidden();
   expect((await state(page)).agent).toMatchObject({
     auto_send: true,
+    include_read: true,
+    actions: ['draft_reply', 'archive'],
     instructions: 'Never promise a refund.',
   });
+});
+
+test('gives a conversation to somebody and takes it back', async ({ page }) => {
+  await start(page);
+  await page.goto(`/inboxes/${support}?thread=${order}`);
+  await expect(page.getByRole('heading', { name: 'Order 48213 arrived broken' })).toBeVisible();
+  await page.keyboard.press('i');
+  const people = page.getByRole('menuitemradio');
+  await expect(people).toHaveText([/Browser Tester \(you\)$/, /Tess Stock$/]);
+  await page.keyboard.press('Enter');
+  await expect(row(page, order)).toContainText('Assigned to Browser Tester');
+  await expect(page.getByText('Assigned to you')).toBeVisible();
+  expect((await thread(page, order)).assignee?.email).toBe('tester@example.test');
+  await button(page, 'Filter').click();
+  const mine = page.getByRole('combobox', { name: 'Assigned to' });
+  await mine.click();
+  await page.getByRole('option', { name: 'Browser Tester (you)' }).click();
+  await expect(page.locator('[data-row]')).toHaveCount(1);
+  expect(param(page, 'assignee')).toBe('tester@example.test');
+  await mine.click();
+  await page.getByRole('option', { name: 'Nobody' }).click();
+  await expect(page.locator('[data-row]')).toHaveCount(2);
+  await expect(row(page, order)).toBeHidden();
+  await expect(page.locator('[data-slot="select-item"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(mine).toBeHidden();
+  await button(page, 'Remove filter Assigned to nobody').click();
+  await expect(page.locator('[data-row]')).toHaveCount(3);
+  await button(page, 'Assigned to Browser Tester').click();
+  await page.getByRole('menuitemradio', { name: 'Tess Stock' }).click();
+  await expect(row(page, order)).toContainText('Assigned to Tess Stock');
+  await button(page, 'Assigned to Tess Stock').click();
+  await page.getByRole('menuitemradio', { name: 'Nobody' }).click();
+  await expect(row(page, order)).not.toContainText('Assigned');
+  expect((await thread(page, order)).assignee).toBeUndefined();
+});
+
+test('says when an answer bounced and links to it in the log', async ({ page }) => {
+  await start(page);
+  await page.goto(`/inboxes/${support}?thread=${order}`);
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const answer = conversation.getByRole('article', { name: 'Email from Acme Support' });
+  await expect(answer).toContainText('Bounced');
+  await answer.getByRole('button').click();
+  await expect(answer.getByText('This email bounced')).toBeVisible();
+  await expect(answer.getByRole('link', { name: 'See what happened' })).toHaveAttribute(
+    'href',
+    '/emails/00000000-0000-4000-8000-000000000922',
+  );
+  await page.goto(`/inboxes/${support}?thread=${invoice}`);
+  await button(page, 'Send answer').click();
+  await expect(conversation.getByRole('link', { name: 'Delivered' })).toBeVisible();
+});
+
+test('adds, opens and removes the files of a draft one at a time', async ({ page }) => {
+  await start(page);
+  const replaced: unknown[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'PATCH' || !request.url().includes('/drafts/')) return;
+    if ('attachments' in request.postDataJSON()) replaced.push(request.url());
+  });
+  await page.goto(`/inboxes/${support}?thread=${order}&write=reply`);
+  await expect(message(page)).toBeVisible();
+  await picker(page).setInputFiles([file('one.txt'), file('two.txt')]);
+  await expect(button(page, 'Remove two.txt')).toBeVisible();
+  const stored = async () =>
+    (await state(page)).drafts[0]!.attachments.map(({ filename }) => filename);
+  expect(await stored()).toEqual(['one.txt', 'two.txt']);
+  await page.reload();
+  await expect(files(page)).toHaveCount(2);
+  await picker(page).setInputFiles(file('three.txt'));
+  await expect(button(page, 'Remove three.txt')).toBeVisible();
+  await button(page, 'Remove one.txt').click();
+  await expect.poll(stored).toEqual(['two.txt', 'three.txt']);
+  await picker(page).setInputFiles(file('refused.bin'));
+  await expect(page.getByText('refused.bin was not added')).toBeVisible();
+  await expect(files(page)).toHaveCount(2);
+  const opened = page.waitForRequest('https://files.example.test/**');
+  await page.route('https://files.example.test/**', (route) =>
+    route.fulfill({ headers: { 'content-disposition': 'attachment' }, body: 'two' }),
+  );
+  await button(page, 'Download two.txt').click();
+  expect((await opened).url()).toContain('two.txt');
+  await message(page).pressSequentially('Here they are');
+  await button(page, /^Send/).click();
+  await expect(notice(page).getByText(/^Sent to/)).toBeVisible();
+  expect((await thread(page, order)).emails.at(-1)!.attachments).toHaveLength(2);
+  expect(replaced).toEqual([]);
+});
+
+test('starts a new message with a file and forwards one with a file', async ({ page }) => {
+  await start(page);
+  await page.goto(`/inboxes/${support}?write=new`);
+  await expect(message(page)).toBeVisible();
+  await picker(page).setInputFiles(file('plan.txt'));
+  await expect.poll(() => param(page, 'draft')).toBeTruthy();
+  await expect(button(page, 'Download plan.txt')).toBeVisible();
+  await button(page, 'Remove plan.txt').click();
+  await expect.poll(async () => (await state(page)).drafts[0]!.attachments).toEqual([]);
+  await page.goto(`/inboxes/${support}?thread=${order}&write=forward`);
+  await picker(page).setInputFiles(file('note.txt'));
+  await expect(button(page, 'Remove note.txt')).toBeVisible();
+  await page.getByRole('textbox', { name: 'To' }).fill('stock@example.test');
+  await page.keyboard.press('Enter');
+  await button(page, /^Send/).click();
+  await expect(notice(page).getByText('Sent to stock@example.test')).toBeVisible();
+  expect((await thread(page, order)).emails.at(-1)!.attachments).toMatchObject([
+    { filename: 'note.txt' },
+  ]);
 });
 
 test('works from the keyboard and never while somebody types', async ({ page }) => {
@@ -359,9 +510,9 @@ test('goes from the list to the conversation to the answer on a phone', async ({
 test('lets a viewer read and nothing else', async ({ page }) => {
   await start(page, { viewer: true });
   await page.goto(`/inboxes/${support}?thread=${invoice}`);
-  await expect(page.getByText('We did not get the invoice.')).toBeVisible();
+  await expect(page.getByRole('article').getByText('We did not get the invoice.')).toBeVisible();
   await expect(page.getByText('The invoice is in your account now.')).toBeVisible();
-  for (const name of [/^Reply/, /^New message/, 'Send answer', 'Archive', 'Label'])
+  for (const name of [/^Reply/, /^New message/, 'Send answer', 'Archive', 'Label', 'Assign'])
     await expect(button(page, name)).toBeHidden();
   await page.keyboard.press('r');
   await page.keyboard.press('e');

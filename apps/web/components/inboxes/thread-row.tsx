@@ -7,7 +7,7 @@ import { Badge } from '../ds/badge';
 import live from '../ds/live-rows.module.css';
 import type { DraftSummary, MailFolder, Thread } from './data';
 import { LabelChip } from './label-chip';
-import { counterpart, readPerson } from './people';
+import { counterpart, otherWriter, readPerson } from './people';
 import styles from './thread-list.module.css';
 import { mailTime } from './words';
 
@@ -27,6 +27,7 @@ export function ListRow({
   arrived = false,
   name,
   at,
+  aside,
   onOpen,
   children,
 }: {
@@ -37,6 +38,7 @@ export function ListRow({
   arrived?: boolean;
   name: string;
   at: string;
+  aside?: ReactNode;
   onOpen: () => void;
   children: ReactNode;
 }) {
@@ -58,9 +60,12 @@ export function ListRow({
           {arrived && <span className={live.tint} aria-hidden="true" />}
           <Avatar name={name} size="md" decorative className={styles.face} />
           <span className={styles.words}>{children}</span>
-          <time dateTime={at} title={date(at)} className={styles.time}>
-            {mailTime(at)}
-          </time>
+          <span className={styles.side}>
+            <time dateTime={at} title={date(at)} className={styles.time}>
+              {mailTime(at)}
+            </time>
+            {aside}
+          </span>
           {unread && <span className={styles.dot} aria-hidden="true" />}
         </Link>
       </div>
@@ -98,6 +103,14 @@ export function ThreadRow({
       arrived={arrived}
       name={person.name}
       at={thread.received_at}
+      aside={
+        thread.assignee && (
+          <span title={`Assigned to ${thread.assignee.name}`}>
+            <span className="visually-hidden">Assigned to {thread.assignee.name}</span>
+            <Avatar name={thread.assignee.name} size="sm" decorative className={styles.assignee} />
+          </span>
+        )
+      }
       onOpen={onOpen}
     >
       {!thread.read && <span className="visually-hidden">Unread. </span>}
@@ -117,6 +130,7 @@ export function ThreadRow({
         <span className={styles.subjectText}>{thread.subject || '(No subject)'}</span>
         {thread.has_attachment && <Paperclip size={14} role="img" aria-label="Has files" />}
       </span>
+      {thread.snippet && <span className={styles.snippet}>{thread.snippet}</span>}
       {marks && (
         <span className={styles.marks}>
           {waiting ? (
@@ -147,16 +161,19 @@ export function ThreadRow({
 
 export function DraftRow({
   draft,
+  me,
   href,
   selected,
   onOpen,
 }: {
   draft: DraftSummary;
+  me: string | undefined;
   href: string;
   selected: boolean;
   onOpen: () => void;
 }) {
   const first = draft.to[0];
+  const writer = otherWriter(draft.created_by, me);
   const name = first ? readPerson(first).name : 'Nobody yet';
   return (
     <ListRow
@@ -179,6 +196,7 @@ export function DraftRow({
         </span>
         {draft.attachments.length > 0 && <Paperclip size={14} role="img" aria-label="Has files" />}
       </span>
+      {writer && <span className={styles.snippet}>Written by {writer}</span>}
     </ListRow>
   );
 }

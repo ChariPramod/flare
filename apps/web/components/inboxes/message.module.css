@@ -106,6 +106,10 @@ button.heading {
   padding: var(--spacing-1) var(--spacing-5) var(--spacing-5)
     calc(var(--spacing-5) + var(--spacing-8) + var(--spacing-3));
 }
+.delivery {
+  align-self: flex-start;
+  font-size: var(--text-sm);
+}
 .files {
   display: flex;
   flex-wrap: wrap;
@@ -117,58 +121,9 @@ button.heading {
 .files li {
   max-width: 100%;
 }
-.file {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  max-width: min(100%, 300px);
-  min-height: 36px;
-  padding: var(--spacing-1) var(--spacing-3) var(--spacing-1) var(--spacing-2);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-raised);
-  color: var(--color-ink);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  transition: box-shadow var(--duration-1) var(--ease-soft);
-}
-.file:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.fileIcon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  color: var(--color-muted);
-}
-.fileName {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fileSize {
-  flex: none;
-  color: var(--color-muted);
-  font-family: var(--font-mono), monospace;
-  font-size: var(--text-xs);
-}
-.fileArrow {
-  flex: none;
-  color: var(--color-muted);
-}
 @media (hover: hover) and (pointer: fine) {
   .folded:hover {
     background: var(--color-subtle);
-  }
-  .file:hover {
-    box-shadow: var(--shadow-raised-hover);
-  }
-}
-@media (pointer: coarse) {
-  .file {
-    min-height: 44px;
   }
 }
 @container conversation (max-width: 519px) {

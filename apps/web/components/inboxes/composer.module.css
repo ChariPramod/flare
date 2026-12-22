@@ -132,10 +132,18 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.files {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
+.fileName {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fileName:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-focus);
 }
 .foot {
   display: flex;
@@ -162,6 +170,10 @@
   width: 100%;
 }
 @media (hover: hover) and (pointer: fine) {
+  .fileName:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
   .summary:hover {
     background: var(--color-subtle);
   }

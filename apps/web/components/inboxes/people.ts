@@ -1,3 +1,5 @@
+import type { DraftAuthor, DraftSummary } from './data';
+
 export type Person = { name: string; address: string };
 
 export function readPerson(value: string): Person {
@@ -49,6 +51,15 @@ export function answerTo(
   return { to, others };
 }
 
+export function named(address: string, known: string[]) {
+  return (
+    known.find((value) => {
+      const person = readPerson(value);
+      return person.name !== person.address && same(person.address, address);
+    }) ?? address
+  );
+}
+
 export function listNames(values: string[], ours: (string | null)[], self: string) {
   const names = values.map((value) => {
     const person = readPerson(value);
@@ -57,4 +68,18 @@ export function listNames(values: string[], ours: (string | null)[], self: strin
   return names.length > 3
     ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} others`
     : names.join(', ');
+}
+
+export const otherWriter = (writer: DraftAuthor, me: string | undefined) =>
+  writer && me && writer.id !== me ? writer.name : '';
+
+export function draftTitle(
+  draft: Pick<DraftSummary, 'author' | 'needs_approval' | 'created_by'>,
+  me: string | undefined,
+) {
+  if (draft.needs_approval) return 'Your assistant wrote this answer';
+  if (draft.author === 'agent') return 'Draft from your assistant';
+  const writer = otherWriter(draft.created_by, me);
+  if (writer) return `Draft by ${writer}, not sent`;
+  return me && draft.created_by?.id === me ? 'Your draft, not sent' : 'Draft, not sent';
 }

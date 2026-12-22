@@ -63,12 +63,20 @@
   outline: none;
   box-shadow: none;
 }
+.assigned {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
 .labels {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-1);
 }
-.labelMenu {
+.pickMenu {
   min-width: 220px;
   max-height: min(420px, 60dvh);
   overflow-y: auto;

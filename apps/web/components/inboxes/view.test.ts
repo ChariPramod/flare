@@ -27,13 +27,13 @@ describe('the address of an inbox', () => {
 
   it('survives a round trip', () => {
     const view = read(
-      `folder=spam&q=order&from=ana&labels=${id},${other}&unread=yes&files=yes&start=2026-12-01&thread=${id}&write=reply&email=${other}`,
+      `folder=spam&q=order&from=ana&assignee=none&labels=${id},${other}&unread=yes&files=yes&start=2026-12-01&thread=${id}&write=reply&email=${other}`,
     );
     const params = new URLSearchParams(
       Object.entries(viewParams(view)).filter(([, value]) => value),
     );
     expect(readView(params)).toEqual(view);
-    expect(filterCount(view)).toBe(6);
+    expect(filterCount(view)).toBe(7);
   });
 
   it('clears a value with an empty one', () => {
@@ -46,8 +46,8 @@ describe('the address of an inbox', () => {
   });
 
   it('lists a folder without a search', () => {
-    expect(threadsQuery(read(`folder=archive&unread=yes&labels=${id}`), 50)).toBe(
-      `threads?limit=50&folders=archive&labels=${id}&read=false`,
+    expect(threadsQuery(read(`folder=archive&unread=yes&assignee=none&labels=${id}`), 50)).toBe(
+      `threads?limit=50&folders=archive&labels=${id}&assignee=none&read=false`,
     );
   });
 

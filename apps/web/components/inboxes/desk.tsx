@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, isMissing, useApi } from '../../lib/api';
+import { api, isMissing, useApi, type Session } from '../../lib/api';
 import { Button } from '../ds/button';
 import { CopyButton } from '../ds/copy-button';
 import { useDelayed } from '../ds/delayed';
@@ -168,6 +168,7 @@ function RowsSkeleton() {
           <span>
             <Skeleton shape="text" width={`${width - 20}%`} />
             <Skeleton shape="text" width={`${width + 20}%`} />
+            <Skeleton shape="text" width={`${width + 10}%`} />
           </span>
         </div>
       ))}
@@ -197,6 +198,7 @@ function Desk({
   const scrolled = useRef(0);
   const labels = useApi<Listed<AppliedLabel>>(`${inboxPath(inbox.id)}/labels?limit=100`, 30000);
   const stored = useApi<Listed<DraftSummary>>(`${inboxPath(inbox.id)}/drafts?limit=100`, 5000);
+  const me = useApi<Session>('session').data?.user.id;
   const known = labels.data?.data ?? [];
   const drafts = stored.data?.data;
   const toApprove = drafts?.filter((draft) => draft.needs_approval) ?? [];
@@ -360,6 +362,7 @@ function Desk({
               <DraftRow
                 key={draft.id}
                 draft={draft}
+                me={me}
                 href={hrefOf(entry.patch)}
                 selected={isCurrent(entry)}
                 onOpen={() => open(entry)}
@@ -391,7 +394,9 @@ function Desk({
           </Button>
         }
       >
-        {view.q ? 'Search finds whole words: “order” finds “order”, “ord” does not.' : null}
+        {view.q
+          ? 'Search looks at the beginning of each word: “ord” finds “order”, “der” does not.'
+          : null}
       </EmptyState>
     ) : (
       <Nothing folder={view.folder} />
@@ -611,6 +616,7 @@ function Desk({
       )}
       <Assistant
         inbox={inbox}
+        labels={known}
         writable={writable}
         open={panel === 'assistant'}
         onOpenChange={(on) => setPanel(on ? 'assistant' : null)}

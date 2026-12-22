@@ -1,78 +1,44 @@
 'use client';
-import {
-  Download,
-  Ellipsis,
-  Forward,
-  Paperclip,
-  Reply,
-  ReplyAll,
-  SquareArrowOutUpRight,
-} from 'lucide-react';
-import { useState } from 'react';
-import { api, date } from '../../lib/api';
+import { Ellipsis, Forward, Paperclip, Reply, ReplyAll, SquareArrowOutUpRight } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { date } from '../../lib/api';
 import { Avatar } from '../ds/avatar';
-import { IconButton } from '../ds/button';
-import { formatBytes } from '../ds/files';
+import { Banner } from '../ds/banner';
+import { Button, IconButton } from '../ds/button';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ds/menu';
-import { Spinner } from '../ds/spinner';
-import { toast } from '../ds/toast';
-import { message as words } from '../sending-parts';
-import type { Email, Listed, MailFile } from './data';
+import { TextLink } from '../ds/text-link';
+import { DeliveryPill } from '../sending-parts';
+import type { Email } from './data';
+import { FileButton } from './file-button';
 import { MailBody } from './mail-body';
 import styles from './message.module.css';
 import { listNames, readPerson } from './people';
-import { mailTime, splitQuote } from './words';
 import type { Write } from './view';
-import { useRouter } from 'next/navigation';
+import { deliveryOf, mailTime, splitQuote } from './words';
 
-type Stored = { id: string; filename: string | null; download_url: string };
+export const trouble = ({ last_event }: Email) =>
+  last_event !== null && deliveryOf(last_event).tone !== 'quiet';
 
-async function downloadUrl(email: Email, file: MailFile) {
-  if (email.direction === 'inbound')
-    return (await api<Stored>(`platform/emails/receiving/${email.id}/attachments/${file.id}`))
-      .download_url;
-  const stored = await api<Listed<Stored>>(`platform/emails/${email.id}/attachments?limit=100`);
-  const found =
-    stored.data.find(({ id }) => id === file.id) ??
-    stored.data.find(({ filename }) => filename === file.filename);
-  if (!found) throw new Error('This file is no longer stored.');
-  return found.download_url;
-}
-
-function FileButton({ email, file }: { email: Email; file: MailFile }) {
-  const [busy, setBusy] = useState(false);
-  const name = file.filename || 'Unnamed file';
-  const save = async () => {
-    setBusy(true);
-    try {
-      const link = document.createElement('a');
-      link.href = await downloadUrl(email, file);
-      link.rel = 'noopener noreferrer';
-      link.click();
-    } catch (error) {
-      toast.error(`${name} could not be downloaded`, { description: words(error) });
-    } finally {
-      setBusy(false);
-    }
-  };
+function DeliveryState({ event, href }: { event: string; href: string }) {
+  const { tone, title, detail } = deliveryOf(event);
+  if (tone === 'quiet')
+    return (
+      <TextLink variant="quiet" href={href} className={styles.delivery}>
+        {title}
+      </TextLink>
+    );
   return (
-    <button
-      type="button"
-      aria-label={`Download ${name}`}
-      aria-busy={busy || undefined}
-      disabled={busy}
-      className={styles.file}
-      onClick={() => void save()}
+    <Banner
+      tone={tone}
+      title={title}
+      action={
+        <Button size="sm" variant="outline" href={href}>
+          See what happened
+        </Button>
+      }
     >
-      <span className={styles.fileIcon}>
-        {busy ? <Spinner size={16} label={null} /> : <Paperclip size={16} aria-hidden="true" />}
-      </span>
-      <span title={name} className={styles.fileName}>
-        {name}
-      </span>
-      {file.size !== null && <span className={styles.fileSize}>{formatBytes(file.size)}</span>}
-      <Download size={14} aria-hidden="true" className={styles.fileArrow} />
-    </button>
+      {detail}
+    </Banner>
   );
 }
 
@@ -94,6 +60,10 @@ export function Message({
   const router = useRouter();
   const sender = readPerson(email.from);
   const sent = email.direction === 'outbound';
+  const record = sent ? email.email_id && `/emails/${email.email_id}` : `/inbound/${email.id}`;
+  const files = sent
+    ? `platform/emails/${email.email_id}/attachments`
+    : `platform/emails/receiving/${email.id}/attachments`;
   const when = (
     <time dateTime={email.received_at} title={date(email.received_at)} className={styles.when}>
       {open ? date(email.received_at) : mailTime(email.received_at)}
@@ -110,6 +80,7 @@ export function Message({
             {splitQuote(email.text, email.reply_text).own.slice(0, 200) || 'No text'}
           </span>
           {email.attachments.length > 0 && <Paperclip size={14} aria-label="Has files" />}
+          {trouble(email) && <DeliveryPill status={email.last_event!} />}
           {when}
         </button>
       </article>
@@ -131,6 +102,9 @@ export function Message({
         </span>
       </span>
     </>
+  );
+  const delivery = email.last_event && record && (
+    <DeliveryState event={email.last_event} href={record} />
   );
   return (
     <article
@@ -165,29 +139,33 @@ export function Message({
                 <MenuItem icon={<Forward size={16} />} onSelect={() => onWrite('forward')}>
                   Forward
                 </MenuItem>
-                <MenuSeparator />
+                {record && <MenuSeparator />}
               </>
             )}
-            <MenuItem
-              icon={<SquareArrowOutUpRight size={16} />}
-              onSelect={() => router.push(`/${sent ? 'emails' : 'inbound'}/${email.id}`)}
-            >
-              {sent ? 'Open delivery details' : 'Open the received record'}
-            </MenuItem>
+            {record && (
+              <MenuItem
+                icon={<SquareArrowOutUpRight size={16} />}
+                onSelect={() => router.push(record)}
+              >
+                {sent ? 'Open delivery details' : 'Open the received record'}
+              </MenuItem>
+            )}
           </MenuContent>
         </Menu>
       </header>
       <div className={styles.content}>
+        {trouble(email) && delivery}
         <MailBody email={email} />
         {email.attachments.length > 0 && (
           <ul aria-label="Files" className={styles.files}>
             {email.attachments.map((file) => (
               <li key={file.id}>
-                <FileButton email={email} file={file} />
+                <FileButton path={`${files}/${file.id}`} {...file} />
               </li>
             ))}
           </ul>
         )}
+        {!trouble(email) && delivery}
       </div>
     </article>
   );

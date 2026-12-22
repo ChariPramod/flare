@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, useApi } from '../../lib/api';
+import { api, isMissing, useApi, type Session } from '../../lib/api';
 import { Button, IconButton } from '../ds/button';
 import { ConfirmDialog } from '../ds/dialog';
 import { formatBytes } from '../ds/files';
@@ -40,10 +40,20 @@ import {
   type Draft,
   type DraftSummary,
   type Email,
+  type DraftAuthor,
   type Inbox,
+  type StoredFile,
 } from './data';
-import { draftStore, savedForward, saveForward, type DraftFile, type Writing } from './draft-store';
-import { answerTo, listNames, readPerson } from './people';
+import {
+  draftStore,
+  savedForward,
+  saveForward,
+  type DraftFile,
+  type Upload,
+  type Writing,
+} from './draft-store';
+import { downloadFile } from './file-button';
+import { answerTo, listNames, named, otherWriter, readPerson } from './people';
 import type { Write } from './view';
 import { isBlank, richToMail, richToText, textToRich } from './words';
 
@@ -59,9 +69,15 @@ export type ComposerProps = {
   onClose: () => void;
   onSent: (to: string[]) => void;
 };
-type Start = { id: string; writing: Writing; byAgent: boolean };
+type Start = {
+  id: string;
+  writing: Writing;
+  files: DraftFile[];
+  byAgent: boolean;
+  writer: DraftAuthor;
+};
 
-const nothing: Writing = { to: [], cc: [], bcc: [], subject: '', nodes: [], files: [] };
+const nothing: Writing = { to: [], cc: [], bcc: [], subject: '', nodes: [] };
 const addresses = (values: string[]) => values.map((value) => readPerson(value).address);
 const squeeze = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
 
@@ -77,16 +93,13 @@ function fromDraft(draft: Draft): Writing {
     bcc: addresses(draft.bcc),
     subject: draft.subject ?? '',
     nodes: draftNodes(draft),
-    files:
-      draftStore.files(draft.id) ??
-      draft.attachments.map((file) => ({
-        id: file.id,
-        name: file.filename,
-        size: file.size,
-        type: '',
-      })),
   };
 }
+const storedFile = ({ id, filename, size }: StoredFile): DraftFile => ({
+  id,
+  name: filename,
+  size,
+});
 
 export function Composer(props: ComposerProps) {
   const { inbox, write, answer, stored, draft } = props;
@@ -105,20 +118,32 @@ export function Composer(props: ComposerProps) {
     const load = async (): Promise<Start> => {
       await draftStore.settle(place);
       const kept = draftStore.read(place);
-      if (kept) return { ...kept, byAgent: false };
+      const blank = { id: '', files: [], byAgent: false, writer: null };
       if (write === 'forward')
-        return { id: '', byAgent: false, writing: { ...nothing, ...savedForward(place) } };
-      if (known) {
-        const found = await api<Draft>(draftPath(inbox.id, known));
-        return { id: known, byAgent: found.author === 'agent', writing: fromDraft(found) };
+        return {
+          ...blank,
+          writing: kept?.writing ?? { ...nothing, ...savedForward(place) },
+          files: draftStore.forwardFiles(place),
+        };
+      const id = kept ? kept.id : known;
+      if (id) {
+        const found = await api<Draft>(draftPath(inbox.id, id)).catch((problem) => {
+          if (kept) return undefined;
+          throw problem;
+        });
+        if (found)
+          return {
+            id,
+            byAgent: found.author === 'agent',
+            writer: found.created_by,
+            files: found.attachments.map(storedFile),
+            writing: kept?.writing ?? fromDraft(found),
+          };
       }
-      if (!answer) return { id: '', byAgent: false, writing: nothing };
+      if (kept) return { ...blank, ...kept };
+      if (!answer) return { ...blank, writing: nothing };
       const { to, others } = answerTo(answer.email, ours);
-      return {
-        id: '',
-        byAgent: false,
-        writing: { ...nothing, to, cc: write === 'all' ? others : [] },
-      };
+      return { ...blank, writing: { ...nothing, to, cc: write === 'all' ? others : [] } };
     };
     load().then(
       (value) => !stopped && setStart(value),
@@ -157,6 +182,12 @@ const readContent = (file: File) =>
     reader.onerror = () => reject(new Error(`${file.name} could not be read.`));
     reader.readAsDataURL(file);
   });
+
+const readUpload = async (file: File): Promise<Upload> => ({
+  filename: file.name,
+  content: await readContent(file),
+  ...(file.type && { content_type: file.type }),
+});
 
 function Tool({
   label,
@@ -246,28 +277,36 @@ function Editor({
   const forward = write === 'forward';
   const standalone = write === 'new';
   const [writing, setWriting] = useState(start.writing);
+  const [files, setFiles] = useState(start.files);
   const [expanded, setExpanded] = useState(standalone || forward);
   const [copies, setCopies] = useState(start.writing.cc.length > 0 || start.writing.bcc.length > 0);
   const [error, setError] = useState<{ title: string; reason: unknown }>();
   const [sending, setSending] = useState(false);
   const [asking, setAsking] = useState(false);
   const latest = useRef(start.writing);
+  const held = useRef(start.files);
   const id = useRef(start.id);
   const finished = useRef(false);
   const busy = useRef(false);
   const mounted = useRef(false);
   const dirty = useRef(Boolean(draftStore.read(place)));
-  const filesChanged = useRef(dirty.current && start.writing.files.some((file) => file.content));
   const submission = useRef<{ body: string; key: string }>(undefined);
   const tools = useRef<TextTools>(null);
   const picker = useRef<HTMLInputElement>(null);
   const limits = useApi<{ attachment_max_bytes?: number }>('email-capabilities').data;
   const ours = [inbox.email_address, inbox.receiving_address];
+  const session = useApi<Session>('session').data;
+  const writer = otherWriter(start.writer, session?.user.id);
   const others = answer ? answerTo(answer.email, ours).others : [];
+
+  const known = answer
+    ? [answer.email.from, ...answer.email.to, ...answer.email.cc, ...answer.email.reply_to]
+    : [];
 
   const bodyOf = (value: Writing) => {
     const blank = isBlank(value.nodes);
-    const good = (list: string[]) => list.filter((address) => !emailProblem(address));
+    const good = (list: string[]) =>
+      list.filter((address) => !emailProblem(address)).map((address) => named(address, known));
     return {
       to: good(value.to),
       cc: good(value.cc),
@@ -277,13 +316,31 @@ function Editor({
       text: blank ? null : richToText(value.nodes),
     };
   };
-  const attached = (files: DraftFile[]) =>
-    files.flatMap(({ name, type, content }) =>
-      content === undefined
-        ? []
-        : [{ filename: name, content, ...(type && { content_type: type }) }],
-    );
+  const showFiles = (update: (files: DraftFile[]) => DraftFile[]) => {
+    held.current = update(held.current);
+    setFiles(held.current);
+    if (forward) draftStore.keepForwardFiles(place, held.current);
+  };
 
+  const create = async (value: Writing, first?: Upload) => {
+    const body = bodyOf(value);
+    const created = await api<{ id: string }>(`${inboxPath(inbox.id)}/drafts`, 'POST', {
+      ...(answer && { thread_id: answer.thread, reply_to_email_id: answer.email.id }),
+      ...body,
+      ...(first && { attachments: [first] }),
+    });
+    if (answer) {
+      const found = await api<Draft>(draftPath(inbox.id, created.id));
+      if (squeeze(found.text) !== squeeze(body.text))
+        throw new Error(
+          'Somebody started another answer to this email. Copy your text, then close and open the answer again to see theirs.',
+        );
+    }
+    id.current = created.id;
+    const kept = draftStore.read(place);
+    if (kept) draftStore.keep(place, { ...kept, id: created.id });
+    if (standalone && mounted.current) onDraft(created.id);
+  };
   const store = async (value: Writing) => {
     if (finished.current || !dirty.current) return;
     if (forward) {
@@ -292,31 +349,14 @@ function Editor({
       return;
     }
     const body = bodyOf(value);
-    const withFiles = filesChanged.current;
     const empty =
-      !body.html && !body.subject && !value.files.length && (!standalone || !body.to.length);
+      !body.html && !body.subject && !held.current.length && (!standalone || !body.to.length);
     if (empty && (!id.current || standalone)) return;
-    const files = withFiles ? { attachments: attached(value.files) } : {};
-    if (id.current) await api(draftPath(inbox.id, id.current), 'PATCH', { ...body, ...files });
+    if (id.current) await api(draftPath(inbox.id, id.current), 'PATCH', body);
     else {
-      const created = await api<{ id: string }>(`${inboxPath(inbox.id)}/drafts`, 'POST', {
-        ...(answer && { thread_id: answer.thread, reply_to_email_id: answer.email.id }),
-        ...body,
-        ...files,
-      });
-      if (answer) {
-        const found = await api<Draft>(draftPath(inbox.id, created.id));
-        if (squeeze(found.text) !== squeeze(body.text))
-          throw new Error(
-            'Somebody started another answer to this email. Copy your text, then close and open the answer again to see theirs.',
-          );
-      }
-      id.current = created.id;
-      if (standalone && mounted.current) onDraft(created.id);
+      await create(value);
       void client.invalidateQueries({ queryKey: ['api'] });
     }
-    if (withFiles && latest.current.files === value.files) filesChanged.current = false;
-    if (value.files.length) draftStore.keepFiles(id.current, value.files);
     if (latest.current === value) {
       dirty.current = false;
       draftStore.drop(place);
@@ -346,7 +386,8 @@ function Editor({
 
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
-      if (dirty.current && !finished.current && !forward) event.preventDefault();
+      if (finished.current || forward) return;
+      if (dirty.current || held.current.some((file) => file.adding)) event.preventDefault();
     };
     window.addEventListener('beforeunload', guard);
     return () => window.removeEventListener('beforeunload', guard);
@@ -371,7 +412,9 @@ function Editor({
       ? `Check the address ${wrong}.`
       : !forward && isBlank(writing.nodes)
         ? 'Write something first.'
-        : '';
+        : files.some((file) => file.adding)
+          ? 'Files are still being added.'
+          : '';
 
   const send = async () => {
     if (busy.current || blocker) return;
@@ -386,7 +429,7 @@ function Editor({
         value.bcc,
         value.subject,
         value.nodes,
-        value.files.map((file) => file.id),
+        held.current.map((file) => file.id),
       ]);
       if (submission.current?.body !== content)
         submission.current = { body: content, key: crypto.randomUUID() };
@@ -400,7 +443,9 @@ function Editor({
             ...people,
             ...(subject && { subject }),
             ...(html && { html, text }),
-            ...(value.files.length && { attachments: attached(value.files) }),
+            ...(held.current.length && {
+              attachments: held.current.map(({ upload }) => upload),
+            }),
           },
           key,
         );
@@ -410,7 +455,7 @@ function Editor({
         await api(`${draftPath(inbox.id, id.current)}/send`, 'POST', {}, key);
       }
       finished.current = true;
-      draftStore.forget(place, id.current);
+      draftStore.forget(place);
       await client.invalidateQueries({ queryKey: ['api'] });
       onSent(value.to);
     } catch (reason) {
@@ -430,18 +475,40 @@ function Editor({
       finished.current = false;
       throw reason;
     }
-    draftStore.forget(place, id.current);
+    draftStore.forget(place);
     void client.invalidateQueries({ queryKey: ['api'] });
     toast.success(forward ? 'Text discarded' : 'Draft discarded');
     onClose();
   };
-  const untouched = isBlank(writing.nodes) && !writing.files.length && !id.current;
+  const untouched = isBlank(writing.nodes) && !files.length && !id.current;
 
+  const upload = async (file: File, row: string) => {
+    const input = await readUpload(file);
+    const gone = () => finished.current || !held.current.some((item) => item.id === row);
+    if (gone()) return;
+    let stored: StoredFile | undefined;
+    if (standalone && !id.current) {
+      await create(latest.current, input);
+      stored = (await api<Draft>(draftPath(inbox.id, id.current))).attachments[0];
+    } else {
+      if (!id.current) await create(latest.current);
+      stored = await api<StoredFile>(
+        `${draftPath(inbox.id, id.current)}/attachments`,
+        'POST',
+        input,
+      );
+    }
+    if (stored && gone() && !finished.current)
+      await api(`${draftPath(inbox.id, id.current)}/attachments/${stored.id}`, 'DELETE');
+    else
+      showFiles((list) =>
+        list.flatMap((item) => (item.id !== row ? [item] : stored ? [storedFile(stored)] : [])),
+      );
+    void client.invalidateQueries({ queryKey: ['api'] });
+  };
   const addFiles = async (chosen: File[]) => {
     if (!chosen.length) return;
-    const kept = latest.current.files.filter((file) => file.content !== undefined);
-    const lost = latest.current.files.length - kept.length;
-    const total = [...kept, ...chosen].reduce((sum, file) => sum + file.size, 0);
+    const total = [...held.current, ...chosen].reduce((sum, file) => sum + file.size, 0);
     const max = limits?.attachment_max_bytes;
     if (max && total > max)
       return setError({
@@ -450,35 +517,37 @@ function Editor({
           `Together the files are ${formatBytes(total)}. The limit is ${formatBytes(max)}.`,
         ),
       });
-    try {
-      const added = await Promise.all(
-        chosen.map(async (file) => ({
-          id: crypto.randomUUID(),
-          name: file.name,
-          size: file.size,
-          type: file.type,
-          content: await readContent(file),
-        })),
-      );
-      filesChanged.current = true;
-      setError(undefined);
-      change({ files: [...kept, ...added] });
-      if (lost)
-        toast.info('The files saved earlier were replaced', {
-          description: 'Add them again if this email still needs them.',
-        });
-    } catch (reason) {
-      setError({ title: 'The file was not added', reason });
-    }
+    setError(undefined);
+    const rows = chosen.map((file) => ({
+      file,
+      row: { id: crypto.randomUUID(), name: file.name, size: file.size, adding: true },
+    }));
+    showFiles((list) => [...list, ...rows.map(({ row }) => row)]);
+    for (const { file, row } of rows)
+      try {
+        if (forward) {
+          const ready = { ...row, adding: false, upload: await readUpload(file) };
+          showFiles((list) => list.map((item) => (item.id === row.id ? ready : item)));
+        } else await draftStore.queue(place, () => upload(file, row.id));
+      } catch (reason) {
+        showFiles((list) => list.filter((item) => item.id !== row.id));
+        setError({ title: `${file.name} was not added`, reason });
+      }
   };
-  const removeFile = (file: string) => {
-    const found = latest.current.files.find((item) => item.id === file);
-    filesChanged.current = true;
-    change({
-      files: latest.current.files.filter(
-        (item) => item.id !== file && (found?.content !== undefined || item.content !== undefined),
-      ),
-    });
+  const removeFile = async (file: string) => {
+    const found = held.current.find((item) => item.id === file);
+    showFiles((list) => list.filter((item) => item.id !== file));
+    if (!found || forward || found.adding) return;
+    try {
+      await draftStore.queue(place, () =>
+        api(`${draftPath(inbox.id, id.current)}/attachments/${file}`, 'DELETE'),
+      );
+      void client.invalidateQueries({ queryKey: ['api'] });
+    } catch (reason) {
+      if (isMissing(reason)) return;
+      showFiles((list) => [...list, found]);
+      setError({ title: `${found.name} was not removed`, reason });
+    }
   };
   const everyone = others.every((address) => writing.cc.includes(address));
   const mode = everyone ? 'all' : 'reply';
@@ -598,6 +667,9 @@ function Editor({
           Your assistant wrote this. Change what you like before it goes out.
         </p>
       )}
+      {!start.byAgent && writer && (
+        <p className={styles.agent}>{writer} started this draft. You are changing the same one.</p>
+      )}
       {expanded ? (
         <div className={styles.people}>{people}</div>
       ) : (
@@ -632,24 +704,33 @@ function Editor({
             The original email and its files are added below your note.
           </p>
         )}
-        {writing.files.length > 0 && (
-          <div className={styles.files}>
-            <UploadList
-              label="Files"
-              items={writing.files.map(({ id: file, name, size }) => ({
-                id: file,
-                name,
-                size,
-                state: 'done' as const,
-              }))}
-              onRemove={removeFile}
-            />
-            {writing.files.some((file) => file.content === undefined) && (
-              <p className={styles.quiet}>
-                These files were saved earlier. Adding or removing one replaces all of them.
-              </p>
-            )}
-          </div>
+        {files.length > 0 && (
+          <UploadList
+            label="Files"
+            items={files.map(({ id: file, name, size, adding }) => ({
+              id: file,
+              name,
+              size,
+              state: adding ? 'uploading' : 'done',
+              title:
+                adding || forward ? undefined : (
+                  <button
+                    type="button"
+                    aria-label={`Download ${name}`}
+                    className={styles.fileName}
+                    onClick={() =>
+                      void downloadFile(
+                        `${draftPath(inbox.id, id.current)}/attachments/${file}`,
+                        name,
+                      )
+                    }
+                  >
+                    {name}
+                  </button>
+                ),
+            }))}
+            onRemove={(file) => void removeFile(file)}
+          />
         )}
         <ProblemBanner title={error?.title} error={error?.reason} />
       </div>

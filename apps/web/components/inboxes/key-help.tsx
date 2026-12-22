@@ -13,6 +13,7 @@ const keys: [string, string[], boolean?][] = [
   ['Send', ['⌘', '↵'], true],
   ['Archive, or move to the inbox', ['E'], true],
   ['Mark as unread', ['U'], true],
+  ['Assign', ['I'], true],
   ['Label', ['L'], true],
   ['Move to the trash', ['#'], true],
   ['New message', ['N'], true],

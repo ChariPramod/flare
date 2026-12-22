@@ -19,6 +19,7 @@ import { ProblemBanner, ReadOnly, Waiting } from '../sending-parts';
 import { answerSamples } from './assistant-samples';
 import styles from './assistant.module.css';
 import { inboxPath, type Inbox } from './data';
+import type { AppliedLabel } from './labels';
 
 const tones = [
   ['concise_professional', 'Short and professional'],
@@ -28,7 +29,6 @@ const tones = [
 ] as const;
 const actions = [
   ['draft_reply', 'Write answers'],
-  ['forward_thread', 'Forward conversations'],
   ['add_labels', 'Add labels'],
   ['assign_thread', 'Assign conversations'],
   ['mark_as_spam', 'Move to spam'],
@@ -41,15 +41,18 @@ type Agent = {
   tone: string | null;
   actions: string[];
   auto_send: boolean;
+  include_read: boolean;
 };
 
 export function Assistant({
   inbox,
+  labels,
   writable,
   open,
   onOpenChange,
 }: {
   inbox: Inbox;
+  labels: AppliedLabel[];
   writable: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -61,16 +64,33 @@ export function Assistant({
           title="Assistant"
           description="Flare has no AI model of its own. A program you run takes new mail, writes an answer and hands it in here."
         />
-        <Loaded inbox={inbox} writable={writable} done={() => onOpenChange(false)} />
+        <Loaded
+          inbox={inbox}
+          labels={labels}
+          writable={writable}
+          done={() => onOpenChange(false)}
+        />
       </DrawerContent>
     </Drawer>
   );
 }
 
-function Loaded({ inbox, writable, done }: { inbox: Inbox; writable: boolean; done: () => void }) {
+function Loaded({
+  inbox,
+  labels,
+  writable,
+  done,
+}: {
+  inbox: Inbox;
+  labels: AppliedLabel[];
+  writable: boolean;
+  done: () => void;
+}) {
   const agent = useApi<Agent>(`${inboxPath(inbox.id)}/agent`);
   if (agent.data)
-    return <Settings inbox={inbox} agent={agent.data} writable={writable} done={done} />;
+    return (
+      <Settings inbox={inbox} labels={labels} agent={agent.data} writable={writable} done={done} />
+    );
   return (
     <DrawerBody>
       {agent.error ? (
@@ -89,11 +109,13 @@ function Loaded({ inbox, writable, done }: { inbox: Inbox; writable: boolean; do
 
 function Settings({
   inbox,
+  labels,
   agent,
   writable,
   done,
 }: {
   inbox: Inbox;
+  labels: AppliedLabel[];
   agent: Agent;
   writable: boolean;
   done: () => void;
@@ -102,7 +124,10 @@ function Settings({
   const path = `${inboxPath(inbox.id)}/agent`;
   const [instructions, setInstructions] = useState(agent.instructions ?? '');
   const [tone, setTone] = useState(agent.tone ?? 'any');
-  const [allowed, setAllowed] = useState(agent.actions);
+  const [allowed, setAllowed] = useState(() =>
+    agent.actions.filter((action) => actions.some(([known]) => known === action)),
+  );
+  const [includeRead, setIncludeRead] = useState(agent.include_read);
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -118,6 +143,7 @@ function Settings({
         instructions: instructions.trim() || null,
         tone: tone === 'any' ? null : tone,
         actions: allowed,
+        include_read: includeRead,
       });
       toast.success('Assistant saved');
       done();
@@ -177,7 +203,7 @@ function Settings({
           </Field>
           <CheckboxGroup
             legend="What it may do"
-            help="Flare refuses answers when “Write answers” is off. Your program must respect the rest itself."
+            help="Flare refuses whatever is not ticked here, and tells your program what is missing."
           >
             <div className={styles.actions}>
               {actions.map(([value, name]) => (
@@ -197,10 +223,18 @@ function Settings({
           </CheckboxGroup>
           {!writes && (
             <Banner tone="amber" title="It cannot write answers">
-              With “Write answers” off, every answer your program hands in is refused.
+              With “Write answers” off, every text your program hands in is refused. The other
+              ticked actions still work.
             </Banner>
           )}
-          <Connect inbox={inbox.id} />
+          <Checkbox
+            label="Also hand over mail that somebody has read"
+            description="Your program then also gets read mail that nobody has answered, even if a person is about to answer it."
+            disabled={!writable}
+            checked={includeRead}
+            onCheckedChange={(on) => setIncludeRead(on === true)}
+          />
+          <Connect inbox={inbox.id} label={labels[0]} includeRead={agent.include_read} />
           <ProblemBanner title="The change was not saved" error={error} />
         </div>
       </DrawerBody>
@@ -229,7 +263,15 @@ function Settings({
   );
 }
 
-function Connect({ inbox }: { inbox: string }) {
+function Connect({
+  inbox,
+  label,
+  includeRead,
+}: {
+  inbox: string;
+  label: AppliedLabel | undefined;
+  includeRead: boolean;
+}) {
   const identity = useApi<{ api_url: string }>('platform/me');
   const session = useApi<Session>('session');
   if (!session.data || (!identity.data && !identity.error)) return null;
@@ -237,6 +279,7 @@ function Connect({ inbox }: { inbox: string }) {
     address: identity.data?.api_url ?? '$FLARE_API_URL',
     environment: session.data.principal.environmentId,
     inbox,
+    label: label?.id ?? '<label_id>',
   });
   return (
     <section aria-label="Connect your program" className={styles.connect}>
@@ -252,9 +295,10 @@ function Connect({ inbox }: { inbox: string }) {
           </TabsList>
         </div>
         <p>
-          <code>claim</code> gives it the oldest unread mail in the inbox and reserves that for ten
-          minutes. <code>drafts</code> hands in the answer. Mail that somebody has read already is
-          left to people.
+          <code>claim</code> gives it the oldest {includeRead ? 'unanswered' : 'unread'} mail with
+          these settings and reserves it for ten minutes. <code>drafts</code> hands in the answer.
+          Here <code>labels</code> also adds {label ? `“${label.name}”` : 'one of your labels'},
+          which needs “Add labels”.
         </p>
         {samples.map(({ name, code }) => (
           <TabPanel key={name} value={name}>

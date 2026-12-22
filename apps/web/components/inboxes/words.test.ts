@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RichNode } from '../email-builder/design';
 import {
+  deliveryOf,
   isBlank,
   linkParts,
   mailTime,
@@ -69,5 +70,14 @@ describe('the words of an email', () => {
   it('counts', () => {
     expect(plural(1, 'file')).toBe('1 file');
     expect(plural(1200, 'file')).toBe(`${(1200).toLocaleString()} files`);
+  });
+});
+
+describe('what happened to a sent email', () => {
+  it('stays quiet when all is well and speaks up when it is not', () => {
+    expect(deliveryOf('delivered')).toEqual({ tone: 'quiet', title: 'Delivered' });
+    expect(deliveryOf('sent')).toEqual({ tone: 'quiet', title: 'On its way' });
+    for (const event of ['bounced', 'complained', 'failed', 'suppressed', 'canceled'])
+      expect(deliveryOf(event)).toMatchObject({ tone: 'red', detail: expect.any(String) });
   });
 });

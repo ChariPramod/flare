@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { answerTo, counterpart, isOurs, listNames, readPerson } from './people';
+import {
+  answerTo,
+  counterpart,
+  draftTitle,
+  isOurs,
+  listNames,
+  named,
+  otherWriter,
+  readPerson,
+} from './people';
 
 const ours = ['support@acme.test', null];
 const email = {
@@ -36,6 +45,12 @@ describe('people in an email', () => {
     expect(counterpart({ from: null, to: [] }, ours).person.name).toBe('Unknown sender');
   });
 
+  it('keeps the name that belongs to an address', () => {
+    const known = ['jonas@example.org', email.from];
+    expect(named('JONAS@example.org', known)).toBe(email.from);
+    expect(named('mina@example.org', known)).toBe('mina@example.org');
+  });
+
   it('answers the sender and lists everybody else once', () => {
     expect(answerTo(email, ours)).toEqual({
       to: ['jonas@example.org'],
@@ -66,5 +81,27 @@ describe('people in an email', () => {
   it('shortens long lists', () => {
     expect(listNames(['support@acme.test', 'a@x.test'], ours, 'us')).toBe('us, a@x.test');
     expect(listNames(['a@x', 'b@x', 'c@x', 'd@x'], ours, 'us')).toBe('a@x, b@x and 2 others');
+  });
+});
+
+describe('who wrote a draft', () => {
+  const person = (id: string) => ({ type: 'person' as const, id, name: 'Grace Hopper' });
+  const draft = { author: 'user' as const, needs_approval: false };
+
+  it('names a colleague, not the reader', () => {
+    expect(otherWriter(person('grace'), 'me')).toBe('Grace Hopper');
+    expect(otherWriter(person('me'), 'me')).toBe('');
+    expect(otherWriter(null, 'me')).toBe('');
+  });
+
+  it('titles each kind of draft', () => {
+    expect(draftTitle({ ...draft, created_by: person('me') }, 'me')).toBe('Your draft, not sent');
+    expect(draftTitle({ ...draft, created_by: person('grace') }, 'me')).toBe(
+      'Draft by Grace Hopper, not sent',
+    );
+    expect(draftTitle({ ...draft, created_by: null }, 'me')).toBe('Draft, not sent');
+    expect(draftTitle({ author: 'agent', needs_approval: true, created_by: null }, 'me')).toBe(
+      'Your assistant wrote this answer',
+    );
   });
 });

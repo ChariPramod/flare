@@ -2,7 +2,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Bot, PenLine, Send, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api, useApi } from '../../lib/api';
+import { api, useApi, type Session } from '../../lib/api';
 import { Button } from '../ds/button';
 import { ConfirmDialog } from '../ds/dialog';
 import { toast } from '../ds/toast';
@@ -10,9 +10,10 @@ import { ProblemBanner, Waiting } from '../sending-parts';
 import styles from './approval.module.css';
 import { draftPath, type Draft, type DraftSummary } from './data';
 import { MailText } from './mail-body';
-import { listNames } from './people';
+import { draftTitle, listNames } from './people';
 import { draftNodes } from './composer';
-import { mailTime, plural, richToText } from './words';
+import { FileButton } from './file-button';
+import { mailTime, richToText } from './words';
 
 export function PendingDraft({
   inbox,
@@ -35,6 +36,7 @@ export function PendingDraft({
   const path = draftPath(inbox, summary.id);
   const agent = summary.author === 'agent';
   const draft = useApi<Draft>(path, 10000);
+  const me = useApi<Session>('session').data?.user.id;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>();
   const [asking, setAsking] = useState(false);
@@ -81,17 +83,13 @@ export function PendingDraft({
           {agent ? <Bot size={16} /> : <PenLine size={16} />}
         </span>
         <div className={styles.words}>
-          <h3 className={styles.title}>
-            {summary.needs_approval
-              ? 'Your assistant wrote this answer'
-              : agent
-                ? 'Draft from your assistant'
-                : 'Draft, not sent'}
-          </h3>
+          <h3 className={styles.title}>{draftTitle(summary, me)}</h3>
           <p className={styles.detail}>
             {summary.needs_approval && 'Nothing is sent until you send it. '}
             To {listNames(summary.to, ours, 'us') || 'nobody yet'}
             {summary.cc.length > 0 && `, cc ${listNames(summary.cc, ours, 'us')}`}
+            {summary.created_by?.type === 'api_key' &&
+              `. Handed in with the API key “${summary.created_by.name}”.`}
           </p>
         </div>
         <time dateTime={summary.updated_at} className={styles.time}>
@@ -113,10 +111,13 @@ export function PendingDraft({
         <Waiting>Loading the draft…</Waiting>
       )}
       {summary.attachments.length > 0 && (
-        <p className={styles.detail}>
-          {plural(summary.attachments.length, 'file')}:{' '}
-          {summary.attachments.map((file) => file.filename).join(', ')}
-        </p>
+        <ul aria-label="Files" className={styles.files}>
+          {summary.attachments.map((file) => (
+            <li key={file.id}>
+              <FileButton path={`${path}/attachments/${file.id}`} {...file} />
+            </li>
+          ))}
+        </ul>
       )}
       <ProblemBanner title="It was not sent" error={error} />
       {writable && (

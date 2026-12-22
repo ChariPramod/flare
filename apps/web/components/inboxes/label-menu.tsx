@@ -67,7 +67,7 @@ export function LabelMenu({
           </IconButton>
         </MenuTrigger>
       </Tooltip>
-      <MenuContent align="end" className={styles.labelMenu}>
+      <MenuContent align="end" className={styles.pickMenu}>
         <MenuLabel>Labels</MenuLabel>
         {labels.map((label) => (
           <MenuCheckboxItem

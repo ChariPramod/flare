@@ -98,3 +98,43 @@ export function mailTime(value: string, now = new Date()) {
 
 export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString()} ${count === 1 ? one : many}`;
+
+export type Delivery = { tone: 'quiet' | 'amber' | 'red'; title: string; detail?: string };
+const deliveries: Record<string, Delivery> = {
+  delivered: { tone: 'quiet', title: 'Delivered' },
+  opened: { tone: 'quiet', title: 'Opened' },
+  clicked: { tone: 'quiet', title: 'Link opened' },
+  delivery_delayed: {
+    tone: 'amber',
+    title: 'Not delivered yet',
+    detail: 'The other mail server did not take this email so far.',
+  },
+  bounced: {
+    tone: 'red',
+    title: 'This email bounced',
+    detail: 'The other mail server refused it, so it did not arrive.',
+  },
+  complained: {
+    tone: 'red',
+    title: 'Marked as spam',
+    detail: 'This email arrived, and the person who got it reported it as spam.',
+  },
+  failed: {
+    tone: 'red',
+    title: 'This email was not sent',
+    detail: 'It could not be handed over for delivery.',
+  },
+  suppressed: {
+    tone: 'red',
+    title: 'This email was not sent',
+    detail: 'The address is on your suppression list.',
+  },
+  canceled: {
+    tone: 'red',
+    title: 'This email was not sent',
+    detail: 'Somebody canceled it before it left.',
+  },
+};
+
+export const deliveryOf = (event: string): Delivery =>
+  deliveries[event] ?? { tone: 'quiet', title: 'On its way' };

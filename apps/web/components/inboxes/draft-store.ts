@@ -1,11 +1,12 @@
 import type { RichNode } from '../email-builder/design';
 
+export type Upload = { filename: string; content: string; content_type?: string };
 export type DraftFile = {
   id: string;
   name: string;
   size: number;
-  type: string;
-  content?: string;
+  adding?: boolean;
+  upload?: Upload;
 };
 export type Writing = {
   to: string[];
@@ -13,12 +14,11 @@ export type Writing = {
   bcc: string[];
   subject: string;
   nodes: RichNode[];
-  files: DraftFile[];
 };
 type Kept = { id: string; writing: Writing };
 
 const unsaved = new Map<string, Kept>();
-const contents = new Map<string, DraftFile[]>();
+const forwarded = new Map<string, DraftFile[]>();
 const saving = new Map<string, Promise<unknown>>();
 
 export const draftStore = {
@@ -26,7 +26,7 @@ export const draftStore = {
   drop: (place: string) => void unsaved.delete(place),
   read: (place: string) => unsaved.get(place),
   settle: (place: string) => saving.get(place)?.catch(() => undefined),
-  queue(place: string, work: () => Promise<unknown>) {
+  queue<T>(place: string, work: () => Promise<T>) {
     const next = Promise.resolve(saving.get(place)?.catch(() => undefined)).then(work);
     saving.set(place, next);
     const clean = () => {
@@ -35,11 +35,11 @@ export const draftStore = {
     next.then(clean, clean);
     return next;
   },
-  files: (id: string) => contents.get(id),
-  keepFiles: (id: string, files: DraftFile[]) => void contents.set(id, files),
-  forget(place: string, id: string) {
+  forwardFiles: (place: string) => forwarded.get(place) ?? [],
+  keepForwardFiles: (place: string, files: DraftFile[]) => void forwarded.set(place, files),
+  forget(place: string) {
     unsaved.delete(place);
-    contents.delete(id);
+    forwarded.delete(place);
   },
 };
 
@@ -55,7 +55,7 @@ export function savedForward(email: string): Partial<Writing> | undefined {
 
 export function saveForward(email: string, writing?: Writing) {
   try {
-    if (writing) localStorage.setItem(forwardKey(email), JSON.stringify({ ...writing, files: [] }));
+    if (writing) localStorage.setItem(forwardKey(email), JSON.stringify(writing));
     else localStorage.removeItem(forwardKey(email));
   } catch {
     return;

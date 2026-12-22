@@ -53,11 +53,14 @@ const columns: TableColumn<InboxRow>[] = [
 ];
 
 export function InboxList({ writable }: { writable: boolean }) {
-  const query = useApi<Listed<InboxRow>>('platform/inboxes?limit=100', 5000);
+  const query = useApi<Listed<InboxRow> & { unread_total: number }>(
+    'platform/inboxes?limit=100&include=unread_total',
+    5000,
+  );
   const [creating, setCreating] = useState(false);
   const [chosen, setChosen] = useState<{ row: InboxRow; action: 'edit' | 'delete' } | null>(null);
   const rows = query.data && [...query.data.data].sort(byNeed);
-  const unread = rows?.reduce((sum, row) => sum + row.unread, 0) ?? 0;
+  const unread = query.data?.unread_total ?? 0;
   const close = (open: boolean) => !open && setChosen(null);
   const actions: TableColumn<InboxRow> = {
     id: 'actions',
