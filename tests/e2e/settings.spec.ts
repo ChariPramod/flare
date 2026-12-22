@@ -108,12 +108,14 @@ test('creates a read-only key with an expiry and addresses', async ({ page }) =>
   await page.getByRole('option', { name: 'Read only', exact: true }).click();
   await page.getByRole('combobox', { name: /Expires/ }).click();
   await page.getByRole('option', { name: 'In 30 days', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: /Expires/ })).toBeFocused();
   const addresses = page.getByLabel('Works from');
   await addresses.fill('office');
   await addresses.press('Enter');
   await expect(page.getByText(/^office is not valid/).first()).toBeVisible();
   await addresses.press('Backspace');
   await addresses.press('Backspace');
+  await expect(page.getByRole('button', { name: 'Remove office' })).toHaveCount(0);
   await addresses.fill('203.0.113.0/24');
   await addresses.press('Enter');
   const sent = page.waitForRequest(
@@ -152,6 +154,7 @@ test('a publishing key keeps its expiry and addresses, in one request', async ({
   await page.getByRole('checkbox', { name: /Allow publication/ }).check();
   await page.getByRole('combobox', { name: /Expires/ }).click();
   await page.getByRole('option', { name: 'In 30 days', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: /Expires/ })).toBeFocused();
   const addresses = page.getByLabel('Works from');
   await addresses.fill('203.0.113.0/24');
   await addresses.press('Enter');
