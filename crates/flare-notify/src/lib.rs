@@ -25,6 +25,7 @@ mod workflows;
 pub use crate::content::{BASE_LOCALE, Entries, compile, dictionary};
 pub use crate::inbox::cors as inbox_cors;
 pub use crate::model::Workflow;
+pub use crate::runs::{RETRY_DAYS, requeue as requeue_run};
 use crate::steps::throttle;
 use axum::Router;
 use flare_core::{App, Job, config::Config};
@@ -32,7 +33,7 @@ use std::time::Duration;
 
 const ENDED_WINDOWS: Duration = Duration::from_secs(600);
 
-fn is_native(config: &Config) -> bool {
+pub fn is_native(config: &Config) -> bool {
     config
         .env
         .get("FLARE_NOTIFY_ENGINE")

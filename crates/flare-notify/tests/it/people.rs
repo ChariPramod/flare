@@ -175,4 +175,57 @@ async fn the_inbox_token_belongs_to_one_subscriber() {
     let token = text(&issued, "token");
     let feed = app.inbox(token, "GET", "/inbox/notifications", Value::Null);
     assert_eq!(feed.await.expect(200)["data"].as_array().unwrap().len(), 1);
+    let read_all = "/inbox/notifications/read";
+    app.set_role("viewer").await;
+    let issued = app
+        .as_owner("GET", "/v1/subscribers/ada/inbox-token", Value::Null)
+        .await
+        .expect(200);
+    let looking = text(&issued, "token");
+    let feed = app.inbox(looking, "GET", "/inbox/notifications", Value::Null);
+    assert_eq!(feed.await.expect(200)["data"].as_array().unwrap().len(), 1);
+    let refused = app.inbox(looking, "POST", read_all, json!({})).await;
+    assert_eq!(refused.status, 403);
+    assert_eq!(refused.json["name"], "restricted_inbox_token");
+    let allowed = app.inbox(token, "POST", read_all, json!({})).await;
+    assert!(allowed.status.is_success(), "{}", allowed.json);
+}
+
+#[tokio::test]
+async fn a_trigger_and_a_batch_change_only_what_they_name() {
+    let app = Fixture::new().await;
+    app.workflow("hello", vec![step("bell", "in_app", json!({"body": "Hi"}))])
+        .await;
+    app.post(
+        "/v1/subscribers",
+        json!({"subscriberId": "ada", "firstName": "Ada", "email": "ada@example.org", "locale": "fr_FR",
+            "timezone": "Africa/Abidjan", "data": {"plan": "gold", "seats": 3}}),
+    )
+    .await;
+    let profile = async || app.get("/v1/subscribers/ada").await["profile"].clone();
+    let before = profile().await;
+    app.trigger("hello", json!({"subscriberId": "ada"}), json!({}))
+        .await;
+    assert_eq!(profile().await, before);
+    app.trigger(
+        "hello",
+        json!({"subscriberId": "ada", "phone": "+15550100", "data": {"seats": 4}}),
+        json!({}),
+    )
+    .await;
+    let mut expected = before.clone();
+    expected["phone"] = json!("+15550100");
+    expected["data"]["seats"] = json!(4);
+    assert_eq!(profile().await, expected);
+    let rows = json!({"subscribers": [{"subscriber_id": "ada", "first_name": "Augusta"}, {"subscriber_id": "grace"}]});
+    app.request("POST", "/subscribers/batch", rows)
+        .await
+        .expect(200);
+    expected["firstName"] = json!("Augusta");
+    assert_eq!(profile().await, expected);
+    let grace = app.get("/v1/subscribers/grace").await;
+    assert_eq!(
+        grace["profile"],
+        json!({"subscriberId": "grace", "locale": "en_US", "timezone": "UTC", "data": {}})
+    );
 }

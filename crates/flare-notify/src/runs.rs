@@ -20,7 +20,7 @@ use sqlx::{Postgres, QueryBuilder, types};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-const RETRY_DAYS: i64 = 30;
+pub const RETRY_DAYS: i64 = 30;
 const SELECT: &str =
     "select workflow_executions.id, workflow_executions.run_id, workflow_executions.workflow_id,
         workflow_executions.subscriber_id, workflow_executions.status, workflow_executions.status_reason,
@@ -355,13 +355,7 @@ async fn cancel(
     ))
 }
 
-async fn retry(
-    State(app): State<App>,
-    principal: Principal,
-    RunPath(id, run_id): RunPath,
-) -> Result<Json<Value>> {
-    let mut tx = app.tenant(principal.tenant).await?;
-    find(&mut tx, &id, run_id).await?;
+pub async fn requeue(tx: &mut Tx, id: Uuid) -> sqlx::Result<bool> {
     let requeued = sqlx::query(
         "update workflow_executions e set status = 'queued', status_reason = null, error = null, attempts = 0,
             finished_at = null, next_step_at = now(), updated_at = now(), step_index = coalesce((
@@ -369,11 +363,21 @@ async fn retry(
                 where s.execution_id = e.id and s.status = 'failed'), e.step_index)
          where e.id = $1 and e.status = 'failed' and e.finished_at > $2",
     )
-    .bind(run_id)
+    .bind(id)
     .bind(Utc::now() - TimeDelta::days(RETRY_DAYS))
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    if requeued.rows_affected() == 0 {
+    Ok(requeued.rows_affected() > 0)
+}
+
+async fn retry(
+    State(app): State<App>,
+    principal: Principal,
+    RunPath(id, run_id): RunPath,
+) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    find(&mut tx, &id, run_id).await?;
+    if !requeue(&mut tx, run_id).await? {
         return Err(ApiError::validation(
             "Only a run that failed in the last 30 days can be retried.",
         ));

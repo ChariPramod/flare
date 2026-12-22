@@ -2,7 +2,7 @@ use super::token::Identity;
 use crate::audience;
 use axum::{
     extract::FromRequestParts,
-    http::{StatusCode, header, request::Parts},
+    http::{Method, StatusCode, header, request::Parts},
 };
 use chrono::Utc;
 use flare_core::{ApiError, App, Result, Tenant, crypto::sha256_hex};
@@ -55,6 +55,13 @@ impl FromRequestParts<App> for Reader {
         let identity = given(parts)
             .and_then(|token| Identity::read(&token, &app.config.jwt_secret, Utc::now()))
             .ok_or_else(unauthorized)?;
+        if identity.is_read_only() && parts.method != Method::GET {
+            return Err(ApiError::forbidden(
+                "restricted_inbox_token",
+                "This inbox token can only read.",
+            )
+            .hint("It was made by someone who can only view this workspace. Make one with an API key or as a developer."));
+        }
         let tenant = identity.tenant();
         let id = identity.subscriber_id().to_owned();
         let decision = app.limiter.take(bucket(tenant, &id), PER_SECOND, BURST);

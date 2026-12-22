@@ -257,12 +257,24 @@ pub struct Profile {
         skip_serializing_if = "Option::is_none"
     )]
     pub avatar: Option<String>,
-    #[serde(default = "default_locale")]
-    pub locale: String,
-    #[serde(default = "default_timezone")]
-    pub timezone: String,
-    #[serde(default)]
-    pub data: Map<String, Value>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub locale: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub timezone: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub data: Option<Map<String, Value>>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: DeserializeOwned>(
@@ -299,13 +311,30 @@ impl Profile {
         {
             return Err("The `avatar` must be a URL.".into());
         }
-        if !is_locale(&self.locale) {
+        if self
+            .locale
+            .as_deref()
+            .is_some_and(|locale| !is_locale(locale))
+        {
             return Err("The `locale` must look like `en_US` or `fr_FR`.".into());
         }
-        if self.timezone.parse::<Tz>().is_err() {
+        if self
+            .timezone
+            .as_ref()
+            .is_some_and(|zone| zone.parse::<Tz>().is_err())
+        {
             return Err("The `timezone` must be a name such as `Africa/Abidjan`.".into());
         }
         Ok(())
+    }
+
+    pub fn complete(&self) -> Self {
+        Self {
+            locale: self.locale.clone().or_else(|| Some(default_locale())),
+            timezone: self.timezone.clone().or_else(|| Some(default_timezone())),
+            data: Some(self.data.clone().unwrap_or_default()),
+            ..self.clone()
+        }
     }
 }
 

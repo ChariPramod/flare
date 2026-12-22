@@ -221,7 +221,8 @@ async fn recipients(tx: &mut Tx, tenant: Tenant, trigger: &Trigger) -> Result<Ve
             }
             Target::Id(id) => found.push(audience::ensure(tx, tenant, id).await?),
             Target::Profile(profile) => {
-                found.push(audience::save(tx, tenant, profile).await?.profile);
+                audience::update_all(tx, tenant, &[profile.as_ref()]).await?;
+                found.push(audience::ensure(tx, tenant, &profile.subscriber_id).await?);
             }
         }
     }

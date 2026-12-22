@@ -9,6 +9,7 @@ use crate::{
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use flare_core::{
     App, Principal, Result,
+    auth::Action,
     v1::{Body, Params, Rows},
 };
 use serde_json::{Value, json};
@@ -92,7 +93,8 @@ async fn inbox_token(
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     subscribers::find(&mut tx, &id).await?;
-    let issued = token::issue(&app, principal.tenant, &id)?;
+    let read_only = !principal.can(Action::Write);
+    let issued = token::issue(&app, principal.tenant, &id, read_only)?;
     Ok(Json(json!({
         "subscriberId": id,
         "applicationIdentifier": principal.tenant.environment_id,

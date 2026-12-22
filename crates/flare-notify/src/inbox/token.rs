@@ -17,6 +17,8 @@ pub struct Identity {
     env: Uuid,
     sub: String,
     exp: i64,
+    #[serde(default)]
+    read_only: bool,
 }
 
 pub struct Issued {
@@ -34,6 +36,10 @@ impl Identity {
 
     pub fn subscriber_id(&self) -> &str {
         &self.sub
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     pub fn is_current(&self, now: DateTime<Utc>) -> bool {
@@ -60,13 +66,19 @@ impl Identity {
     }
 }
 
-pub fn issue(app: &App, tenant: Tenant, subscriber_id: &str) -> serde_json::Result<Issued> {
+pub fn issue(
+    app: &App,
+    tenant: Tenant,
+    subscriber_id: &str,
+    read_only: bool,
+) -> serde_json::Result<Issued> {
     let expires_at = (Utc::now() + LIFETIME).trunc_subsecs(0);
     let identity = Identity {
         org: tenant.org_id,
         env: tenant.environment_id,
         sub: subscriber_id.to_owned(),
         exp: expires_at.timestamp(),
+        read_only,
     };
     Ok(Issued {
         token: identity.sign(&app.config.jwt_secret)?,
@@ -86,6 +98,7 @@ mod tests {
             env: Uuid::nil(),
             sub: sub.into(),
             exp: (now + LIFETIME).timestamp(),
+            read_only: false,
         };
         let token = identity("ada").sign("secret").unwrap();
         let read = Identity::read(&token, "secret", now).unwrap();

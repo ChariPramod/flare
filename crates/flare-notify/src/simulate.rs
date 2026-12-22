@@ -287,7 +287,10 @@ async fn simulate(
             let found = subscribers::find(&mut tx, &id).await?;
             (found.profile, found.preferences.0)
         }
-        (None, Some(person)) => (serde_json::to_value(person.profile()?)?, Saved::new()),
+        (None, Some(person)) => (
+            serde_json::to_value(person.profile()?.complete())?,
+            Saved::new(),
+        ),
         _ => {
             return Err(ApiError::validation(
                 "Send either `subscriber_id` or `subscriber`.",

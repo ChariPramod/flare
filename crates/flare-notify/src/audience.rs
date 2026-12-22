@@ -111,12 +111,12 @@ pub async fn save(tx: &mut Tx, tenant: Tenant, profile: &Profile) -> sqlx::Resul
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
     .bind(&profile.subscriber_id)
-    .bind(Json(profile))
+    .bind(Json(profile.complete()))
     .fetch_one(&mut **tx)
     .await
 }
 
-pub async fn save_all(
+pub async fn update_all(
     tx: &mut Tx,
     tenant: Tenant,
     profiles: &[&Profile],
@@ -125,16 +125,31 @@ pub async fn save_all(
         .iter()
         .map(|profile| profile.subscriber_id.as_str())
         .collect();
+    let complete: Vec<Json<Profile>> = profiles
+        .iter()
+        .map(|profile| Json(profile.complete()))
+        .collect();
+    let given: Vec<Json<&&Profile>> = profiles.iter().map(Json).collect();
     let saved: Vec<(String, bool)> = sqlx::query_as(
-        "insert into subscribers(org_id, environment_id, subscriber_id, profile)
-         select $1, $2, row.id, row.profile from unnest($3::text[], $4::jsonb[]) as row(id, profile)
-         on conflict (org_id, environment_id, subscriber_id)
-         do update set profile = excluded.profile, updated_at = now() returning subscriber_id, xmax = 0",
+        "with given as (
+            select * from unnest($3::text[], $4::jsonb[], $5::jsonb[]) as row(id, complete, changes)
+         ), added as (
+            insert into subscribers(org_id, environment_id, subscriber_id, profile)
+            select $1, $2, id, complete from given
+            on conflict (org_id, environment_id, subscriber_id) do nothing returning subscriber_id
+         ), changed as (
+            update subscribers set updated_at = now(), profile = subscribers.profile || given.changes
+                || jsonb_build_object('data', coalesce(subscribers.profile->'data', '{}')
+                    || coalesce(given.changes->'data', '{}'))
+            from given where subscribers.subscriber_id = given.id returning subscribers.subscriber_id
+         )
+         select subscriber_id, true from added union all select subscriber_id, false from changed",
     )
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
     .bind(ids)
-    .bind(profiles.iter().map(Json).collect::<Vec<_>>())
+    .bind(complete)
+    .bind(given)
     .fetch_all(&mut **tx)
     .await?;
     let created = saved.into_iter().filter(|(_, created)| *created);

@@ -32,8 +32,7 @@ pub struct Person {
     avatar: Option<String>,
     locale: Option<String>,
     timezone: Option<String>,
-    #[serde(default)]
-    data: Map<String, Value>,
+    data: Option<Map<String, Value>>,
 }
 
 impl Person {
@@ -45,8 +44,8 @@ impl Person {
             email: self.email,
             phone: self.phone,
             avatar: self.avatar,
-            locale: self.locale.unwrap_or_else(|| "en_US".into()),
-            timezone: self.timezone.unwrap_or_else(|| "UTC".into()),
+            locale: self.locale,
+            timezone: self.timezone,
             data: self.data,
         };
         profile.check().map_err(ApiError::validation)?;
@@ -97,7 +96,7 @@ async fn batch(
     let mut profiles: Vec<&Profile> = rows.iter().flatten().collect();
     profiles.sort_by(|a, b| a.subscriber_id.cmp(&b.subscriber_id));
     let mut tx = app.tenant(principal.tenant).await?;
-    let created: HashSet<String> = audience::save_all(&mut tx, principal.tenant, &profiles)
+    let created: HashSet<String> = audience::update_all(&mut tx, principal.tenant, &profiles)
         .await?
         .into_iter()
         .collect();
