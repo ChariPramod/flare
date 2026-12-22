@@ -55,10 +55,15 @@ test('the address of the old bridge page opens Environments', async ({ page }) =
   await page.goto('/bridge');
   await expect(page).toHaveURL(/\/environments$/);
   await expect(page.getByRole('heading', { name: 'Environments', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Development', exact: true })).toContainText(
-    'Environment ID',
-  );
   await expect(page.getByRole('button', { name: /^Configure/ })).toHaveCount(0);
+  const card = (name: string) => page.getByRole('region', { name, exact: true });
+  await expect(card('Development')).toContainText('All go to qa@example.test');
+  await expect(card('Development')).toContainText('Active API keys3');
+  await expect(card('Production')).toContainText('Emails go to their real recipients.');
+  await expect(card('Production')).toContainText('Verified domains2');
+  await expect(card('Production').getByRole('link')).toHaveCount(0);
+  await card('Development').getByRole('link', { name: 'Change delivery mode' }).click();
+  await expect(page).toHaveURL(/\/settings$/);
 });
 
 test('the setup strip says what is done, what is next, and leaves when all is done', async ({

@@ -55,7 +55,7 @@ The address is the part after the host. **View** says in which menu the page is.
 | Dead letters   | `/dead-letters` | Developer | Work that failed for good; try it again                                                              |
 | Webhooks       | `/webhooks`     | Developer | Addresses that Flare calls, every call, and sending again                                            |
 | API keys       | `/api-keys`     | Developer | Keys with their rights and limits                                                                    |
-| Environments   | `/environments` | Developer | The ID of each environment, for API calls                                                            |
+| Environments   | `/environments` | Developer | The ID of each environment, how it delivers, its verified domains and its active API keys            |
 | Team           | `/team`         | Both      | Invite people and choose their roles                                                                 |
 | Settings       | `/settings`     | Both      | Your account, two-factor sign-in, devices, the audit log                                             |
 

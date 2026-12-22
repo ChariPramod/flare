@@ -18,7 +18,7 @@ export type DeliverySettings = {
   redirect_to: string | null;
 };
 type Mode = DeliverySettings['delivery_mode'];
-const modes = {
+export const modes = {
   live: {
     label: 'Live',
     tone: 'sage',

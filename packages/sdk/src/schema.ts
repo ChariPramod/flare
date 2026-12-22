@@ -1259,8 +1259,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * environments (read)
-         * @description Validated inputs may have additional semantic constraints documented in the resource guide.
+         * List environments
+         * @description A session gets the details of every environment. An API key gets only the id and name of the other environments.
          */
         get: operations["IdentityController_environments"];
         put?: never;
@@ -14324,7 +14324,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** Format: uuid */
+                        id: string;
+                        name: string;
+                        /** @enum {string} */
+                        delivery_mode?: "live" | "capture" | "redirect";
+                        redirect_to?: string | null;
+                        verified_domains?: number;
+                        active_api_keys?: number;
                     }[];
                 };
             };

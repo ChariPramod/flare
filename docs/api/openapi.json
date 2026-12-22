@@ -22701,8 +22701,8 @@
         "tags": [
           "Identity"
         ],
-        "summary": "environments (read)",
-        "description": "Validated inputs may have additional semantic constraints documented in the resource guide.",
+        "summary": "List environments",
+        "description": "A session gets the details of every environment. An API key gets only the id and name of the other environments.",
         "security": [
           {
             "ApiKey": []
@@ -22740,7 +22740,38 @@
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "additionalProperties": true
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "delivery_mode": {
+                        "type": "string",
+                        "enum": [
+                          "live",
+                          "capture",
+                          "redirect"
+                        ]
+                      },
+                      "redirect_to": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "verified_domains": {
+                        "type": "integer"
+                      },
+                      "active_api_keys": {
+                        "type": "integer"
+                      }
+                    }
                   }
                 }
               }

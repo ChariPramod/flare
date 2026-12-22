@@ -1227,7 +1227,25 @@ const server = createServer(async (req, res) => {
     if (path === '/emails/receiving/rules')
       return reply({ object: 'list', has_more: false, data: [...forwardingRules.values()] });
     if (path === 'auth/logout') return reply({ success: true });
-    if (path === 'environments') return reply(organizations[0]!.environments);
+    if (path === 'environments')
+      return reply([
+        {
+          id: dev,
+          name: 'Development',
+          delivery_mode: 'redirect',
+          redirect_to: 'qa@example.test',
+          verified_domains: 1,
+          active_api_keys: 3,
+        },
+        {
+          id: prod,
+          name: 'Production',
+          delivery_mode: 'live',
+          redirect_to: null,
+          verified_domains: 2,
+          active_api_keys: 0,
+        },
+      ]);
     const edited = editorFixture(
       method!,
       path,
