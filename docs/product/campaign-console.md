@@ -17,10 +17,12 @@ The view is not a permission. No address changed, old links open in either view,
 
 Home is the landing page of the Campaigns view. It reads the same APIs as the detailed pages.
 
-- **Getting started** lists four steps and links to each: sending approved by the platform team, a verified sending domain, contacts added, a first campaign sent. It disappears once all four are done.
+- **Finish setting up** shows four steps and the next one to take: an API key, a test email, contacts, and a verified domain. It disappears once all four are done.
+- Tiles show the emails sent, delivered, opened and clicked in the chosen period, next to the period before it.
+- The last campaign shows its rates; below it are the recent campaigns and what the team did lately.
 - **Sending** says in plain words whether mail can go out. When the platform team has paused sending, it shows the reason they gave.
 - A banner appears when the environment's delivery mode is `capture` or `redirect`, because campaigns then reach no contact.
-- Recent and scheduled campaigns show the same status words and rates as the campaign list and report.
+- Campaigns show the same status words and rates as the campaign list and report.
 
 ## Contacts
 

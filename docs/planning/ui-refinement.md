@@ -1,5 +1,7 @@
 # Editorial UI refinement
 
+> The look described here was replaced in December 2026 by the [dashboard design system](../development/design-system.md). The interaction contract below still holds.
+
 Keep Flare's Source Serif 4 headings, DM Sans controls, ivory surfaces and indigo accents. This pass improves density, accessibility and interaction safety across the existing modules without changing HTTP contracts or database schemas.
 
 ## Delivery sequence
