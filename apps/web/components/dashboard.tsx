@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useTheme } from './theme-provider';
@@ -22,6 +22,7 @@ import {
   searchGroups,
   type WorkspaceView,
 } from './navigation';
+import { PageTrailProvider, usePageTrail } from './page-trail';
 import { AccountMenu } from './side-panel/account-menu';
 import { setCollapsed, useCollapsed } from './side-panel/collapsed';
 import { SidePanel } from './side-panel/side-panel';
@@ -54,7 +55,11 @@ import { AlertsPage } from './alerts-page';
 export function Dashboard(props: { section?: string; id?: string }) {
   const [signedOut, setSignedOut] = useState(false);
   if (signedOut) return <Loading />;
-  return <Shell {...props} setSignedOut={setSignedOut} />;
+  return (
+    <PageTrailProvider>
+      <Shell {...props} setSignedOut={setSignedOut} />
+    </PageTrailProvider>
+  );
 }
 function Shell({
   section,
@@ -80,6 +85,7 @@ function Shell({
     [error, setError] = useState<unknown>();
   const collapsed = useCollapsed();
   const { theme, toggleTheme } = useTheme();
+  const trail = usePageTrail();
   const { confirmNavigation, confirmClearAll, clearAll } = useDrafts();
   const switchingRef = useRef(false);
   const mainAction = useRef<HTMLAnchorElement>(null);
@@ -382,8 +388,18 @@ function Shell({
           <div className={styles.breadcrumb}>
             <span>{organization?.name ?? 'Workspace'}</span>
             <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span data-current={!(id && developer) || undefined}>{title}</span>
-            {id && developer && (
+            <span data-current={!(trail.length || (id && developer)) || undefined}>{title}</span>
+            {trail.map((crumb, index) => (
+              <Fragment key={`${index}/${crumb.label}`}>
+                <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
+                {crumb.href && index < trail.length - 1 ? (
+                  <Link href={crumb.href}>{crumb.label}</Link>
+                ) : (
+                  <span data-current={index === trail.length - 1 || undefined}>{crumb.label}</span>
+                )}
+              </Fragment>
+            ))}
+            {!trail.length && id && developer && (
               <>
                 <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
                 <span className={styles.breadcrumbId} data-current>

@@ -888,6 +888,10 @@ kbd {
   width: 100%;
   padding: var(--spacing-8) var(--spacing-8) var(--spacing-12);
 }
+.page:has(> [data-slot='page-body']) {
+  max-width: none;
+  padding: 0;
+}
 .page-heading {
   display: flex;
   justify-content: space-between;
