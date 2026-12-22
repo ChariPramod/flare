@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPage, startInDeveloperView } from './workspace-view';
 async function login(page: Page) {
   await startInDeveloperView(page);
   await page.goto('/login');
@@ -80,7 +80,7 @@ test('sign in, create and edit a workflow, trigger it, and inspect activity', as
     await route.continue();
   });
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Development' });
-  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+  await openPage(page, 'Notifications', 'Workflows');
   await page.getByRole('button', { name: 'Create workflow', exact: true }).click();
   await page.getByLabel('Workflow name').fill('Welcome customers');
   await page.getByRole('dialog').getByRole('button', { name: 'Create workflow' }).click();
@@ -182,7 +182,7 @@ test('domain DNS records, verification contract, email submission and raw source
   page,
 }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Domains', exact: true }).click();
+  await openPage(page, 'Email', 'Domains');
   await page.getByRole('button', { name: 'Add domain', exact: true }).click();
   await page.getByLabel('Domain name').fill('notifications.example.test');
   await page.getByRole('dialog').getByRole('button', { name: 'Add domain', exact: true }).click();
@@ -193,7 +193,7 @@ test('domain DNS records, verification contract, email submission and raw source
   await page.getByRole('button', { name: 'Verify DNS records' }).click();
   await expect(page.locator('.page-heading').getByText('verified', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/domain-records.png', fullPage: true });
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await page.getByRole('button', { name: 'Send email', exact: true }).click();
   await page.getByLabel('From', { exact: true }).fill('hello@notifications.example.test');
   await page.getByRole('textbox', { name: 'To', exact: true }).fill('recipient@example.test');
@@ -209,7 +209,7 @@ test('production guard, origin validation, tenant switch denial, responsive shel
   page,
 }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+  await openPage(page, 'Notifications', 'Workflows');
   await expect(
     page.getByRole('heading', { name: 'Workflows', exact: true, level: 1 }),
   ).toBeVisible();
@@ -250,7 +250,7 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await login(page);
-  await page.getByRole('link', { name: 'Webhooks', exact: true }).click();
+  await openPage(page, 'Configuration', 'Webhooks');
   await page.getByRole('button', { name: 'Add endpoint' }).click();
   await page.getByLabel('Endpoint name').fill('Production receiver');
   await page.getByLabel('URL', { exact: true }).fill('https://receiver.example.test/events');
@@ -270,18 +270,18 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   expect((await replayResponse).ok()).toBe(true);
   await expect(page.getByRole('dialog')).toBeHidden();
   await page.screenshot({ path: 'test-results/webhook-delivery.png', fullPage: true });
-  await page.getByRole('link', { name: 'Logs', exact: true }).click();
+  await openPage(page, 'Monitoring', 'Logs');
   await page.getByLabel('HTTP status code').fill('201');
   await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
   await page.getByRole('link', { name: /\/v1\/webhooks/ }).click();
   await expect(page.getByRole('heading', { name: 'Response body' })).toBeVisible();
   await expect(page.locator('pre').filter({ hasText: 'REDACTED' })).toBeVisible();
-  await page.getByRole('link', { name: 'Logs', exact: true }).click();
+  await openPage(page, 'Monitoring', 'Logs');
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   expect((await downloaded).suggestedFilename()).toBe('flare-requests.csv');
   const initialMetrics = page.waitForResponse((r) => r.url().includes('/api/metrics?'));
-  await page.getByRole('link', { name: 'Metrics', exact: true }).click();
+  await openPage(page, 'Monitoring', 'Metrics');
   await expect(page.getByRole('heading', { name: 'Delivery metrics' })).toBeVisible();
   await expect(page.getByText('Bounce rate exceeds 4%.')).toBeVisible();
   await expect(
@@ -306,7 +306,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await login(page);
-  await page.getByRole('link', { name: 'Contacts', exact: true }).click();
+  await openPage(page, 'Campaigns', 'Contacts');
   await page.getByRole('button', { name: 'Add contact', exact: true }).click();
   await page.getByLabel('Email address', { exact: true }).fill('alex@example.test');
   await page.getByLabel('First name', { exact: true }).fill('Alex');
@@ -323,7 +323,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
   await expect(publicPage.getByRole('status')).toContainText('saved');
   await publicPage.screenshot({ path: 'test-results/preference-page.png', fullPage: true });
   await publicContext.close();
-  await page.getByRole('link', { name: 'Templates', exact: true }).click();
+  await openPage(page, 'Campaigns', 'Templates');
   await page.getByRole('button', { name: 'Create template', exact: true }).click();
   await page.getByRole('dialog').getByText('HTML code', { exact: true }).click();
   await page.getByLabel('Template name').fill('Monthly news');
@@ -351,7 +351,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
       })
     ).ok(),
   ).toBe(true);
-  await page.getByRole('link', { name: 'Campaigns', exact: true }).click();
+  await openPage(page, 'Campaigns', 'Campaigns');
   await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
   await page.getByLabel('Campaign name').fill('October news');
   await page.getByLabel('From address').fill('news@example.test');
@@ -378,7 +378,7 @@ test('automation sequence editor, test event, wait timeline and cancellation', a
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await login(page);
-  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await openPage(page, 'Campaigns', 'Automations');
   await page.getByRole('button', { name: 'Create automation', exact: true }).click();
   await page.getByLabel('Automation name', { exact: true }).fill('Welcome sequence');
   await page.getByLabel('Automation identifier', { exact: true }).fill('welcome-sequence');
@@ -415,7 +415,7 @@ test('automation sequence editor, test event, wait timeline and cancellation', a
 
 test('inbound envelope, sandboxed HTML and authenticated downloads', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Received email', exact: true }).click();
+  await openPage(page, 'Email', 'Received email');
   await page.getByRole('link', { name: 'Support request', exact: true }).click();
   await expect(
     page.getByText('sender@example.test → support@example.test', { exact: true }),
@@ -443,7 +443,7 @@ test('inbound envelope, sandboxed HTML and authenticated downloads', async ({ pa
 
 test('layout versions and translation dictionary import/export', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Layouts', exact: true }).click();
+  await openPage(page, 'Notifications', 'Layouts');
   await page.getByRole('button', { name: 'Create layout', exact: true }).click();
   await page.getByLabel('Layout name', { exact: true }).fill('Company wrapper');
   await page.getByLabel('Layout identifier', { exact: true }).fill('company-wrapper');
@@ -460,7 +460,7 @@ test('layout versions and translation dictionary import/export', async ({ page }
       .getByText('Your email content appears here.'),
   ).toBeVisible();
   await page.screenshot({ path: 'test-results/layout-editor.png', fullPage: true });
-  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+  await openPage(page, 'Notifications', 'Workflows');
   await page.getByRole('button', { name: 'Create workflow', exact: true }).click();
   await page.getByLabel('Workflow name', { exact: true }).fill('Localized welcome');
   await page
@@ -468,7 +468,7 @@ test('layout versions and translation dictionary import/export', async ({ page }
     .getByRole('button', { name: 'Create workflow', exact: true })
     .click();
   await expect(page.getByRole('heading', { name: 'Localized welcome', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Translations', exact: true }).click();
+  await openPage(page, 'Notifications', 'Translations');
   await page
     .getByRole('combobox', { name: /Translation workflow/ })
     .selectOption({ label: 'Localized welcome' });
@@ -494,7 +494,7 @@ test('layout versions and translation dictionary import/export', async ({ page }
 
 test('publication selection, durable status and completed resource timeline', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+  await openPage(page, 'Notifications', 'Workflows');
   await page.getByRole('button', { name: 'Create workflow', exact: true }).click();
   await page.getByLabel('Workflow name').fill('Publish example');
   await page
@@ -514,7 +514,7 @@ test('publication selection, durable status and completed resource timeline', as
 
 test('inspects a failed operation and redrives it through the API', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Dead letters', exact: true }).click();
+  await openPage(page, 'Monitoring', 'Dead letters');
   await expect(page.getByRole('heading', { name: 'Dead letters', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'workflow · 00000000' }).click();
   await expect(page.getByRole('dialog').getByText('Novu is not configured')).toBeVisible();

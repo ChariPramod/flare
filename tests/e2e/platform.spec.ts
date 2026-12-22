@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { platformIds } from './platform-fixture.js';
-import { startInDeveloperView } from './workspace-view';
+import { openPage, startInDeveloperView } from './workspace-view';
 
 const api = 'http://127.0.0.1:4311';
 async function login(page: Page) {
@@ -25,7 +25,7 @@ test('monitoring shows totals, charts the chosen number and keeps filters in the
   request,
 }) => {
   await start(page, request);
-  await page.getByRole('link', { name: 'Monitoring', exact: true }).click();
+  await openPage(page, 'Monitoring', 'Monitoring');
   const totals = page.getByRole('group', { name: 'Totals' });
   await expect(totals.getByRole('button')).toHaveCount(8);
   await expect(totals.getByRole('button', { name: /^Delivered/ })).toContainText('% of sent');
@@ -160,7 +160,7 @@ test('the test inbox lists, filters, previews safely and clears captured emails'
   await page.getByRole('link', { name: '← Test inbox' }).click();
   await page.getByRole('button', { name: 'Clear inbox' }).click();
   await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByText('No captured emails')).toBeVisible();
+  await expect(page.getByRole('main').getByText('No captured emails')).toBeVisible();
 });
 
 test('a domain shows what is wrong with each record, its health and DKIM rotation', async ({
@@ -275,7 +275,9 @@ test('a viewer can read everything and change nothing', async ({ page, request }
   await expect(page.getByRole('button', { name: 'New alert rule' })).toBeDisabled();
   await expect(page.getByRole('button', { name: /^(Edit|Delete) / })).toHaveCount(0);
   await page.goto('/test-inbox');
-  await expect(page.getByRole('link', { name: 'Your code is 482913' })).toBeVisible();
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Your code is 482913' }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Clear inbox' })).toBeDisabled();
   await page.goto(`/domains/${platformIds.domain}`);
   await expect(page.getByRole('button', { name: 'Rotate DKIM key' })).toBeDisabled();

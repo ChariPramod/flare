@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPageGroup, pageGroups, startInDeveloperView } from './workspace-view';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -131,10 +131,16 @@ test('every sidebar module renders in both themes without overflow on desktop an
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await login(page);
-  const pages = await page
-    .getByRole('navigation', { name: 'Workspace pages' })
-    .getByRole('link')
-    .evaluateAll((links) => links.map((link) => link.getAttribute('href')!));
+  const pages: string[] = [];
+  for (const group of pageGroups) {
+    await openPageGroup(page, group);
+    pages.push(
+      ...(await page
+        .getByRole('navigation', { name: 'Workspace pages' })
+        .getByRole('link')
+        .evaluateAll((links) => links.map((link) => link.getAttribute('href')!))),
+    );
+  }
   expect(pages).toHaveLength(28);
   expect(new Set(pages).size).toBe(pages.length);
   for (const theme of ['light', 'dark']) {

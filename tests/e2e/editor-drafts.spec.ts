@@ -1,5 +1,5 @@
 import { expect, test, type Dialog, type Page } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPage, startInDeveloperView } from './workspace-view';
 
 const headers = { Origin: 'http://localhost:4310' };
 async function login(page: Page) {
@@ -111,10 +111,10 @@ test('layout drafts survive failed saves and guarded navigation, restore through
   await expect(page.locator('.error-box[role="alert"]')).toContainText('Layout save unavailable');
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(content);
   nextDialog(page, (dialog) => dialog.dismiss());
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/layouts\/draft-layout$/);
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(content);
@@ -290,7 +290,7 @@ test('re-entering an editor keeps controls locked until its pending save finishe
   await page.getByRole('button', { name: 'Save layout version' }).click();
   await expect.poll(() => started).toBe(true);
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   const html = page.getByLabel('Layout HTML', { exact: true });
@@ -372,7 +372,7 @@ test('an accepted save survives a failed refresh after an intervening server rea
   await page.clock.install();
   await page.clock.fastForward(11_000);
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   await expect(page.getByText('Version 2 · draft-layout', { exact: true })).toBeVisible();
@@ -466,7 +466,7 @@ test('workspace changes warn about drafts retained on a different page', async (
     .getByLabel('Layout HTML', { exact: true })
     .fill('<main>Retained draft {{{body}}}</main>');
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect(page).toHaveURL(/\/overview$/);
   nextDialog(page, async (dialog) => {
     expect(dialog.message()).toContain('drafts kept on other pages');
@@ -510,7 +510,7 @@ test('an accepted draft fallback retires when refreshed server content is observ
   // the editor actually reads the other editor's new server revision.
   await page.clock.install();
   await page.clock.fastForward(11_000);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   await expect(page.getByText('Version 3 · draft-layout', { exact: true })).toBeVisible();
@@ -540,7 +540,7 @@ test('a delayed template save cannot change the version URL of another editor', 
   await expect.poll(() => started).toBe(true);
   acceptNextDialog(page);
   await page.locator('a.back-link').click();
-  await page.getByRole('link', { name: 'second-template', exact: false }).click();
+  await page.getByRole('main').getByRole('link', { name: 'second-template' }).click();
   await page.getByLabel('Template version', { exact: true }).selectOption('1');
   await expect(page).toHaveURL(new RegExp(`/templates/${second.id}\\?version=1$`));
   const refreshed = page.waitForResponse(

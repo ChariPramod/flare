@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openPageGroup } from './workspace-view';
 
 async function login(page: Page) {
   await page.goto('/login');
@@ -34,7 +35,7 @@ test('everyone starts in Campaigns, and the chosen view survives a reload', asyn
     'aria-pressed',
     'true',
   );
-  await expect(menu.getByRole('link')).toHaveCount(12);
+  await expect(menu.getByRole('link')).toHaveCount(10);
   await expect(menu.getByRole('link', { name: 'Workflows', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Search pages', exact: true }).click();
@@ -45,7 +46,9 @@ test('everyone starts in Campaigns, and the chosen view survives a reload', asyn
   await expect(page).toHaveURL(/\/webhooks$/);
   await views.getByRole('button', { name: 'Developer' }).click();
   await expect(page).toHaveURL(/\/webhooks$/);
-  await expect(menu.getByRole('link')).toHaveCount(28);
+  await expect(menu.getByRole('link')).toHaveCount(6);
+  await openPageGroup(page, 'Notifications');
+  await expect(menu.getByRole('link')).toHaveCount(8);
   await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toBeVisible();
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
@@ -228,7 +231,7 @@ test('a paused client reads why on Home and in Settings, and nothing else', asyn
 test('only a platform operator sees the way to the platform console', async ({ page }) => {
   await login(page);
   await page.getByRole('button', { name: 'Account menu', exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: 'Account settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Platform console', exact: true })).toHaveCount(
     0,
   );

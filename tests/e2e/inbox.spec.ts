@@ -1,5 +1,5 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPage, startInDeveloperView } from './workspace-view';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.beforeEach(async ({ request }) => {
@@ -239,7 +239,7 @@ test('viewer reads escaped notifications without marking them seen or read', asy
   );
   await expect.poll(() => fixture.state.opened).toBe(1);
   expect(fixture.state.mutations).toBe(0);
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect.poll(() => fixture.state.closed).toBe(1);
   expect(fixture.state.mutations).toBe(0);
 });
@@ -298,7 +298,7 @@ test('late bootstrap cannot leave a socket connected after leaving the subscribe
   // The patched provider creates its SDK after commit. Wait for its consumers
   // so this exercises cleanup of a committed reader with a pending bootstrap.
   await expect(page.getByLabel('Read-only notifications')).toBeVisible();
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   release();
   await expect.poll(() => fixture.state.reads).toBeGreaterThan(0);
@@ -341,7 +341,7 @@ test('refreshed access replaces the SDK and closes its old socket without leavin
   await expect.poll(() => fixture.state.closed).toBe(1);
   await expect.poll(() => fixture.state.opened).toBe(2);
   await expect(page.getByRole('button', { name: 'Open notifications', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect.poll(() => fixture.state.closed).toBe(2);
   expect(fixture.state.failures).toEqual([]);
 });

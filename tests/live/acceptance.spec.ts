@@ -51,6 +51,10 @@ test('live domain DNS screen → email → provider acceptance', async ({ page }
   await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await openDeveloperView(page);
+  await page
+    .getByRole('group', { name: 'Page groups' })
+    .getByRole('button', { name: 'Email', exact: true })
+    .click();
   await page.getByRole('link', { name: 'Domains', exact: true }).click();
   await page.getByRole('button', { name: 'Add domain', exact: true }).click();
   await page.getByLabel('Domain name').fill(`acceptance-${Date.now()}.example.test`);

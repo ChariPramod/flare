@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPageGroup, pageGroups, startInDeveloperView } from './workspace-view';
 
 test('navigation breakpoints and mobile policy status remain usable', async ({ page, request }) => {
   await request.post('http://127.0.0.1:4311/reset');
@@ -23,9 +23,15 @@ test('navigation breakpoints and mobile policy status remain usable', async ({ p
       await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
       const drawer = page.getByRole('dialog', { name: 'Workspace navigation', exact: true });
       await expect(drawer).toBeVisible();
-      await expect(
-        drawer.getByRole('navigation', { name: 'Workspace pages' }).getByRole('link'),
-      ).toHaveCount(28);
+      let links = 0;
+      for (const group of pageGroups) {
+        await openPageGroup(drawer, group);
+        links += await drawer
+          .getByRole('navigation', { name: 'Workspace pages' })
+          .getByRole('link')
+          .count();
+      }
+      expect(links).toBe(28);
       await page.keyboard.press('Escape');
       await expect(drawer).toBeHidden();
     }

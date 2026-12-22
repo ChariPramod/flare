@@ -76,6 +76,8 @@ test('deep links reveal the current navigation item and collapsed labels work fr
         requestAnimationFrame(frame);
       }),
   );
+  await expect(toggle).toBeFocused();
+  await navigation.getByLabel('Environment', { exact: true }).focus();
   await page.keyboard.press('Shift+Tab');
   await expect(current).toBeFocused();
   await expect(page.getByRole('tooltip', { name: 'Settings', exact: true })).toBeVisible();
@@ -102,7 +104,14 @@ test('environment switching announces pending work and preserves context after f
   const previous = await environment.inputValue();
   await environment.selectOption({ label: 'Production' });
   await expect(environment).toBeDisabled();
-  await expect(page.getByLabel('Organization', { exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Account menu', exact: true }).click();
+  await expect(
+    page
+      .getByRole('group', { name: 'Organization', exact: true })
+      .getByRole('menuitemradio')
+      .first(),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('status').filter({ hasText: 'Switching workspace' })).toBeVisible();
   expect(requests).toBe(1);
   expect(release).toBeDefined();

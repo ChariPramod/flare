@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPageGroup, startInDeveloperView } from './workspace-view';
 
 async function textContrast(locator: Locator) {
   const colors = await locator.evaluate((element) => {
@@ -190,6 +190,7 @@ test('phone navigation traps keyboard focus, restores it on Escape and supports 
   await expect(publication).toBeHidden();
   await expect(trigger).toBeFocused();
   await trigger.click();
+  await openPageGroup(navigation, 'Email');
   await navigation.getByRole('link', { name: 'Received email', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Received email', exact: true })).toBeVisible();
   await expect(navigation).toBeHidden();
