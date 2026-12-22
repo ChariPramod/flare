@@ -25,6 +25,22 @@ pub async fn member(app: &App, org_id: Uuid, email: &str) -> Result<Member> {
     })
 }
 
+pub enum Assigned {
+    To(Uuid),
+    Nobody(Vec<Uuid>),
+}
+
+pub async fn assigned(app: &App, org_id: Uuid, wanted: &str) -> Result<Assigned> {
+    if wanted.trim() != "none" {
+        return Ok(Assigned::To(member(app, org_id, wanted).await?.id));
+    }
+    let team = sqlx::query_scalar("select user_id from memberships where org_id = $1")
+        .bind(org_id)
+        .fetch_all(&app.db)
+        .await?;
+    Ok(Assigned::Nobody(team))
+}
+
 pub async fn members(app: &App, org_id: Uuid, ids: &[Uuid]) -> Result<HashMap<Uuid, Member>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
