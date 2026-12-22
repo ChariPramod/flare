@@ -10,6 +10,8 @@ import {
   setSlowMotion,
   useSlowMotion,
 } from '../../components/ds/motion';
+import { IconButton } from '../../components/ds/button';
+import { Switch } from '../../components/ds/switch';
 import { useTheme } from '../../components/theme-provider';
 import styles from './gallery.module.css';
 import { sections } from './sections';
@@ -102,18 +104,10 @@ export function Gallery({ children }: { children: ReactNode }) {
           </p>
           <label className={styles.slow}>
             Slow motion
-            <input
-              type="checkbox"
-              role="switch"
-              className="switch"
-              checked={slow}
-              onChange={(event) => setSlowMotion(event.target.checked)}
-            />
+            <Switch checked={slow} onCheckedChange={setSlowMotion} />
           </label>
-          <button
-            type="button"
-            className={`icon-button pressable ${styles.theme}`}
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          <IconButton
+            label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
             onClick={toggleTheme}
           >
             <IconSwap
@@ -121,7 +115,7 @@ export function Gallery({ children }: { children: ReactNode }) {
               icon={<Sun size={18} />}
               activeIcon={<Moon size={18} />}
             />
-          </button>
+          </IconButton>
         </div>
         <div ref={content} className={styles.content}>
           {children}

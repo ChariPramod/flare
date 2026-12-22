@@ -1,0 +1,144 @@
+.canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-well);
+}
+.canvas :global(.react-flow__node) {
+  cursor: default;
+}
+.canvas :global(.react-flow__node-step.draggable) {
+  cursor: grab;
+}
+.canvas[data-dragging] :global(.react-flow__node:not(.dragging)) {
+  transition: transform var(--duration-3) var(--ease-out);
+}
+.step {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.step[data-dragged] {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-floating);
+  cursor: grabbing;
+}
+.trigger {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--spacing-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink);
+}
+.trigger > svg {
+  flex: none;
+  color: var(--color-muted);
+}
+.triggerWords {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: 18px;
+}
+.triggerWords > code {
+  overflow: hidden;
+  background: none;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: var(--tracking-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.end {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-ring);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+}
+.connector {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  display: grid;
+  justify-content: center;
+  place-items: center;
+  width: 0;
+}
+.connector::before {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: -0.5px;
+  width: 1px;
+  background: var(--color-line-strong);
+  content: '';
+}
+.first {
+  position: relative;
+  top: 12px;
+}
+.add {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-muted);
+  cursor: pointer;
+  transition:
+    color var(--duration-1) var(--ease-soft),
+    scale var(--duration-2) var(--ease-out);
+}
+.add::after {
+  position: absolute;
+  inset: -10px;
+  content: '';
+}
+.add:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.controls {
+  display: flex;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-0-5);
+  border-radius: var(--radius-full);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-floating);
+}
+@media (hover: hover) and (pointer: fine) {
+  .add:hover {
+    color: var(--color-ink);
+    scale: 1.12;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas[data-dragging] :global(.react-flow__node:not(.dragging)) {
+    transition: none;
+  }
+  .add:hover {
+    scale: 1;
+  }
+}

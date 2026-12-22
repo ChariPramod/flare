@@ -113,14 +113,32 @@ export function OperatorHealth() {
 function Details({ health }: { health: Health }) {
   const { engine, mail, webhooks, received, transports, alerts } = health;
   const name = engine && (engines[engine.engine] ?? engine.engine);
+  const running = engine && (
+    <>
+      <strong>{name}</strong> is doing email work. Last renewed at{' '}
+      {clock(new Date(engine.renewed_at))}.
+    </>
+  );
+  const troubled = transports.filter(({ state }) => state !== 'working' && state !== 'idle');
+  const broken = troubled.some(({ state }) => state !== 'degraded');
+  const issues = [
+    ...troubled.map(
+      ({ id, state, routes }) =>
+        `Transport ${id}: ${transportStates[state][0].toLowerCase()}${routes.length ? `, used by ${routes.join(', ')}` : ''}.`,
+    ),
+    mail.failed_last_hour &&
+      `${count(mail.failed_last_hour)} ${mail.failed_last_hour === 1 ? 'email' : 'emails'} failed in the last hour.`,
+    alerts.open &&
+      `${count(alerts.open)} open ${alerts.open === 1 ? 'alert' : 'alerts'} in client organizations.`,
+  ].filter((issue) => typeof issue === 'string');
   return (
     <>
-      {engine?.active ? (
-        <Banner tone="sage">
-          <strong>{name}</strong> is doing email work. Last renewed at{' '}
-          {clock(new Date(engine.renewed_at))}.
+      {engine?.active && !issues.length && (
+        <Banner tone="sage" title="Everything works">
+          {running}
         </Banner>
-      ) : (
+      )}
+      {!engine?.active && (
         <Banner
           tone="red"
           title={engine ? 'No engine is doing email work' : 'No engine has started yet'}
@@ -133,6 +151,19 @@ function Details({ health }: { health: Health }) {
           ) : (
             'No mail leaves until one runs.'
           )}
+        </Banner>
+      )}
+      {issues.length > 0 && (
+        <Banner
+          tone={broken ? 'red' : 'amber'}
+          title={`${count(issues.length)} ${issues.length === 1 ? 'thing needs' : 'things need'} attention`}
+        >
+          <ul className={styles.issues}>
+            {issues.map((issue) => (
+              <li key={issue}>{issue}</li>
+            ))}
+          </ul>
+          {engine?.active && running}
         </Banner>
       )}
       <StatRow label="Queues">

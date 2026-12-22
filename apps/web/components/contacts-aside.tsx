@@ -7,6 +7,7 @@ import { statusLabels, type ContactStatus } from '../lib/contacts';
 import { people, RetryBanner } from './audience-parts';
 import type { ContactList } from './contact-import';
 import styles from './contacts-aside.module.css';
+import { ContactsGrowth } from './contacts-growth';
 import { Card } from './ds/card';
 import { AnimatedNumber, formatNumber } from './ds/motion';
 import { SectionCard } from './ds/page-layout';
@@ -64,26 +65,16 @@ export function ContactsAside({
       ) : (
         <Card role="group" aria-labelledby={reachId} className={styles.reach}>
           <h3 id={reachId}>People who get your email</h3>
-          <SkeletonSwap loading={!counts} skeleton={<Waiting rows={3} />}>
+          <SkeletonSwap loading={!counts} skeleton={<Waiting rows={1} />}>
             {counts && (
-              <>
-                <p className={styles.number}>
-                  <AnimatedNumber value={counts.subscribed} motion="change" />
-                </p>
-                <p className={styles.heading}>Last 30 days</p>
-                <Lines>
-                  <Line tone="sage" value={counts.added_30d}>
-                    Joined
-                  </Line>
-                  <Line tone="faint" value={counts.unsubscribed_30d}>
-                    Unsubscribed
-                  </Line>
-                </Lines>
-              </>
+              <p className={styles.number}>
+                <AnimatedNumber value={counts.subscribed} motion="change" />
+              </p>
             )}
           </SkeletonSwap>
         </Card>
       )}
+      <ContactsGrowth />
       <SectionCard
         title="Lists"
         action={

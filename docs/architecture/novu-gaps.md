@@ -14,14 +14,6 @@ Reference: [Novu releases](https://github.com/novuhq/novu/releases/tag/v3.19.0),
 
 Topics and subscription conditions are stored and expanded in Flare before trigger dispatch. This supplies exact context matching and actor exclusion independently of community topics availability. Flare promotes selected workflows, layouts and translations through durable publication operations with pinned dependencies and engine reconciliation. Novu transport acceptance is labeled `accepted`, not delivered. Native job execution is verified for the bounded action matrix below; production callback/timeline integration still needs provider evidence.
 
-## Inbox React lifecycle patch
-
-The lockfile applies [a pinned patch to `@novu/react@3.19.0`](../../patches/@novu__react@3.19.0.patch). Its upstream provider constructs the SDK during render, which immediately starts a native session request. An abandoned concurrent render reproduced two initial session requests from one access-token read, despite only one committed socket. Explicit reconnect added exactly one request; the extra request came from initial rendering.
-
-The patch creates the SDK only after a committed effect and a guarded microtask. A discarded render or immediate StrictMode effect replay starts no abandoned session. Children remain hidden while a new configuration is pending, constructor errors return through React's error boundary, and cleanup retains bounded guards for late session/socket completion. Flare's own session, tenant, subscriber and retired-client checks remain in place. Both ESM and CommonJS entrypoints are patched; pinned native Novu server image versions and public SDK props remain unchanged.
-
-An upstream replacement must pass [the provider lifecycle regressions](../../tests/e2e/inbox-provider.spec.ts), the exact-bootstrap/reconnect browser checks and native Inbox acceptance before this patch is removed. Passing fixture checks alone does not establish a deployed Vercel connection.
-
 ## Runtime evidence
 
 [CI run 38355107858](https://github.com/ChariPramod/flare/actions/runs/38355107858) started the pinned community images, created both engine environments, configured SMTP and the preinstalled Inbox, and ran the demo seed twice. Flare now adopts only the current environment’s Inbox singleton and uses the native email/SMS primary endpoint. A provider being configured is not evidence of notification delivery.
@@ -68,3 +60,7 @@ For an actual native queue-loss incident, pause new triggers, preserve Mongo/Red
 The additional `dispatch-crash.sh` scenario targets Flare's own uncertainty window. An internal acceptance-only proxy forwards one real trigger and withholds the response; the runner requires SIGKILL before Flare records acceptance or timeout. It waits for the unchanged one-minute lease and requires one ambiguous attempt/outbox event, one native Inbox delivery, a stable transaction/notification identity and rejected redrive across a second restart. No production fault hooks or database lease mutations are used. It passed in [CI 38629040758](https://github.com/ChariPramod/flare/actions/runs/38629040758) on `e178006`, including the actual one-minute lease expiry and a 30-second observation after the second restart. See the acceptance ledger for the full evidence boundary.
 
 Use `workflow reconcile --before <ISO timestamp>` to collect bounded, metadata-only observations for accepted work, or `workflow inspect <run-id>` for one run. Observation age, incomplete results and cancellation eligibility are explicit. Neither command proves Redis queue presence or replays/cancels work. See the [CLI guide](../../apps/cli/README.md) for limits and continuation cursors.
+
+## Inbox React lifecycle patch
+
+The patch and the package it changed are gone: the subscriber Inbox page is Flare's own since the dashboard moved to the design system.

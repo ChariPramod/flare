@@ -29,7 +29,8 @@ it('names every state in plain words', () => {
   expect(
     campaignStatus({ status: 'sent', results: { ...results, failed: 3, queued: 0 } }).label,
   ).toBe('Failed');
-  expect(campaignStatus({ status: 'sending', error: 'Daily limit reached' }).label).toBe('Paused');
+  expect(campaignStatus({ status: 'sending', error: 'Daily limit reached' }).label).toBe('Waiting');
+  expect(campaignStatus({ status: 'scheduled', error: 'Not approved' }).label).toBe('Waiting');
   expect(campaignStatus({ status: 'sending', error: null }).label).toBe('Sending');
 });
 it('writes rates that never exceed the whole', () => {

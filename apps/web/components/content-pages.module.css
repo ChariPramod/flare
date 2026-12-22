@@ -34,15 +34,6 @@
 .tall.tall.tall textarea {
   min-height: 320px;
 }
-.identifier {
-  display: block;
-  overflow: hidden;
-  color: var(--color-ink-soft);
-  font-family: var(--font-mono), monospace;
-  font-size: var(--text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .date {
   color: var(--color-ink-soft);
   font-family: var(--font-mono), monospace;
@@ -79,54 +70,36 @@
   border: 0;
   border-radius: var(--radius-sm);
 }
-.versions {
-  max-height: 320px;
+.tallPaper iframe {
+  height: 380px;
+}
+.users {
   margin: 0;
   padding: 0;
-  overflow: auto;
   list-style: none;
 }
-.versions > li {
+.users > li {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-3);
   min-height: 52px;
 }
-.versions > li + li {
+.users > li + li {
   border-top: 1px solid var(--color-line);
 }
-.version {
+.user {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   color: var(--color-ink);
   font-size: var(--text-base);
   font-weight: var(--font-weight-medium);
   line-height: var(--leading-body);
+  overflow-wrap: anywhere;
 }
 .workflow {
   min-width: 200px;
-}
-.languages {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-4);
-}
-.saved,
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-}
-.locale {
-  display: grid;
-  grid-template-columns: minmax(0, 200px) auto;
-  align-items: start;
-  justify-content: start;
-  gap: var(--spacing-2);
-}
-.locale > [data-slot='button'] {
-  margin-top: var(--spacing-6);
 }
 .saveState.saveState {
   justify-items: start;

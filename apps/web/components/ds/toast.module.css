@@ -1,10 +1,15 @@
 .region {
+  --lift: 0px;
   position: fixed;
   right: var(--spacing-4);
-  bottom: calc(var(--spacing-4) + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--spacing-4) + var(--lift) + env(safe-area-inset-bottom, 0px));
   z-index: var(--layer-toast);
   width: 320px;
   pointer-events: none;
+  transition: bottom var(--duration-3) var(--ease-out);
+}
+:global(body):has([data-slot='drawer'][data-state='open'] [data-slot='dialog-footer']) .region {
+  --lift: 68px;
 }
 .list {
   position: relative;
@@ -124,12 +129,18 @@
 @media (max-width: 600px) {
   .region {
     right: var(--spacing-3);
-    bottom: calc(var(--spacing-3) + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--spacing-3) + var(--lift) + env(safe-area-inset-bottom, 0px));
     left: var(--spacing-3);
     width: auto;
   }
+  :global(body):has([data-slot='drawer'][data-state='open'] [data-slot='dialog-footer']) .region {
+    --lift: 76px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
+  .region {
+    transition: none;
+  }
   .description[data-changed] {
     animation-name: none;
   }

@@ -149,6 +149,64 @@
 .result p {
   margin: 0;
 }
+.running {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  width: 100%;
+  text-align: start;
+}
+.stop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2) var(--spacing-3);
+}
+.stop p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.result > button {
+  align-self: center;
+}
+.earlier h4 {
+  margin: 0 0 var(--spacing-1);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.earlier ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.earlier li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding-block: var(--spacing-2);
+  font-size: var(--text-sm);
+}
+.earlier li + li {
+  border-top: 1px solid var(--color-line);
+}
+.earlier li > svg {
+  flex: none;
+  color: var(--color-muted);
+}
+.earlier li > span:nth-child(2) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.earlier small {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
 @media (max-width: 480px) {
   .columns li {
     grid-template-columns: minmax(0, 1fr);

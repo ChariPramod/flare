@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { fixtureUrl } from './origins';
 async function login(page: Page) {
   await page.goto('/login');
@@ -12,7 +12,10 @@ async function verify(page: Page) {
   await page.getByRole('button', { name: 'Verify operator access' }).click();
   await expect(page.getByRole('navigation', { name: 'Platform console' })).toBeVisible();
 }
-async function openTab(page: Page, name: 'Summary' | 'Sending policy' | 'Staff actions') {
+async function openTab(
+  page: Page,
+  name: 'Summary' | 'Sending policy' | 'API keys' | 'Staff actions',
+) {
   await page
     .getByRole('tablist', { name: 'Organization details' })
     .getByRole('tab', { name, exact: true })
@@ -89,6 +92,7 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
   await page.getByRole('button', { name: 'Restore suppression' }).click();
   await openTab(page, 'Staff actions');
   await expect(audit).toContainText('Restored a suppressed address');
+  await expect(audit).toContainText('reader@example.test');
   await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true, expired: true },
   });
@@ -159,6 +163,7 @@ test('operator publishes and disables route revisions with explicit evidence', a
   await expect(row).toContainText('Revision 1');
   await expect(row.getByText('Verified', { exact: true })).toBeVisible();
   await row.getByRole('button', { name: 'Disable Pilot transactional route revision 1' }).click();
+  await expect(page.getByRole('dialog')).toContainText('No organization uses this revision');
   await page
     .getByLabel('Route disable reason')
     .fill('Pause this route during a provider configuration review.');
@@ -342,17 +347,171 @@ test('operator finds, sorts and opens organizations', async ({ page, request }) 
   await expect(row).toContainText('Not approved');
   await expect(row).toContainText('1,200');
   await expect(row).toContainText('0.25%');
-  await page.getByRole('button', { name: /^Complaints/ }).click();
-  await expect(row).toBeVisible();
   await page.getByPlaceholder('Search organizations…').fill('no such client');
   await expect(row).toHaveCount(0);
   await page.getByPlaceholder('Search organizations…').fill('browser');
+  await expect(page).toHaveURL(/q=browser/);
   await row.getByRole('link').click();
   await expect(page.getByRole('region', { name: 'Members' })).toContainText('tester@example.test');
   await expect(page.getByRole('region', { name: 'Environments' })).toContainText(
     'Capture (nothing leaves)',
   );
   await expect(page.getByRole('region', { name: 'Domains' })).toContainText('example.test');
+  await page.getByRole('main').getByRole('link', { name: 'Organizations' }).click();
+  await expect(page.getByPlaceholder('Search organizations…')).toHaveValue('browser');
+});
+
+async function openConsole(page: Page, request: APIRequestContext, data: object, path = '') {
+  await request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true, ...data } });
+  await login(page);
+  await page.goto(`/operator${path}`);
+  await verify(page);
+}
+const firstRow = (page: Page) =>
+  page.getByRole('table', { name: 'Organizations' }).getByRole('row').nth(1);
+
+test('operator sorts every organization on the server, across pages', async ({ page, request }) => {
+  const clients = Array.from({ length: 30 }, (_, index) => `A client ${index + 10}`);
+  await openConsole(page, request, { clients });
+  await expect(firstRow(page)).toContainText('A client 10');
+  await expect(page.getByRole('link', { name: 'Browser test workspace' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Next page', exact: true }).click();
+  await expect(page.getByText('26–31 of 31', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Bounces', exact: true }).click();
+  await expect(firstRow(page)).toContainText('Browser test workspace');
+  await expect(page.getByText('1–25 of 31', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\?sort=bounce_rate$/);
+  await page.reload();
+  await expect(firstRow(page)).toContainText('Browser test workspace');
+  await page.getByRole('button', { name: 'Next page', exact: true }).click();
+  await expect(page.getByText('26–31 of 31', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Previous page', exact: true }).click();
+  await expect(firstRow(page)).toContainText('Browser test workspace');
+  await page.goto('/operator?page=2&after=00000000-0000-4000-8000-0000000000ff');
+  await expect(page.getByText('This page has moved')).toBeVisible();
+  await page.getByRole('button', { name: 'Back to the first page' }).click();
+  await expect(firstRow(page)).toContainText('A client 10');
+});
+
+test('operator still sees the organizations when counting takes too long', async ({
+  page,
+  request,
+}) => {
+  await openConsole(page, request, {
+    clients: ['Harbour Books'],
+    behavior: { slow_counts: true },
+  });
+  const notice = page.getByRole('main').getByRole('status');
+  await expect(notice.filter({ hasText: 'Some counts are unknown' })).toBeVisible();
+  await expect(firstRow(page)).toContainText('Unknown');
+  await page.getByRole('button', { name: 'Bounces', exact: true }).click();
+  await expect(notice.filter({ hasText: 'Not sorted by bounces' })).toBeVisible();
+  await expect(firstRow(page)).toContainText('Browser test workspace');
+  await expect(page.getByRole('link', { name: 'Harbour Books', exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Organization' })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
+    data: { allowed: true, behavior: { slow_counts: false } },
+  });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(notice.filter({ hasText: 'Not sorted by bounces' })).toHaveCount(0);
+  await expect(page.getByRole('columnheader', { name: 'Bounces' })).toHaveAttribute(
+    'aria-sort',
+    'descending',
+  );
+});
+
+test('operator reads the API keys of a client and changes the mail of one', async ({
+  page,
+  request,
+}) => {
+  await openConsole(page, request, {});
+  await page.getByRole('link', { name: 'Browser test workspace', exact: true }).click();
+  await openTab(page, 'API keys');
+  const keys = page.getByRole('table', { name: 'API keys' });
+  const row = (name: string) => keys.getByRole('row').filter({ hasText: name });
+  await expect(row('Checkout service')).toContainText('fl_checkout…');
+  await expect(row('Checkout service')).toContainText('Production');
+  await expect(row('Checkout service')).toContainText('Active');
+  await expect(row('Checkout service')).toContainText('Feb 3');
+  await expect(row('Old import')).toContainText('Revoked');
+  await expect(row('Old import')).toContainText('Never');
+  await expect(row('Old import').getByRole('button')).toHaveCount(0);
+  await expect(row('Short trial')).toContainText('Expired');
+  await page.getByRole('button', { name: 'Next page of API keys' }).click();
+  await expect(row('Worker 27')).toBeVisible();
+  await page.getByRole('button', { name: 'First page of API keys' }).click();
+  await row('Checkout service').getByRole('button').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('checkbox', { name: 'Allow critical sending' })).toBeDisabled();
+  await choose(page, 'Kind of mail', 'Transactional');
+  await dialog.getByRole('button', { name: 'Save key' }).click();
+  await expect(dialog).toContainText('Write at least 10 characters.');
+  await dialog.getByLabel('Reason').fill('Receipts only, agreed with the client.');
+  await request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true, stale: true } });
+  await dialog.getByRole('button', { name: 'Save key' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Nothing was saved');
+  await dialog.getByRole('button', { name: 'Save key' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row('Checkout service')).toContainText('Set for this key');
+  await page.reload();
+  await expect(row('Checkout service')).toContainText('Set for this key');
+  await openTab(page, 'Staff actions');
+  await expect(page.getByRole('region', { name: 'Staff actions' })).toContainText(
+    'Kind of mail: none → transactional',
+  );
+});
+
+test('operator sees who loses their sending before a route is disabled', async ({
+  page,
+  request,
+}) => {
+  const publish = await request.post(`${fixtureUrl}/fixtures/operator`, {
+    data: {
+      allowed: true,
+      active_route: 'Pilot route',
+      behavior: { slow_usage: true },
+    },
+  });
+  expect(publish.ok()).toBe(true);
+  await login(page);
+  await page.goto('/operator/routes');
+  await verify(page);
+  await page.getByRole('button', { name: 'Disable Pilot route revision 1' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('We could not find out who uses');
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
+    data: {
+      allowed: true,
+      behavior: {
+        slow_usage: false,
+        route_users: [
+          { name: 'Browser test workspace', purposes: ['transactional'], waiting_emails: 12 },
+          { name: 'Harbour Books', state: 'suspended', purposes: [], waiting_emails: 1 },
+        ],
+      },
+    },
+  });
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect(dialog).toContainText(
+    'This affects 2 organizations and holds 13 emails that have not left yet.',
+  );
+  const users = dialog.getByRole('region', { name: 'Organizations that use this route' });
+  await expect(users.getByRole('listitem').first()).toContainText(
+    'Transactional mail · 12 emails waiting',
+  );
+  await expect(users.getByRole('listitem').last()).toContainText('Suspended');
+  await dialog.getByLabel('Route disable reason').fill('The provider asked us to stop this pool.');
+  await dialog.getByRole('button', { name: 'Disable route revision' }).click();
+  await expect(dialog).toContainText('Give these organizations another route');
+  await dialog.getByRole('link', { name: 'Browser test workspace' }).click();
+  await expect(page.getByRole('tab', { name: 'Sending policy' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('form', { name: 'Sending policy' })).toBeVisible();
 });
 
 test('operator onboards a client and sends the owner a new invitation', async ({
@@ -466,7 +625,7 @@ test('operator pages through many organizations', async ({ page, request }) => {
   await expect(page.getByText('1–25 of 31', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
   await expect(page.getByText('26–31 of 31', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Client 30', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Client 9', exact: true })).toBeVisible();
   await page.getByPlaceholder('Search organizations…').fill('client 12');
   await expect(page.getByText('1–1 of 1', { exact: true })).toBeVisible();
 });
@@ -477,6 +636,8 @@ test('operator reads platform health', async ({ page, request }) => {
   await page.goto('/operator/health');
   await verify(page);
   await expect(page.getByText('Rust engine')).toBeVisible();
+  await expect(page.getByText('2 things need attention')).toBeVisible();
+  await expect(page.getByText('Transport fixture-postal: failing.')).toBeVisible();
   await expect(page.getByText('oldest', { exact: false })).toBeVisible();
   const transports = page.getByRole('region', { name: 'Transports' });
   await expect(transports).toContainText('Failing');

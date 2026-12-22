@@ -21,24 +21,13 @@ import { EventTimeline, TimelineEvent } from '../ds/event-timeline';
 import { FilterChip, FilterChips } from '../ds/filter-chip';
 import { KeyValue, KeyValueList } from '../ds/key-value-list';
 import { SecretOnce } from '../ds/secret-once';
-import { Switch } from '../ds/switch';
-import { TagInput } from '../ds/tag-input';
-import { Field, Input } from '../ds/text-field';
-import { ReadError, withCode } from '../monitoring/parts';
+import { ReadError } from '../monitoring/parts';
 import { useSearchParams } from 'next/navigation';
 import { readPage, writeAddress } from '../sending-list';
 import styles from './operations.module.css';
 import { ServerTable } from './server-table';
+import type { Webhook } from './webhook-data';
 
-export type Endpoint = {
-  id: string;
-  name: string;
-  url: string;
-  events: string[];
-  enabled: boolean;
-  disabled_reason: string | null;
-  created_at?: string;
-};
 export type Delivery = {
   id: string;
   endpoint_id: string;
@@ -64,9 +53,9 @@ export type DeliveryDetail = Omit<Delivery, 'attempts' | 'endpoint_name' | 'type
   attempts: Attempt[];
 };
 
-export function EndpointPill({ endpoint }: { endpoint: Endpoint }) {
-  if (endpoint.enabled) return <StatusPill tone="sage">Active</StatusPill>;
-  return endpoint.disabled_reason ? (
+export function EndpointPill({ webhook }: { webhook: Webhook }) {
+  if (webhook.status === 'enabled') return <StatusPill tone="sage">Active</StatusPill>;
+  return webhook.disabled_reason ? (
     <StatusPill tone="red">Turned off by Flare</StatusPill>
   ) : (
     <StatusPill>Off</StatusPill>
@@ -82,117 +71,6 @@ const states: Record<string, [Tone, string]> = {
 export function DeliveryState({ status }: { status: string }) {
   const [tone, text] = states[status] ?? ['neutral', status];
   return <StatusPill tone={tone}>{text}</StatusPill>;
-}
-
-const eventName = /^(\*|[a-z_]+\.(\*|[a-z_.]+))$/;
-const eventProblem = (event: string) =>
-  eventName.test(event) ? null : `${event} is not an event name`;
-export function EndpointDialog({
-  endpoint,
-  onSaved,
-  onClose,
-}: {
-  endpoint?: Endpoint;
-  onSaved: (result: { secret?: string }) => void;
-  onClose: () => void;
-}) {
-  const [name, setName] = useState(endpoint?.name ?? '');
-  const [url, setUrl] = useState(endpoint?.url ?? '');
-  const [events, setEvents] = useState(endpoint?.events ?? ['email.*']);
-  const [enabled, setEnabled] = useState(endpoint?.enabled ?? true);
-  const [tried, setTried] = useState(false);
-  const save = useAction<{ secret?: string }>(
-    endpoint ? `webhooks/${endpoint.id}` : 'webhooks',
-    endpoint ? 'PATCH' : 'POST',
-    false,
-    { successMessage: endpoint ? 'Webhook saved' : 'Webhook added' },
-  );
-  const wrong = events.map(eventProblem).find(Boolean);
-  const problems = {
-    name: name.trim() ? undefined : 'Give the endpoint a name',
-    url: URL.canParse(url.trim()) ? undefined : 'Enter a full address that starts with https://',
-    events: wrong ?? (events.length ? undefined : 'Add one event at least'),
-  };
-  const shown: Partial<typeof problems> = tried ? problems : {};
-  const submit = () => {
-    setTried(true);
-    if (Object.values(problems).some(Boolean)) return;
-    save.mutate(
-      { name: name.trim(), url: url.trim(), events, enabled },
-      {
-        onSuccess: (result) => {
-          onClose();
-          onSaved(result);
-        },
-      },
-    );
-  };
-  return (
-    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
-      <DialogContent>
-        <DialogHeader
-          title={endpoint ? 'Edit webhook' : 'Add a webhook'}
-          description="Flare signs every request with a secret that only this endpoint has."
-        />
-        <DialogBody>
-          <form
-            id="webhook"
-            noValidate
-            className={styles.form}
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit();
-            }}
-          >
-            {save.error && <Banner tone="red">{withCode(save.error.message)}</Banner>}
-            <Field label="Endpoint name" error={shown.name}>
-              <Input
-                maxLength={120}
-                placeholder="Order service"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-            <Field label="URL" error={shown.url}>
-              <Input
-                type="url"
-                maxLength={2000}
-                placeholder="https://api.yourcompany.com/events"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-            </Field>
-            <Field
-              label="Events"
-              help="Event names, or a whole group such as email.* or domain.*."
-              error={shown.events}
-            >
-              <TagInput
-                label="Events"
-                values={events}
-                onValuesChange={setEvents}
-                validate={eventProblem}
-                placeholder="email.delivered"
-              />
-            </Field>
-            <Switch
-              label="Send events to this endpoint"
-              checked={enabled}
-              onCheckedChange={setEnabled}
-            />
-          </form>
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" form="webhook" variant="primary" loading={save.isPending}>
-            Save endpoint
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 export function SecretDialog({ secret, onClose }: { secret: string; onClose: () => void }) {
@@ -223,11 +101,11 @@ export function SecretDialog({ secret, onClose }: { secret: string; onClose: () 
 }
 
 export function RotateDialog({
-  endpoint,
+  webhook,
   onSecret,
   onClose,
 }: {
-  endpoint: Endpoint;
+  webhook: Webhook;
   onSecret: (secret: string) => void;
   onClose: () => void;
 }) {
@@ -241,7 +119,7 @@ export function RotateDialog({
       icon={<KeyRound size={18} />}
       onConfirm={async () => {
         const { secret } = await api<{ secret: string }>(
-          `webhooks/${endpoint.id}/rotate`,
+          `webhooks/${webhook.id}/rotate`,
           'POST',
           {},
         );
@@ -264,7 +142,7 @@ export function Deliveries({
   title,
   onOpen,
 }: {
-  endpoint?: Endpoint;
+  endpoint?: Webhook;
   title: string;
   onOpen: (id: string) => void;
 }) {

@@ -1,8 +1,9 @@
 'use client';
 import { Globe, Plus, RefreshCw } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { date, useAction, useApi } from '../lib/api';
+import { AddDomain, regions } from './add-domain';
+import { DomainClaim } from './domain-claim';
 import {
   DomainHealth,
   DomainRecords,
@@ -11,25 +12,17 @@ import {
   statusOf,
   type DomainDetails,
 } from './domain-details';
+import { DomainDmarc } from './domain-dmarc';
 import { Badge, StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import { DataList, DataListItem } from './ds/data-list';
 import { TableTitle } from './ds/data-table';
-import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-} from './ds/dialog';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { SettingList } from './ds/form-layout';
 import { PageHeader } from './ds/page-header';
 import { PageBody, PageSection, SectionCard } from './ds/page-layout';
-import { Select, SelectItem } from './ds/select';
 import { Stepper, type StepItem } from './ds/stepper';
 import { Switch } from './ds/switch';
 import { Field, Input } from './ds/text-field';
@@ -81,11 +74,6 @@ type Domain = {
     status: string;
     required: boolean;
   }[];
-};
-const regions: Record<string, string> = {
-  'us-east-1': 'US East (N. Virginia)',
-  'eu-west-1': 'Europe (Ireland)',
-  'ap-south-1': 'Asia Pacific (Mumbai)',
 };
 const domainId = ({ id }: Domain) => id;
 const columns: ListColumn<Domain>[] = [
@@ -211,85 +199,6 @@ function DomainList({ writable }: { writable: boolean }) {
       )}
       <AddDomain open={adding} onOpenChange={setAdding} />
     </PageBody>
-  );
-}
-
-function AddDomain({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const create = useAction<Domain>('domains', 'POST', false, { successMessage: 'Domain added' });
-  const router = useRouter();
-  const [name, setName] = useState('');
-  const [region, setRegion] = useState('us-east-1');
-  const [problem, setProblem] = useState('');
-  const change = (next: boolean) => {
-    if (create.isPending) return;
-    create.reset();
-    setProblem('');
-    onOpenChange(next);
-  };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!name.trim()) return setProblem('Enter the domain you want to send from.');
-    create.mutate(
-      { name: name.trim(), region },
-      { onSuccess: (domain) => router.push(`/domains/${domain.id}`) },
-    );
-  };
-  return (
-    <Dialog open={open} onOpenChange={change}>
-      <DialogContent>
-        <form noValidate className={styles.dialogForm} onSubmit={submit}>
-          <DialogHeader
-            title="Add a sending domain"
-            description="Use a domain or subdomain you own. We’ll generate the DNS records you need."
-            closeDisabled={create.isPending}
-          />
-          <DialogBody>
-            <div className={styles.fields}>
-              <Field label="Domain name" error={problem}>
-                <Input
-                  name="name"
-                  value={name}
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="notifications.yourcompany.com"
-                  onChange={(event) => {
-                    setName(event.target.value);
-                    setProblem('');
-                  }}
-                />
-              </Field>
-              <Field label="Region">
-                <Select value={region} onValueChange={setRegion}>
-                  {Object.entries(regions).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </Select>
-              </Field>
-              <ProblemBanner title="The domain was not added" error={create.error} />
-            </div>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline" disabled={create.isPending}>
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button type="submit" variant="primary" loading={create.isPending}>
-              Add domain
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -579,11 +488,20 @@ function DomainDetail({ id, writable }: { id: string; writable: boolean }) {
         busy={query.isFetching}
         onRetry={() => void query.refetch()}
       />
+      {details.data && status !== 'verified' && (
+        <DomainClaim
+          id={id}
+          name={domain.name}
+          writable={writable}
+          held={details.data.records.some(({ problem }) => problem?.includes('/domains/claim'))}
+        />
+      )}
       <DomainReadiness domain={domain} />
       {details.data ? (
         <>
           <DomainRecords domain={details.data} writable={writable} />
           <DomainHealth id={id} />
+          <DomainDmarc id={id} verified={status === 'verified'} writable={writable} />
         </>
       ) : (
         !details.isPending && <LegacyRecords domain={domain} />

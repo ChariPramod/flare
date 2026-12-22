@@ -245,9 +245,6 @@ test('viewing the email of a sent campaign shows it as designed, without an edit
 test('editing a draft made with the API keeps the names and weights of its A/B test', async ({
   page,
 }) => {
-  await page.route('**/api/platform/**', (route) =>
-    route.fulfill({ status: 404, json: { message: 'Not found' } }),
-  );
   await sentCampaign(page);
   const created = await page.request.post('/api/broadcasts', {
     headers,

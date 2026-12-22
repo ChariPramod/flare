@@ -1,7 +1,25 @@
 'use client';
-import { CircleCheck, CircleHelp, CircleX, KeyRound, RotateCw, TriangleAlert } from 'lucide-react';
+import {
+  CircleCheck,
+  CircleHelp,
+  CircleX,
+  ClipboardList,
+  FileDown,
+  KeyRound,
+  RotateCw,
+  Share2,
+  TriangleAlert,
+} from 'lucide-react';
 import { useState } from 'react';
 import { date, useAction, useApi } from '../lib/api';
+import {
+  changeText,
+  dnsInstructions,
+  isAbsent,
+  type DnsProvider,
+  type DnsRecord,
+} from '../lib/dns-records';
+import { downloadFrom } from '../lib/download';
 import { Badge, StatusPill, type Tone } from './ds/badge';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
@@ -11,25 +29,16 @@ import { DataTable, type TableColumn } from './ds/data-table';
 import { ConfirmDialog } from './ds/dialog';
 import { EmptyState } from './ds/empty-state';
 import { KeyValue, KeyValueList } from './ds/key-value-list';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from './ds/menu';
 import { formatNumber } from './ds/motion';
 import { PageSection } from './ds/page-layout';
 import { ProgressRing } from './ds/progress-ring';
 import { SkeletonCard } from './ds/skeleton';
 import { TextLink } from './ds/text-link';
-import { ProblemBanner, WithCode, words } from './sending-parts';
+import { toast } from './ds/toast';
+import { message, ProblemBanner, WithCode, words } from './sending-parts';
 import styles from './sending.module.css';
 
-type DnsRecord = {
-  record: string;
-  name: string;
-  host: string;
-  type: string;
-  status: string;
-  value: string;
-  priority?: number;
-  found?: string[];
-  problem?: string | null;
-};
 export type DomainDetails = {
   id: string;
   name: string;
@@ -71,6 +80,8 @@ export type RecordRow = {
   priority?: number;
   problem?: string | null;
   found?: string[];
+  expected?: string | null;
+  todo?: string;
   copyName: string;
   copyValue: string;
 };
@@ -180,7 +191,9 @@ const recordColumns: TableColumn<RecordRow>[] = [
 ];
 
 export function RecordTable({ records }: { records: RecordRow[] }) {
-  const problems = records.filter(({ problem, found }) => problem || found?.length);
+  const problems = records.filter(
+    (record) => (record.problem || record.found?.length) && !isAbsent(record),
+  );
   return (
     <>
       <DataTable
@@ -195,20 +208,36 @@ export function RecordTable({ records }: { records: RecordRow[] }) {
         <ul aria-label="Records to fix" className={styles.problems}>
           {problems.map((record) => (
             <li key={record.id}>
-              <p>
-                <strong>
-                  {record.purpose} {record.type}
-                </strong>{' '}
-                {record.problem && <WithCode text={record.problem} />}
-              </p>
-              {record.found && record.found.length > 0 && (
+              <div className={styles.between}>
+                <h3>
+                  {record.purpose} {record.type} {record.todo && <Badge>{record.todo}</Badge>}
+                </h3>
+              </div>
+              {record.problem && (
+                <p>
+                  <WithCode text={record.problem} />
+                </p>
+              )}
+              {Boolean(record.found?.length) && (
                 <p>
                   Found:{' '}
-                  {record.found.map((value) => (
+                  {record.found!.map((value) => (
                     <code className={styles.code} key={value}>
                       {value}
                     </code>
                   ))}
+                </p>
+              )}
+              {record.expected && (
+                <p className={styles.expected}>
+                  <span>
+                    Should be: <code className={styles.code}>{record.expected}</code>
+                  </span>
+                  <CopyButton
+                    size="xs"
+                    value={record.expected}
+                    label={`Copy what ${record.purpose} ${record.type} should be`}
+                  />
                 </p>
               )}
             </li>
@@ -219,52 +248,135 @@ export function RecordTable({ records }: { records: RecordRow[] }) {
   );
 }
 
+type DomainDns = { zone: string; provider: DnsProvider };
+
+function ShareRecords({ domain, dns }: { domain: DomainDetails; dns?: DomainDns }) {
+  const copy = () =>
+    toast
+      .promise(
+        navigator.clipboard.writeText(dnsInstructions(domain.name, allRecords(domain), dns)),
+        {
+          loading: 'Copying…',
+          success: 'Instructions copied',
+          error: 'The instructions could not be copied',
+        },
+      )
+      .catch(() => undefined);
+  const save = () =>
+    toast
+      .promise(downloadFrom(`platform/domains/${domain.id}/zone-file`, `${domain.name}.zone`), {
+        loading: 'Preparing the file…',
+        success: 'Zone file saved',
+        error: (error) => ({ title: 'The zone file was not saved', description: message(error) }),
+      })
+      .catch(() => undefined);
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button size="sm" variant="outline" leading={<Share2 size={16} aria-hidden="true" />}>
+          Share records
+        </Button>
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuItem
+          icon={<ClipboardList size={16} />}
+          detail="A message for whoever manages your DNS"
+          onSelect={() => void copy()}
+        >
+          Copy instructions
+        </MenuItem>
+        <MenuItem
+          icon={<FileDown size={16} />}
+          detail="Import every record at once"
+          onSelect={() => void save()}
+        >
+          Download zone file
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function ProviderNote({ dns }: { dns: DomainDns }) {
+  const { provider, zone } = dns;
+  if (!provider.name) return null;
+  return (
+    <Banner
+      tone="blue"
+      title={`Your DNS is at ${provider.name}`}
+      action={
+        provider.url && (
+          <TextLink href={provider.url} external>
+            Open {provider.name}
+          </TextLink>
+        )
+      }
+    >
+      Enter each name as it is shown here. {provider.name} adds .{zone} by itself.
+    </Banner>
+  );
+}
+
+const allRecords = (domain: DomainDetails) => [
+  ...domain.records,
+  ...(domain.dmarc ? [domain.dmarc] : []),
+];
+
 export function DomainRecords({ domain, writable }: { domain: DomainDetails; writable: boolean }) {
   const [rotating, setRotating] = useState(false);
   const rotate = useAction(`platform/domains/${domain.id}/dkim/rotate`, 'POST', false, {
     successMessage: 'New DKIM key created',
   });
   const rotation = domain.dkim_rotation;
-  const records = [...domain.records, ...(domain.dmarc ? [domain.dmarc] : [])].map(
-    (record): RecordRow => ({
-      id: `${record.type}/${record.host}`,
-      type: record.type,
-      purpose: record.record,
-      name: record.name,
-      value: record.value,
-      status: statusOf(record.status),
-      priority: record.priority,
-      problem: record.problem,
-      found: record.found,
-      marks: [
-        ...(record.record === 'DMARC' ? ['Recommended'] : []),
-        ...(rotation && record.host.startsWith(`${rotation.selector}.`) ? ['New key'] : []),
-      ],
-      copyName: `Copy name of ${record.record} ${record.type} record`,
-      copyValue: `Copy value of ${record.record} ${record.type} record`,
-    }),
-  );
+  const dns = useApi<DomainDns>(`platform/domains/${domain.id}/dns`).data;
+  const records = allRecords(domain).map((record): RecordRow => ({
+    id: `${record.type}/${record.host}`,
+    type: record.type,
+    purpose: record.record,
+    name: record.name,
+    value: record.value,
+    status:
+      record.status !== 'verified' && isAbsent(record)
+        ? { label: 'Not found', tone: 'amber' }
+        : statusOf(record.status),
+    priority: record.priority,
+    problem: record.problem,
+    found: record.found,
+    expected: record.expected,
+    todo: changeText(record),
+    marks: [
+      ...(record.record === 'DMARC' ? ['Recommended'] : []),
+      ...(rotation && record.host.startsWith(`${rotation.selector}.`) ? ['New key'] : []),
+    ],
+    copyName: `Copy name of ${record.record} ${record.type} record`,
+    copyValue: `Copy value of ${record.record} ${record.type} record`,
+  }));
   return (
     <PageSection
       title="DNS records"
       description={`Keep these records in place. ${
         domain.checked_at ? `Last checked ${date(domain.checked_at)}.` : 'Not checked yet.'
       } DNS changes can take a few hours to appear.`}
+      className={styles.records}
       action={
-        writable && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={Boolean(rotation)}
-            loading={rotate.isPending}
-            leading={<KeyRound size={16} aria-hidden="true" />}
-            onClick={() => setRotating(true)}
-          >
-            Rotate DKIM key
-          </Button>
-        )
+        <div className={styles.actions}>
+          <ShareRecords domain={domain} dns={dns} />
+          {writable && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={Boolean(rotation)}
+              loading={rotate.isPending}
+              leading={<KeyRound size={16} aria-hidden="true" />}
+              onClick={() => setRotating(true)}
+            >
+              Rotate DKIM key
+            </Button>
+          )}
+        </div>
       }
     >
+      {dns && domain.status !== 'verified' && <ProviderNote dns={dns} />}
       {rotation && (
         <Banner tone="amber" title="A new DKIM key is waiting for its DNS record">
           Publish the record marked “New key” below. Keep the record of{' '}

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { campaignResults, sendingState } from './campaign-home';
-import type { HomeCampaign, HomeDomain, SendingPolicy } from './campaign-home';
+import type { HomeDomain, SendingPolicy } from './campaign-home';
 
 const policy: SendingPolicy = {
   state: 'approved',
@@ -9,13 +9,6 @@ const policy: SendingPolicy = {
   usage: { reserved: 10, sent_24h: 20 },
 };
 const domain: HomeDomain = { id: 'd', name: 'acme.test', status: 'verified', sending: true };
-const campaign: HomeCampaign = {
-  id: 'c',
-  name: 'Launch',
-  status: 'draft',
-  scheduled_at: null,
-  created_at: '2026-12-01T00:00:00Z',
-};
 it('says in one label whether a campaign can go out', () => {
   expect(sendingState(policy, [domain])).toMatchObject({
     label: 'Ready to send',
@@ -45,8 +38,7 @@ const results = {
   clicked: 5,
 };
 it('shows the same rates as the campaign list and report', () => {
-  const sent = { ...campaign, status: 'sent' };
-  expect(campaignResults({ ...sent, results })).toBe('100 sent · 50% opened · 10% clicked');
-  expect(campaignResults({ ...sent, results: { ...results, sent: 0 } })).toBe('0 sent');
-  expect(campaignResults(sent)).toBe('Open it to see its results');
+  expect(campaignResults({ results })).toBe('100 sent · 50% opened · 10% clicked');
+  expect(campaignResults({ results: { ...results, sent: 0 } })).toBe('0 sent');
+  expect(campaignResults({})).toBe('Open it to see its results');
 });

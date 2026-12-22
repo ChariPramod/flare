@@ -1,0 +1,44 @@
+.rules,
+.rule {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.rules {
+  gap: var(--spacing-3);
+}
+.join {
+  align-self: flex-start;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.line > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.line > .operator {
+  flex: 0 1 150px;
+}
+.line > .operator:last-child {
+  flex: 1 1 0;
+}
+.line > .operator + * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}

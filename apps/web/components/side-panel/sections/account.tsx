@@ -50,7 +50,8 @@ export function TeamSection() {
 
 const parts = [
   ['profile', 'Profile', 'Profile'],
-  ['security', 'Security', 'Two-factor authentication'],
+  ['security', 'Security', 'Security'],
+  ['sessions', 'Devices', 'Where you are signed in'],
   ['sending', 'Sending', 'Delivery mode'],
   ['audit-log', 'Audit log', 'Recent audit activity'],
 ] as const;

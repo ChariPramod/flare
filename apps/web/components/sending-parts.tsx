@@ -24,6 +24,8 @@ export const words = (value: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
+export const waitingToLeave = ['queued', 'scheduled', 'held'];
+
 const tones: Record<string, Tone> = {
   queued: 'blue',
   scheduled: 'blue',

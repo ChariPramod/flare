@@ -222,9 +222,26 @@ export function TeamSettings({ session, canManage }: { session: Session; canMana
 
 function OpenInvites() {
   const query = useApi<OpenInvite[]>('team/invites');
-  const [again, setAgain] = useState<OpenInvite>();
+  const [sending, setSending] = useState<string>();
+  const [problem, setProblem] = useState<unknown>();
+  const [fresh, setFresh] = useState<Invitation>();
   const [open, setOpen] = useState(false);
-  if (query.error)
+  const [revoking, setRevoking] = useState<OpenInvite>();
+  const [asking, setAsking] = useState(false);
+  const resend = async ({ id }: OpenInvite) => {
+    setSending(id);
+    setProblem(undefined);
+    try {
+      setFresh(await api<Invitation>(`platform/invitations/${id}/resend`, 'POST'));
+      setOpen(true);
+    } catch (error) {
+      setProblem(error);
+    } finally {
+      setSending(undefined);
+      void query.refetch();
+    }
+  };
+  if (query.error && !query.data)
     return (
       <ProblemBanner
         title="Open invitations could not be loaded"
@@ -233,72 +250,101 @@ function OpenInvites() {
         onRetry={() => void query.refetch()}
       />
     );
-  if (!query.data?.length) return null;
   return (
-    <PageSection
-      title="Open invitations"
-      description="These people have not joined yet. A link works once, for seven days."
-    >
-      <DataTable
-        label="Open invitations"
-        noun="invitations"
-        rows={query.data}
-        rowId={({ id }) => id}
-        rowName={({ email }) => email}
-        columns={[
-          {
-            id: 'email',
-            header: 'Email',
-            cell: ({ email }) => (
-              <TableTitle
-                title={email}
-                leading={<Mail size={16} aria-hidden="true" className={styles.leading} />}
-              />
-            ),
-          },
-          { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
-          {
-            id: 'expires_at',
-            header: 'Expires',
-            width: 140,
-            cell: ({ expires_at }) => <When at={expires_at} />,
-          },
-          {
-            id: 'again',
-            header: 'New link',
-            kind: 'actions',
-            width: 112,
-            cell: (invite) => (
-              <Button
-                size="xs"
-                variant="outline"
-                aria-label={`New link for ${invite.email}`}
-                onClick={() => {
-                  setAgain(invite);
-                  setOpen(true);
-                }}
-              >
-                New link
-              </Button>
-            ),
-          },
-        ]}
-      />
+    <>
+      {Boolean(query.data?.length || problem) && (
+        <PageSection
+          title="Open invitations"
+          description="These people have not joined yet. A link works once, for seven days."
+        >
+          <ProblemBanner title="The invitation was not sent again" error={problem} />
+          <DataTable
+            label="Open invitations"
+            noun="invitations"
+            rows={query.data ?? []}
+            rowId={({ id }) => id}
+            rowName={({ email }) => email}
+            empty="Every invitation was used or revoked."
+            columns={[
+              {
+                id: 'email',
+                header: 'Email',
+                cell: ({ email }) => (
+                  <TableTitle
+                    title={email}
+                    leading={<Mail size={16} aria-hidden="true" className={styles.leading} />}
+                  />
+                ),
+              },
+              { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
+              {
+                id: 'expires_at',
+                header: 'Expires',
+                width: 140,
+                cell: ({ expires_at }) => <When at={expires_at} />,
+              },
+              {
+                id: 'change',
+                header: 'Resend or revoke',
+                kind: 'actions',
+                width: 176,
+                cell: (invite) => (
+                  <span className={styles.pairOfButtons}>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-label={`Resend the invitation to ${invite.email}`}
+                      loading={sending === invite.id}
+                      disabled={Boolean(sending) && sending !== invite.id}
+                      onClick={() => void resend(invite)}
+                    >
+                      Resend
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="danger-outline"
+                      aria-label={`Revoke the invitation to ${invite.email}`}
+                      onClick={() => {
+                        setRevoking(invite);
+                        setAsking(true);
+                      }}
+                    >
+                      Revoke
+                    </Button>
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </PageSection>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent onOpenAutoFocus={focusFirstField}>
-          <Invite again={again} />
-        </DialogContent>
+        <DialogContent>{fresh && <InvitationReady again invitation={fresh} />}</DialogContent>
       </Dialog>
-    </PageSection>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        icon={<Mail size={18} aria-hidden="true" />}
+        title={`Revoke the invitation to ${revoking?.email}?`}
+        description="The link in their email stops working. You can invite them again later."
+        confirmLabel="Revoke invitation"
+        cancelLabel="Keep it"
+        onConfirm={async () => {
+          await api(`platform/invitations/${revoking!.id}`, 'DELETE');
+          await query.refetch();
+          toast.success('Invitation revoked');
+        }}
+      />
+    </>
   );
 }
 
-function Invite({ again }: { again?: OpenInvite }) {
+function Invite() {
   const invite = useAction<Invitation>('team/invites', 'POST', false, {
-    successMessage: 'Invitation created',
+    successMessage: false,
   });
-  const [email, setEmail] = useState(again?.email ?? '');
-  const [role, setRole] = useState(again?.role ?? 'developer');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState('developer');
   const [problem, setProblem] = useState('');
   if (invite.data) return <InvitationReady invitation={invite.data} />;
   const submit = (event: FormEvent) => {
@@ -310,33 +356,27 @@ function Invite({ again }: { again?: OpenInvite }) {
   return (
     <form noValidate className={styles.dialogForm} onSubmit={submit}>
       <DialogHeader
-        title={again ? `New link for ${again.email}` : 'Invite a teammate'}
-        description={
-          again
-            ? 'Use it if the first one was lost. Earlier links keep working until they expire.'
-            : 'They choose their own password from a private link that works once, for seven days.'
-        }
+        title="Invite a teammate"
+        description="They choose their own password from a private link that works once, for seven days."
         closeDisabled={invite.isPending}
       />
       <DialogBody>
         <div className={styles.fields}>
-          {!again && (
-            <Field label="Email" error={problem}>
-              <Input
-                type="email"
-                autoComplete="off"
-                placeholder="ana@yourcompany.com"
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  setProblem('');
-                }}
-              />
-            </Field>
-          )}
+          <Field label="Email" error={problem}>
+            <Input
+              type="email"
+              autoComplete="off"
+              placeholder="ana@yourcompany.com"
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setProblem('');
+              }}
+            />
+          </Field>
           <Field label="Role" help={roles[role]?.help}>
             <Select value={role} onValueChange={setRole}>
-              {(invitable.includes(role) ? invitable : [role, ...invitable]).map((value) => (
+              {invitable.map((value) => (
                 <SelectItem key={value} value={value}>
                   {roleLabel(value)}
                 </SelectItem>
@@ -353,25 +393,31 @@ function Invite({ again }: { again?: OpenInvite }) {
           </Button>
         </DialogClose>
         <Button type="submit" variant="primary" loading={invite.isPending}>
-          {again ? 'Create new link' : 'Create invitation'}
+          Create invitation
         </Button>
       </DialogFooter>
     </form>
   );
 }
 
-function InvitationReady({ invitation }: { invitation: Invitation }) {
+function InvitationReady({
+  invitation,
+  again = false,
+}: {
+  invitation: Invitation;
+  again?: boolean;
+}) {
   const { email, accept_url: link } = invitation;
   const body = `Open this link to choose your password and join our workspace:\n\n${link}\n\nThe link works once, for seven days.`;
   return (
     <>
       <DialogHeader
-        title="Invitation ready"
-        description={
+        title={again ? 'New link ready' : 'Invitation ready'}
+        description={`${
           invitation.email_sent
             ? `We emailed the link to ${email}. You can also share it yourself.`
             : `No email was sent. Send this link to ${email} yourself.`
-        }
+        }${again ? ' The earlier link no longer works.' : ''}`}
       />
       <DialogBody>
         <div className={styles.fields}>

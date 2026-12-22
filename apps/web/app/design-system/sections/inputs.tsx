@@ -542,6 +542,9 @@ export default function Inputs() {
             />,
           )}
         </State>
+        <State label="Can use a typed value">
+          {wide(<Audience create createWord="Use" placeholder="Search or type a name" />)}
+        </State>
         <State label="Time zone">{wide(<TimeZone />)}</State>
         <State label="Invalid">{wide(<Audience invalid />)}</State>
         <State label="Disabled">{wide(<Audience disabled start="beta" />)}</State>

@@ -1,0 +1,62 @@
+.fields,
+.payload,
+.result,
+.code {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fields {
+  gap: var(--spacing-5);
+}
+.payload {
+  gap: var(--spacing-1-5);
+}
+.result {
+  gap: var(--spacing-4);
+  padding-top: var(--spacing-5);
+  border-top: 1px solid var(--color-line);
+}
+.code {
+  align-items: flex-start;
+  gap: var(--spacing-3);
+}
+.code > :last-child {
+  width: 100%;
+}
+.payload > h3 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.result h3 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-body-strong);
+}
+.accepted {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+.accepted > h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.accepted svg {
+  color: var(--color-sage);
+}
+.note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+.anchor:empty {
+  display: none;
+}

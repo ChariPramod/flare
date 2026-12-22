@@ -3,8 +3,10 @@ import { Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useAction, useApi } from '../lib/api';
 import { StatusPill } from './ds/badge';
+import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import { Checkbox } from './ds/checkbox';
+import { DataList, DataListItem } from './ds/data-list';
 import { DataTable, TableTitle } from './ds/data-table';
 import {
   Dialog,
@@ -22,8 +24,9 @@ import { PageBody } from './ds/page-layout';
 import { Select, SelectItem } from './ds/select';
 import { Field, Input } from './ds/text-field';
 import { Textarea } from './ds/textarea';
-import { ReasonField, useReason } from './operator-parts';
-import type { MailRoute } from './operator-types';
+import { ReasonField, useReason, Waiting } from './operator-parts';
+import { count, stateLabels, stateTones } from './operator-types';
+import type { MailRoute, RouteUsers } from './operator-types';
 import { message, ProblemBanner, Quiet, words } from './sending-parts';
 import { momentText } from './campaign-model';
 import { focusFirstField } from './first-field';
@@ -365,21 +368,48 @@ function RouteForm({ existing, onDone }: { existing?: MailRoute; onDone: () => v
   );
 }
 
+const most = 100;
+const plural = (amount: number, one: string, many = `${one}s`) =>
+  `${count(amount)} ${amount === 1 ? one : many}`;
+
 function DisableRoute({ route, onDone }: { route: MailRoute; onDone: () => void }) {
-  const disable = useAction(
-    `operator/mail-routes/${route.id}/${route.revision}/disable`,
-    'POST',
-    false,
-    { successMessage: 'Route revision disabled' },
+  const place = `${route.id}/${route.revision}`;
+  const usage = useApi<RouteUsers>(
+    `platform/operator/mail-routes/${place}/organizations?limit=${most}`,
   );
+  const [stranded, setStranded] = useState<RouteUsers>();
+  const disable = useAction(`operator/mail-routes/${place}/disable`, 'POST', false, {
+    successMessage: 'Route revision disabled',
+  });
   const reason = useReason();
+  if (stranded)
+    return (
+      <>
+        <DialogHeader
+          title={`${route.name}, revision ${route.revision} is disabled`}
+          description={`Give ${stranded.total === 1 ? 'this organization' : 'these organizations'} another route. Their ${route.traffic_class} mail is held until then.`}
+        />
+        <DialogBody>
+          <Users usage={stranded} />
+        </DialogBody>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="primary">Done</Button>
+          </DialogClose>
+        </DialogFooter>
+      </>
+    );
   return (
     <form
       noValidate
       className={styles.dialogForm}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!reason.missing()) disable.mutate({ reason: reason.value }, { onSuccess: onDone });
+        if (reason.missing() || usage.isPending) return;
+        disable.mutate(
+          { reason: reason.value },
+          { onSuccess: () => (usage.data?.total ? setStranded(usage.data) : onDone()) },
+        );
       }}
     >
       <DialogHeader
@@ -389,6 +419,21 @@ function DisableRoute({ route, onDone }: { route: MailRoute; onDone: () => void 
       />
       <DialogBody>
         <div className={styles.fields}>
+          {usage.isPending ? (
+            <Waiting label="Finding the organizations that use this route" />
+          ) : usage.data ? (
+            <>
+              <Banner tone={usage.data.total ? 'amber' : 'neutral'}>{effect(usage.data)}</Banner>
+              <Users usage={usage.data} />
+            </>
+          ) : (
+            <ProblemBanner
+              title="We could not find out who uses this route"
+              error={`${message(usage.error)} You can still disable it, but you will not see who stops sending.`}
+              busy={usage.isFetching}
+              onRetry={() => void usage.refetch()}
+            />
+          )}
           <ReasonField label="Route disable reason" reason={reason} />
           <ProblemBanner title="The route was not disabled" error={disable.error} />
         </div>
@@ -399,10 +444,53 @@ function DisableRoute({ route, onDone }: { route: MailRoute; onDone: () => void 
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" variant="danger" loading={disable.isPending}>
+        <Button
+          type="submit"
+          variant="danger"
+          disabled={usage.isPending}
+          loading={disable.isPending}
+        >
           Disable route revision
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+function effect({ total, data }: RouteUsers) {
+  if (!total) return 'No organization uses this revision and no email waits for it.';
+  const waiting = data.reduce((sum, { waiting_emails }) => sum + waiting_emails, 0);
+  const emails = `${total > data.length ? 'at least ' : ''}${plural(waiting, 'email')}`;
+  return `This affects ${plural(total, 'organization')}${waiting ? ` and holds ${emails} that ${waiting === 1 ? 'has' : 'have'} not left yet` : ''}.`;
+}
+
+function Users({ usage: { total, data } }: { usage: RouteUsers }) {
+  if (!data.length) return null;
+  return (
+    <>
+      <DataList aria-label="Organizations that use this route" className={styles.users}>
+        {data.map(({ id, name, state, purposes, waiting_emails }) => (
+          <DataListItem
+            key={id}
+            title={name}
+            href={`/operator/organizations/${id}?tab=sending`}
+            detail={[
+              purposes.length
+                ? `${words(purposes.join(' and '))} mail`
+                : 'Not in its policy any more',
+              waiting_emails && `${plural(waiting_emails, 'email')} waiting`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            status={
+              state !== 'approved' && (
+                <StatusPill tone={stateTones[state]}>{stateLabels[state]}</StatusPill>
+              )
+            }
+          />
+        ))}
+      </DataList>
+      {total > data.length && <Quiet>and {plural(total - data.length, 'more organization')}</Quiet>}
+    </>
   );
 }

@@ -1,9 +1,12 @@
 'use client';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
-import { useAction, useApi } from '../lib/api';
+import { api, ApiError, useAction } from '../lib/api';
 import { momentText } from './campaign-model';
 import { StatusPill } from './ds/badge';
+import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import { CopyButton } from './ds/copy-button';
 import { DataTable, type TableColumn, type TableSort } from './ds/data-table';
@@ -20,11 +23,11 @@ import { EmptyState } from './ds/empty-state';
 import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
 import { Pagination } from './ds/pagination';
-import { sortRows, type SortValue } from './ds/table-logic';
 import { TableSearch, TableToolbar } from './ds/table-toolbar';
 import { Field, Input } from './ds/text-field';
 import { count, percent, rateLimits, stateLabels, stateTones } from './operator-types';
-import type { OrganizationSummary, OwnerInvite } from './operator-types';
+import type { OrganizationList, OrganizationSummary, OwnerInvite } from './operator-types';
+import { readPage, useTyped, writeAddress } from './sending-list';
 import { message, ProblemBanner, Quiet } from './sending-parts';
 import { focusFirstField } from './first-field';
 import styles from './operator.module.css';
@@ -40,96 +43,93 @@ const approvedMail = ({ transactional_approved, marketing_approved }: Organizati
 const pageSize = 25;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-type Column = TableColumn<OrganizationSummary> & {
-  read: (row: OrganizationSummary) => SortValue;
-};
-const columns: Column[] = [
-  { id: 'name', header: 'Organization', read: ({ name }) => name, cell: ({ name }) => name },
+const uncounted = <span className={styles.muted}>Unknown</span>;
+const known = (value: number | null) => (value === null ? uncounted : count(value));
+const columns: TableColumn<OrganizationSummary>[] = [
+  {
+    id: 'name',
+    header: 'Organization',
+    sortable: true,
+    cell: ({ name }) => name,
+  },
   {
     id: 'state',
     header: 'Sending',
     kind: 'pill',
     width: 136,
-    read: ({ state }) => stateLabels[state],
     cell: ({ state }) => <StatusPill tone={stateTones[state]}>{stateLabels[state]}</StatusPill>,
-  },
-  {
-    id: 'approved_for',
-    header: 'Approved mail',
-    width: 132,
-    read: approvedMail,
-    cell: approvedMail,
-  },
-  {
-    id: 'recipients_24h',
-    header: '24 hours',
-    kind: 'number',
-    width: 98,
-    read: ({ recipients_24h }) => recipients_24h,
-    cell: ({ recipients_24h }) => count(recipients_24h),
-  },
-  {
-    id: 'recipients_30d',
-    header: '30 days',
-    kind: 'number',
-    width: 94,
-    read: ({ recipients_30d }) => recipients_30d,
-    cell: ({ recipients_30d }) => count(recipients_30d),
   },
   {
     id: 'bounce_rate',
     header: 'Bounces',
     kind: 'number',
-    width: 98,
-    read: ({ bounce_rate }) => bounce_rate,
+    width: 104,
+    sortable: true,
     cell: (row) => <Rate value={row.bounce_rate} limit={rateLimits.bounce} row={row} />,
   },
   {
     id: 'complaint_rate',
     header: 'Complaints',
     kind: 'number',
-    width: 118,
-    read: ({ complaint_rate }) => complaint_rate,
+    width: 124,
+    sortable: true,
     cell: (row) => <Rate value={row.complaint_rate} limit={rateLimits.complaint} row={row} />,
+  },
+  {
+    id: 'recipients_30d',
+    header: 'Sent, 30 days',
+    kind: 'number',
+    width: 138,
+    sortable: true,
+    cell: ({ recipients_30d }) => known(recipients_30d),
+  },
+  {
+    id: 'recipients_24h',
+    header: 'Sent, 24 h',
+    kind: 'number',
+    width: 104,
+    cell: ({ recipients_24h }) => known(recipients_24h),
   },
   {
     id: 'daily_limit',
     header: 'Daily limit',
     kind: 'number',
-    width: 112,
-    read: ({ daily_limit }) => daily_limit,
+    width: 104,
     cell: ({ daily_limit }) => count(daily_limit),
   },
   {
     id: 'per_minute_limit',
     header: 'Per minute',
     kind: 'number',
-    width: 112,
-    read: ({ per_minute_limit }) => per_minute_limit,
+    width: 104,
     cell: ({ per_minute_limit }) => count(per_minute_limit),
   },
   {
+    id: 'approved_for',
+    header: 'Approved mail',
+    width: 132,
+    cell: approvedMail,
+  },
+  {
     id: 'verified_domains',
-    header: 'Domains',
+    header: 'Verified domains',
     kind: 'number',
-    width: 100,
-    read: ({ verified_domains }) => verified_domains,
+    width: 148,
     cell: ({ verified_domains }) => count(verified_domains),
   },
   {
     id: 'members',
     header: 'Members',
     kind: 'number',
-    width: 100,
-    read: ({ members }) => members,
+    width: 92,
     cell: ({ members }) => count(members),
   },
   {
     id: 'created_at',
     header: 'Created',
     kind: 'number',
-    width: 116,
-    read: ({ created_at }) => Date.parse(created_at),
+    width: 128,
+    sortable: true,
     cell: ({ created_at }) =>
       new Date(created_at).toLocaleDateString(undefined, {
         month: 'short',
@@ -138,27 +138,89 @@ const columns: Column[] = [
       }),
   },
 ];
+const orderOf = (direction: TableSort['direction']) => (direction === 'ascending' ? 'asc' : 'desc');
+const firstDirection = (column: string) => (column === 'name' ? 'ascending' : 'descending');
+const byName: TableSort = { column: 'name', direction: 'ascending' };
+const readSort = (params: URLSearchParams): TableSort => {
+  const column = columns.find(({ id, sortable }) => sortable && id === params.get('sort'));
+  if (!column) return byName;
+  const order = params.get('order') ?? orderOf(firstDirection(column.id));
+  return { column: column.id, direction: order === 'asc' ? 'ascending' : 'descending' };
+};
+const firstPage = { page: '', after: '', before: '' };
+const cannotSort = (error: unknown) =>
+  error instanceof ApiError && error.body.name === 'sort_unavailable';
+
+export const listPlace = { href: '/operator' };
+
+function useOrganizations(search: string, sort: TableSort, cursor: Record<string, string>) {
+  const client = useQueryClient();
+  const base = { limit: String(pageSize), ...(search && { search }) };
+  const path = `platform/operator/organizations?${new URLSearchParams({
+    ...base,
+    sort: sort.column,
+    order: orderOf(sort.direction),
+    ...cursor,
+  })}`;
+  const queryKey = ['api', path];
+  return useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const read = (from: string) =>
+        api<OrganizationList>(from, 'GET', undefined, undefined, signal);
+      try {
+        return { ...(await read(path)), unsorted: false };
+      } catch (error) {
+        const last = client.getQueryData<{ unsorted: boolean }>(queryKey);
+        if (!cannotSort(error) || last?.unsorted === false) throw error;
+        const plain = await read(`platform/operator/organizations?${new URLSearchParams(base)}`);
+        return { ...plain, unsorted: true };
+      }
+    },
+    refetchInterval: 30000,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
 
 export function OperatorOrganizations() {
-  const [search, setSearch] = useState('');
-  const [request, setRequest] = useState({ q: '', page: 1 });
-  const [sort, setSort] = useState<TableSort | null>(null);
+  const params = useSearchParams();
   const [open, setOpen] = useState(false);
-  const { q, page } = request;
+  const search = params.get('q') ?? '';
+  const after = params.get('after') ?? '';
+  const before = after ? '' : (params.get('before') ?? '');
+  const wanted = readSort(params);
+  const [typed, type] = useTyped(search, (q) => writeAddress('', { ...firstPage, q }));
+  const address = params.toString();
   useEffect(() => {
-    if (search === q) return;
-    const timer = setTimeout(() => setRequest({ q: search, page: 1 }), 250);
-    return () => clearTimeout(timer);
-  }, [search, q]);
-  const query = useApi<{ data: OrganizationSummary[]; total: number }>(
-    `operator/organizations?limit=${pageSize}&page=${page}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
-    30000,
-    true,
-  );
+    listPlace.href = address ? `/operator?${address}` : '/operator';
+  }, [address]);
+  const query = useOrganizations(search, wanted, {
+    ...(after && { after }),
+    ...(before && { before }),
+  });
   const rows = query.data?.data ?? [];
   const total = query.data?.total ?? 0;
-  const read = columns.find(({ id }) => id === sort?.column)?.read;
-  const shown = sort && read ? sortRows(rows, sort.direction, read) : rows;
+  const unsorted = Boolean(query.data?.unsorted && !query.isPlaceholderData);
+  const inside = Boolean(after || before);
+  const page = inside && !unsorted ? readPage(params.get('page') ?? '') : 1;
+  const moved = inside && query.error instanceof ApiError && query.error.status === 422;
+  const missing = rows.some(
+    ({ recipients_30d, bounce_rate }) => recipients_30d === null || bounce_rate === null,
+  );
+  const sorted = columns.find(({ id }) => id === wanted.column)!.header.toLowerCase();
+  const turn = (next: number) => {
+    if (query.isPlaceholderData) return;
+    const cursor =
+      next <= 1 || !rows.length
+        ? firstPage
+        : {
+            page: String(next),
+            after: next > page ? rows.at(-1)!.id : '',
+            before: next > page ? '' : rows[0]!.id,
+          };
+    writeAddress('', { ...cursor, ...(unsorted && { sort: '', order: '' }) }, 'push');
+  };
   const retry = (
     <Button
       size="sm"
@@ -166,7 +228,12 @@ export function OperatorOrganizations() {
       loading={query.isFetching}
       onClick={() => void query.refetch()}
     >
-      Retry
+      {unsorted ? 'Try again' : 'Retry'}
+    </Button>
+  );
+  const toFirstPage = (
+    <Button size="sm" variant="outline" onClick={() => writeAddress('', firstPage)}>
+      Back to the first page
     </Button>
   );
   return (
@@ -188,34 +255,52 @@ export function OperatorOrganizations() {
           onRetry={() => void query.refetch()}
         />
       )}
+      {unsorted ? (
+        <Banner tone="amber" title={`Not sorted by ${sorted}`} action={retry}>
+          Counting the mail of every organization takes too long right now, so this list is sorted
+          by name. A search makes it shorter and faster to count.
+        </Banner>
+      ) : (
+        missing && (
+          <Banner tone="amber" title="Some counts are unknown" action={retry}>
+            Counting them took too long. Everything else in this list is current.
+          </Banner>
+        )
+      )}
       <DataTable
         label="Organizations"
         noun="organizations"
         density="compact"
-        rows={shown}
+        rows={rows}
         rowId={({ id }) => id}
         rowName={({ name }) => name}
         rowHref={({ id }) => `/operator/organizations/${id}`}
         total={total}
         loading={query.isPending}
         refreshing={query.isFetching && !query.isPending}
-        columns={columns.map((column) => ({ ...column, sortable: true }))}
-        sort={sort}
-        onSortChange={setSort}
+        columns={columns}
+        sort={unsorted ? byName : wanted}
+        onSortChange={({ column, direction }) =>
+          writeAddress('', {
+            ...firstPage,
+            sort: column === 'name' && direction === 'ascending' ? '' : column,
+            order: direction === firstDirection(column) ? '' : orderOf(direction),
+          })
+        }
         toolbar={
           <TableToolbar
             search={
               <TableSearch
                 label="Search organizations…"
-                value={search}
-                loading={query.isFetching && search !== ''}
-                onValueChange={setSearch}
+                value={typed}
+                loading={query.isPlaceholderData && search !== ''}
+                onValueChange={type}
               />
             }
           />
         }
         empty={
-          query.error ? (
+          query.error && !moved ? (
             <EmptyState
               kind="failure"
               picture={<EmptyPicture name="events" />}
@@ -224,13 +309,26 @@ export function OperatorOrganizations() {
             >
               {message(query.error)}
             </EmptyState>
-          ) : q ? (
+          ) : inside ? (
             <EmptyState
               kind="no-results"
               picture={<EmptyPicture name="search" />}
-              title={`No organization matches “${q}”`}
+              title="This page has moved"
+              action={toFirstPage}
+            >
+              The list changed since you opened it.
+            </EmptyState>
+          ) : search ? (
+            <EmptyState
+              kind="no-results"
+              picture={<EmptyPicture name="search" />}
+              title={`No organization matches “${search}”`}
               action={
-                <Button size="sm" variant="outline" onClick={() => setSearch('')}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => writeAddress('', { ...firstPage, q: '' })}
+                >
                   Clear search
                 </Button>
               }
@@ -250,22 +348,22 @@ export function OperatorOrganizations() {
           )
         }
         footer={
-          total > 0 && (
+          rows.length > 0 && (
             <Pagination
               aria-label="Organizations pages"
               page={page}
               total={total}
               pageSize={pageSize}
-              onPageChange={(next) => setRequest({ q, page: next })}
+              jump={false}
+              onPageChange={turn}
             />
           )
         }
       />
       <Quiet>
-        Recipients count real mail handed to a transport. Bounce and complaint rates cover the last
-        30 days; red means above {percent(rateLimits.bounce)} bounces or{' '}
+        Sent counts real mail handed to a transport. Bounce and complaint rates cover the last 30
+        days; red means above {percent(rateLimits.bounce)} bounces or{' '}
         {percent(rateLimits.complaint)} complaints.
-        {total > pageSize && ' Sorting orders the organizations on this page.'}
       </Quiet>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent onOpenAutoFocus={focusFirstField}>
@@ -286,7 +384,8 @@ function Rate({
   row: OrganizationSummary;
 }) {
   if (row.recipients_30d === 0) return <span className={styles.muted}>–</span>;
-  const high = value !== null && value > limit;
+  if (value === null) return uncounted;
+  const high = value > limit;
   return (
     <span className={high ? styles.bad : undefined}>
       {percent(value)}

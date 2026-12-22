@@ -1,13 +1,12 @@
-import type { HomeCampaign } from '../lib/campaign-home';
 import {
   withoutGaps,
   type ActivityUnit,
   type Moment,
   type Statistics,
 } from '../lib/campaign-report';
+import type { Devices } from '../lib/campaign-root';
 import { clock } from './side-panel/sections/numbers';
 
-export type SentCampaign = HomeCampaign & { started_at?: string | null };
 export type RateKey = 'delivered' | 'opened' | 'clicked' | 'bounced' | 'unsubscribed';
 export type Rates = Partial<Record<RateKey, number>>;
 
@@ -33,43 +32,6 @@ export const ratesOf = (counts: Statistics): Required<Rates> => ({
   unsubscribed: share(counts.unsubscribed, counts.delivered),
 });
 
-const startOf = (campaign: SentCampaign) =>
-  campaign.started_at ?? campaign.scheduled_at ?? campaign.created_at;
-
-export function earlierCampaigns(campaigns: SentCampaign[], id: string, limit = 10) {
-  const current = campaigns.find((campaign) => campaign.id === id);
-  if (!current) return [];
-  return campaigns
-    .filter(
-      (campaign) =>
-        campaign.status === 'sent' &&
-        campaign.id !== id &&
-        startOf(campaign) < startOf(current) &&
-        Boolean(campaign.results?.sent),
-    )
-    .toSorted((a, b) => startOf(b).localeCompare(startOf(a)))
-    .slice(0, limit);
-}
-
-export type BreakdownRow = { broadcast_id: string; unsubscribed: number };
-
-export function averageRates(earlier: SentCampaign[], left?: Map<string, number>): Rates {
-  if (!earlier.length) return {};
-  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-  const rates = earlier.map((campaign) => mainRates(campaign.results!));
-  const averages: Rates = {
-    delivered: mean(rates.map(({ delivered }) => delivered)),
-    opened: mean(rates.map(({ opened }) => opened)),
-    clicked: mean(rates.map(({ clicked }) => clicked)),
-    bounced: mean(rates.map(({ delivered }) => 100 - delivered)),
-  };
-  if (left)
-    averages.unsubscribed = mean(
-      earlier.map(({ id, results }) => share(left.get(id) ?? 0, results!.delivered)),
-    );
-  return averages;
-}
-
 export type Device = 'phone' | 'computer' | 'tablet' | 'unknown';
 
 export function deviceOf(userAgent = ''): Device {
@@ -88,32 +50,22 @@ export const devicePhrase: Record<Device, string> = {
   unknown: 'Through a mail service that hides the device',
 };
 
-export type OpenEvent = {
-  data?: {
-    broadcast_id?: string;
-    email_id?: string;
-    automated?: boolean;
-    open?: { userAgent?: string };
-  };
-};
+const deviceNames = [
+  ['mobile', 'Phone', 'sage'],
+  ['desktop', 'Computer', 'ink'],
+  ['tablet', 'Tablet', 'amber'],
+  ['unknown', 'Hidden', 'quiet'],
+] as const;
 
-export function openDevices(events: OpenEvent[], id: string) {
-  const people = new Map<string, Device>();
-  for (const { data } of events) {
-    if (data?.broadcast_id !== id || !data.email_id || data.automated) continue;
-    const device = deviceOf(data.open?.userAgent);
-    const known = people.get(data.email_id);
-    if (!known || known === 'unknown') people.set(data.email_id, device);
-  }
-  const count = (device: Device) => [...people.values()].filter((value) => value === device).length;
-  return {
-    people: people.size,
-    phone: count('phone'),
-    computer: count('computer'),
-    tablet: count('tablet'),
-    unknown: count('unknown'),
-  };
-}
+export const deviceSlices = (devices: Devices['devices']) =>
+  deviceNames
+    .map(([key, name, color]) => ({
+      key,
+      name,
+      color,
+      value: devices.find(({ device }) => device === key)?.opened ?? 0,
+    }))
+    .filter(({ value }) => value > 0);
 
 export function momentName(at: string, unit: ActivityUnit) {
   const date = new Date(at);

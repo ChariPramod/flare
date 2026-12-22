@@ -16,6 +16,7 @@ export type PaginationProps = Omit<ComponentProps<'nav'>, 'children'> & {
   pageSizes?: number[];
   onPageSizeChange?: (pageSize: number) => void;
   selected?: number;
+  jump?: boolean;
 };
 
 export function Pagination({
@@ -26,6 +27,7 @@ export function Pagination({
   pageSizes = [25, 50, 100],
   onPageSizeChange,
   selected = 0,
+  jump = true,
   className = '',
   ...rest
 }: PaginationProps) {
@@ -44,7 +46,7 @@ export function Pagination({
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const next = pageForKey(event.key, page, count);
-    if (next === undefined || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (next === undefined || !jump || event.metaKey || event.ctrlKey || event.altKey) return;
     event.preventDefault();
     followFocus.current = Boolean((event.target as Element).closest('[data-page]'));
     go(next);
@@ -109,29 +111,31 @@ export function Pagination({
       )}
       <div ref={pages} className={styles.pages} onKeyDown={onKeyDown}>
         {step('Previous page', page - 1, ChevronLeft)}
-        <span className={styles.numbers}>
-          {pageItems(page, count).map((item) =>
-            typeof item === 'number' ? (
-              <Button
-                key={item}
-                variant="ghost"
-                size="sm"
-                data-page={item}
-                aria-label={`Page ${item}`}
-                aria-current={item === page ? 'page' : undefined}
-                className={styles.page}
-                onClick={() => go(item)}
-              >
-                {formatNumber(item)}
-              </Button>
-            ) : (
-              <span key={item} aria-hidden="true" className={styles.gap}>
-                …
-              </span>
-            ),
-          )}
-        </span>
-        <span className={styles.short} aria-hidden="true">
+        {jump && (
+          <span className={styles.numbers}>
+            {pageItems(page, count).map((item) =>
+              typeof item === 'number' ? (
+                <Button
+                  key={item}
+                  variant="ghost"
+                  size="sm"
+                  data-page={item}
+                  aria-label={`Page ${item}`}
+                  aria-current={item === page ? 'page' : undefined}
+                  className={styles.page}
+                  onClick={() => go(item)}
+                >
+                  {formatNumber(item)}
+                </Button>
+              ) : (
+                <span key={item} aria-hidden="true" className={styles.gap}>
+                  …
+                </span>
+              ),
+            )}
+          </span>
+        )}
+        <span className={styles.short} data-only={!jump || undefined} aria-hidden="true">
           {formatNumber(page)} / {formatNumber(count)}
         </span>
         {step('Next page', page + 1, ChevronRight)}

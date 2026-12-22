@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Workflows, automations, people, the in-app inbox viewer and all other pages of the dashboard use the design system. The old components and their styles are removed.
+- New pages: an image library, team inboxes with replies, labels, teammates and an assistant, the people your workflows reach, and workflow topics with their members. The staff console gains a lookup for API keys, the clients a mail route serves before you disable it, and platform health.
+- Emails: check an email before you send it, share a read-only link, resend or cancel many at once, export the list, and read DMARC reports by domain.
+- Campaigns: sort, filter and count on the server, see results next to each campaign, send a follow-up, and choose link tags. Results count only the people a campaign reached, and compare with your average after the first day.
+- Templates: versions with notes, a comparison of two versions, where a template is used and how its mail did, and translations side by side.
+- For developers: webhooks with a sample of every event, resume and replay; logs with failed requests grouped by mistake, a request as curl and a safe replay; keys with an expiry and allowed addresses; and code samples in the dashboard that run as they are.
+- The email editor keeps the block you chose when the link box closes, and switching between template versions no longer asks to leave the editor.
 - `GET /v1/contacts`, lists, segments, topics, custom fields, imports and preference pages are answered by Rust. New at the root: a contact's activity, export and erase, and a preview of who a segment matches. Someone who opted out stays opted out after their data is erased.
 - Flare runs workflows itself, in Rust, without Novu: triggers, delays, digests, throttles, conditions, topics, preferences, email, SMS, push, chat and the in-app inbox. New for developers: the runs of a workflow with every step and reason, cancel and retry for one run, `simulate` to see a run without sending, adding up to 500 subscribers at once, and `/inbox/*` with a live stream. `FLARE_NOTIFY_ENGINE=novu` keeps the old engine.
 - Sign-in, two-factor codes, single sign-on, invitations, password resets, teams, environments, API keys, audit logs and browser transfers are answered by Rust. API keys can be read-only, limited to a list of addresses and given an expiry. People can change their own name and password, and get new recovery codes without turning two-factor off. An open invitation can be revoked or sent again, and a new link ends the earlier ones. Guessing a two-factor code or a password in the account settings is limited per account.

@@ -24,7 +24,13 @@ export type ProviderVolume = { data: (ProviderRow & { period: string })[] };
 export type Latency = {
   totals: { recipients: number; p50_ms: number | null; p95_ms: number | null } | null;
   data: { provider: string; recipients: number; p50_ms: number; p95_ms: number }[];
+  series?: SpeedPoint[];
 };
+type SpeedPoint = { period: string; p50_ms: number | null; p95_ms: number | null };
+export const measured = (series: SpeedPoint[] = []) =>
+  series.flatMap(({ period, p50_ms, p95_ms }) =>
+    p50_ms === null || p95_ms === null ? [] : [{ period, p50_ms, p95_ms }],
+  );
 export type Listed<T> = { data: T[]; has_more?: boolean };
 
 const day = 86400000;
@@ -51,12 +57,6 @@ export function reportRange(days: Days, now: Date) {
         timezone: zone(),
       };
 }
-export const weekRange = (now: Date) => ({
-  start_date: dayStart(now, 6).toISOString(),
-  granularity: 'hourly',
-  timezone: zone(),
-});
-
 export const isHour = (period: string) => period.length > 10;
 const shortDay = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -99,16 +99,15 @@ export const tryingOf = ({
 export const confirmed = ({ delivered, bounced }: Pick<Counted, 'delivered' | 'bounced'>) =>
   delivered + bounced > 0;
 
-export function rateChange(rows: VolumeRow[], now: Date) {
-  const middle = hourStart(now, 23).getTime();
-  const rate = (from: number, to: number) => {
-    const seen = rows.filter(({ period }) => Date.parse(period) >= from && Date.parse(period) < to);
-    const sent = seen.reduce((sum, row) => sum + row.sent, 0);
-    return sent ? (seen.reduce((sum, row) => sum + row.delivered, 0) / sent) * 100 : undefined;
-  };
-  const before = rate(middle - day, middle);
-  const current = rate(middle, now.getTime() + day);
-  return before === undefined || current === undefined ? undefined : current - before;
+export type Overview = {
+  previous: { totals: Counted };
+  change: Partial<Record<keyof Counted, number | null>>;
+};
+export const beforeName = (days: Days) =>
+  days === '1' ? 'the 24 hours before' : `the ${days} days before`;
+export function changeOf(overview: Overview | undefined, key: keyof Counted) {
+  if (!overview?.previous.totals.sent) return undefined;
+  return overview.change[key] ?? undefined;
 }
 
 export const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -123,14 +122,39 @@ export const longWeekdays = [
 ];
 export const hours = Array.from({ length: 24 }, (_, hour) => two(hour));
 
-export function busyHours(rows: Pick<VolumeRow, 'period' | 'sent'>[]) {
+export type Heatmap = {
+  total: number;
+  busiest: { weekday: number; hour: number; count: number } | null;
+  data: { weekday: number; hour: number; count: number }[];
+};
+export function heatGrid(cells: Heatmap['data']) {
   const grid = weekdays.map(() => hours.map(() => 0));
-  for (const { period, sent } of rows) {
-    const at = new Date(period);
-    grid[(at.getDay() + 6) % 7]![at.getHours()]! += sent;
-  }
+  for (const { weekday, hour, count } of cells) grid[weekday - 1]![hour] = count;
   return grid;
 }
+export function busiestText(most: string, busiest: Heatmap['busiest']) {
+  if (!busiest) return undefined;
+  const { weekday, hour } = busiest;
+  return `${most} on ${longWeekdays[weekday - 1]}, ${hours[hour]}:00 to ${two(hour + 1)}:00.`;
+}
+
+export type HeldBack = {
+  provider: string;
+  recipients: number;
+  deferred: number;
+  waiting: number;
+  deferral_rate: number;
+  usual_reason: {
+    code: string | null;
+    meaning: string;
+    message: string | null;
+    count: number;
+  } | null;
+};
+export const holdsBack = (rows: HeldBack[]) =>
+  rows
+    .filter(({ deferred }) => deferred > 0)
+    .toSorted((a, b) => b.waiting - a.waiting || b.deferral_rate - a.deferral_rate);
 
 export type Destination = {
   name: string;

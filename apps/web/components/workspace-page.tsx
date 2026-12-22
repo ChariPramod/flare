@@ -6,6 +6,7 @@ import type { Session } from '../lib/api';
 import { AlertsPage } from './alerts-page';
 import { AudiencePage, BroadcastsPage, TemplatesPage } from './audience-pages';
 import { AutomationsPage } from './automation-pages';
+import { ImagesPage } from './content-images';
 import { LayoutsPage, TranslationsPage } from './content-pages';
 import { DeadLettersPage } from './dead-letters-page';
 import { Button } from './ds/button';
@@ -14,6 +15,7 @@ import { PageBody } from './ds/page-layout';
 import { HomePage } from './home-page';
 import { InboundPage } from './inbound-pages';
 import { MonitoringPage } from './monitoring-page';
+import { InboxesPage } from './inboxes/inboxes-page';
 import { LogsPage, MetricsPage, WebhooksPage } from './operations-pages';
 import { OverviewPage } from './overview-page';
 import {
@@ -55,7 +57,7 @@ export function WorkspacePage({ section, id }: { section: string; id?: string })
     }
     case 'workflows':
       return id ? (
-        <WorkflowEditor id={id} editable={editable} />
+        <WorkflowEditor id={id} editable={editable} writable={writable} />
       ) : (
         <Workflows editable={editable} />
       );
@@ -70,25 +72,29 @@ export function WorkspacePage({ section, id }: { section: string; id?: string })
     case 'audience':
       return <AudiencePage id={id} writable={writable} />;
     case 'templates':
-      return <TemplatesPage id={id} editable={editable} />;
+      return <TemplatesPage id={id} writable={writable} editable={editable} />;
+    case 'images':
+      return <ImagesPage writable={writable} />;
     case 'layouts':
-      return <LayoutsPage id={id} editable={editable} />;
+      return <LayoutsPage id={id} writable={writable} editable={editable} />;
     case 'translations':
-      return <TranslationsPage editable={editable} />;
+      return <TranslationsPage writable={writable} editable={editable} />;
     case 'inbound':
       return <InboundPage id={id} writable={writable} />;
+    case 'inboxes':
+      return <InboxesPage id={id} writable={writable} />;
     case 'automations':
       return <AutomationsPage id={id} editable={editable} writable={writable} />;
     case 'broadcasts':
       return <BroadcastsPage key={creating} id={id} writable={writable} />;
     case 'topics':
-      return <Topics writable={writable} />;
+      return <Topics id={id} writable={writable} />;
     case 'integrations':
       return <Integrations writable={writable} />;
     case 'webhooks':
       return <WebhooksPage id={id} writable={writable} />;
     case 'logs':
-      return <LogsPage id={id} />;
+      return <LogsPage id={id} writable={writable} />;
     case 'dead-letters':
       return <DeadLettersPage writable={writable} />;
     case 'metrics':

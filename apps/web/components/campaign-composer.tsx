@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, Eye, FileText, List, Send, Users } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { api, useApi, type Session } from '../lib/api';
+import { cleanUtm } from '../lib/campaign-links';
 import { firstSubject, saveAbTest, versionVariables, type MainEmail } from '../lib/campaign-report';
 import { abTestErrors, AbTestFields, useAbTests } from './campaign-ab';
 import styles from './campaign-composer.module.css';
@@ -26,6 +27,8 @@ import {
   type CampaignPreview,
   type PreviewContact,
 } from './campaign-studio';
+import { missedText } from './campaign-follow-up';
+import { LinkTags } from './campaign-tags';
 import type { ContactList } from './contact-import';
 import { useDrafts, useEditorDraft } from './drafts';
 import { Badge } from './ds/badge';
@@ -155,6 +158,7 @@ export function CampaignComposer(props: ComposerProps) {
                 variant="outline"
                 onClick={() => {
                   if (session.error) void session.refetch();
+                  setError(undefined);
                   setAttempt(attempt + 1);
                 }}
               >
@@ -329,6 +333,7 @@ function CampaignForm({
   const senderId = `${id}-sender`;
   const targetId = `${id}-target`;
   const contentId = `${id}-content`;
+  const tagsId = `${id}-tags`;
   const whenId = `${id}-when`;
   const speedId = `${id}-speed`;
   const need = (problem: boolean, at: string, message: string): FormError[] =>
@@ -351,6 +356,11 @@ function CampaignForm({
     ),
     ...need(value.mode === 'template' && !value.template_id, contentId, 'Choose a template.'),
     ...abTestErrors(value.ab),
+    ...need(
+      Boolean(value.utm) && !cleanUtm(value.utm),
+      tagsId,
+      'Fill in at least one tag, or turn link tags off.',
+    ),
   ];
   const scheduleErrors = [
     ...need(
@@ -414,6 +424,7 @@ function CampaignForm({
         segment_id: value.audience === 'segment' ? value.segment_id : null,
         topic_id: value.topic_id || null,
         rate_per_second: value.rate_per_second,
+        utm: cleanUtm(value.utm),
         ...(sameTest ? {} : saveAbTest(value.ab, main)),
         ...(campaign ? { updated_at: value.updated_at } : {}),
         ...(value.mode === 'compose'
@@ -711,6 +722,17 @@ function CampaignForm({
               />
             </div>
           )}
+          <LinkTags
+            id={tagsId}
+            value={value.utm}
+            name={value.name}
+            html={value.mode === 'compose' ? value.html : ''}
+            error={say(showErrors, contentErrors, tagsId)}
+            onChange={(utm) => {
+              const { utm: _previous, ...rest } = value;
+              draft.setValue(utm ? { ...rest, utm } : rest);
+            }}
+          />
           <div className={styles.part}>
             <PreviewRecipient
               key={`${value.audience}/${value.list_id}/${value.segment_id}`}
@@ -837,7 +859,12 @@ function CampaignForm({
               label="Audience"
               detail={
                 [
-                  value.audience === 'list' && list && people(list.contact_count),
+                  campaign?.follow_up &&
+                    `A follow-up, only for ${missedText[campaign.follow_up.when]}`,
+                  value.audience === 'list' &&
+                    list &&
+                    !campaign?.follow_up &&
+                    people(list.contact_count),
                   value.audience === 'segment' && 'Everyone who matches when it goes out',
                   topic && `Topic: ${topic.name}`,
                 ]
@@ -874,6 +901,11 @@ function CampaignForm({
                 onEdit={() => goTo(1)}
               >
                 {value.ab.others.length + 1} versions
+              </ReviewItem>
+            )}
+            {value.utm && (
+              <ReviewItem label="Link tags" onEdit={() => goTo(1)}>
+                {Object.values(cleanUtm(value.utm) ?? {}).join(', ') || unset}
               </ReviewItem>
             )}
             <ReviewItem

@@ -1,20 +1,14 @@
 'use client';
-import { Plus, Trash2 } from 'lucide-react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { FileUp, Plus, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
-import { api, useAction, useApi } from '../lib/api';
-import { Badge, type Tone } from './ds/badge';
+import { useState } from 'react';
+import { api, isMissing, useApi } from '../lib/api';
+import { suppressionOrigin, suppressionReason, type Suppression } from '../lib/suppressions';
+import { Badge } from './ds/badge';
+import { BulkAction } from './ds/bulk-bar';
 import { Button, IconButton } from './ds/button';
 import { RowActions, TableTitle } from './ds/data-table';
-import {
-  ConfirmDialog,
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-} from './ds/dialog';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { FilterChip, FilterChips } from './ds/filter-chip';
@@ -22,34 +16,78 @@ import { formatNumber } from './ds/motion';
 import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
 import { emailProblem } from './ds/tags';
-import { Field, Input } from './ds/text-field';
-import { ListTable, writeAddress, type ListColumn } from './sending-list';
-import { ProblemBanner, Quiet, ReadOnly, When, words } from './sending-parts';
+import { TextLink } from './ds/text-link';
+import { ExportMenu } from './export-menu';
+import { ListTable, writeAddress, type CursorPage, type ListColumn } from './sending-list';
+import { EngineMissing, Quiet, ReadOnly, When } from './sending-parts';
+import { AddSuppressions, ImportSuppressions, RemoveSuppressions } from './suppression-dialogs';
 import styles from './sending.module.css';
 
-type Suppression = { email: string; reason: string; protected?: boolean; created_at: string };
-const listLimit = 100;
-const tones: Record<string, Tone> = {
-  bounce: 'red',
-  bounced: 'red',
-  hard_bounce: 'red',
-  complaint: 'red',
-  complained: 'red',
-  unsubscribe: 'amber',
-  unsubscribed: 'amber',
-};
-const removable = (row: Suppression) => row.reason === 'manual' && !row.protected;
+const batch = 100;
+const origins = [
+  { id: 'bounce', name: 'Bounced' },
+  { id: 'complaint', name: 'Marked as spam' },
+  { id: 'manual', name: 'Added by hand' },
+];
 
 export function Suppressions({ writable }: { writable: boolean }) {
-  const query = useApi<Suppression[]>('suppressions');
-  const reason = useSearchParams().get('reason') ?? '';
-  const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<Suppression>();
-  const [confirming, setConfirming] = useState(false);
-  const rows = query.data ?? [];
-  const counts = new Map<string, number>(reason ? [[reason, 0]] : []);
-  for (const row of rows) counts.set(row.reason, (counts.get(row.reason) ?? 0) + 1);
+  const params = useSearchParams();
+  const origin = suppressionOrigin(params.get('reason') ?? '');
+  const typed = (params.get('q') ?? '').trim().toLowerCase();
+  const [dialog, setDialog] = useState<'add' | 'import'>();
+  const [removing, setRemoving] = useState<{ open: boolean; rows: Suppression[] }>({
+    open: false,
+    rows: [],
+  });
+  const [removed, setRemoved] = useState<() => void>();
+  const summary = useApi<{ total: number; reasons: { reason: string; count: number }[] }>(
+    'suppressions/summary',
+  );
+  const query = useInfiniteQuery({
+    queryKey: ['api', 'platform/suppressions', origin],
+    queryFn: ({ pageParam, signal }) =>
+      api<CursorPage<Suppression>>(
+        `platform/suppressions?${new URLSearchParams({
+          limit: String(batch),
+          ...(origin && { origin }),
+          ...(pageParam && { after: pageParam }),
+        })}`,
+        'GET',
+        undefined,
+        undefined,
+        signal,
+      ),
+    initialPageParam: '',
+    getNextPageParam: ({ has_more, data }) => (has_more ? data.at(-1)?.id : undefined),
+    retry: false,
+  });
+  const loaded = query.data?.pages.flatMap(({ data }) => data);
+  const whole = Boolean(typed) && !emailProblem(typed);
+  const exact = useQuery({
+    queryKey: ['api', 'platform/suppressions', 'one', typed],
+    queryFn: ({ signal }) =>
+      api<Suppression>(
+        `platform/suppressions/${encodeURIComponent(typed)}`,
+        'GET',
+        undefined,
+        undefined,
+        signal,
+      ),
+    enabled: whole && query.hasNextPage && !loaded?.some(({ email }) => email === typed),
+    retry: false,
+  }).data;
+  const rows =
+    loaded && exact && !loaded.some(({ id }) => id === exact.id) ? [...loaded, exact] : loaded;
+  const count = (id: string) =>
+    summary.data?.reasons.reduce(
+      (sum, row) => (suppressionOrigin(row.reason) === id ? sum + row.count : sum),
+      0,
+    );
   const show = (next: string) => writeAddress('', { reason: next, page: '' });
+  const remove = (chosen: Suppression[], done?: () => void) => {
+    setRemoved(() => done);
+    setRemoving({ open: true, rows: chosen });
+  };
   const columns: ListColumn<Suppression>[] = [
     {
       id: 'email',
@@ -61,15 +99,23 @@ export function Suppressions({ writable }: { writable: boolean }) {
     {
       id: 'reason',
       header: 'Reason',
-      width: 200,
+      width: 270,
       sortable: true,
-      read: (row) => row.reason,
-      cell: (row) => (
-        <span className={styles.tags}>
-          <Badge tone={tones[row.reason] ?? 'neutral'}>{words(row.reason)}</Badge>
-          {row.protected && <Badge variant="outline">Protected</Badge>}
-        </span>
-      ),
+      read: (row) => suppressionReason(row.reason).name,
+      cell: (row) => {
+        const { name, tone } = suppressionReason(row.reason);
+        return (
+          <span className={styles.tags}>
+            <Badge tone={tone}>{name}</Badge>
+            {row.protected && <Badge variant="outline">Protected</Badge>}
+            {row.source_id && (
+              <TextLink variant="quiet" href={`/emails/${row.source_id}`}>
+                See the email
+              </TextLink>
+            )}
+          </span>
+        );
+      },
     },
     {
       id: 'created_at',
@@ -89,14 +135,11 @@ export function Suppressions({ writable }: { writable: boolean }) {
             width: 72,
             cell: (row: Suppression) => (
               <RowActions>
-                {removable(row) && (
+                {!row.protected && (
                   <IconButton
                     label={`Remove suppression for ${row.email}`}
                     size="sm"
-                    onClick={() => {
-                      setRemoving(row);
-                      setConfirming(true);
-                    }}
+                    onClick={() => remove([row])}
                   >
                     <Trash2 size={16} aria-hidden="true" />
                   </IconButton>
@@ -111,13 +154,24 @@ export function Suppressions({ writable }: { writable: boolean }) {
     <PageBody>
       <PageHeader
         title="Suppressions"
-        description="Protected addresses across every domain and environment in your organization."
+        description="Addresses Flare never sends to, across every domain and environment in your organization."
+        actions={
+          writable
+            ? [
+                {
+                  label: 'Import',
+                  icon: <FileUp size={16} aria-hidden="true" />,
+                  onSelect: () => setDialog('import'),
+                },
+              ]
+            : []
+        }
         primary={
           writable
             ? {
-                label: 'Add suppression',
+                label: 'Add addresses',
                 icon: <Plus size={16} aria-hidden="true" />,
-                onSelect: () => setAdding(true),
+                onSelect: () => setDialog('add'),
               }
             : undefined
         }
@@ -128,152 +182,130 @@ export function Suppressions({ writable }: { writable: boolean }) {
           admin or owner role.
         </ReadOnly>
       )}
-      <ListTable
-        label="Suppressions"
-        noun="addresses"
-        query={query}
-        rows={query.data}
-        columns={columns}
-        rowId={(row) => row.email}
-        firstSort={{ column: 'created_at', direction: 'descending' }}
-        searchLabel="Search suppressions…"
-        searchText={(row) => `${row.email} ${words(row.reason)}`}
-        keep={(row) => !reason || row.reason === reason}
-        filtered={Boolean(reason)}
-        onClearFilters={() => show('')}
-        filters={
-          rows.length > 0 && (
+      {isMissing(query.error) ? (
+        <EngineMissing />
+      ) : (
+        <ListTable
+          label="Suppressions"
+          noun="addresses"
+          query={query}
+          rows={rows}
+          columns={columns}
+          rowId={(row) => row.id}
+          rowName={(row) => row.email}
+          firstSort={{ column: 'created_at', direction: 'descending' }}
+          searchLabel="Search suppressions…"
+          searchText={(row) => row.email}
+          filtered={Boolean(origin)}
+          onClearFilters={() => show('')}
+          actions={
+            <ExportMenu
+              path="platform/suppressions/export"
+              params={origin ? { origin } : {}}
+              file="suppressions"
+              what={
+                origin ? origins.find(({ id }) => id === origin)!.name : 'Every suppressed address'
+              }
+            />
+          }
+          bulkActions={
+            writable
+              ? (chosen, clear) => {
+                  const free = chosen.filter((row) => !row.protected);
+                  return (
+                    <BulkAction
+                      icon={<Trash2 size={16} aria-hidden="true" />}
+                      disabled={!free.length}
+                      onClick={() => remove(free, clear)}
+                    >
+                      {free.length ? 'Remove' : 'Protected, cannot be removed'}
+                    </BulkAction>
+                  );
+                }
+              : undefined
+          }
+          filters={
             <FilterChips label="Reason">
-              <FilterChip selected={!reason} count={rows.length} onSelectedChange={() => show('')}>
+              <FilterChip
+                selected={!origin}
+                count={summary.data?.total}
+                onSelectedChange={() => show('')}
+              >
                 All
               </FilterChip>
-              {[...counts].map(([value, count]) => (
+              {origins.map(({ id, name }) => (
                 <FilterChip
-                  key={value}
-                  selected={reason === value}
-                  count={count}
-                  onSelectedChange={(selected) => show(selected ? value : '')}
+                  key={id}
+                  selected={origin === id}
+                  count={count(id)}
+                  onSelectedChange={(selected) => show(selected ? id : '')}
                 >
-                  {words(value)}
+                  {name}
                 </FilterChip>
               ))}
             </FilterChips>
-          )
-        }
-        empty={
-          <EmptyState
-            picture={<EmptyPicture name="contacts" />}
-            title="No suppressed address"
-            action={
-              writable && (
-                <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-                  Add an address
-                </Button>
-              )
-            }
+          }
+          empty={
+            origin ? (
+              <EmptyState
+                kind="no-results"
+                picture={<EmptyPicture name="search" />}
+                title="Nobody here"
+                action={
+                  <Button size="sm" variant="outline" onClick={() => show('')}>
+                    Show every address
+                  </Button>
+                }
+              >
+                No address is suppressed for this reason.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                picture={<EmptyPicture name="contacts" />}
+                title="No suppressed address"
+                action={
+                  writable && (
+                    <Button size="sm" variant="outline" onClick={() => setDialog('add')}>
+                      Add addresses
+                    </Button>
+                  )
+                }
+              >
+                Flare adds an address here after a hard bounce or a spam complaint, and stops
+                sending to it.
+              </EmptyState>
+            )
+          }
+        />
+      )}
+      {query.hasNextPage && (
+        <div className={styles.older}>
+          <Quiet>
+            The latest {formatNumber(loaded?.length ?? 0)} addresses are loaded. To find an older
+            one, search for the whole address.
+          </Quiet>
+          <Button
+            size="sm"
+            variant="outline"
+            loading={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
           >
-            Flare adds an address here after a hard bounce or a spam complaint, and stops sending to
-            it.
-          </EmptyState>
-        }
-      />
-      {rows.some((row) => !removable(row)) && (
+            Load older
+          </Button>
+        </div>
+      )}
+      {rows?.some((row) => row.protected) && (
         <Quiet>
-          Only addresses added by hand can be removed here. Restrictions from a provider need a
-          review by your platform operator.
+          A protected address cannot be removed here. Ask your platform operator to review it.
         </Quiet>
       )}
-      {rows.length >= listLimit && (
-        <Quiet>
-          This list holds the latest {formatNumber(listLimit)} addresses. Search and counts cover
-          those only.
-        </Quiet>
-      )}
-      <AddSuppression open={adding} onOpenChange={setAdding} />
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title="Remove suppression?"
-        description={`${removing?.email ?? 'This address'} can receive your email again. Remove this manually added suppression only when the recipient expects mail.`}
-        confirmLabel="Remove suppression"
-        cancelLabel="Keep it"
-        onConfirm={async () => {
-          await api(`suppressions/${encodeURIComponent(removing!.email)}`, 'DELETE');
-          await query.refetch();
-        }}
+      <AddSuppressions open={dialog === 'add'} onClose={() => setDialog(undefined)} />
+      <ImportSuppressions open={dialog === 'import'} onClose={() => setDialog(undefined)} />
+      <RemoveSuppressions
+        {...removing}
+        onClose={() => setRemoving((now) => ({ ...now, open: false }))}
+        onRemoved={() => removed?.()}
       />
     </PageBody>
-  );
-}
-
-function AddSuppression({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const create = useAction('suppressions', 'POST', false, { successMessage: 'Address suppressed' });
-  const [email, setEmail] = useState('');
-  const [problem, setProblem] = useState('');
-  const close = () => {
-    create.reset();
-    setEmail('');
-    setProblem('');
-    onOpenChange(false);
-  };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const address = email.trim();
-    const found = address ? emailProblem(address) : 'Enter the address to suppress';
-    if (found) return setProblem(`${found}.`);
-    create.mutate({ email: address }, { onSuccess: close });
-  };
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true);
-        else if (!create.isPending) close();
-      }}
-    >
-      <DialogContent>
-        <form noValidate className={styles.dialogForm} onSubmit={submit}>
-          <DialogHeader
-            title="Suppress an address"
-            description="Messages to this address will be skipped across your organization."
-            closeDisabled={create.isPending}
-          />
-          <DialogBody>
-            <div className={styles.fields}>
-              <Field label="Email" error={problem}>
-                <Input
-                  type="email"
-                  name="email"
-                  value={email}
-                  autoComplete="off"
-                  placeholder="name@company.com"
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                    setProblem('');
-                  }}
-                />
-              </Field>
-              <ProblemBanner title="The address was not suppressed" error={create.error} />
-            </div>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline" disabled={create.isPending}>
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button type="submit" variant="primary" loading={create.isPending}>
-              Add suppression
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -70,6 +70,12 @@
   grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
   gap: var(--spacing-3);
 }
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
 .basis {
   color: var(--color-muted);
   font-size: var(--text-sm);
@@ -78,4 +84,58 @@
 .days {
   width: 224px;
   max-width: 100%;
+}
+.group {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.group > legend {
+  margin-bottom: var(--spacing-1-5);
+  padding: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.group > [data-tone='red'] {
+  margin-top: var(--spacing-1-5);
+  color: var(--color-red-ink);
+  font-size: var(--text-sm);
+}
+.headers {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.headers > p {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.headers > [data-slot='banner'] {
+  justify-self: stretch;
+}
+.headerRow {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 var(--spacing-2);
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+@media (width < 560px) {
+  .headerRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .headerRow > :first-child {
+    grid-column: 1 / -1;
+  }
 }

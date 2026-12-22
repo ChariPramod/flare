@@ -1,37 +1,27 @@
 'use client';
-import { Download, Plus } from 'lucide-react';
+import { Download, FlaskConical, Plus, Reply } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
-import { api, date, notifyAuthenticationRequired, pretty, useAction, useApi } from '../lib/api';
+import { useState } from 'react';
+import { api, date, notifyAuthenticationRequired, pretty, useApi } from '../lib/api';
 import { browserTransfer, downloadFilename, responseJson } from '../lib/browser-transfers';
 import { emailPreview, EMAIL_PREVIEW_CHAR_LIMIT } from '../lib/email-preview';
+import type { ReceivedView } from '../lib/receiving';
 import { Badge, StatusPill, type Tone } from './ds/badge';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import { DataList, DataListItem } from './ds/data-list';
 import { TableTitle } from './ds/data-table';
-import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-} from './ds/dialog';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { KeyValue, KeyValueList } from './ds/key-value-list';
 import { formatNumber } from './ds/motion';
 import { PageHeader } from './ds/page-header';
 import { PageBody, PageColumns, PageSection, SectionCard } from './ds/page-layout';
-import { Select, SelectItem } from './ds/select';
-import { Switch } from './ds/switch';
 import { Tab, TabPanel, Tabs, TabsList } from './ds/tabs';
-import { TagInput } from './ds/tag-input';
-import { emailProblem } from './ds/tags';
-import { Field, Input } from './ds/text-field';
 import { TextLink } from './ds/text-link';
 import { PageTrail } from './page-trail';
+import { ReplyDialog, SimulateDialog } from './received-actions';
+import { AddRule, ReceivingRules } from './receiving-rules';
 import {
   ListTable,
   readPage,
@@ -69,14 +59,6 @@ type InboundRow = {
   attachments: { id: string; filename: string; size: number }[];
   attempts: unknown[];
   forwards: { id: string; status: string; message_id: string | null; error: string | null }[];
-};
-type Rule = {
-  id: string;
-  domain_id: string;
-  recipient: string | null;
-  sender: string;
-  destinations: string[];
-  enabled: boolean;
 };
 type ReceivingDomain = { id: string; name: string; receiving: boolean };
 const pageSize = 50;
@@ -121,7 +103,11 @@ async function download(path: string, fallbackName: string) {
 }
 
 export function InboundPage({ id, writable }: { id?: string; writable: boolean }) {
-  return id ? <InboundDetail key={id} id={id} /> : <InboundList writable={writable} />;
+  return id ? (
+    <InboundDetail key={id} id={id} writable={writable} />
+  ) : (
+    <InboundList writable={writable} />
+  );
 }
 
 const inboundColumns: ListColumn<InboundRow>[] = [
@@ -172,6 +158,7 @@ const inboundColumns: ListColumn<InboundRow>[] = [
 function InboundList({ writable }: { writable: boolean }) {
   const page = readPage(useSearchParams().get('page') ?? '');
   const [adding, setAdding] = useState(false);
+  const [simulating, setSimulating] = useState(false);
   const domains = useApi<ReceivingDomain[]>('domains');
   const receiving = domains.data?.filter((domain) => domain.receiving) ?? [];
   return (
@@ -186,6 +173,11 @@ function InboundList({ writable }: { writable: boolean }) {
                   label: 'Add forwarding rule',
                   icon: <Plus size={16} aria-hidden="true" />,
                   onSelect: () => setAdding(true),
+                },
+                {
+                  label: 'Simulate email',
+                  icon: <FlaskConical size={16} aria-hidden="true" />,
+                  onSelect: () => setSimulating(true),
                 },
               ]
             : []
@@ -209,14 +201,20 @@ function InboundList({ writable }: { writable: boolean }) {
       </Quiet>
       <PageSection
         title="Forwarding rules"
-        description="Choose which received addresses forward through a verified sender."
+        description="Choose where received mail goes next: to other addresses, or to a webhook."
       >
-        <Rules writable={writable} onAdd={() => setAdding(true)} />
+        <ReceivingRules writable={writable} onAdd={() => setAdding(true)} />
       </PageSection>
       <AddRule
         open={adding}
         onOpenChange={setAdding}
         domains={receiving}
+        loaded={domains.data !== undefined}
+      />
+      <SimulateDialog
+        open={simulating}
+        onOpenChange={setSimulating}
+        domains={domains.data ?? []}
         loaded={domains.data !== undefined}
       />
     </PageBody>
@@ -293,260 +291,10 @@ function ReceivedTable({ page, receiving }: { page: number; receiving: boolean }
   );
 }
 
-function Rules({ writable, onAdd }: { writable: boolean; onAdd: () => void }) {
-  const query = useApi<Rule[]>('forwarding-rules');
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState<unknown>();
-  const change = async (rule: Rule) => {
-    setBusy(rule.id);
-    setError(undefined);
-    try {
-      await api(`forwarding-rules/${rule.id}`, 'PUT', {
-        domain_id: rule.domain_id,
-        recipient: rule.recipient,
-        sender: rule.sender,
-        destinations: rule.destinations,
-        enabled: !rule.enabled,
-      });
-      await query.refetch();
-    } catch (problem) {
-      setError(problem);
-    } finally {
-      setBusy('');
-    }
-  };
-  const recipient = (rule: Rule) => rule.recipient ?? 'All domain recipients';
-  const columns: ListColumn<Rule>[] = [
-    {
-      id: 'recipient',
-      header: 'Recipient',
-      sortable: true,
-      read: recipient,
-      cell: (rule) => <TableTitle title={recipient(rule)} />,
-    },
-    {
-      id: 'sender',
-      header: 'Forward as',
-      width: 230,
-      sortable: true,
-      read: (rule) => rule.sender,
-      cell: (rule) => <span title={rule.sender}>{rule.sender}</span>,
-    },
-    {
-      id: 'destinations',
-      header: 'Destinations',
-      width: 280,
-      sortable: true,
-      read: (rule) => rule.destinations.join(', '),
-      cell: (rule) => (
-        <span title={rule.destinations.join(', ')}>{rule.destinations.join(', ')}</span>
-      ),
-    },
-    {
-      id: 'enabled',
-      header: 'State',
-      width: 130,
-      sortable: true,
-      read: (rule) => (rule.enabled ? 'Enabled' : 'Disabled'),
-      cell: (rule) => (
-        <span className={styles.state}>
-          {writable && (
-            <Switch
-              size="sm"
-              aria-label={`Forward ${recipient(rule)}`}
-              checked={rule.enabled}
-              disabled={busy === rule.id}
-              onCheckedChange={() => void change(rule)}
-            />
-          )}
-          {rule.enabled ? 'Enabled' : 'Disabled'}
-        </span>
-      ),
-    },
-  ];
-  return (
-    <>
-      <ProblemBanner title="The rule was not changed" error={error} />
-      <ListTable
-        label="Forwarding rules"
-        noun="rules"
-        query={query}
-        rows={query.data}
-        columns={columns}
-        rowId={inboundId}
-        rowName={recipient}
-        prefix="forwarding"
-        shortcut={null}
-        searchLabel="Search forwarding rules…"
-        searchText={(rule) => `${recipient(rule)} ${rule.sender} ${rule.destinations.join(' ')}`}
-        empty={
-          <EmptyState
-            picture={<EmptyPicture name="domains" />}
-            title="No forwarding rule yet"
-            action={
-              writable && (
-                <Button size="sm" variant="outline" onClick={onAdd}>
-                  Add your first rule
-                </Button>
-              )
-            }
-          >
-            A rule sends a copy of received mail to the addresses you choose.
-          </EmptyState>
-        }
-      />
-    </>
-  );
-}
-
-function AddRule({
-  open,
-  onOpenChange,
-  domains,
-  loaded,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  domains: ReceivingDomain[];
-  loaded: boolean;
-}) {
-  const [pending, setPending] = useState(false);
-  return (
-    <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-      <DialogContent>
-        <RuleForm
-          domains={domains}
-          loaded={loaded}
-          onPending={setPending}
-          onDone={() => onOpenChange(false)}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function RuleForm({
-  domains,
-  loaded,
-  onPending,
-  onDone,
-}: {
-  domains: ReceivingDomain[];
-  loaded: boolean;
-  onPending: (pending: boolean) => void;
-  onDone: () => void;
-}) {
-  const create = useAction('forwarding-rules', 'POST', false, {
-    successMessage: 'Forwarding rule created',
-  });
-  const [chosen, setChosen] = useState('');
-  const [recipient, setRecipient] = useState('');
-  const [sender, setSender] = useState('');
-  const [destinations, setDestinations] = useState<string[]>([]);
-  const [problems, setProblems] = useState({ recipient: '', sender: '', destinations: '' });
-  const domain = chosen || domains[0]?.id;
-  const sentence = (problem: string | null) => (problem ? `${problem}.` : '');
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (create.isPending || !domain) return;
-    const found = {
-      recipient: recipient.trim() ? sentence(emailProblem(recipient.trim())) : '',
-      sender: sentence(sender.trim() ? emailProblem(sender.trim()) : 'Enter a verified sender'),
-      destinations: !destinations.length
-        ? 'Add at least one address.'
-        : destinations.some(emailProblem)
-          ? 'Correct the addresses in red.'
-          : '',
-    };
-    setProblems(found);
-    if (Object.values(found).some(Boolean)) return;
-    onPending(true);
-    try {
-      await create.mutateAsync({
-        domain_id: domain,
-        recipient: recipient.trim() || null,
-        sender: sender.trim(),
-        destinations,
-        enabled: true,
-      });
-      onDone();
-    } catch {
-      return;
-    } finally {
-      onPending(false);
-    }
-  };
-  return (
-    <form noValidate className={styles.dialogForm} onSubmit={submit}>
-      <DialogHeader
-        title="Add forwarding rule"
-        description="Forward through a verified sender. Automatic messages and forwarding loops are skipped."
-        closeDisabled={create.isPending}
-      />
-      <DialogBody>
-        <div className={styles.fields}>
-          {loaded && !domains.length && (
-            <Banner
-              tone="amber"
-              title="No domain receives email yet"
-              action={
-                <Button size="sm" variant="outline" href="/domains">
-                  Open domains
-                </Button>
-              }
-            >
-              Enable receiving on a domain before adding a rule.
-            </Banner>
-          )}
-          <Field label="Receiving domain">
-            <Select value={domain ?? ''} disabled={!domains.length} onValueChange={setChosen}>
-              {domains.map(({ id, name }) => (
-                <SelectItem key={id} value={id}>
-                  {name}
-                </SelectItem>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Recipient (blank for all)" error={problems.recipient}>
-            <Input
-              name="recipient"
-              type="email"
-              autoComplete="off"
-              value={recipient}
-              onChange={(event) => setRecipient(event.target.value)}
-            />
-          </Field>
-          <Field label="Verified forwarding sender" error={problems.sender}>
-            <Input
-              name="sender"
-              type="email"
-              autoComplete="off"
-              value={sender}
-              onChange={(event) => setSender(event.target.value)}
-            />
-          </Field>
-          <Field label="Destinations" error={problems.destinations}>
-            <TagInput label="Destinations" values={destinations} onValuesChange={setDestinations} />
-          </Field>
-          <ProblemBanner title="The rule was not created" error={create.error} />
-        </div>
-      </DialogBody>
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="outline" disabled={create.isPending}>
-            Cancel
-          </Button>
-        </DialogClose>
-        <Button type="submit" variant="primary" loading={create.isPending} disabled={!domain}>
-          Create rule
-        </Button>
-      </DialogFooter>
-    </form>
-  );
-}
-
-function InboundDetail({ id }: { id: string }) {
+function InboundDetail({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<InboundRow>(`inbound/${id}`, 5000);
+  const view = useApi<ReceivedView>(`platform/emails/receiving/${id}`).data;
+  const [replying, setReplying] = useState(false);
   const [error, setError] = useState<unknown>();
   if (query.isPending) return <DetailSkeleton label="Loading the message" />;
   const row = query.data;
@@ -568,6 +316,8 @@ function InboundDetail({ id }: { id: string }) {
     download(path, name).catch(setError);
   };
   const title = row.subject || 'Inbound message';
+  const answerable = writable && view && row.status === 'parsed' && row.mail_from;
+  const suspect = view?.spam && ['suspicious', 'spam'].includes(view.spam.verdict);
   const body = (html: boolean) =>
     row.status === 'parsed' ? (
       <InboundBody id={id} html={html} />
@@ -591,6 +341,15 @@ function InboundDetail({ id }: { id: string }) {
         }
         description={`${row.mail_from || 'Empty envelope sender'} → ${row.rcpt_to}`}
         actions={[
+          ...(answerable
+            ? [
+                {
+                  label: 'Reply',
+                  icon: <Reply size={16} aria-hidden="true" />,
+                  onSelect: () => setReplying(true),
+                },
+              ]
+            : []),
           {
             label: 'Download original MIME',
             icon: <Download size={16} aria-hidden="true" />,
@@ -606,6 +365,16 @@ function InboundDetail({ id }: { id: string }) {
         onRetry={() => void query.refetch()}
       />
       <ProblemBanner title="This message has a processing error" error={row.error} />
+      {suspect && (
+        <Banner
+          tone="amber"
+          title={
+            view.spam!.verdict === 'spam' ? 'This looks like spam' : 'Be careful with this message'
+          }
+        >
+          {view.spam!.reasons.join(' ')}
+        </Banner>
+      )}
       <PageColumns
         asideLabel="Message details"
         aside={
@@ -618,7 +387,10 @@ function InboundDetail({ id }: { id: string }) {
                 <KeyValue label="Recipient" copy={row.rcpt_to}>
                   {row.rcpt_to}
                 </KeyValue>
-                <KeyValue label="Received">{date(row.created_at)}</KeyValue>
+                <KeyValue label="Received">
+                  {date(row.created_at)}
+                  {view?.simulated && ' (simulated)'}
+                </KeyValue>
                 <KeyValue label="Size" mono>
                   {formatNumber(row.size)} bytes
                 </KeyValue>
@@ -698,6 +470,15 @@ function InboundDetail({ id }: { id: string }) {
           </Tabs>
         </SectionCard>
       </PageColumns>
+      {view && (
+        <ReplyDialog
+          id={id}
+          view={view}
+          received={row.rcpt_to}
+          open={replying}
+          onOpenChange={setReplying}
+        />
+      )}
     </PageBody>
   );
 }

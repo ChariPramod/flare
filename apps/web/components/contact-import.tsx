@@ -3,9 +3,19 @@
 import { ArrowRight, ListPlus, ListTree } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
 import { api, useApi } from '../lib/api';
+import {
+  columnMap,
+  headOf,
+  largeBytes,
+  quickBytes,
+  quickRows,
+  rowsOf,
+  startImport,
+} from '../lib/contact-import';
 import { fieldName } from '../lib/segment-rules';
 import { messageOf, RetryBanner } from './audience-parts';
 import styles from './contact-import.module.css';
+import { EarlierImports, ImportProgress } from './contact-import-run';
 import { useEditorDraft } from './drafts';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
@@ -46,6 +56,7 @@ type ImportDraft = {
   listId: string;
   reviewed: boolean;
   skipInvalid?: boolean;
+  large?: File;
 };
 type ImportResult = {
   imported: number;
@@ -112,9 +123,23 @@ async function fileSource(file: File): Promise<Source> {
   return { format: 'xlsx', data: btoa(binary) };
 }
 
+const isTable = (name: string) => /\.(csv|tsv)$/i.test(name);
+async function readFile(file: File): Promise<{ source: Source; rows?: number }> {
+  if (!isTable(file.name)) {
+    if (file.size > quickBytes)
+      throw new Error(
+        'An Excel or JSON file can hold up to 5,000 rows and 2 MB. Save it as CSV to import more.',
+      );
+    return { source: await fileSource(file) };
+  }
+  const source = await fileSource(file);
+  const rows = rowsOf(source.data);
+  if (file.size <= quickBytes && rows <= quickRows) return { source };
+  return { source: { ...source, data: headOf(source.data) }, rows };
+}
+
 const skip = 'skip';
 const create = 'create';
-const maxBytes = 2 * 1024 * 1024;
 const extensions = ['.csv', '.tsv', '.json', '.xlsx'];
 const count = (value: number, one: string, many = `${one}s`) =>
   `${value.toLocaleString('en')} ${value === 1 ? one : many}`;
@@ -138,6 +163,7 @@ export function ContactImport({
   const [fieldProblem, setFieldProblem] = useState({ header: '', text: '' });
   const [working, setWorking] = useState(false);
   const [result, setResult] = useState<ImportResult>();
+  const [started, setStarted] = useState<{ id: string }>();
   const lock = useRef(false);
   const latest = useRef(0);
   const ids = useId();
@@ -146,8 +172,8 @@ export function ContactImport({
   const known = (properties.data ?? []).map(({ name }) => `properties.${name}`);
   const fields = [...Object.keys(fieldLabels), ...known];
   const file = useMemo(
-    () => (source ? new File([source.data], value.filename) : null),
-    [source, value.filename],
+    () => value.large ?? (source ? new File([source.data], value.filename) : null),
+    [source, value.filename, value.large],
   );
 
   async function locked<T>(action: () => Promise<T>) {
@@ -168,12 +194,12 @@ export function ContactImport({
     setReading({ file: next });
     try {
       const loaded = await locked(async () => {
-        const read = await fileSource(next);
+        const { source: read, rows } = await readFile(next);
         const found = await api<Preview>('contacts/import/preview', 'POST', { source: read });
-        return { read, found };
+        return { read, found: rows ? { ...found, rows } : found, large: Boolean(rows) };
       });
       if (turnOf !== latest.current) return;
-      const { read, found } = loaded;
+      const { read, found, large } = loaded;
       draft.setValue({
         ...empty,
         source: { ...read, ...(found.sheet ? { sheet: found.sheet } : {}) },
@@ -181,6 +207,7 @@ export function ContactImport({
         listName: next.name.replace(/\.[^.]+$/, '').slice(0, 120),
         preview: found,
         mapping: suggestedMapping(found.headers, properties.data ?? []),
+        ...(large && { large: next }),
       });
       setReading(undefined);
       setResumed(false);
@@ -232,6 +259,7 @@ export function ContactImport({
     }
   };
   const review = async () => {
+    if (value.large) return draft.setValue({ ...value, reviewed: true });
     const checked = await locked(() =>
       api<Preview>('contacts/import/preview', 'POST', {
         source,
@@ -243,6 +271,19 @@ export function ContactImport({
   const validation = value.reviewed ? preview?.validation : undefined;
   const errors = validation?.error_count ?? validation?.errors.length ?? 0;
   const usable = Boolean(validation && (validation.valid > 0 || validation.opt_outs));
+  const startLarge = (large: File) =>
+    locked(async () => {
+      const list =
+        value.listMode === 'existing'
+          ? { id: value.listId }
+          : (lists.data?.find(({ name }) => name === value.listName.trim()) ??
+            (await api<{ id: string }>('contact-lists', 'POST', { name: value.listName.trim() })));
+      const map = columnMap(value.mapping, properties.data ?? []);
+      const { id } = await startImport(large, map, list.id);
+      draft.saved(value, empty);
+      setStarted({ id });
+      complete(list.id);
+    });
   const save = () =>
     locked(async () => {
       const saved = await api<ImportResult>('contacts/import', 'POST', {
@@ -291,7 +332,7 @@ export function ContactImport({
       label: 'File',
       title: 'Choose a file',
       description:
-        'Up to 5,000 rows and 2 MB, with a header row. JSON takes an array of contact objects. Save older .xls files as .xlsx or CSV first.',
+        'The first row names the columns. A CSV file can be up to 40 MB, an Excel or JSON file up to 5,000 rows. Save older .xls files as .xlsx or CSV first.',
       errors: only(`${ids}-file`, preview && !reading ? '' : 'Choose a file to import.'),
       content: ({ showErrors }) => (
         <>
@@ -303,7 +344,7 @@ export function ContactImport({
             <Dropzone
               file={reading?.file ?? file}
               extensions={extensions}
-              maxBytes={maxBytes}
+              maxBytes={largeBytes}
               title="Drop a CSV or Excel file here"
               hint="CSV, TSV, JSON or .xlsx"
               disabled={properties.isPending}
@@ -338,6 +379,7 @@ export function ContactImport({
               </Select>
             </Field>
           )}
+          {!reading && !preview && <EarlierImports />}
         </>
       ),
     },
@@ -473,16 +515,20 @@ export function ContactImport({
       title: 'Review before importing',
       errors: only(
         `${ids}-skip`,
-        validation ? reviewProblem : 'Go back and review the import again.',
+        value.large ? '' : validation ? reviewProblem : 'Go back and review the import again.',
       ),
-      continueLabel: 'Import contacts',
-      onContinue: save,
+      continueLabel: value.large ? 'Start the import' : 'Import contacts',
+      onContinue: () => (value.large ? startLarge(value.large) : save()),
       content: ({ goTo }) => (
         <section aria-label="Import review" className={styles.review}>
           <ReviewList>
             <ReviewItem
               label="File"
-              detail={source?.sheet && `Worksheet: ${source.sheet}`}
+              detail={
+                source?.sheet
+                  ? `Worksheet: ${source.sheet}`
+                  : value.large && `About ${count(preview?.rows ?? 0, 'row')}`
+              }
               onEdit={() => goTo(0)}
             >
               {value.filename}
@@ -494,6 +540,13 @@ export function ContactImport({
               {listLabel}
             </ReviewItem>
           </ReviewList>
+          {value.large && (
+            <p className={styles.quiet}>
+              This file is large, so the rows are checked while they come in. A row with a problem
+              is skipped, and you can download those rows at the end. People who unsubscribed stay
+              unsubscribed.
+            </p>
+          )}
           {validation && (
             <>
               <dl className={styles.figures}>
@@ -568,6 +621,7 @@ export function ContactImport({
     },
   ];
   const failed = properties.error ?? lists.error;
+  const ended = Boolean(result || started);
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>
@@ -578,7 +632,7 @@ export function ContactImport({
           closeDisabled={busy}
         />
         <DialogBody className={styles.body}>
-          {(failed || (resumed && !result)) && (
+          {(failed || (resumed && !ended)) && (
             <div className={styles.notices}>
               {failed && (
                 <RetryBanner
@@ -591,7 +645,7 @@ export function ContactImport({
                   Your fields or lists did not load
                 </RetryBanner>
               )}
-              {resumed && !result && (
+              {resumed && !ended && (
                 <Banner
                   title="We kept your unfinished import"
                   action={
@@ -622,27 +676,41 @@ export function ContactImport({
             steps={steps}
             onCancel={close}
             done={
-              result && (
+              started ? (
                 <WizardDone
                   headingLevel={3}
-                  title="Contacts are ready"
+                  title="Your file is in"
                   actions={
-                    <>
-                      <Button
-                        variant="primary"
-                        trailing={<ArrowRight aria-hidden="true" />}
-                        href={`/broadcasts?create=1${result.list_id ? `&list_id=${encodeURIComponent(result.list_id)}` : ''}`}
-                      >
-                        Create campaign
-                      </Button>
-                      <Button variant="outline" onClick={close}>
-                        View contacts
-                      </Button>
-                    </>
+                    <Button variant="outline" onClick={close}>
+                      Back to contacts
+                    </Button>
                   }
                 >
-                  <Result result={result} />
+                  <ImportProgress id={started.id} />
                 </WizardDone>
+              ) : (
+                result && (
+                  <WizardDone
+                    headingLevel={3}
+                    title="Contacts are ready"
+                    actions={
+                      <>
+                        <Button
+                          variant="primary"
+                          trailing={<ArrowRight aria-hidden="true" />}
+                          href={`/broadcasts?create=1${result.list_id ? `&list_id=${encodeURIComponent(result.list_id)}` : ''}`}
+                        >
+                          Create campaign
+                        </Button>
+                        <Button variant="outline" onClick={close}>
+                          View contacts
+                        </Button>
+                      </>
+                    }
+                  >
+                    <Result result={result} />
+                  </WizardDone>
+                )
               )
             }
           />

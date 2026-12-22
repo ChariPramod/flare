@@ -2,7 +2,15 @@
 
 Updated: 2026-12-22, America/Chicago.
 
-## Current work — the whole backend in Rust
+## Current work — dashboard pages for the new backend
+
+- Branch **`claude/workflow-pages`**, stacked on `claude/rust-backend`. Every page now uses the design system, and the new root routes have a page: image library, team inboxes, people and topics of workflows, DMARC reports, template comparison, campaign follow-ups, request replay, and the staff tools for keys and mail routes.
+- The old interface kit is gone. `globals.css` went from 2,295 to 669 lines.
+- **Local verification:** 283 browser tests pass in Chrome and the 2 screenshot comparisons are skipped outside Linux; 626 dashboard unit tests, lint, types and docs checks pass. 90 pictures of all pages were compared before and after the old kit was removed. A campaign to 43 people was sent from the page and arrived in the local test mailbox.
+- **Not verified:** Safari, Firefox, a real phone and a real screen reader. The Linux screenshot references of the workflow pages were replaced from the CI artifact after review.
+- **Next:** remove the TypeScript services and Novu.
+
+## Previous work — the whole backend in Rust
 
 - Branch **`claude/rust-backend`**, stacked on `claude/design-system`. `flare-server` now answers every `/v1` route and runs every job: sign-in and teams, emails and domains, contacts, campaigns, templates, workflows, webhooks, metrics, alerts and the platform console. The TypeScript services are still there as a fallback and are removed in a later pull request.
 - The workflow engine is new and does not need Novu. `FLARE_NOTIFY_ENGINE=novu` keeps the old one until the removal.
@@ -14,12 +22,11 @@ Updated: 2026-12-22, America/Chicago.
   - Searching one inbox with 200,000 emails for a rare word takes about three seconds.
   - Campaign lists sorted by results answer 503 `sort_unavailable` when the count takes more than two seconds.
   - An inbox assistant can be given `forward_thread`, but there is no such action yet.
-- **Next:** the dashboard pages that use these routes, then the removal of the TypeScript services and Novu.
 
 ## Previous work — one design system for the dashboard
 
 - Branch **`claude/design-system`**, stacked on `claude/campaign-console`. See the [design system guide](docs/development/design-system.md); run the dashboard and open `/design-system` for every component.
-- Every page is rebuilt on the new components: sign-in and invitations, the side panel, Home and Overview, campaigns and results, contacts, templates and the email builder, the sending and receiving pages, monitoring, logs, webhooks, settings and the platform console. Workflows, automations and the in-app inbox viewer keep the old look until their backend moves to Rust.
+- Every page is rebuilt on the new components: sign-in and invitations, the side panel, Home and Overview, campaigns and results, contacts, templates and the email builder, the sending and receiving pages, monitoring, logs, webhooks, settings and the platform console.
 - No route or permission changed. The Emails page now reads the list from `flare-server`, so it needs the Rust server in front of the API.
 - Fixed on the way: a password could reach the address bar when a sign-in form was submitted before its scripts had loaded; Back on a searched list dropped the page number.
 - **Local verification:** 184 fixture browser tests pass in Chrome and the 2 screenshot comparisons are skipped outside Linux; 418 dashboard unit tests, lint, types, format and docs checks pass. Every page was looked at in a real browser on the local stack, in both themes, at desktop and phone width.

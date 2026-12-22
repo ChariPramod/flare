@@ -27,11 +27,13 @@ import { hasLeft, useLiveRows } from '../ds/live-rows';
 import live from '../ds/live-rows.module.css';
 import { IconSwap } from '../ds/motion';
 import { SkeletonText } from '../ds/skeleton';
+import { actorText, isFlare, type Actor } from './actor';
 import { ReportCard } from './parts';
 import styles from './live-events.module.css';
 
 type MailEvent = {
   id: string;
+  actor?: Actor | null;
   type: string;
   created_at: string;
   data: { email_id?: string; to?: string[]; subject?: string };
@@ -70,6 +72,7 @@ function Rows({ events }: { events: Events }) {
         const [name, Icon, tone] = names[item.type] ?? [item.type, Send];
         const page = item.type === 'email.received' ? 'inbound' : 'emails';
         const person = item.data.to?.join(', ') || item.data.subject || '(No subject)';
+        const by = isFlare(item.actor) ? undefined : actorText(item.actor);
         const at = new Date(item.created_at);
         const content = (
           <>
@@ -81,7 +84,9 @@ function Rows({ events }: { events: Events }) {
             </span>
             <span className={styles.words}>
               <strong>{name}</strong>
-              <span title={item.data.subject}>{person}</span>
+              <span title={item.data.subject}>
+                {[person, by && `by ${by}`].filter(Boolean).join(' · ')}
+              </span>
             </span>
             <time dateTime={item.created_at} title={at.toLocaleString()}>
               {time.format(at)}

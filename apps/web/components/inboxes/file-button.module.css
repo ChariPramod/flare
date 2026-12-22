@@ -1,0 +1,51 @@
+.file {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  max-width: min(100%, 300px);
+  min-height: 36px;
+  padding: var(--spacing-1) var(--spacing-3) var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: box-shadow var(--duration-1) var(--ease-soft);
+}
+.file:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-muted);
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.size {
+  flex: none;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+}
+.arrow {
+  flex: none;
+  color: var(--color-muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .file:hover {
+    box-shadow: var(--shadow-raised-hover);
+  }
+}
+@media (pointer: coarse) {
+  .file {
+    min-height: 44px;
+  }
+}

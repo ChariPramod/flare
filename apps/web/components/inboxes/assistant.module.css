@@ -1,0 +1,64 @@
+.drawer {
+  width: min(560px, 100vw);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+.approval {
+  margin-bottom: var(--spacing-3);
+  padding: var(--spacing-1) var(--spacing-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-ring);
+}
+.approval[data-alone='true'] {
+  background: var(--color-amber-soft);
+  box-shadow: inset 0 0 0 1px var(--color-amber-line);
+}
+.actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-2) var(--spacing-4);
+}
+.connect {
+  margin-top: var(--spacing-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.connect .connect {
+  margin-top: 0;
+}
+.connect p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.connect p code {
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+}
+.connectHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+.connectHead h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-body);
+  letter-spacing: 0;
+}
+@media (max-width: 560px) {
+  .actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

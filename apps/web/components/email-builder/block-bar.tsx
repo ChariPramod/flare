@@ -128,7 +128,7 @@ export function BlockBar({
               }}
               onCloseAutoFocus={(event) => {
                 event.preventDefault();
-                text()?.focus();
+                if (document.activeElement === document.body) text()?.focus();
               }}
             >
               {link && (

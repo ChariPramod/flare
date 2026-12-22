@@ -104,7 +104,6 @@ function LivePanel({
         account={{
           session,
           switching: false,
-          operator: false,
           changeOrganization: none,
           open: none,
           signOut: none,

@@ -183,6 +183,15 @@
 .lines > :first-child {
   justify-self: start;
 }
+.users.users {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.issues {
+  margin: 0 0 var(--spacing-1);
+  padding: 0;
+  list-style: none;
+}
 .rowActions {
   display: inline-flex;
   gap: var(--spacing-2);

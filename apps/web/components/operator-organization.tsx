@@ -1,4 +1,5 @@
 'use client';
+import { useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { isMissing, useAction, useApi } from '../lib/api';
 import { suspensionReason } from '../lib/campaign-home';
@@ -24,22 +25,32 @@ import { Tab, TabPanel, Tabs, TabsList } from './ds/tabs';
 import { Field, Input } from './ds/text-field';
 import { roleLabel } from './navigation';
 import { OperatorAudit, PolicyMoved } from './operator-audit';
-import { InviteResult } from './operator-organizations';
+import { OperatorKeys } from './operator-keys';
+import { InviteResult, listPlace } from './operator-organizations';
 import { Block, isStale, ReasonField, Tile, useReason, Waiting } from './operator-parts';
 import { OperatorPolicy, type Policy } from './operator-policy';
 import { count, percent, rateLimits, stateLabels, stateTones } from './operator-types';
 import type { OrganizationDetail, OwnerInvite } from './operator-types';
+import { writeAddress } from './sending-list';
 import { DeliveryPill, NotFound, ProblemBanner, When, words } from './sending-parts';
 import { focusFirstField } from './first-field';
 import styles from './operator.module.css';
 
 type NextState = 'suspended' | 'approved';
-const back = { label: 'Organizations', href: '/operator' };
+const tabs = {
+  summary: 'Summary',
+  sending: 'Sending policy',
+  keys: 'API keys',
+  audit: 'Staff actions',
+};
 
 export function OperatorOrganization({ id }: { id: string }) {
   const query = useApi<OrganizationDetail>(`operator/organizations/${id}`, 30000);
   const policy = useApi<Policy>(`operator/sending-policies/${id}`);
-  const [tab, setTab] = useState('summary');
+  const [back] = useState(() => ({ label: 'Organizations', href: listPlace.href }));
+  const asked = useSearchParams().get('tab') ?? '';
+  const tab = Object.hasOwn(tabs, asked) ? asked : 'summary';
+  const setTab = (next: string) => writeAddress('', { tab: next === 'summary' ? '' : next });
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [change, setChange] = useState<NextState>('suspended');
@@ -132,9 +143,11 @@ export function OperatorOrganization({ id }: { id: string }) {
       )}
       <Tabs value={tab} onValueChange={setTab} className={styles.panel}>
         <TabsList label="Organization details">
-          <Tab value="summary">Summary</Tab>
-          <Tab value="sending">Sending policy</Tab>
-          <Tab value="audit">Staff actions</Tab>
+          {Object.entries(tabs).map(([value, label]) => (
+            <Tab key={value} value={value}>
+              {label}
+            </Tab>
+          ))}
         </TabsList>
         <TabPanel value="summary" className={styles.panel}>
           <Summary org={org} />
@@ -145,6 +158,14 @@ export function OperatorOrganization({ id }: { id: string }) {
           ) : (
             loading
           )}
+        </TabPanel>
+        <TabPanel value="keys" className={styles.panel}>
+          <OperatorKeys
+            org={id}
+            policy={policy.data}
+            checking={policy.isFetching}
+            refresh={refresh}
+          />
         </TabPanel>
         <TabPanel value="audit" className={styles.panel}>
           <OperatorAudit org={id} />
@@ -283,6 +304,14 @@ function Summary({ org }: { org: OrganizationDetail }) {
     org.marketing_approved ? 'marketing' : '',
   ].filter(Boolean);
   const above = (rate: number | null, limit: number) => !quiet && rate !== null && rate > limit;
+  const rateTile = (label: string, rate: number | null, amount: number | null, limit: number) => (
+    <Tile
+      label={label}
+      value={quiet ? '–' : percent(rate)}
+      note={`${count(amount)} in 30 days${above(rate, limit) ? ` · above ${percent(limit)}` : ''}`}
+      bad={above(rate, limit)}
+    />
+  );
   return (
     <>
       <StatRow label="Mail">
@@ -298,65 +327,53 @@ function Summary({ org }: { org: OrganizationDetail }) {
             approved.length ? `approved for ${approved.join(' and ')} mail` : 'no approved mail'
           }
         />
-        <Tile
-          label="Bounce rate"
-          value={quiet ? '–' : percent(org.bounce_rate)}
-          note={`${count(org.bounced_30d)} in 30 days`}
-          bad={above(org.bounce_rate, rateLimits.bounce)}
-        />
-        <Tile
-          label="Complaint rate"
-          value={quiet ? '–' : percent(org.complaint_rate)}
-          note={`${count(org.complained_30d)} in 30 days`}
-          bad={above(org.complaint_rate, rateLimits.complaint)}
-        />
+        {rateTile('Bounce rate', org.bounce_rate, org.bounced_30d, rateLimits.bounce)}
+        {rateTile('Complaint rate', org.complaint_rate, org.complained_30d, rateLimits.complaint)}
       </StatRow>
       {!org.member_list.length && <OwnerMissing org={org} />}
       <Block
-        title="Members"
-        empty="Nobody has joined yet."
+        title="Recent failures"
+        empty={
+          org.failures
+            ? 'No failed, bounced or reported mail in the last 30 days.'
+            : 'Not available right now.'
+        }
         lines={2}
-        rows={org.member_list}
+        rows={org.failures ?? []}
         rowId={({ id }) => id}
         columns={[
           {
-            id: 'name',
-            header: 'Member',
-            cell: ({ name, email }) => <TableTitle title={name} detail={email} />,
-          },
-          { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
-          {
-            id: 'mfa',
-            header: 'Two-factor',
-            width: 120,
-            cell: ({ mfa_enabled }) => (mfa_enabled ? 'On' : 'Off'),
+            id: 'subject',
+            header: 'Email',
+            cell: ({ subject, environment }) => (
+              <TableTitle title={subject || '(No subject)'} detail={environment} />
+            ),
           },
           {
-            id: 'joined',
-            header: 'Joined',
+            id: 'result',
+            header: 'Result',
+            kind: 'pill',
             width: 140,
-            cell: ({ created_at }) => <When at={created_at} />,
+            cell: ({ status }) => <DeliveryPill status={status} />,
+          },
+          {
+            id: 'when',
+            header: 'When',
+            width: 140,
+            cell: ({ updated_at }) => <When at={updated_at} />,
+          },
+          {
+            id: 'error',
+            header: 'Error',
+            width: 360,
+            cell: ({ error }) => (
+              <span className={styles.lines}>
+                <small>{error ?? '–'}</small>
+              </span>
+            ),
           },
         ]}
       />
-      {org.invites.length > 0 && (
-        <Block
-          title="Open invitations"
-          empty=""
-          rows={org.invites}
-          rowId={({ id }) => id}
-          columns={[
-            { id: 'email', header: 'Email', cell: ({ email }) => email },
-            { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
-            {
-              id: 'expires',
-              header: 'Expires',
-              width: 140,
-              cell: ({ expired, expires_at }) => (expired ? 'Expired' : <When at={expires_at} />),
-            },
-          ]}
-        />
-      )}
       <div className={styles.pair}>
         <Block
           title="Environments"
@@ -445,48 +462,50 @@ function Summary({ org }: { org: OrganizationDetail }) {
         ]}
       />
       <Block
-        title="Recent failures"
-        empty={
-          org.failures
-            ? 'No failed, bounced or reported mail in the last 30 days.'
-            : 'Not available right now.'
-        }
+        title="Members"
+        empty="Nobody has joined yet."
         lines={2}
-        rows={org.failures ?? []}
+        rows={org.member_list}
         rowId={({ id }) => id}
         columns={[
           {
-            id: 'subject',
-            header: 'Email',
-            cell: ({ subject, environment }) => (
-              <TableTitle title={subject || '(No subject)'} detail={environment} />
-            ),
+            id: 'name',
+            header: 'Member',
+            cell: ({ name, email }) => <TableTitle title={name} detail={email} />,
+          },
+          { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
+          {
+            id: 'mfa',
+            header: 'Two-factor',
+            width: 120,
+            cell: ({ mfa_enabled }) => (mfa_enabled ? 'On' : 'Off'),
           },
           {
-            id: 'result',
-            header: 'Result',
-            kind: 'pill',
+            id: 'joined',
+            header: 'Joined',
             width: 140,
-            cell: ({ status }) => <DeliveryPill status={status} />,
-          },
-          {
-            id: 'when',
-            header: 'When',
-            width: 140,
-            cell: ({ updated_at }) => <When at={updated_at} />,
-          },
-          {
-            id: 'error',
-            header: 'Error',
-            width: 360,
-            cell: ({ error }) => (
-              <span className={styles.lines}>
-                <small>{error ?? '–'}</small>
-              </span>
-            ),
+            cell: ({ created_at }) => <When at={created_at} />,
           },
         ]}
       />
+      {org.invites.length > 0 && (
+        <Block
+          title="Open invitations"
+          empty=""
+          rows={org.invites}
+          rowId={({ id }) => id}
+          columns={[
+            { id: 'email', header: 'Email', cell: ({ email }) => email },
+            { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
+            {
+              id: 'expires',
+              header: 'Expires',
+              width: 140,
+              cell: ({ expired, expires_at }) => (expired ? 'Expired' : <When at={expires_at} />),
+            },
+          ]}
+        />
+      )}
     </>
   );
 }

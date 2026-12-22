@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../lib/api';
 import {
   campaignStatus,
@@ -5,9 +6,12 @@ import {
   type AbDraft,
   type BasicStats,
   type Counts,
+  type Progress,
   type SavedAbTest,
 } from '../lib/campaign-report';
 import type { Tone } from './ds/badge';
+import type { Utm } from '../lib/campaign-links';
+import type { FollowUpWhen } from '../lib/campaign-root';
 import type { SavedDesign } from './email-builder/design';
 
 export type Named = { id: string; name: string };
@@ -40,6 +44,8 @@ export type Campaign = Partial<SavedAbTest> & {
   error: string | null;
   design?: SavedDesign | null;
   results?: Counts | null;
+  utm?: Utm | null;
+  follow_up?: { broadcast_id: string; when: FollowUpWhen } | null;
   stats: BasicStats;
 };
 export type Timing = 'draft' | 'now' | 'later';
@@ -65,6 +71,7 @@ export type CampaignDraft = {
   day: string;
   time: string;
   ab?: AbDraft;
+  utm?: Utm;
   updated_at?: string;
   request?: { body: string; key: string };
 };
@@ -97,6 +104,7 @@ export function initialDraft(
     day: '',
     time: '',
     ...(ab ? { ab } : {}),
+    ...(campaign?.utm ? { utm: campaign.utm } : {}),
   };
 }
 
@@ -104,10 +112,10 @@ const tones: Record<string, Tone> = {
   Scheduled: 'blue',
   Sending: 'sage',
   Sent: 'sage',
-  Paused: 'amber',
+  Waiting: 'amber',
   Failed: 'red',
 };
-export function statusOf(campaign: Campaign) {
+export function statusOf(campaign: Progress) {
   const { label } = campaignStatus(campaign);
   return { label, tone: tones[label] ?? ('neutral' as const), live: label === 'Sending' };
 }
@@ -148,6 +156,14 @@ export function useAudienceNames() {
       (list_id ? 'A contact list' : 'A segment')
     );
   };
+}
+
+export function useCampaignReload() {
+  const client = useQueryClient();
+  return () =>
+    client.invalidateQueries({
+      predicate: ({ queryKey }) => /^(platform\/)?broadcasts\b/.test(String(queryKey[1])),
+    });
 }
 
 export function savedAddress(id: string, { timing, at }: Delivery) {

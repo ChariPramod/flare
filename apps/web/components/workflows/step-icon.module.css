@@ -1,0 +1,15 @@
+.icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--color-subtle);
+  box-shadow: var(--shadow-ring);
+  color: var(--color-ink-soft);
+}
+.icon[data-message] {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}

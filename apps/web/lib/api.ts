@@ -102,7 +102,7 @@ export function useAction<T = unknown>(
   });
 }
 export type Session = {
-  user: { id: string; name: string; email: string; mfa_enabled: boolean };
+  user: { id: string; name: string; email: string; mfa_enabled: boolean; staff: boolean };
   principal: {
     orgId: string;
     environmentId: string;

@@ -18,7 +18,6 @@ import {
   RecentCard,
   Shortcuts,
 } from './overview/cards';
-import { sendSamples } from './overview/samples';
 import {
   firstSteps,
   isReady,
@@ -27,6 +26,7 @@ import {
   type Email,
   type SendingPolicy,
 } from './overview/state';
+import { useSendSamples } from './send-samples';
 import { useLastDay, useQuiet, type ApiKey } from './side-panel/sections/data';
 import { clock, lastHours } from './side-panel/sections/numbers';
 
@@ -41,6 +41,7 @@ export function OverviewPage({
   const domains = useApi<Domain[]>('domains', 30000);
   const emails = useApi<Email[]>('emails', 30000);
   const lastDay = useLastDay();
+  const samples = useSendSamples(domains.data?.find(isReady)?.name);
   const { role, production } = session.principal;
   const writable = role !== 'viewer';
   const keys = useQuiet<ApiKey[]>(writable ? 'api-keys' : undefined);
@@ -156,8 +157,8 @@ export function OverviewPage({
       <CodeCallout
         icon={<Code2 />}
         title="Send from your code"
-        description="Set the three variables, then run it. The last value is an idempotency key: sending it twice sends one email."
-        samples={sendSamples(domains.data?.find(isReady)?.name)}
+        description="Set FLARE_API_KEY to one of your keys, then run it. The last value is an idempotency key: sending it twice sends one email."
+        samples={samples}
         links={
           writable && (
             <>

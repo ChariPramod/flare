@@ -452,7 +452,7 @@ export default function Actions() {
       <Specimen
         title="Magnetic"
         description="It leans towards the pointer. Used once on a page, for a first step such as this one."
-        motion="follow and return 280ms spring-pull · 16px zone · at most 6px sideways, 4px up or down"
+        motion="follow and return 280ms spring pull · 16px zone · at most 6px sideways, 4px up or down"
         layout="block"
       >
         <div className={styles.magnetic}>

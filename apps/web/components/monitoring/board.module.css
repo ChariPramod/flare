@@ -70,6 +70,16 @@
 .speeds .inkDot {
   background: var(--color-ink);
 }
+.speedViews {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.speedViews > :last-child {
+  width: 100%;
+  min-width: 0;
+}
 .speed ol {
   display: grid;
   margin: 0;

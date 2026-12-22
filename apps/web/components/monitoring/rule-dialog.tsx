@@ -14,6 +14,7 @@ import { Field, Input } from '../ds/text-field';
 import { measures, units, type Rule } from './alerts';
 import { withCode } from './parts';
 import styles from './rule-dialog.module.css';
+import { RuleTest, useSettled } from './rule-test';
 
 const most = 10;
 const starting = (metric: string, rule?: Rule) => ({
@@ -53,6 +54,13 @@ export function RuleDialog({ rule, onClose }: { rule?: Rule; onClose: () => void
         ? `Use ${most} addresses at most`
         : undefined,
   };
+  const settings = {
+    threshold: numbers.threshold,
+    ...(measure.window && { window_minutes: numbers.window }),
+    ...(measure.rate && { minimum_sent: numbers.minimum }),
+  };
+  const asked = useSettled(JSON.stringify({ metric, ...settings }));
+  const complete = !problems.threshold && !problems.window && !problems.minimum;
   const shown: Partial<typeof problems> = tried ? problems : {};
   const submit = () => {
     setTried(true);
@@ -61,9 +69,7 @@ export function RuleDialog({ rule, onClose }: { rule?: Rule; onClose: () => void
       {
         ...(!rule && { metric }),
         ...(name.trim() && { name: name.trim() }),
-        threshold: numbers.threshold,
-        ...(measure.window && { window_minutes: numbers.window }),
-        ...(measure.rate && { minimum_sent: numbers.minimum }),
+        ...settings,
         emails,
         enabled,
       },
@@ -145,6 +151,7 @@ export function RuleDialog({ rule, onClose }: { rule?: Rule; onClose: () => void
                 />
               </Field>
             )}
+            {complete && <RuleTest path="platform/alerts/rules/test" body={asked} />}
             <Field
               label="Email these people"
               optional
