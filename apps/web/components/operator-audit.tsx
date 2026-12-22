@@ -1,8 +1,13 @@
 'use client';
-import { date, pretty, useApi } from '../lib/api';
-import { ErrorBox, Loading } from './ui';
+import { useApi } from '../lib/api';
+import { Banner } from './ds/banner';
+import { SectionCard } from './ds/page-layout';
+import { FullRecord, Waiting } from './operator-parts';
 import type { Policy } from './operator-policy';
 import { stateLabels } from './operator-types';
+import { ProblemBanner, Quiet, words } from './sending-parts';
+import { byDay } from './side-panel/sections/activity';
+import { clock } from './side-panel/sections/numbers';
 import styles from './operator.module.css';
 
 type Entry = {
@@ -25,6 +30,8 @@ const actions: Record<string, string> = {
   'operator.credential.updated': 'Changed an API key’s sending permissions',
   'operator.suppression.restored': 'Restored a suppressed address',
 };
+const actionName = (action: string) =>
+  actions[action] ?? words(action.replace(/^operator\./, '').replaceAll('.', ' '));
 const fields: Record<string, string> = {
   state: 'Sending',
   daily_limit: 'Daily limit',
@@ -63,52 +70,67 @@ export function PolicyMoved({ before, after }: { before: Policy; after: Policy }
   if (before.revision === after.revision) return null;
   const list = changes(before, after);
   return (
-    <div className={styles.notice} role="status">
-      <strong>This policy changed after you opened it.</strong>{' '}
+    <Banner tone="amber" title="This policy changed after you opened it.">
       {list.length
         ? list.join(' · ')
         : 'An API key permission, a blocked address or domain evidence was changed.'}
-    </div>
+    </Banner>
   );
 }
 
 export function OperatorAudit({ org }: { org: string }) {
   const audit = useApi<Entry[]>(`operator/sending-policies/${org}/audit`);
-  if (audit.isPending) return <Loading />;
   return (
-    <section className="panel" aria-label="Staff actions">
-      <h2>Staff actions</h2>
-      <p>The latest 100 changes that staff or the platform made to this organization.</p>
-      <ErrorBox error={audit.error} />
-      {audit.data?.length ? (
-        <ol className={styles.audit}>
-          {audit.data.map((entry) => (
-            <li key={entry.id}>
-              <div>
-                <strong>{actions[entry.action] ?? entry.action}</strong>
-                <span className="muted small">
-                  {entry.actor_email ?? entry.actor_id} · {date(entry.created_at)}
-                </span>
-              </div>
-              {entry.metadata.reason && <p>{entry.metadata.reason}</p>}
-              {typeof entry.metadata.owner_email === 'string' && (
-                <p>{entry.metadata.owner_email}</p>
-              )}
-              {changes(entry.metadata.before, entry.metadata.after).map((change) => (
-                <p key={change} className="muted small">
-                  {change}
-                </p>
+    <SectionCard
+      role="region"
+      aria-label="Staff actions"
+      title="Staff actions"
+      description="The latest 100 changes that staff or the platform made to this organization."
+    >
+      <ProblemBanner
+        title="Staff actions could not be loaded"
+        error={audit.error}
+        busy={audit.isFetching}
+        onRetry={() => void audit.refetch()}
+      />
+      {audit.isPending ? (
+        <Waiting label="Loading staff actions" />
+      ) : audit.data?.length ? (
+        byDay(audit.data, new Date()).map(({ label, items }) => (
+          <section key={label} aria-label={label}>
+            <h4 className={styles.day}>{label}</h4>
+            <ol className={styles.entries}>
+              {items.map((entry) => (
+                <li key={entry.id}>
+                  <div className={styles.entry}>
+                    <strong>{actionName(entry.action)}</strong>
+                    <span>
+                      {entry.actor_email ?? entry.actor_id} ·{' '}
+                      <time dateTime={entry.created_at} className={styles.number}>
+                        {clock(new Date(entry.created_at))}
+                      </time>
+                    </span>
+                  </div>
+                  {changes(entry.metadata.before, entry.metadata.after).map((change) => (
+                    <p key={change} className={styles.text}>
+                      {change}
+                    </p>
+                  ))}
+                  {typeof entry.metadata.owner_email === 'string' && (
+                    <p className={styles.text}>{entry.metadata.owner_email}</p>
+                  )}
+                  {entry.metadata.reason && (
+                    <p className={`${styles.text} ${styles.muted}`}>{entry.metadata.reason}</p>
+                  )}
+                  <FullRecord value={entry.metadata} />
+                </li>
               ))}
-              <details>
-                <summary>Full record</summary>
-                <pre className="code-block">{pretty(entry.metadata)}</pre>
-              </details>
-            </li>
-          ))}
-        </ol>
+            </ol>
+          </section>
+        ))
       ) : (
-        !audit.error && <p className="muted">No staff actions yet.</p>
+        !audit.error && <Quiet>No staff actions yet.</Quiet>
       )}
-    </section>
+    </SectionCard>
   );
 }
