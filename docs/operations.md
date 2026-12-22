@@ -8,13 +8,21 @@ Browse the [documentation index](README.md).
 
 [Open this section](product/operations.md#webhooks-request-logs-and-metrics).
 
-## Delivery and verification
+## Webhooks
 
-[Open this section](product/operations.md#delivery-and-verification).
+[Open this section](product/operations.md#webhooks).
 
-## Engine events
+### Check the signature
 
-[Open this section](product/operations.md#engine-events).
+[Open this section](product/operations.md#check-the-signature).
+
+### Retries
+
+[Open this section](product/operations.md#retries).
+
+### Private addresses
+
+[Open this section](product/operations.md#private-addresses).
 
 ## Request logs
 
@@ -23,7 +31,3 @@ Browse the [documentation index](README.md).
 ## Metrics
 
 [Open this section](product/operations.md#metrics).
-
-## Verification
-
-[Open this section](product/operations.md#verification).

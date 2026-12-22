@@ -1,52 +1,66 @@
-# Email pipeline
+# How an email is sent
 
-The API and authenticated SMTP relay call `@flare/mail`. A transaction persists the message, envelope recipients, idempotency response, and event outbox before BullMQ dispatch. The worker reconstructs missing queue jobs from PostgreSQL using message IDs as job IDs. A conditional database claim prevents two workers from sending concurrently; the same claim excludes cancellation and rescheduling after delivery starts.
+Every email takes the same way, whether it comes from the API, SMTP, a workflow, a campaign, an automation or a forwarding rule. [Approval, limits and transports](sender-reputation.md) decide whether it may leave.
 
-## API
+## Accepting
 
-- `POST /v1/emails`: `from`, `to`, optional `cc`, `bcc`, `reply_to`, `subject`, `html`/`text`, custom headers, attachments, tags, and `scheduled_at`.
-- `POST /v1/emails/batch`: an array, or `{ "emails": [...], "validation": "strict" }`. At most 100 messages; strict mode rolls back all messages on any failure. Permissive mode returns accepted IDs and indexed validation errors. Infrastructure failures still roll back the batch.
-- `GET /v1/emails` and `/v1/emails/:id`: status, recipients, attempts, and events.
-- `PATCH /v1/emails/:id`: `{ "scheduled_at": "in 2 hours" }`; `POST /v1/emails/:id/cancel` cancels a queued/scheduled/held message before its first delivery attempt; the database transition excludes a concurrent claim.
-- `POST /v1/domains`, `GET /v1/domains[/id]`, `PATCH /v1/domains/:id`, and `POST /v1/domains/:id/verify` manage sender domains and DNS checks.
-- `GET/POST /v1/suppressions`; `DELETE /v1/suppressions/:email`. Suppression is shared across all domains and environments in the organization.
+Flare checks the request, the sender's domain, the limits and the suppressions. It then stores the email, its recipients and the webhook event in one transaction, and only after that answers with an id. An email with an id is not lost when a server stops.
 
-There are at most 50 combined envelope recipients per message. Attachments use base64 `content` or an HTTP(S) `path`, plus `filename`. Defaults are 10 MiB combined decoded attachments and 25 MiB final MIME; configure `MAIL_ATTACHMENT_MAX_BYTES` and `MAIL_MIME_MAX_BYTES`. `API_BODY_LIMIT` bounds the entire JSON request independently, including batches. Template rendering is added in the template phase.
+- `POST /emails` sends one email, `POST /emails/batch` up to 100. In a strict batch one mistake refuses all of them; `validation: "permissive"` accepts the correct ones and lists the others.
+- At most 50 recipients for one email, counting To, Cc and Bcc.
+- Attachments come as base64 in `content` or as an address in `path`. Flare downloads only from public addresses, without redirects. The limits are `MAIL_ATTACHMENT_MAX_BYTES` (10 MiB together), `MAIL_MIME_MAX_BYTES` (25 MiB for the finished email) and `API_BODY_LIMIT` (40 MB for the request).
+- `scheduled_at` takes a time with an offset, or words such as `in 2 hours`, up to 30 days ahead.
+- `Idempotency-Key` makes a repeated request safe for 24 hours: the same key returns the same id. The same key with other content is refused.
 
-`Idempotency-Key` is 1–256 characters and lives for 24 hours. Hashing precedes natural-language date resolution and attachment downloads. Repeating a request returns its original IDs, including after DNS drift. Different bodies conflict. Natural-language schedules use UTC; ISO timestamps require an offset. Schedules must be within 30 days.
+An email can be changed or canceled until its first attempt starts.
 
-## MIME, storage, and transport
+## Signing
 
-Attachments and signed MIME are private MinIO objects under organization/environment/message keys. Flare builds and DKIM-signs MIME once at acceptance; all retries use those bytes. Bcc exists only in the envelope. Date and Message-ID are excluded from the DKIM signature because SES replaces them. Provider-side content rewriting/tracking must be disabled to preserve Flare's signature. Flare does not enable provider tracking.
+Flare builds the finished email once, signs it with the DKIM key of the domain and stores it. All attempts send these same bytes. Bcc recipients are not visible in it. Turn off everything at a provider that changes content, such as its own link tracking, or the signature breaks.
 
-URL downloads reject private, loopback, link-local, reserved, mapped-private IPv6, credential-bearing, non-HTTP(S), and nonstandard-port destinations. Every DNS answer must be public; the connection uses the validated address with the original hostname for TLS. Redirects are rejected, streams are bounded, and requests time out.
+## Attempts
 
-`MAIL_TRANSPORTS` defines named real instances; an approved immutable route selects their failover order. Legacy `TRANSPORT` and `TRANSPORT_PRIORITY` still select unnamed adapters for compatibility, but cannot satisfy real route approval. See the [sender reputation operating guide](sender-reputation.md) for approval, credentials, route binding and readiness. A transport gets one attempt plus three exponential retries for explicit transient failures before failover. Partial SMTP acceptance retries only recipients rejected temporarily. Each attempt is persisted before network I/O. `sent` means provider acceptance; authenticated delivery callbacks advance recipients to `delivered`.
+An attempt has one of four results:
 
-A timeout or lost connection after upload is **ambiguous**: a provider could already have accepted the message. Flare records the uncertainty, stops automatic delivery, and requires review before resubmission. An expired worker lease with an unfinished attempt follows the same policy. An authenticated later delivery callback can reconcile the uncertain outcome. Exactly-once delivery across a provider network boundary is not guaranteed. A crash before any provider attempt can be recovered automatically.
+| Result           | What happens                                                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Accepted         | The status is `sent`. A later report from the provider makes it `delivered`, `bounced` or `complained`                            |
+| Refused for now  | Tried again after 1, 5 and 15 minutes, then with longer pauses for about two days. After four attempts the next transport is used |
+| Refused for good | The email fails for this recipient                                                                                                |
+| Unknown          | The connection ended after the content was sent. The email is marked as failed and never sent again by itself                     |
 
-Domains requiring TLS are accepted only when at least one configured adapter can honor the policy. Postal 3.3.7's raw API has no per-message mandatory outbound TLS option and is excluded. SES checks `SES_CONFIGURATION_SET` for `TlsPolicy=REQUIRE`. Generic SMTP requires STARTTLS/implicit TLS to the relay and the operator's explicit `SMTP_DELIVERY_TLS_REQUIRED=true` assertion that the relay enforces TLS to final recipients. A TLS-only connection to an otherwise opportunistic relay is insufficient.
+If a server accepts only some recipients, only the others are tried again. Suppressions are checked before each attempt.
+
+### Encryption
+
+A domain can require TLS to the recipient. Flare then uses only a transport that can guarantee it: `direct`, an SES configuration set with `TlsPolicy` `REQUIRE`, or an SMTP service for which you state `delivery_tls_required`. Postal cannot guarantee it for one email and is not used for such a domain.
+
+## Bounces, complaints and suppressions
+
+A permanent bounce, a bounce whose reason is unknown, or a complaint puts the address on the suppression list of the organization. So do three temporary bounces of different emails within seven days. A refusal because of your reputation or content does not. Flare then sends nothing more to it, from any environment.
+
+## Domains and tracking
+
+A new domain gets its own DKIM key. The **Domains** page shows the records to publish; `flare domains dns example.com` does the same on the command line. Flare checks verified domains again regularly. A domain that loses its records cannot send until they are back.
+
+Tracking of opens and clicks is off until you turn it on for a domain. It needs a CNAME from the tracking name to the API, with HTTPS. The links work for 90 days. Opens and clicks are estimates: mail programs and filters open links too, and Flare marks the ones it recognizes.
+
+<a id="provider-setup"></a>
 
 ## Provider setup
 
-Register and authorize sender identities in Postal and/or SES as well as publishing Flare's DNS records. Provider credentials are deployment secrets. The Postal raw endpoint checks its own authorized-domain registry; Flare's DNS verification does not provision that registry. Configure the Postal server for your domains, SPF/return-path hosts, reverse DNS, and outbound connectivity. For SES, authorize identities, leave its sandbox as required, and connect the configuration set's events to an SNS topic.
+Each provider is an entry in `MAIL_TRANSPORTS`; the [sender guide](sender-reputation.md#configure-named-transport-instances) lists the fields. `INSTANCE` below is its `id`.
 
-Named Postal callbacks use `POST /v1/events/postal/:instanceId` and the configured instance’s public-key environment reference. The legacy unnamed callback uses `POST /v1/events/postal`; retain its key while historical sends await feedback. Flare verifies `X-Postal-Signature-256` with the named instance’s configured public key. Legacy unnamed verification uses `POSTAL_WEBHOOK_PUBLIC_KEY_FILE` or `POSTAL_WEBHOOK_PUBLIC_KEY`; optional `POSTAL_WEBHOOK_KEY_ID` pins the legacy advertised key ID. There is no shared webhook HMAC secret. This follows [Postal 3.3.7's exact signing implementation](https://github.com/postalserver/postal/blob/3.3.7/lib/postal/http.rb). Generated Postal configuration explicitly sets `postal.allowed_request_destinations: [flare-api]` so the callback `http://flare-api:4000/v1/events/postal` can pass Postal's private-destination guard. Only the public signing key is mounted into the API.
+**Postal.** Create an organization, a mail server and an API credential in Postal, and allow your domain there. Publish the records of Flare and those of Postal's return path. Add a webhook to `http://flare-server:4000/v1/events/postal/INSTANCE`. Postal signs it with its own key; put the public key where the entry's `webhook_public_key_env` points. Postal calls `flare-server` only because `ops/postal/setup.sh` allows it in Postal's configuration.
 
-Named SES SNS callbacks use `POST /v1/events/sns/:instanceId` with that instance’s exact `sns_topic_arn`. Legacy unnamed callbacks use `POST /v1/events/sns` and the comma-separated `SES_SNS_TOPIC_ARNS` allowlist; retain it until historical sends drain. Flare authenticates the fixed canonical message, downloads certificates only from the matching HTTPS AWS SNS regional hostname without redirects, verifies the RSA signature, and confirms authenticated subscriptions. See [AWS's signature procedure](https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-verify-message-signature.html). Event IDs are deduplicated transactionally. Postal and SNS timestamps are not rejected merely for being delayed: providers legitimately retry callbacks.
+**Amazon SES.** Verify the domain in SES, leave its sandbox, and create a configuration set. Send its events to an SNS topic, and subscribe `https://API-HOST/v1/events/sns/INSTANCE` to it. Flare checks the signature of Amazon and confirms the subscription. The credentials need the right to send, to read the configuration set, and `ses:GetEmailIdentity`.
 
-Hard bounces and complaints suppress immediately; three distinct soft-bounced messages within seven days also suppress. Postal's post-acceptance `MessageBounced` is treated as a terminal bounce. `MessageDelayed` alone does not suppress. Flare checks suppression again before each provider attempt.
+**Any SMTP service.** Set the server, port and credentials. Flare gets no reports from it, so the status stays `sent`, and bounces must arrive as email.
 
-## Domains, tracking, and SMTP
+**Direct.** Flare delivers to the mail servers of the recipients. This needs outgoing port 25, reverse DNS for each address, and patience: a new address has no reputation.
 
-Each domain has an encrypted RSA DKIM private key bound to its organization/environment. Verification joins split TXT records, checks DKIM/SPF/MX and optional tracking CNAME, backs off to one day, and checks verified domains hourly for drift. DMARC does not grant domain ownership or organization approval. Production readiness additionally requires valid parsed DMARC, alignment and fresh per-transport evidence; see [ownership and Production readiness](sender-reputation.md#ownership-and-production-readiness). DNS drift removes sending eligibility.
+`POST /v1/events/postal` and `POST /v1/events/sns` without an id accept reports for emails that an older version sent without named transports. They use `POSTAL_WEBHOOK_PUBLIC_KEY` and `SES_SNS_TOPIC_ARNS`.
 
-Open and click tracking default off. Enable them only after routing the selected `tracking_subdomain.domain` to Flare's API with HTTPS and publishing its CNAME. Tracking links authenticate message, purpose, target, and 90-day expiry; events deduplicate in five-minute windows and label likely machine activity. These are estimates, not proof that a person read a message.
+## Sending over SMTP
 
-The relay on port 2525 requires STARTTLS and API-key AUTH. It validates the key again for every message, requires envelope From to match the header sender, bounds MIME parsing, and submits through the shared pipeline. Envelope-only recipients remain hidden in the MIME headers. Generated development certificates are explicitly trusted by the Novu worker via `NODE_EXTRA_CA_CERTS`. Replace them with your deployed certificate/CA arrangement for real hosts.
-
-## Verification
-
-`pnpm test` covers helpers, PostgreSQL RLS through PGlite, real postgres.js protocol submission transactions, idempotency, scheduling races, failover, partial recipients, suppression, and an SMTP listener with certificate validation. PGlite uses one connection and does **not** certify multi-connection PostgreSQL lock behavior.
-
-`bash scripts/integration.sh` starts disposable PostgreSQL, Redis, MinIO, and Mailpit using `docker-compose.test.yml`; it verifies durable dispatch after queue loss, raw MIME storage, Mailpit acceptance, and separate delivery events. Its database is deliberately named `flare_test`; never point the suite at application data. Full Compose startup, Novu email submission, Postal/SES live delivery, and external DNS verification still require the deployment environment.
+Applications that can only use SMTP connect to `SUBMISSION_SMTP_PORT` with STARTTLS, the user `resend` and an API key as the password. The email takes the same way as one from the API. Recipients that are in the envelope but not in the headers stay hidden.

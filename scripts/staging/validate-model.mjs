@@ -2,17 +2,19 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// No returned or thrown value contains expanded configuration or credentials.
-export function validateStagingModel(model, { postal = false, splitWeb = false } = {}) {
+export function validateStagingModel(model, { smtp = false, splitWeb = false } = {}) {
   const requireCondition = (condition, message) => {
     if (!condition) throw new Error(message);
   };
-  for (const name of ['postgres', 'redis', 'minio', 'postal-mariadb', 'novu-mongodb', 'novu-redis'])
+  const present = (name) => model.services[name] !== undefined;
+  const durable = ['postgres', 'minio', ...['postal-mariadb'].filter(present)];
+  const oneShot = ['minio-init', 'flare-migrate'];
+  for (const name of durable)
     requireCondition(
       model.services[name].restart === 'unless-stopped',
       'Durable dependency restart policy missing',
     );
-  for (const name of ['minio-init', 'postal-config', 'postal-init', 'flare-migrate'])
+  for (const name of [...oneShot, ...['postal-config', 'postal-init'].filter(present)])
     requireCondition(
       !model.services[name].restart || model.services[name].restart === 'no',
       'Initialization jobs must remain one-shot',
@@ -38,11 +40,12 @@ export function validateStagingModel(model, { postal = false, splitWeb = false }
     'Unexpected web IP',
   );
   requireCondition(
-    model.services['flare-api'].environment.STAGING_WEB_MODE === (splitWeb ? 'vercel' : 'compose'),
+    model.services['flare-server'].environment.STAGING_WEB_MODE ===
+      (splitWeb ? 'vercel' : 'compose'),
     'Staging overlay does not match the selected web mode',
   );
   requireCondition(
-    model.services['flare-api'].environment.TRUST_PROXY ===
+    model.services['flare-server'].environment.TRUST_PROXY ===
       (splitWeb ? '172.30.250.10' : '172.30.250.10,172.30.250.11'),
     'Unexpected proxy trust',
   );
@@ -64,11 +67,7 @@ export function validateStagingModel(model, { postal = false, splitWeb = false }
     'Unexpected ingress configuration mount',
   );
   if (splitWeb) {
-    const env = model.services['flare-api'].environment;
-    requireCondition(
-      env.FLARE_DASHBOARD_INBOX_WS === 'true' && env.NOVU_WS_URL === 'http://novu-ws:3002',
-      'Private Inbox WebSocket gateway required',
-    );
+    const env = model.services['flare-server'].environment;
     requireCondition(
       typeof env.FLARE_DASHBOARD_PROXY_SECRET === 'string' &&
         /^fdp_[A-Za-z0-9+/]{43}=$/.test(env.FLARE_DASHBOARD_PROXY_SECRET) &&
@@ -88,34 +87,30 @@ export function validateStagingModel(model, { postal = false, splitWeb = false }
       ),
       'Required ingress port missing',
     );
-  if (postal)
+  const smtpPorts = smtp ? [25, 587] : [];
+  for (const published of smtpPorts)
     requireCondition(
-      model.services['postal-smtp'].ports?.some((port) => Number(port.published) === 25),
-      'Explicit inbound port missing',
+      model.services['flare-server'].ports.some((port) => Number(port.published) === published),
+      'Explicit SMTP port missing',
     );
   for (const [name, service] of Object.entries(model.services)) {
     for (const port of service.ports ?? []) {
       if (port.host_ip === '127.0.0.1' || port.host_ip === '::1') continue;
       requireCondition(
         (name === 'ingress' && [80, 443].includes(Number(port.published))) ||
-          (postal && name === 'postal-smtp' && Number(port.published) === 25),
+          (name === 'flare-server' && smtpPorts.includes(Number(port.published))),
         'Unexpected publicly published port',
       );
     }
   }
-  requireCondition(
-    !model.services['novu-api'].ports?.length && !model.services['novu-dashboard'].ports?.length,
-    'Native Novu administration exposed',
-  );
 }
 
-// Consume expanded Compose JSON privately; never print it (it may contain secrets).
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
-    if (args.some((arg) => !['--postal-inbound', '--split-web'].includes(arg))) throw new Error();
+    if (args.some((arg) => !['--smtp', '--split-web'].includes(arg))) throw new Error();
     validateStagingModel(JSON.parse(readFileSync(0, 'utf8')), {
-      postal: args.includes('--postal-inbound'),
+      smtp: args.includes('--smtp'),
       splitWeb: args.includes('--split-web'),
     });
     console.log('Staging model boundary checks passed.');

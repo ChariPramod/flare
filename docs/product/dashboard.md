@@ -1,29 +1,35 @@
 # Dashboard
 
-The Next.js App Router dashboard uses a same-origin server route to reach Flare's API. The browser holds an HttpOnly, SameSite=Lax session cookie; tenant selection is verified by the API before changing the organization/environment cookies. Mutations require an exact Origin match. Set `WEB_ORIGIN` to the external dashboard origin; HTTPS origins use Secure cookies. The API URL (`FLARE_API_URL`) stays server-side. Passwords, API keys and the JWT are not saved to local storage.
+The dashboard is a Next.js application in `apps/web`. This page explains how it works. What each page does is in the [website guide](website-and-backend-guide.md) and the [campaign console](campaign-console.md).
 
-Password/TOTP, invitation acceptance, generic OIDC, organization/environment selection, production workflow read-only mode, workflow publication, team administration and MFA setup are available in the UI. OIDC callbacks exchange a one-time code; an invalid MFA attempt requires restarting SSO. Existing users sign in before accepting an invitation. Sign-out revokes the API session.
+## Sign-in and sessions
 
-The authenticated landing page is Home in the Campaigns view; the [campaign console guide](campaign-console.md) describes that view, the visual email editor and campaign results. Overview remains the first page of the Developer view. It summarizes organization sending policy, rolling recipient usage, domain readiness and recent message issues using the same authenticated APIs as the detailed pages. Missing or failed API responses are shown as unavailable, not as healthy or zero. Domain ownership, transport readiness and actual delivery remain distinct. Received email lives under `/inbound`; the In-app Inbox remains in subscriber details.
+The browser talks only to the dashboard's own address. A route on the dashboard's server passes each request on to the API with the session. The session is in a cookie that scripts cannot read; it is `Secure` when `WEB_ORIGIN` starts with `https`. A request that changes something must come from exactly `WEB_ORIGIN`. Passwords, API keys and session tokens are never kept in local storage.
 
-The responsive shell preserves the active organization and environment, provides a keyboard skip link and opens navigation as a modal drawer on small screens. Shared tables expose sort state to assistive technology and retain visible keyboard focus. Reduced-motion settings disable decorative loading animation.
+`FLARE_API_URL` tells the dashboard where the API is. The browser never sees it.
 
-The workflow canvas uses React Flow. Each step has configuration, JSON content/control values and a JSON Logic condition editor. Save changes before using Test workflow; its activity trace reflects queued/accepted engine runs, not downstream delivery. Channel failure and action failure semantics are explained in the editor. The Bridge badge reports configuration, not a health check. Monaco is served from the same host under `/monaco`, prepared from the pinned package during dev/build; no CDN is needed.
+People sign in with a password, with two-factor codes when they turned them on, or with OpenID Connect when it is configured. There is no public registration: people are invited. The API checks the role of a person for every request, whatever the page shows. Signing out ends the session on the server.
 
-Subscribers include preference explanations and the unmodified `@novu/react` Inbox. Configure the environment application identifier plus `NOVU_PUBLIC_API_URL` and `NOVU_PUBLIC_WS_URL` with browser-reachable self-hosted endpoints. The subscriber hash is generated server-side from the encrypted environment key. The dashboard proxies only Novu’s `/v1/inbox/*` API through `/novu`; its administrative API stays internal. The existing all-Compose mode exposes native WebSocket on loopback port 3002; split/Vercel mode keeps native access private behind Flare’s authenticated HTTP/WebSocket gateways. Configure your reverse proxy and Novu's CORS for HTTPS deployment; never point these values at Novu Cloud.
+## Production is read-only
 
-Email screens cover DNS verification, domain capabilities, tracking/TLS settings, compose/attachments/scheduling, suppression, delivery attempts and raw DKIM-signed MIME. Submission retries reuse an idempotency key while the request is unchanged. Provider acceptance and delivery remain separate states. Destructive remote operations ask for confirmation. The composer reads authenticated `GET /v1/email-capabilities` for runtime attachment and MIME limits; browser prechecks do not replace server validation.
+Workflows, templates, layouts, translations and automations are edited in Development and [published](publication.md) to Production. In Production the pages show them without the edit controls. Sending, contacts and subscribers work in both.
 
-Pages are built from the [dashboard design system](../development/design-system.md). Emails, contacts, request logs and the test inbox search and page on the server, so they reach every record; Emails and the test inbox need `flare-server`. The other tables search and sort the loaded results, with 25-row pages and URL-persisted query/page state. Inbound uses the API's 50-row pages without a second client-side pager; search filters only the current loaded page and says so. Forwarding rules have independently named query/page state. Other list endpoints load at most 100 items; this dashboard is not an unlimited data explorer.
+## The workflow editor
 
-## Deployment direction
+A workflow is an ordered list of steps. Each step has its settings, its content and an optional condition. Save before you test: **Test workflow** runs the saved version and sends real messages if the environment is live. **Activity** then shows each step, its result, and the reason if it was skipped or failed.
 
-The approved [Vercel plan](../planning/dashboard-vercel-plan.md) keeps this app in the monorepo and retains the existing PostgreSQL/worker/Postal backend. Authenticated remote proxying, a restricted Inbox HTTP/WebSocket gateway, direct large-payload transfers and split-host ingress/recovery profiles are implemented and locally tested. Actual Vercel and public backend deployment remains unverified; follow [Vercel configuration](../operations/staging/vercel.md). Supabase migration and a synthetic demo are deferred. Keep backend credentials out of preview deployments and never use fixture tests as evidence of real DNS or provider delivery.
+The code editor is served from the dashboard itself, so no other site is contacted.
 
-## Verification
+## The in-app inbox of a subscriber
 
-`pnpm test:e2e` launches a **test-only API contract fixture** and the real Next app on ports 4311/4310. Set `E2E_PORT` to use another pair, and `E2E_BUILT=1` to reuse an existing build; several `--shard` parts can then run side by side, each with its own port and `--output` folder. Its cases cover session cookies, login → workflow → trigger/activity, domain → email/source, production controls, CSRF Origin checks and tenant switch denial. Dashboard cases cover Overview failures and quota arithmetic, desktop/phone layouts, both themes, keyboard navigation and publication focus, independent Inbound/forwarding pagination, shrinking result sets, uncertain outcomes, runtime attachment limits and draft/idempotency retention after failed submissions. DNS verification and delivery in this suite are fixtures. This does **not** validate Novu, DNS, providers, Redis or PostgreSQL interoperability. The fixture is never imported by or deployed with the app.
+The page of a subscriber shows the inbox that the person sees in your product. The dashboard asks the API for a token and then reads `/inbox/*` directly from the API's public address, like your product does. `PUBLIC_API_URL` must therefore be an address that browsers can reach.
 
-Install Chromium with `pnpm exec playwright install chromium`, or set `E2E_BROWSER_CHANNEL=chrome` to use installed Chrome. CI installs Chromium. Screenshots and failure traces are written to ignored `test-results`.
+## Tables and unfinished work
 
-`pnpm test:e2e:live` uses the actual deployed stack with no API mocks. Set `E2E_BASE_URL`, `E2E_EMAIL`, `E2E_PASSWORD`, `E2E_FROM`, `E2E_TO`, and optionally `E2E_SUBSCRIBER`. Use a disposable development organization with a working Novu integration, seed subscriber and a sender domain whose DNS records are verified. This suite creates workflows, creates an intentionally unverified example domain, and sends email; use an address you control or a configured Mailpit sink. It fails when required setup is absent. The disposable CI runner supplies a local DNS zone and signed inbound fixture; see [acceptance evidence](../development/acceptance.md) for its results and the separate Mac/provider checks.
+Long lists, such as emails, contacts and logs, are searched and paged on the server. Smaller ones are loaded once and searched in the browser. Search and page are part of the address, so a link opens the same view.
+
+Unfinished edits stay in the open tab, also while you visit another page. Reloading the tab loses them; the browser warns first. When a page cannot load something it says so and offers **Retry**; a missing number is never shown as zero.
+
+## Hosting
+
+The dashboard runs from `Dockerfile.web` next to the server, or on [Vercel](../operations/staging/vercel.md). How to test it is in the [test guide](../development/testing.md#dashboard-and-repository), and its look in the [design system](../development/design-system.md).

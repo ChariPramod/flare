@@ -6,4 +6,4 @@ scrape_configs:
     authorization:
       credentials_file: /run/secrets/flare_metrics_token
     static_configs:
-      - targets: ['flare-api:4000', 'flare-worker:4001', 'flare-smtp-relay:4002']
+      - targets: ['flare-server:4000']

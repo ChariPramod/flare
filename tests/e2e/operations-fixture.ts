@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto';
-import { webhookSecret } from '../../packages/shared/src/webhooks.js';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 type Row = Record<string, unknown>;
 type Rows = Map<string, Row>;
 type Answer = { body: unknown; status?: number };
 type Log = Row & { id: string; method: string; endpoint: string; response_status: number };
 
+export const webhookSecret = () => `whsec_${randomBytes(32).toString('base64')}`;
 const id = (last: string) => `00000000-0000-4000-8000-000000000${last}`;
 export const operationsIds = {
   webhook: id('0b1'),

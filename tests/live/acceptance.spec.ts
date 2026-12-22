@@ -155,20 +155,3 @@ test('live layout editing and selected publication reaches verified completion',
     page.getByText('All selected resources and engine updates are verified.', { exact: true }),
   ).toBeVisible({ timeout: 120000 });
 });
-
-test('live dead-letter redrive preserves identity and reaches the engine', async ({ page }) => {
-  test.skip(!process.env.E2E_ACCEPTANCE, 'Requires disposable definitive failure fixture');
-  await page.goto('/login');
-  await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
-  await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await openDeveloperView(page);
-  await page.goto('/dead-letters');
-  const label = `workflow · ${required('E2E_REDRIVE_ID').slice(0, 8)}`;
-  await page.getByRole('button', { name: label, exact: true }).click();
-  await expect(page.getByRole('dialog').getByText('Acceptance definitive failure')).toBeVisible();
-  await page.getByRole('button', { name: 'Redrive operation', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-  await page.goto(`/activity/${required('E2E_REDRIVE_ID')}`);
-  await expect(page.getByText('accepted', { exact: true })).toBeVisible({ timeout: 60000 });
-});

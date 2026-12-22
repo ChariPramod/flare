@@ -105,7 +105,7 @@ const SETTINGS: &[Setting] = &[
     setting(
         "MAIL_TRANSPORTS",
         Value::Fixed(""),
-        "How real mail leaves, as a JSON list. See docs/sender-reputation.md.",
+        "How real mail leaves, as a JSON list. See docs/product/sender-reputation.md.",
     ),
     setting(
         "MAIL_HELO_NAME",
@@ -278,7 +278,7 @@ fn certificate(directory: &Path) -> Result<Option<PathBuf>> {
     }
     fs::create_dir_all(&directory)
         .with_context(|| format!("could not create {}", directory.display()))?;
-    let names = ["localhost".to_owned(), "flare-rust".to_owned()];
+    let names = ["localhost".to_owned(), "flare-server".to_owned()];
     let made = rcgen::generate_simple_self_signed(names)?;
     write(&private, &made.signing_key.serialize_pem(), 0o600)?;
     write(&public, &made.cert.pem(), 0o644)?;

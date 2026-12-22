@@ -1,38 +1,20 @@
 name: flare
-x-novu-env: &novu-env
-  NODE_ENV: production
-  MONGO_URL: mongodb://root:${NOVU_MONGO_PASSWORD:?Run make setup}@novu-mongodb:27017/novu?authSource=admin
-  REDIS_HOST: novu-redis
-  REDIS_PORT: 6379
-  REDIS_DB_INDEX: 2
-  REDIS_CACHE_SERVICE_HOST: novu-redis
-  REDIS_CACHE_SERVICE_PORT: 6379
-  JWT_SECRET: ${NOVU_JWT_SECRET:?Run make setup}
-  STORE_ENCRYPTION_KEY: ${STORE_ENCRYPTION_KEY:?Run make setup}
-  NOVU_SECRET_KEY: ${NOVU_SECRET_KEY:?Run make setup}
-  NODE_EXTRA_CA_CERTS: /opt/flare/relay.crt
-  # Exact trusted service name; keep the default private-network protections elsewhere.
-  NOVU_SAFE_OUTBOUND_ALLOW: flare-smtp-relay
-  API_ROOT_URL: http://novu-api:3000
-  FRONT_BASE_URL: http://localhost:4200
-  IS_SELF_HOSTED: 'true'
-  IS_V2_ENABLED: 'true'
-  MONGO_AUTO_CREATE_INDEXES: 'true'
-  S3_LOCAL_STACK: http://minio:9000
-  S3_BUCKET_NAME: novu
-  S3_REGION: us-east-1
-  AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-flare}
-  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Run make setup}
-x-node-health: &node-health
+x-health: &health
   interval: 15s
   timeout: 5s
   retries: 6
   start_period: 30s
-x-flare: &flare
-  restart: unless-stopped
+x-server: &server
+  build: .
+  image: flare-server
   env_file: .env
   init: true
+  user: '${FLARE_UID:-1000}:${FLARE_GID:-1000}'
   security_opt: ['no-new-privileges:true']
+x-postal: &postal
+  image: ghcr.io/postalserver/postal:3.3.7
+  platform: linux/amd64
+  profiles: [postal]
 services:
   postgres:
     image: postgres:17.7-alpine
@@ -43,15 +25,6 @@ services:
     volumes: [postgres-data:/var/lib/postgresql/data]
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U flare -d flare']
-      interval: 5s
-      timeout: 5s
-      retries: 10
-  redis:
-    image: redis:7.4.7-alpine
-    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
-    volumes: [redis-data:/data]
-    healthcheck:
-      test: [CMD, redis-cli, ping]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -77,229 +50,59 @@ services:
     environment:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-flare}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?Run make setup}
+      S3_BUCKET: ${S3_BUCKET:-flare}
     entrypoint:
       [
         '/bin/sh',
         '-ec',
-        'mc alias set local http://minio:9000 "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}"; mc mb --ignore-existing local/flare; mc mb --ignore-existing local/novu',
+        'mc alias set local http://minio:9000 "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}"; mc mb --ignore-existing "local/$${S3_BUCKET}"',
       ]
-  postal-mariadb:
-    image: mariadb:11.4.9
-    environment:
-      MARIADB_ROOT_PASSWORD: ${POSTAL_DB_PASSWORD:?Run make setup}
-      MARIADB_DATABASE: postal
-    volumes: [postal-data:/var/lib/mysql]
+  mailpit:
+    image: axllent/mailpit:v1.27.10
+    ports: ['127.0.0.1:8025:8025']
     healthcheck:
-      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-  postal-config:
-    image: ghcr.io/postalserver/postal:3.3.7
-    # The pinned upstream release publishes AMD64 only; Docker Desktop uses emulation on ARM.
-    platform: linux/amd64
-    user: root
-    entrypoint: [/bin/sh, -ec]
-    command:
-      - 'cp /source/postal.yml /source/signing.key /config/; chown -R 999:999 /config; chmod 700 /config; chmod 600 /config/postal.yml /config/signing.key'
-    volumes: ['./ops/postal/config:/source:ro', 'postal-config-data:/config']
-  postal-init:
-    image: ghcr.io/postalserver/postal:3.3.7
-    # The pinned upstream release publishes AMD64 only; Docker Desktop uses emulation on ARM.
-    platform: linux/amd64
-    command: postal initialize
-    volumes: ['postal-config-data:/config:ro']
-    depends_on:
-      postal-mariadb: { condition: service_healthy }
-      postal-config: { condition: service_completed_successfully }
-  postal:
-    image: ghcr.io/postalserver/postal:3.3.7
-    # The pinned upstream release publishes AMD64 only; Docker Desktop uses emulation on ARM.
-    platform: linux/amd64
-    command: postal web-server
-    restart: unless-stopped
-    volumes: ['postal-config-data:/config:ro']
-    ports: ['127.0.0.1:5000:5000']
-    depends_on:
-      postal-init: { condition: service_completed_successfully }
-    healthcheck:
-      test: [CMD, ruby, -rsocket, -e, 'TCPSocket.new("127.0.0.1",5000).close']
-      <<: *node-health
-  postal-worker:
-    image: ghcr.io/postalserver/postal:3.3.7
-    # The pinned upstream release publishes AMD64 only; Docker Desktop uses emulation on ARM.
-    platform: linux/amd64
-    command: postal worker
-    restart: unless-stopped
-    volumes: ['postal-config-data:/config:ro']
-    depends_on:
-      postal-init: { condition: service_completed_successfully }
-  postal-smtp:
-    image: ghcr.io/postalserver/postal:3.3.7
-    # The pinned upstream release publishes AMD64 only; Docker Desktop uses emulation on ARM.
-    platform: linux/amd64
-    command: postal smtp-server
-    restart: unless-stopped
-    volumes: ['postal-config-data:/config:ro']
-    cap_add: [NET_BIND_SERVICE]
-    depends_on:
-      postal-init: { condition: service_completed_successfully }
-    healthcheck:
-      test: [CMD, ruby, -rsocket, -e, 'TCPSocket.new("127.0.0.1",25).close']
-      <<: *node-health
-  novu-mongodb:
-    image: mongo:8.0.17
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: ${NOVU_MONGO_PASSWORD:?Run make setup}
-    volumes: [novu-mongo-data:/data/db]
-    healthcheck:
-      test:
-        [
-          CMD-SHELL,
-          'mongosh --quiet --username root --password "$${MONGO_INITDB_ROOT_PASSWORD}" --eval "db.adminCommand(\"ping\").ok"',
-        ]
-      interval: 10s
-      timeout: 10s
-      retries: 12
-  novu-redis:
-    image: redis:7.4.7-alpine
-    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
-    volumes: [novu-redis-data:/data]
-    healthcheck:
-      test: [CMD, redis-cli, ping]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-  novu-api:
-    volumes: ['./ops/certs/relay.crt:/opt/flare/relay.crt:ro']
-    image: ghcr.io/novuhq/novu/api:3.19.0
-    restart: unless-stopped
-    environment:
-      <<: *novu-env
-      PORT: 3000
-    depends_on:
-      novu-mongodb: { condition: service_healthy }
-      novu-redis: { condition: service_healthy }
-      minio-init: { condition: service_completed_successfully }
-    healthcheck:
-      test: [CMD-SHELL, 'wget -q --spider http://localhost:3000/v1/health-check']
-      <<: *node-health
-  novu-worker:
-    volumes: ['./ops/certs/relay.crt:/opt/flare/relay.crt:ro']
-    image: ghcr.io/novuhq/novu/worker:3.19.0
-    restart: unless-stopped
-    environment:
-      <<: *novu-env
-      PORT: 3004
-    depends_on:
-      novu-api: { condition: service_healthy }
-    healthcheck:
-      test: [CMD-SHELL, 'wget -q --spider http://localhost:3004/v1/health-check']
-      <<: *node-health
-  novu-ws:
-    volumes: ['./ops/certs/relay.crt:/opt/flare/relay.crt:ro']
-    image: ghcr.io/novuhq/novu/ws:3.19.0
-    restart: unless-stopped
-    environment:
-      <<: *novu-env
-      PORT: 3002
-    ports: ['127.0.0.1:3002:3002']
-    depends_on:
-      novu-api: { condition: service_healthy }
-    healthcheck:
-      test: [CMD-SHELL, 'wget -q --spider http://localhost:3002/v1/health-check']
-      <<: *node-health
-  novu-dashboard:
-    image: ghcr.io/novuhq/novu/dashboard:3.19.0
-    environment:
-      VITE_API_HOSTNAME: http://novu-api:3000
-      VITE_WEBSOCKET_HOSTNAME: http://novu-ws:3002
-    # Deliberately no host port. Expose through an authenticated admin tunnel when needed.
-    depends_on:
-      novu-api: { condition: service_healthy }
+      test: [CMD, /mailpit, readyz]
+      <<: *health
   flare-migrate:
-    <<: *flare
+    <<: *server
+    command: [migrate]
     restart: 'no'
-    build:
-      context: .
-      args: { SERVICE: api }
-    command: [pnpm, --filter, '@flare/db', migrate]
     depends_on:
       postgres: { condition: service_healthy }
-  flare-api:
-    <<: *flare
+  flare-server:
+    <<: *server
+    restart: unless-stopped
     environment:
-      OTEL_SERVICE_NAME: flare-api
-    volumes: ['./ops/certs/postal-public.pem:/app/ops/certs/postal-public.pem:ro']
-    build:
-      context: .
-      args: { SERVICE: api }
-    ports: ['127.0.0.1:4000:4000']
+      PORT: 4000
+      INBOUND_SMTP_PORT: 2525
+      SUBMISSION_SMTP_PORT: 2587
+      SHUTDOWN_TIMEOUT_MS: 330000
+    volumes: ['./ops/certs:/app/ops/certs:ro']
+    ports: ['127.0.0.1:4000:4000', '127.0.0.1:2525:2525', '127.0.0.1:2587:2587']
+    stop_grace_period: 345s
     depends_on:
       flare-migrate: { condition: service_completed_successfully }
       minio-init: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
     healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          'fetch("http://localhost:4000/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
-        ]
-      <<: *node-health
-  flare-worker:
-    <<: *flare
-    environment:
-      OTEL_SERVICE_NAME: flare-worker
-    build:
-      context: .
-      args: { SERVICE: worker }
-    depends_on:
-      flare-api: { condition: service_healthy }
-    healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          'fetch("http://localhost:4001/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
-        ]
-      <<: *node-health
-  flare-smtp-relay:
-    <<: *flare
-    user: '${FLARE_UID:-1000}:${FLARE_GID:-1000}'
-    environment:
-      OTEL_SERVICE_NAME: flare-smtp-relay
-    build:
-      context: .
-      args: { SERVICE: smtp-relay }
-    volumes: ['./ops/certs:/app/ops/certs:ro']
-    ports: ['127.0.0.1:2525:2525']
-    depends_on:
-      flare-api: { condition: service_healthy }
-    healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          'fetch("http://localhost:4002/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
-        ]
-      <<: *node-health
+      test: [CMD, /usr/local/bin/flare-server, healthcheck]
+      <<: *health
   flare-web:
-    <<: *flare
     build:
       context: .
-      args: { SERVICE: web }
+      dockerfile: Dockerfile.web
+    image: flare-web
+    restart: unless-stopped
+    init: true
+    security_opt: ['no-new-privileges:true']
     environment:
-      PORT: 3000
-      FLARE_API_URL: http://flare-api:4000
+      FLARE_API_URL: http://flare-server:4000
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      FLARE_FORWARD_CLIENT_IP: ${FLARE_FORWARD_CLIENT_IP:-false}
+      FLARE_BROWSER_TRANSFERS: ${FLARE_BROWSER_TRANSFERS:-false}
     ports: ['127.0.0.1:3000:3000']
     depends_on:
-      flare-api: { condition: service_healthy }
+      flare-server: { condition: service_healthy }
     healthcheck:
       test:
         [
@@ -308,18 +111,64 @@ services:
           -e,
           'fetch("http://localhost:3000").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
         ]
-      <<: *node-health
-  mailpit:
-    image: axllent/mailpit:v1.27.10
-    ports: ['127.0.0.1:8025:8025']
+      <<: *health
+  postal-mariadb:
+    image: mariadb:11.4.9
+    profiles: [postal]
+    environment:
+      MARIADB_ROOT_PASSWORD: ${POSTAL_DB_PASSWORD:-}
+      MARIADB_DATABASE: postal
+    volumes: [postal-data:/var/lib/mysql]
     healthcheck:
-      test: [CMD, /mailpit, readyz]
-      <<: *node-health
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  postal-config:
+    <<: *postal
+    user: root
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - 'cp /source/postal.yml /source/signing.key /config/; chown -R 999:999 /config; chmod 700 /config; chmod 600 /config/postal.yml /config/signing.key'
+    volumes: ['./ops/postal/config:/source:ro', 'postal-config-data:/config']
+  postal-init:
+    <<: *postal
+    command: postal initialize
+    volumes: ['postal-config-data:/config:ro']
+    depends_on:
+      postal-mariadb: { condition: service_healthy }
+      postal-config: { condition: service_completed_successfully }
+  postal:
+    <<: *postal
+    command: postal web-server
+    restart: unless-stopped
+    volumes: ['postal-config-data:/config:ro']
+    ports: ['127.0.0.1:5000:5000']
+    depends_on:
+      postal-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: [CMD, ruby, -rsocket, -e, 'TCPSocket.new("127.0.0.1",5000).close']
+      <<: *health
+  postal-worker:
+    <<: *postal
+    command: postal worker
+    restart: unless-stopped
+    volumes: ['postal-config-data:/config:ro']
+    depends_on:
+      postal-init: { condition: service_completed_successfully }
+  postal-smtp:
+    <<: *postal
+    command: postal smtp-server
+    restart: unless-stopped
+    volumes: ['postal-config-data:/config:ro']
+    cap_add: [NET_BIND_SERVICE]
+    depends_on:
+      postal-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: [CMD, ruby, -rsocket, -e, 'TCPSocket.new("127.0.0.1",25).close']
+      <<: *health
 volumes:
   postgres-data:
-  redis-data:
   minio-data:
   postal-data:
   postal-config-data:
-  novu-mongo-data:
-  novu-redis-data:

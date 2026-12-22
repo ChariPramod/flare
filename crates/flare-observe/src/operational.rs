@@ -1,5 +1,4 @@
 use flare_core::App;
-use flare_notify::is_native;
 use sqlx::{Postgres, QueryBuilder};
 use std::{
     sync::{LazyLock, Mutex, PoisonError},
@@ -26,9 +25,8 @@ pub const FAILURES: [&str; 7] = [
     "automation",
     "publication",
 ];
-pub const SAFETY: [&str; 6] = [
+pub const SAFETY: [&str; 5] = [
     "ambiguous_email",
-    "ambiguous_workflow",
     "held_email",
     "suspended_organizations",
     "stale_dns",
@@ -38,40 +36,10 @@ pub const PENDING: [&str; 3] = ["workflow", "email", "webhook"];
 
 const PROBE: Duration = Duration::from_millis(2500);
 
-struct Workflows {
-    due: &'static str,
-    failed: &'static str,
-    ambiguous: &'static str,
-    pending: &'static str,
-    publications: &'static str,
-}
-
-const NATIVE: Workflows = Workflows {
-    due: "select 'workflow' as kind, next_step_at as due_at from workflow_executions
+const DUE_WORK: [&str; 9] = [
+    "select 'workflow' as kind, next_step_at as due_at from workflow_executions
         where status in ('queued', 'waiting') and next_step_at <= statement_timestamp()",
-    failed: "select 'workflow' as kind from workflow_executions where status = 'failed'",
-    ambiguous: "select 'ambiguous_workflow' as kind where false",
-    pending: "select 'workflow' as kind from workflow_executions where status in ('queued', 'waiting')",
-    publications: "select 'publication', created_at from publication_operations where status in ('pending', 'running')",
-};
-
-const NOVU: Workflows = Workflows {
-    due: "select 'workflow' as kind, next_attempt_at as due_at from workflow_runs
-        where (status in ('queued', 'dispatching') or cancellation_status = 'pending')
-            and next_attempt_at <= statement_timestamp()",
-    failed: "select 'workflow' as kind from workflow_runs
-        where status in ('failed', 'ambiguous') or cancellation_status = 'failed'",
-    ambiguous: "select 'ambiguous_workflow' as kind from workflow_runs where status = 'ambiguous'",
-    pending: "select 'workflow' as kind from workflow_runs where status in ('queued', 'dispatching')",
-    publications: "select 'publication', i.next_attempt_at from publication_items i
-        join publication_operations o on o.id = i.operation_id and o.org_id = i.org_id
-            and o.environment_id = i.environment_id
-        where o.status = 'pending' and i.status = 'pending' and i.next_attempt_at <= statement_timestamp()
-            and not exists(select 1 from publication_items earlier where earlier.operation_id = i.operation_id
-                and earlier.ordinal < i.ordinal and earlier.status <> 'completed')",
-};
-
-const DUE_REST: [&str; 7] = [
+    "select 'publication', created_at from publication_operations where status in ('pending', 'running')",
     "select 'email', greatest(scheduled_at, next_attempt_at) from messages
         where delivery_finished_at is null and status in ('queued', 'scheduled', 'sent', 'delivery_delayed')
             and claim_id is null and greatest(scheduled_at, next_attempt_at) <= statement_timestamp()",
@@ -90,7 +58,8 @@ const DUE_REST: [&str; 7] = [
         where dispatched_at is null or automation_dispatched_at is null",
 ];
 
-const FAILED_REST: [&str; 6] = [
+const FAILED_WORK: [&str; 7] = [
+    "select 'workflow' as kind from workflow_executions where status = 'failed'",
     "select 'email' from messages where status = 'failed'",
     "select 'webhook' from webhook_deliveries where status = 'failed'",
     "select 'inbound' from inbound_messages where status = 'failed'",
@@ -99,8 +68,8 @@ const FAILED_REST: [&str; 6] = [
     "select 'publication' from publication_operations where status = 'failed'",
 ];
 
-const SAFETY_REST: [&str; 5] = [
-    "select 'ambiguous_email' from messages m where exists(select 1 from transport_attempts a
+const UNSAFE: [&str; 5] = [
+    "select 'ambiguous_email' as kind from messages m where exists(select 1 from transport_attempts a
         where a.message_id = m.id and a.org_id = m.org_id and a.environment_id = m.environment_id
             and a.status = 'ambiguous')",
     "select 'held_email' from messages where status = 'held' and delivery_finished_at is null",
@@ -116,7 +85,8 @@ const SAFETY_REST: [&str; 5] = [
             and (r.checked_at < statement_timestamp() - interval '24 hours' or r.checked_at > statement_timestamp())",
 ];
 
-const PENDING_REST: [&str; 2] = [
+const PENDING_WORK: [&str; 3] = [
+    "select 'workflow' as kind from workflow_executions where status in ('queued', 'waiting')",
     "select 'email' from messages where delivery_finished_at is null
         and status in ('queued', 'scheduled', 'sent', 'delivery_delayed')",
     "select 'webhook' from webhook_deliveries where status in ('pending', 'delivering')",
@@ -160,31 +130,30 @@ impl Snapshot {
     }
 }
 
-fn parts<'a>(query: &mut QueryBuilder<Postgres>, name: &str, parts: impl Iterator<Item = &'a str>) {
+fn parts(query: &mut QueryBuilder<Postgres>, name: &str, parts: &[&str], order: &str) {
     query.push(name).push(" as (");
-    for (position, part) in parts.enumerate() {
+    for (position, part) in parts.iter().enumerate() {
         if position > 0 {
             query.push(" union all ");
         }
-        query.push("(").push(part).push(" limit 10001)");
+        query
+            .push("(")
+            .push(*part)
+            .push(order)
+            .push(" limit 10001)");
     }
     query.push(")");
 }
 
 async fn read(app: &App) -> sqlx::Result<Snapshot> {
-    let workflows = if is_native(&app.config) { NATIVE } else { NOVU };
     let mut query = QueryBuilder::new("with ");
-    let due = [workflows.due, workflows.publications];
-    parts(&mut query, "due", due.into_iter().chain(DUE_REST));
+    parts(&mut query, "due", &DUE_WORK, " order by 2");
     query.push(", ");
-    let failed = std::iter::once(workflows.failed).chain(FAILED_REST);
-    parts(&mut query, "failures", failed);
+    parts(&mut query, "failures", &FAILED_WORK, "");
     query.push(", ");
-    let safety = std::iter::once(workflows.ambiguous).chain(SAFETY_REST);
-    parts(&mut query, "safety", safety);
+    parts(&mut query, "safety", &UNSAFE, "");
     query.push(", ");
-    let pending = std::iter::once(workflows.pending).chain(PENDING_REST);
-    parts(&mut query, "pending", pending);
+    parts(&mut query, "pending", &PENDING_WORK, "");
     query.push(
         " select 'due' as metric, kind, count(*) as n,
             greatest(0, extract(epoch from statement_timestamp() - min(due_at)))::float8 as age

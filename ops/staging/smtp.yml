@@ -1,0 +1,3 @@
+services:
+  flare-server:
+    ports: ['25:2525', '587:2587']

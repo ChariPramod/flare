@@ -1,117 +1,91 @@
-# Flare staging: what the owner needs to do
+# Staging: what the owner needs to arrange
 
-No hosting account, server, domain or DNS zone is set up yet. This checklist gets the first **self-hosted Postal + Email + Inbox + password/MFA** pilot ready. Completing it does not purchase or deploy anything automatically. Start with steps 1–3; the technical work follows once the decisions and access are available.
+No account, server, domain or DNS zone has been set up from this repository. This list covers what the owner of the project has to decide, buy and keep. The technical steps are in the [staging runbook](staging.md). Prices and one possible choice of providers are in the [shopping list](staging-shopping-list.md).
 
-The [staging shopping list](staging-shopping-list.md) records the proposed setup, dated USD prices, purchase links and the provider support message. The owner is handling accounts; the proposal is not a purchase or deployment approval.
+## 1. Budget, location and scope
 
-## 1. Choose the budget, location and pilot scope
+- [ ] Set a monthly limit for the server, address, storage, backups and traffic, and a separate yearly amount for the domain.
+- [ ] Choose a region that suits the users and any rules about where data may be.
+- [ ] Keep the first pilot to a few mailboxes you control. No customer lists and no marketing.
+- [ ] Name one person who looks after the server, the domain renewal, security updates and recovery.
 
-- [ ] Set a monthly spending ceiling covering the server, static IPv4, storage, backups and traffic, plus a separate domain-registration allowance. Obtain current quotes before committing; this guide makes no price estimate.
-- [ ] Choose a hosting region suitable for the pilot users and any data-location requirements.
-- [ ] Keep the first pilot to a small set of mailboxes you control. Marketing campaigns, customer lists, SES, OIDC and SMS are outside this first deployment.
-- [ ] Name one person responsible for the server, domain renewals, security updates and recovery.
+## 2. A host that may send mail
 
-The current single-host planning allocation is **8 vCPU, 16 GiB RAM, 150 GiB SSD, Ubuntu 24.04, amd64/x86-64**. This is a starting allocation for the combined Flare/Novu/Postal stack, not a measured capacity guarantee. Postal itself recommends a dedicated server; our combined staging template is a pilot tradeoff, not a production sizing recommendation. [Postal prerequisites](https://docs.postalserver.io/getting-started/prerequisites/)
+- [ ] Open the hosting account in your own name and turn on two-factor sign-in.
+- [ ] Ask the provider the questions below for your exact product and region, before you pay. Keep the answer.
 
-## 2. Confirm a mail-capable host before buying it
+> I plan to run a small staging server that sends permission-based email directly to recipient mail servers, and receives email. Does this product allow outgoing and incoming TCP port 25? Is an approval needed, and can you confirm it before I buy? Do I keep one fixed public IPv4 address, and can I set its reverse DNS to the name of my mail server? Are there limits for email hosting, extra charges for the address or for traffic, or a way to change an address that already has a bad reputation?
 
-- [ ] Create or identify a hosting account you control, and enable account MFA.
-- [ ] Ask the provider to confirm these capabilities **for your account, chosen product and region**. Keep its response or support-ticket reference.
+- [ ] Confirm that ports 80 and 443 can be open to everyone and SSH only to your own address.
+- [ ] Confirm that there is a console for the case that SSH fails.
+- [ ] Confirm the full price and how to cancel.
 
-Copy this question to the provider:
+Many providers block outgoing port 25. Opening your own firewall does not change that, and port 587 does not replace it for direct delivery. If another service delivers your mail, such as Amazon SES, you do not need port 25.
 
-> I plan to run a small, permission-based staging email server using Postal. Does this account/product allow outbound TCP port 25 to external recipient mail servers and inbound TCP port 25 for receiving? Is approval required, and can you confirm approval before purchase? Can I retain a static public IPv4 address and set its reverse DNS/PTR to my mail hostname? Are there email-hosting restrictions, additional IP charges, traffic limits or an IP-replacement process if the assigned IP has an existing reputation problem?
+## 3. A domain and its DNS
 
-- [ ] Confirm public TCP 80/443 for HTTPS and a way to restrict SSH to your administrator's IP/VPN.
-- [ ] Confirm server-console/recovery access if SSH fails.
-- [ ] Confirm the full price and cancellation terms. Only then approve/provision the server, or explicitly authorize Codex to do so with the chosen account and plan.
+- [ ] Register a domain, or choose a subdomain of one you own. Turn on two-factor sign-in and renewal reminders.
+- [ ] Find out which account can change the DNS records. It may be another company than the one that sold the domain.
+- [ ] Decide who changes the records: you, from a list, or the person who sets up the server. A separate zone for staging avoids access to other records.
+- [ ] Reserve names for the dashboard, the API, the mail server, the sending domain and the tracking links.
 
-Outbound port 25 is frequently blocked; opening a VM firewall does not remove a provider-level block. Postal also calls out IP reputation as a possible hosting problem. Do not substitute port 587 for direct delivery to recipient servers. [Postal prerequisites](https://docs.postalserver.io/getting-started/prerequisites/)
+The records themselves come later, from the **Domains** page and the runbook:
 
-## 3. Own a domain and arrange DNS access
+| Record      | Content                                                          | Who sets it      |
+| ----------- | ---------------------------------------------------------------- | ---------------- |
+| A           | Dashboard, API and mail names to the fixed address               | DNS account      |
+| Reverse DNS | The address to the name of the mail server                       | Hosting provider |
+| MX          | The receiving domain to the mail server                          | DNS account      |
+| TXT         | Proof of ownership, SPF, DKIM and DMARC                          | DNS account      |
+| CNAME       | The tracking name to the API name, and the return path if needed | DNS account      |
 
-- [ ] Register a domain you control, or choose a dedicated staging subdomain of an existing owned domain. Enable registrar MFA and renewal reminders.
-- [ ] Identify the authoritative DNS provider: the account that can actually edit the domain's records. It may differ from the registrar.
-- [ ] Either edit DNS yourself from a supplied record list or provide narrowly scoped DNS access through the agreed private secret store. Delegating a staging zone avoids granting access to unrelated production records.
-- [ ] Reserve separate names for dashboard, API, Inbox websocket, mail server, sending/receiving domain and tracking. Codex will map these to the existing configuration before any records are published.
+Do not replace existing MX or SPF records of an organization without checking what uses them. Do not send mail names through an HTTP proxy.
 
-You do **not** need to invent SPF, DKIM keys, selectors, verification tokens or DMARC records now. After bootstrap, Codex will prepare the exact records from Flare, Postal and the selected policy:
+## 4. Access for the administrator
 
-| Record              | What will be supplied later                                   | Who applies it                          |
-| ------------------- | ------------------------------------------------------------- | --------------------------------------- |
-| A                   | Dashboard, API, websocket and mail names → actual static IPv4 | DNS account owner or delegated operator |
-| PTR/reverse DNS     | Actual sending IPv4 → matching mail hostname                  | Hosting provider/account owner          |
-| MX                  | Dedicated receiving domain → configured Postal mail hostname  | DNS operator                            |
-| TXT                 | Ownership verification, SPF, DKIM and reviewed DMARC policy   | DNS operator                            |
-| Return-path records | Exact names, types and values required by Postal              | DNS operator                            |
-| Tracking CNAME      | Selected tracking name → Flare API hostname                   | DNS operator                            |
+- [ ] Create a named SSH account with `sudo`, not `root`, and install the administrator's public key. The private key stays on their machine.
+- [ ] Check SSH, `sudo` and the provider's console before you restrict anything.
+- [ ] Decide who may use Docker on the host. That person controls everything on it.
 
-Do not replace an existing organization's MX/SPF records or add IPv6 records without reviewing the effect. Mail routing must resolve directly to the SMTP host; an HTTP-only proxy cannot carry SMTP. Per-domain records must match the actual generated configuration. [Postal DNS configuration](https://docs.postalserver.io/getting-started/dns-configuration/)
+## 5. Secrets and backups
 
-## 4. Prepare safe administrator access
+- [ ] Choose a password manager for the secrets, and a second person who can reach it in an emergency.
+- [ ] Choose storage for the encrypted backups with another provider. A second folder on the same server is not enough.
+- [ ] Decide how often to back up, how long to keep it, how much data you can afford to lose and how long a recovery may take.
+- [ ] Keep the backup key separate from the backups, and neither of them in Git or in a chat.
+- [ ] Plan one restore as a test before more people get access.
 
-- [ ] Create a named, non-root SSH account with sudo access on the approved host; record its username and hostname/IP.
-- [ ] Install the administrator's **public** SSH key on that account. Keep the private key on the administrator's machine. Share only the existing local key-file path with Codex, never the key contents.
-- [ ] Confirm that SSH login, sudo and the provider's recovery console work before restricting alternative access.
-- [ ] Agree who may administer Docker; Docker access grants administrative control of the host.
-- [ ] Authorize the agreed deployment steps. Codex can then install the required server tooling and configure the firewall: HTTPS public, SSH restricted, Postal inbound 25 only for the receiving pilot. Database, Redis, MinIO, Postal administration and Flare SMTP submission remain private.
+## 6. Mailboxes and two-factor sign-in
 
-## 5. Choose secret custody and an off-host backup destination
+- [ ] Choose the email address of the first user, the contact address for the certificates, and at least two mailboxes at different providers.
+- [ ] Have an authenticator app ready, and a safe place for the recovery codes.
+- [ ] Decide who may approve sending. Being the owner of an organization in Flare is not enough: the user id goes into `FLARE_OPERATOR_USER_IDS`.
+- [ ] Decide the first daily limit and the recipients. Start small.
 
-- [ ] Choose a private password/secret manager and identify the custodian and emergency recovery contact.
-- [ ] Choose encrypted backup storage outside the staging server, with access and encryption keys recoverable if that server is lost. A second directory or volume on the same server is insufficient.
-- [ ] Set the desired backup frequency and retention, acceptable data loss and target recovery time. These are requirements to test, not guarantees already delivered by the project.
-- [ ] Store deployment credentials, encryption keys, private CA material and account recovery codes privately. Keep backup decryption material separate from the backups and out of Git/chat.
-- [ ] Authorize a disposable restore exercise using an off-host backup before widening pilot access.
+## 7. Handover form
 
-Codex will generate fresh deployment secrets in private files, configure the internal relay certificate, and prepare backup/restore commands following [deployment recovery](../deployment.md#backup-and-restore). The owner retains account ownership and custody; Codex must not be the only place recovery information exists.
-
-## 6. Prepare pilot mailboxes and operator MFA
-
-- [ ] Provide an owner-login email, an HTTPS certificate contact email and at least two controlled recipient mailboxes. Prefer mailboxes at different providers for observing real delivery and authentication results.
-- [ ] Have an authenticator app ready. Enroll the pilot owner and designated platform operator in MFA; store recovery codes privately.
-- [ ] Decide who may approve sending. Tenant ownership alone does not grant platform-operator authority: Codex records the chosen user's actual UUID in the deployment allowlist after account creation.
-- [ ] Review the initial sending quota and approved recipient list. Start small; do not send to purchased lists or uninvolved recipients.
-
-The operator must use a live session and fresh MFA proof for sending-policy administration. Domain ownership, organization approval, route approval and fresh transport evidence are separate gates. See [sender reputation](../../product/sender-reputation.md).
-
-## 7. Send this handoff form without secrets
-
-Copy, fill in what is known and leave the rest as `pending`. Send it privately to the deployment collaborator; do not commit personal contact details to the public repository.
+Fill in what you know, write `pending` for the rest, and send it privately. Passwords, tokens, private keys, two-factor secrets, recovery codes and backup keys do not belong in it.
 
 ```text
-Monthly ceiling / currency; separate domain allowance:
-Hosting provider / product / region:
-Port 25 inbound + outbound approval reference:
-Static IPv4 and PTR control confirmed: yes / pending
-Server address; OS / architecture / CPU / RAM / disk:
-SSH username; existing local SSH key path (not key contents):
-Recovery-console owner:
-Owned domain or delegated staging zone:
-Registrar / authoritative DNS provider:
-DNS edits: I will apply supplied records / delegated access arranged
-Owner-login email; certificate contact email:
-Controlled recipient mailbox addresses:
-Designated platform operator:
-Secret-store location/reference; custodian (no credentials):
-Off-host backup destination/reference (no credentials):
-Backup retention/frequency; data-loss/recovery targets:
-Who can approve spending and deployment; approved scope:
+Monthly limit and currency; yearly amount for the domain:
+Hosting provider, product, region:
+Reference of the port 25 approval:
+Fixed IPv4 and reverse DNS confirmed: yes / pending
+Server address; system, processor type, CPUs, memory, disk:
+SSH user name:
+Who can use the recovery console:
+Domain or staging zone:
+Registrar and DNS provider:
+DNS changes: by me / by the administrator
+Address of the first user; contact for certificates:
+Test mailboxes:
+Who approves sending:
+Where the secrets are kept, and by whom:
+Where the backups are kept:
+Backup frequency and retention; accepted data loss and recovery time:
+Who approves spending:
 ```
 
-Passwords, API tokens, SSH private keys, MFA seeds/recovery codes and backup decryption keys do not belong in this form.
+## 8. After the installation
 
-## 8. Let Codex deploy, then check the evidence together
-
-With the approved host and access, Codex can perform the runbook in [staging](staging.md): configure private services and fresh secrets, migrate/seed accounts, bootstrap Postal/Novu, prepare exact DNS changes, run offline preflight, establish HTTPS, configure callbacks and operator-controlled routes, then execute bounded pilot tests. Owner actions remain account/payment approvals, DNS edits if not delegated, MFA enrollment and review of received messages.
-
-Keep these acceptance gates open until their own evidence exists:
-
-- [x] **Local Mac:** Docker is operational; all 23 integration tests and full-stack acceptance passed on `a7ed844`, including nine live browser flows and isolated restore. See [the evidence ledger](../../development/acceptance.md). This closes the local gate only.
-- [ ] **Host:** private administration boundaries, readiness after restart and expected firewall access are verified.
-- [ ] **Public DNS/HTTPS:** records, matching A/PTR, certificates and external routing are verified from outside the host.
-- [ ] **Real Postal:** domain authorization, actual sending IP/pool, receiver-observed SPF/DKIM/DMARC alignment, delivery callbacks and signed inbound receipt pass. Provider acceptance is distinct from final delivery or inbox placement. Correct PTR/HELO alignment is one prerequisite, not a deliverability guarantee. [Postal delivery guidance](https://docs.postalserver.io/welcome/faqs/)
-- [ ] **Application:** password/MFA and recovery, browser Inbox delivery/read state, suppression/preferences and operator approval controls pass against staging.
-- [ ] **Recovery:** encrypted off-host backup can be restored in isolation, credentials recovered and uncertain sends reconciled without automatic replay.
-
-CI, local simulation and configuration checks remain useful evidence, but none substitutes for these external checks. Do not mark staging acceptance complete merely because the dashboard loads.
+Go through the [pilot checks](staging.md#real-pilot-and-recovery-gates) together. A dashboard that opens is not proof that mail arrives or that a backup can be restored. Local tests do not replace these checks either; what they cover is in [acceptance](../../development/acceptance.md).

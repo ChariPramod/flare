@@ -36,13 +36,15 @@ it('maps Desktop VM paths only when the host path exactly matches the reviewed d
     ),
   ).toBe(false);
 });
-it('does not expand writable fixture mounts into ordinary deployments', () => {
-  const fixtureMount = { Source: `${root}/acceptance`, Destination: '/acceptance', RW: true };
+it('mounts the acceptance fixtures read-only and only in the acceptance profile', () => {
+  const fixtures = `${root}/scripts/acceptance`;
+  const fixtureMount = { Source: fixtures, Destination: '/acceptance', RW: false };
   const fixtureDefinition = {
-    volumes: [
-      { type: 'bind', source: fixtureMount.Source, target: '/acceptance', read_only: false },
-    ],
+    volumes: [{ type: 'bind', source: fixtures, target: '/acceptance', read_only: true }],
   };
   expect(allowedBind(root, 'acceptance', fixtureMount, fixtureDefinition, {})).toBe(true);
   expect(allowedBind(root, 'staging', fixtureMount, fixtureDefinition, {})).toBe(false);
+  expect(
+    allowedBind(root, 'acceptance', { ...fixtureMount, RW: true }, fixtureDefinition, {}),
+  ).toBe(false);
 });

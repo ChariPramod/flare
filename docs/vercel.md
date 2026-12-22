@@ -4,42 +4,34 @@ This document moved to [docs/operations/staging/vercel.md](operations/staging/ve
 
 Browse the [documentation index](README.md).
 
-# Vercel dashboard deployment
+# The dashboard on Vercel
 
-[Open this section](operations/staging/vercel.md#vercel-dashboard-deployment).
+[Open this section](operations/staging/vercel.md#the-dashboard-on-vercel).
 
-## Current boundary
+## Project settings
 
-[Open this section](operations/staging/vercel.md#current-boundary).
+[Open this section](operations/staging/vercel.md#project-settings).
 
-## Project import settings
+## Settings of the dashboard
 
-[Open this section](operations/staging/vercel.md#project-import-settings).
+[Open this section](operations/staging/vercel.md#settings-of-the-dashboard).
 
-## Runtime configuration
+## Signed forwarding
 
-[Open this section](operations/staging/vercel.md#runtime-configuration).
+[Open this section](operations/staging/vercel.md#signed-forwarding).
 
-## Forwarding and client addresses
+## Large content
 
-[Open this section](operations/staging/vercel.md#forwarding-and-client-addresses).
+[Open this section](operations/staging/vercel.md#large-content).
 
-## Large content transfers
+## Settings of the host
 
-[Open this section](operations/staging/vercel.md#large-content-transfers).
+[Open this section](operations/staging/vercel.md#settings-of-the-host).
 
-## Private Inbox gateway
+## Backup and going back
 
-[Open this section](operations/staging/vercel.md#private-inbox-gateway).
+[Open this section](operations/staging/vercel.md#backup-and-going-back).
 
-## Split backend profile and public checks
+## Check on the real project
 
-[Open this section](operations/staging/vercel.md#split-backend-profile-and-public-checks).
-
-## Backup, recovery and rollback
-
-[Open this section](operations/staging/vercel.md#backup-recovery-and-rollback).
-
-## Remaining deployment gates
-
-[Open this section](operations/staging/vercel.md#remaining-deployment-gates).
+[Open this section](operations/staging/vercel.md#check-on-the-real-project).

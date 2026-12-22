@@ -1,87 +1,46 @@
-# Deploy Flare v0.1.0-rc.1
+# Deploy Flare
 
-This is the feature-frozen release candidate for **controlled staging**: the editorial dashboard, password/MFA, workflows and Inbox, email/inbound, contact imports, campaign authoring, pre-send checks and controlled tests. Deploy the release tag so later development cannot change the code underneath a deployment.
+This page is the short path to a server on the internet. Each step links to the page with the details.
 
-The application has automated acceptance coverage. Public hosting, real Postal/DNS, receiving-mailbox authentication and off-host recovery still need validation on your infrastructure. Keep real outbound sending restricted to approved operators and controlled recipient mailboxes until those checks pass.
+No public host has been set up from this repository yet. What needs a real domain, real mailboxes or a second provider is listed as a [pilot check](docs/operations/staging/staging.md#real-pilot-and-recovery-gates). Keep sending limited to mailboxes you control until those checks pass.
 
-## 1. Choose where the two parts run
+## 1. Decide where it runs
 
-| Part                                                               | Deployment                                                    |
-| ------------------------------------------------------------------ | ------------------------------------------------------------- |
-| Dashboard                                                          | Vercel, or the existing Compose web service                   |
-| API, worker, SMTP relay, PostgreSQL, Redis, MinIO, Novu and Postal | A persistent Linux host using the checked-in Compose profiles |
+| Part                                     | Where                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------- |
+| `flare-server`, PostgreSQL, object store | One Linux host with Docker                                                |
+| Dashboard                                | The same host, or [Vercel](docs/operations/staging/vercel.md)             |
+| Outgoing mail                            | Any SMTP service, Amazon SES, your own server, or Postal on the same host |
 
-The backend cannot run inside a Vercel frontend deployment. Keep the existing database and authentication; no Supabase migration is required. Use one canonical backend checkout and Compose project. The [owner checklist](docs/operations/staging/staging-owner-checklist.md) lists the host/domain/account inputs and Postal port-25/PTR requirements.
+The [owner checklist](docs/operations/staging/staging-owner-checklist.md) lists the accounts, the domain and the questions for the hosting provider.
 
-## 2. Pin the release on the backend host
+## 2. Get the release
+
+Deploy a tag, not a branch, so that later work cannot change what you run. `v0.1.0-rc.1` is the last release with the TypeScript backend; use a newer one. If there is none yet, write down the commit you deploy.
 
 ```sh
-git clone --branch v0.1.0-rc.1 --depth 1 https://github.com/ChariPramod/flare.git flare-staging
-cd flare-staging
+git clone https://github.com/ChariPramod/flare.git
+cd flare
+git checkout <tag>
 git rev-parse HEAD
-corepack enable
-pnpm install --frozen-lockfile
 ```
 
-Use Node 22 and pnpm 10.32.1. Record the resolved commit beside the deployment settings. Use the GitHub release and its CI evidence as the source of the tested revision; do not deploy an arbitrary feature-branch tip.
+## 3. Configure, check and start
 
-For a **new** deployment, `node scripts/setup.mjs` creates fresh private secrets. It deliberately refuses an existing `.env`. Complete [staging secrets, certificates and private provider bootstrap](docs/operations/staging/staging.md#secrets-and-internal-relay-trust) before opening ingress. Generated development certificates and localhost provider settings are not deployment-ready. Existing installations retain their environment, encryption keys, volumes and identity records.
+Follow the [staging runbook](docs/operations/staging/staging.md). In short:
 
-## 3. Configure Vercel if using the split dashboard
+1. `make setup` writes `.env` with new secrets.
+2. Take over the settings from `ops/staging/env.example`, and choose the Compose files.
+3. `node scripts/staging/preflight.mjs` names everything that is missing or unsafe.
+4. Start, create the first user with `flare-server seed`, and turn on two-factor sign-in.
+5. Set up a transport and [approve the organization](docs/product/sender-reputation.md).
 
-Import this repository. Use root directory **`apps/web`**, Node **22.x**, and enable access to files outside the root directory. Select `codex/release-0.1.0` while reviewing the candidate; after release promotion, select `main` only when its commit matches the release. Record and deploy the release commit, not a later moving branch revision.
+## 4. Check from outside
 
-- Install: `pnpm install --frozen-lockfile`
-- Build: `cd ../.. && pnpm exec turbo run build --filter=@flare/web...`
-- Output: the default Next.js `.next` directory
+`node scripts/staging/verify-public.mjs --manifest FILE` checks DNS, certificates and that private addresses are closed. Run it from another machine. Then go through the pilot checks.
 
-Set these **server-only** variables in the production/custom-domain environment:
+## 5. Keep it running
 
-| Variable                       | Value                                                      |
-| ------------------------------ | ---------------------------------------------------------- |
-| `WEB_ORIGIN`                   | Exact dashboard HTTPS origin                               |
-| `FLARE_API_URL`                | Exact public backend API HTTPS origin                      |
-| `FLARE_DASHBOARD_PROXY_SECRET` | Fresh dedicated `fdp_` key, also configured on the backend |
-
-No `NEXT_PUBLIC_` secrets or Supabase keys are needed. Leave backend secrets out of Vercel preview environments. Follow [the Vercel runbook](docs/operations/staging/vercel.md) for exact origins, the signing key, private Inbox gateway, transfers and WebSockets. An imported dashboard alone is not a working deployment without its configured backend.
-
-## 4. Start the configured backend
-
-Follow [the staging bootstrap order](docs/operations/staging/staging.md#secrets-and-internal-relay-trust): private stores and Postal/Novu, provider/environment credentials, Flare migrations, owner seed, operator UUID allowlist and MFA. A migration does not create the owner login. Keep Development and Production provider credentials distinct.
-
-For a Vercel dashboard, retain this ordered profile in every lifecycle command:
-
-```sh
-flare_compose=(docker compose --project-name flare-staging --project-directory "$PWD" \
-  --env-file "$PWD/.env" -f docker-compose.yml -f docker-compose.staging.yml \
-  -f docker-compose.staging-split-web.yml)
-# Append only when Postal receiving is configured; keep it in every later command:
-# flare_compose+=(-f ops/staging/postal-inbound.yml)
-node scripts/staging/preflight.mjs
-"${flare_compose[@]}" config --quiet
-"${flare_compose[@]}" config --format json | node scripts/staging/validate-model.mjs --split-web
-# Add --postal-inbound to validate-model when the receiving override is selected.
-"${flare_compose[@]}" up -d --build --wait
-```
-
-These commands assume bootstrap, fresh secrets, hostnames and certificates are complete. Preflight must pass. Do not print the rendered Compose configuration: it contains secrets. For the all-Compose dashboard use the [matching profile](docs/operations/staging/staging.md#choose-the-canonical-compose-profile) instead of mixing file sets.
-
-## 5. Verify before inviting pilot users
-
-1. Run the public DNS/HTTPS verifier with the prepared [split-web manifest](ops/staging/public-manifest.split-web.example.json), as described in the Vercel runbook.
-2. Sign in, enroll MFA, verify environment switching and session logout/revocation. Test a viewer's read-only permissions.
-3. Verify an Inbox notification, read-state persistence and reconnect. Exercise a campaign preview and one deliberate test to a controlled mailbox. Confirm provider acceptance separately from receiver-observed delivery.
-4. Verify sender ownership, SPF/DKIM/DMARC, actual provider route resources, inbound mail and authenticated feedback. Keep organization approval and sending limits enforced.
-5. Rehearse an encrypted off-host restore, dependency restart and alert delivery. Record the results and unresolved checks before widening access.
-
-## Upgrades and rollback
-
-Take and verify an [encrypted backup](docs/operations/recovery/backup-recovery.md) before upgrading an existing installation. This release adds contact-list/campaign migration `0019` relative to the earlier main branch; campaign preflight and release security changes add no migration. Startup applies committed migrations with checksum validation.
-
-Retain the previous source revision, exact image IDs and private configuration. On failure, stop producers and follow the recovery runbook. Do not run two producers against recovered data, blindly replay uncertain sends, remove volumes or assume a database downgrade is safe. A frontend-only rollback must retain matching origins and forwarding secrets.
-
-## Release evidence and limits
-
-The final release's GitHub CI must pass code/build/browser, Python, staging configuration, independent database integration and pinned full-stack acceptance. See [progress](PROGRESS.md) for the actual result and [dependency review](docs/operations/release-security.md) for the pinned security updates and remaining scanner findings. Local demo data and developer credentials are excluded from the release.
-
-The Mac's prebuilt Mailpit demo is verified with Docker capped at 6 GiB. Avoid overlapping local builds and full-stack rehearsals. This is not a capacity estimate for the full Postal staging host; retain the separate host planning allocation in the owner checklist.
+- [Backup and recovery](docs/operations/recovery/backup-recovery.md): encrypted backups, and how to test one.
+- [Alerting](docs/operations/monitoring/alerting.md): metrics and rules for Prometheus.
+- [Upgrades](docs/operations/deployment.md#upgrade-procedure), and the [upgrade from the TypeScript version](docs/operations/deployment.md#upgrade-from-the-typescript-version).

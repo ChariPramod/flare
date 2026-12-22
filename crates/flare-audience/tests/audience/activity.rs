@@ -148,8 +148,7 @@ async fn one_timeline_tells_everything_about_a_contact() {
 
 #[tokio::test]
 async fn contacts_from_before_the_timeline_get_their_history() {
-    const HISTORY: &str =
-        include_str!("../../../../packages/db/migrations/0048_contact_events_history.sql");
+    const HISTORY: &str = include_str!("../../../../migrations/0048_contact_events_history.sql");
     let app = Audience::new().await;
     let news = app.segment("News").await;
     app.contact(

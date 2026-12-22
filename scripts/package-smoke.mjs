@@ -4,10 +4,10 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 const directory = mkdtempSync(join(tmpdir(), 'flare-packages-'));
 try {
-  for (const path of ['packages/sdk', 'apps/cli', 'apps/mcp'])
-    execFileSync('pnpm', ['--dir', path, 'pack', '--pack-destination', directory], {
-      stdio: 'pipe',
-    });
+  execFileSync('pnpm', ['--dir', 'packages/sdk', 'build'], { stdio: 'pipe' });
+  execFileSync('pnpm', ['--dir', 'packages/sdk', 'pack', '--pack-destination', directory], {
+    stdio: 'pipe',
+  });
   const tarballs = readdirSync(directory)
     .filter((file) => file.endsWith('.tgz'))
     .map((file) => join(directory, file));
@@ -16,11 +16,6 @@ try {
     'npm',
     ['install', '--prefix', directory, '--ignore-scripts', '--no-audit', '--no-fund', ...tarballs],
     { stdio: 'pipe', timeout: 120000 },
-  );
-  execFileSync(
-    process.execPath,
-    [join(directory, 'node_modules/@pareto-labs/flare-cli/dist/main.js'), '--help'],
-    { stdio: 'pipe' },
   );
   writeFileSync(
     join(directory, 'check.ts'),
@@ -61,7 +56,7 @@ void client.request('get','/v1/emails/{id}',{});
     { stdio: 'pipe' },
   );
   console.log(
-    'SDK, CLI and MCP tarballs installed locally; CLI launch and SDK consumer types passed. Nothing was published.',
+    'The SDK tarball installed locally and its consumer types passed. Nothing was published.',
   );
 } catch (error) {
   if (error.stdout) process.stderr.write(error.stdout);

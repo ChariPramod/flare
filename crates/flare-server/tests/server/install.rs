@@ -62,7 +62,7 @@ fn setup_writes_a_private_file_the_server_accepts() {
     assert!(values["DATABASE_URL"].contains(password));
     assert!(values["SEED_API_KEY"].starts_with("fl_"));
     assert!(!values.values().any(|value| value.contains("CHANGE_ME")));
-    assert!(!values.keys().any(|name| name.contains("NOVU")));
+    assert!(startup::retired_settings(&config).is_empty());
 
     let again = prepare(&directory.setup(true)).unwrap();
     assert!(!again.created && again.added.is_empty() && again.certificate.is_none());

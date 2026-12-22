@@ -1,6 +1,4 @@
 import { createHmac } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 
@@ -34,40 +32,16 @@ function code(secret: string) {
   const hash = createHmac('sha1', key).update(counter).digest();
   return ((hash.readUInt32BE(hash[19]! & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
-function interrupt(phase: 'expire' | 'revoke') {
-  const directory = required('E2E_ACCEPTANCE_DIRECTORY'),
-    project = required('E2E_ACCEPTANCE_PROJECT');
-  if (
-    !basename(directory).startsWith('flare-acceptance-') ||
-    !/^flare-acceptance-\d+-\d+$/.test(project)
-  )
-    throw new Error('Operator session interruption requires the disposable Compose project');
+function interrupt(change: string, id: string) {
+  const statement = `update sessions set ${change} where user_id = '${id}' and revoked_at is null`;
   try {
-    execFileSync(
-      'docker',
-      [
-        'compose',
-        '--project-name',
-        project,
-        '--project-directory',
-        directory,
-        '--env-file',
-        join(directory, '.env'),
-        '-f',
-        join(directory, 'docker-compose.yml'),
-        '-f',
-        join(directory, 'docker-compose.acceptance.yml'),
-        'exec',
-        '-T',
-        'flare-api',
-        'node',
-        'scripts/acceptance/operator-session.mjs',
-        phase,
-      ],
-      { stdio: 'ignore', timeout: 30000 },
-    );
+    execFileSync('sh', ['-c', `${required('ACCEPTANCE_STACK')} psql`], {
+      input: statement,
+      stdio: ['pipe', 'ignore', 'ignore'],
+      timeout: 30000,
+    });
   } catch {
-    throw new Error(`Disposable operator session ${phase} failed`);
+    throw new Error('Could not interrupt the operator session');
   }
 }
 async function login(page: Page, email: string, password: string, recovery?: string) {
@@ -93,12 +67,7 @@ test('live operator-only MFA session governs sending policy and loses access on 
     'Requires the disposable operator fixture and Compose stack',
   );
   process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
-  let fixture: Fixture;
-  try {
-    fixture = JSON.parse(readFileSync(required('E2E_OPERATOR_FIXTURE'), 'utf8')) as Fixture;
-  } catch {
-    throw new Error('Could not read private operator acceptance fixture');
-  }
+  const fixture = JSON.parse(required('E2E_OPERATOR')) as Fixture;
   const operator = await browser.newContext({ baseURL }),
     owner = await browser.newContext({ baseURL });
   try {
@@ -126,7 +95,7 @@ test('live operator-only MFA session governs sending policy and loses access on 
     );
     await page.getByRole('button', { name: 'Verify operator access', exact: true }).click();
     await expect(sections).toBeVisible();
-    await page.getByPlaceholder('Search organizations…').fill('Operator browser review fixture');
+    await page.getByPlaceholder('Search organizations…').fill('Operator review');
     await page
       .getByRole('table', { name: 'Organizations' })
       .locator(`a[href="${organizationPath}"]`)
@@ -154,7 +123,7 @@ test('live operator-only MFA session governs sending policy and loses access on 
       ),
     ).toBe(true);
 
-    interrupt('expire');
+    interrupt("operator_mfa_at = now() - interval '16 minutes'", fixture.id);
     expect((await page.request.get('/api/operator/sending-policies')).status()).toBe(403);
     await page.reload();
     await expect(
@@ -176,7 +145,7 @@ test('live operator-only MFA session governs sending policy and loses access on 
     expect(replay.status(), 'Operator recovery proof is single-use').toBe(403);
     // A rejected proof must not log out the otherwise valid operator session.
     expect((await page.request.get('/api/operator/session')).status()).toBe(200);
-    interrupt('revoke');
+    interrupt('revoked_at = now()', fixture.id);
     expect((await page.request.get('/api/operator/session')).status()).toBe(401);
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
@@ -204,7 +173,7 @@ test('live operator-only MFA session governs sending policy and loses access on 
     const key = await created.json();
     try {
       const denied = await tenant.request.get(
-        'http://localhost:4000/v1/operator/sending-policies',
+        `${required('E2E_API_URL')}/v1/operator/sending-policies`,
         { headers: { Authorization: `Bearer ${key.token}` } },
       );
       expect(denied.status(), 'Full-access API keys cannot perform platform operations').toBe(401);

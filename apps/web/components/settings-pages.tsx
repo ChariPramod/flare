@@ -10,14 +10,7 @@ export function SettingsPages({ section, session }: { section: string; session: 
   const manager = role === 'owner' || role === 'admin';
   if (section === 'api-keys')
     return <ApiKeys session={session} canManage={role !== 'viewer'} canPublish={manager} />;
-  if (section === 'environments' || section === 'bridge')
-    return (
-      <EnvironmentSettings
-        key={section}
-        bridgeOnly={section === 'bridge'}
-        canManage={role !== 'viewer'}
-      />
-    );
+  if (section === 'environments') return <EnvironmentSettings session={session} />;
   if (section === 'team') return <TeamSettings session={session} canManage={manager} />;
   return <AccountSettings session={session} />;
 }

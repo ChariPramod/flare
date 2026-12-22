@@ -11,7 +11,7 @@ use flare_core::{
     db::Tx,
     v1::{Numbered, NumberedQuery, Params, Rows},
 };
-use flare_notify::{RETRY_DAYS, is_native, requeue_run};
+use flare_notify::{RETRY_DAYS, requeue_run};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -79,10 +79,6 @@ struct Redriven {
     status: &'static str,
 }
 
-const NOVU_RUNS: &str = "select 'workflow' as kind, id, status, error, attempts, created_at,
-        status = 'failed' and claim_id is null and cancellation_status = 'none' as redrivable
-     from workflow_runs where status in ('failed', 'ambiguous') or cancellation_status = 'failed'";
-
 const OTHERS: &str = "
      union all select 'email', m.id, m.status, m.error,
         (select count(*)::int from transport_attempts a where a.message_id = m.id), m.created_at,
@@ -106,19 +102,13 @@ async fn list(
     Params(page): Params<NumberedQuery>,
 ) -> Result<Json<Rows<DeadLetter>>> {
     let page = Numbered::try_from(page)?;
-    let mut query = QueryBuilder::<Postgres>::new("select * from (");
-    if is_native(&app.config) {
-        query
-            .push(
-                "select 'workflow' as kind, id, status, error, attempts, created_at,
-                    finished_at > now() - make_interval(days => ",
-            )
-            .push_bind(RETRY_DAYS as i32)
-            .push(") as redrivable from workflow_executions where status = 'failed'");
-    } else {
-        query.push(NOVU_RUNS);
-    }
+    let mut query = QueryBuilder::<Postgres>::new(
+        "select * from (select 'workflow' as kind, id, status, error, attempts, created_at,
+            finished_at > now() - make_interval(days => ",
+    );
     query
+        .push_bind(RETRY_DAYS as i32)
+        .push(") as redrivable from workflow_executions where status = 'failed'")
         .push(OTHERS)
         .push(") failures order by created_at desc, id limit ")
         .push_bind(page.limit)
@@ -157,7 +147,7 @@ async fn redrive(
     }
     let mut tx = app.tenant(principal.tenant).await?;
     let restarted = match kind {
-        Kind::Workflow if is_native(&app.config) => requeue_run(&mut tx, id).await?,
+        Kind::Workflow => requeue_run(&mut tx, id).await?,
         Kind::Email => restart_email(&mut tx, id).await?,
         Kind::Publication => {
             return Err(conflict(
@@ -195,11 +185,6 @@ async fn redrive(
 
 async fn restart(tx: &mut Tx, kind: Kind, id: Uuid) -> Result<bool> {
     let statement = match kind {
-        Kind::Workflow => {
-            "update workflow_runs set status = 'queued', cycle_attempts = 0, redrives = redrives + 1,
-                next_attempt_at = now(), error = null, updated_at = now()
-             where id = $1 and status = 'failed' and claim_id is null and cancellation_status = 'none'"
-        }
         Kind::Webhook => {
             "update webhook_deliveries d set status = 'pending', cycle_attempts = 0, replays = replays + 1,
                 replaying = false, resume_at = null, next_attempt_at = now(), error = null
@@ -222,7 +207,7 @@ async fn restart(tx: &mut Tx, kind: Kind, id: Uuid) -> Result<bool> {
              where id = $1 and status = 'failed'
                 and not exists(select 1 from automation_runs again where again.retry_of = r.id)"
         }
-        Kind::Email | Kind::Publication => return Ok(false),
+        Kind::Workflow | Kind::Email | Kind::Publication => return Ok(false),
     };
     let done = sqlx::query(statement).bind(id).execute(&mut **tx).await?;
     Ok(done.rows_affected() > 0)

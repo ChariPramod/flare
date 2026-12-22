@@ -622,3 +622,55 @@ async fn a_running_worker_is_woken_and_stops_cleanly() {
         .unwrap();
     assert_eq!(server.received().len(), 1);
 }
+
+#[tokio::test]
+async fn every_permission_is_checked_again_before_an_attempt() {
+    let (test, server) = through_relay().await;
+    let id = send(&test, &["a@example.org"]).await;
+    for (change, undo, reason) in [
+        (
+            "update sending_policies set state = 'pending_review'",
+            "update sending_policies set state = 'approved'",
+            "sending_not_approved",
+        ),
+        (
+            "update messages set traffic_class = null",
+            "update messages set traffic_class = 'transactional'",
+            "classification_required",
+        ),
+        (
+            "update sending_policies set marketing_enabled = false; update messages set traffic_class = 'marketing'",
+            "update messages set traffic_class = 'transactional'",
+            "marketing_not_approved",
+        ),
+        (
+            "alter table messages add column kept jsonb; update messages set kept = route_snapshot, route_snapshot = null",
+            "update messages set route_snapshot = kept",
+            "route_required",
+        ),
+        (
+            "update api_keys set mail_traffic_class = 'marketing'",
+            "update api_keys set mail_traffic_class = null",
+            "credential_class_mismatch",
+        ),
+        (
+            "update sending_policies set trust_tier = 'pareto';
+             update messages set route_snapshot = route_snapshot || '{\"trust_tier\": \"pareto\", \"critical\": true}'",
+            "update sending_policies set trust_tier = 'customer'; update messages set route_snapshot = kept",
+            "critical_grant_required",
+        ),
+    ] {
+        sqlx::raw_sql(change).execute(&test.app.db).await.unwrap();
+        dispatch_again(&test, id).await;
+        assert_eq!(message(&test.app, id).await["hold_reason"], reason);
+        sqlx::raw_sql(undo).execute(&test.app.db).await.unwrap();
+    }
+    assert_eq!(quota(&test, id).await, ["reserved"]);
+    let spent: i64 = sqlx::query_scalar("select count(*) from sending_dispatches")
+        .fetch_one(&test.app.db)
+        .await
+        .unwrap();
+    assert_eq!((spent, server.received().len()), (0, 0));
+    dispatch_again(&test, id).await;
+    assert_eq!(status(&test.app, id).await, "sent");
+}

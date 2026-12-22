@@ -1,5 +1,3 @@
-// Synthetic upstreams for ingress transport checks, not substitutes for real API authorization tests.
-// Never load deployment settings or real credentials.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 
@@ -16,12 +14,11 @@ const corsHeaders = {
 for (const [port, service] of [
   [3000, 'web'],
   [4000, 'api'],
-  [3002, 'ws'],
 ]) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://fixture');
     if (url.searchParams.get('fixture_failure') === '1') {
-      req.socket.destroy(); // Exercise Caddy runtime error logging with synthetic credentials.
+      req.socket.destroy();
       return;
     }
     if (service === 'api' && req.method === 'OPTIONS') {
@@ -41,7 +38,7 @@ for (const [port, service] of [
     }
     const transfer =
       service === 'api' &&
-      ((req.method === 'POST' && url.pathname === '/v1/emails') ||
+      ((req.method === 'POST' && ['/emails', '/v1/emails'].includes(url.pathname)) ||
         url.pathname === '/v1/inbound/fixture/raw');
     if (transfer) {
       if (req.headers.origin !== origin) {
@@ -65,6 +62,12 @@ for (const [port, service] of [
         res.end();
         return;
       }
+    }
+    if (service === 'api' && url.pathname === '/inbox/stream') {
+      res.writeHead(200, { ...corsHeaders, 'Content-Type': 'text/event-stream' });
+      res.write('event: unread\ndata: 1\n\n');
+      setTimeout(() => res.end('event: unread\ndata: 2\n\n'), 1500);
+      return;
     }
     let bytes = 0;
     const digest = createHash('sha256');
@@ -97,27 +100,6 @@ for (const [port, service] of [
     } catch {
       res.destroy();
     }
-  });
-  server.on('upgrade', (req, socket) => {
-    const url = new URL(req.url, 'http://fixture');
-    const key = req.headers['sec-websocket-key'];
-    if (
-      !url.pathname.startsWith('/socket.io/') ||
-      req.headers.origin !== origin ||
-      url.searchParams.get('token') !== 'fixture-native-token' ||
-      typeof key !== 'string'
-    ) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-      return;
-    }
-    const accept = createHash('sha1')
-      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
-      .digest('base64');
-    socket.write(
-      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nX-Fixture-Upstream: ${service}\r\n\r\n`,
-    );
-    socket.on('error', () => socket.destroy());
-    socket.setTimeout(5000, () => socket.destroy());
   });
   server.listen(port, '0.0.0.0');
 }

@@ -73,18 +73,14 @@ pub async fn seed(app: &App) -> Result<Vec<String>> {
             added.push(format!("the template {}", template["name"]));
         }
     }
-    if flare_notify::is_native(&app.config) {
-        let profile = json!({
-            "subscriberId": SUBSCRIBER, "firstName": "Alex", "lastName": "Morgan", "email": person,
-        });
-        if api.add("/v1/subscribers", SUBSCRIBER, &profile).await? {
-            added.push(format!("the subscriber {SUBSCRIBER}"));
-        }
-        if api.add("/v1/workflows", "welcome", &workflow()).await? {
-            added.push("the workflow welcome".into());
-        }
-    } else {
-        lines.push("The demo workflow needs FLARE_NOTIFY_ENGINE=native and was not added.".into());
+    let profile = json!({
+        "subscriberId": SUBSCRIBER, "firstName": "Alex", "lastName": "Morgan", "email": person,
+    });
+    if api.add("/v1/subscribers", SUBSCRIBER, &profile).await? {
+        added.push(format!("the subscriber {SUBSCRIBER}"));
+    }
+    if api.add("/v1/workflows", "welcome", &workflow()).await? {
+        added.push("the workflow welcome".into());
     }
     lines.push(if added.is_empty() {
         "The demo data was already there.".into()

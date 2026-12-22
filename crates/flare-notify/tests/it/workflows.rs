@@ -123,19 +123,3 @@ async fn a_change_does_not_touch_runs_that_already_started() {
         .await;
     assert_eq!(bodies, ["Old text", "New text"]);
 }
-
-#[tokio::test]
-async fn with_novu_the_crate_stays_out_of_the_way() {
-    let app = Fixture::with_env(&[("FLARE_NOTIFY_ENGINE", "novu")]).await;
-    assert!(flare_notify::jobs(&app.app).is_empty());
-    for path in [
-        "/v1/workflows",
-        "/v1/activity",
-        "/v1/integrations",
-        "/v1/publications",
-    ] {
-        assert_eq!(app.request("GET", path, Value::Null).await.status, 404);
-    }
-    let inbox = app.inbox("token", "GET", "/inbox/unread-count", Value::Null);
-    assert_eq!(inbox.await.status, 404);
-}

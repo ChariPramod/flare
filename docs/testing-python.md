@@ -4,9 +4,9 @@ This document moved to [docs/development/testing-python.md](development/testing-
 
 Browse the [documentation index](README.md).
 
-# Optional Python tests
+# Python tests
 
-[Open this section](development/testing-python.md#optional-python-tests).
+[Open this section](development/testing-python.md#python-tests).
 
 ## Public staging checks
 

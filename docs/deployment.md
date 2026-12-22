@@ -4,6 +4,10 @@ This document moved to [docs/operations/deployment.md](operations/deployment.md)
 
 Browse the [documentation index](README.md).
 
+<a id="journaled-uploads-and-orphan-cleanup"></a>
+
+[Open this section](operations/deployment.md#journaled-uploads-and-orphan-cleanup).
+
 # Deployment, upgrades and recovery
 
 [Open this section](operations/deployment.md#deployment-upgrades-and-recovery).
@@ -12,25 +16,53 @@ Browse the [documentation index](README.md).
 
 [Open this section](operations/deployment.md#installation).
 
+### What the internet may reach
+
+[Open this section](operations/deployment.md#what-the-internet-may-reach).
+
+### Postal
+
+[Open this section](operations/deployment.md#postal).
+
+### One process or two
+
+[Open this section](operations/deployment.md#one-process-or-two).
+
 ## Upgrade procedure
 
 [Open this section](operations/deployment.md#upgrade-procedure).
 
-### Populated upgrade and snapshot fallback acceptance
+## Upgrade from the TypeScript version
 
-[Open this section](operations/deployment.md#populated-upgrade-and-snapshot-fallback-acceptance).
+[Open this section](operations/deployment.md#upgrade-from-the-typescript-version).
+
+### 1. Prepare
+
+[Open this section](operations/deployment.md#1-prepare).
+
+### 2. Stop the old version and back up
+
+[Open this section](operations/deployment.md#2-stop-the-old-version-and-back-up).
+
+### 3. Change the settings
+
+[Open this section](operations/deployment.md#3-change-the-settings).
+
+### 4. Start and check
+
+[Open this section](operations/deployment.md#4-start-and-check).
+
+### 5. Go back if you must
+
+[Open this section](operations/deployment.md#5-go-back-if-you-must).
 
 ## Backup and restore
 
 [Open this section](operations/deployment.md#backup-and-restore).
 
-### Disposable restore acceptance
+## Files and their cleanup
 
-[Open this section](operations/deployment.md#disposable-restore-acceptance).
-
-### Journaled uploads and orphan cleanup
-
-[Open this section](operations/deployment.md#journaled-uploads-and-orphan-cleanup).
+[Open this section](operations/deployment.md#files-and-their-cleanup).
 
 ## Troubleshooting
 

@@ -4,7 +4,7 @@ use include_dir::{Dir, include_dir};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction, postgres::PgPoolOptions};
 use std::time::Duration;
 
-static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../packages/db/migrations");
+static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../migrations");
 const MIGRATION_LOCK: i64 = 71940312;
 const LOCK_PAUSE: Duration = Duration::from_secs(2);
 const LOCK_ATTEMPTS: u32 = 100;

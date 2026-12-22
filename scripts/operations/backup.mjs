@@ -35,12 +35,6 @@ const STORES = {
     target: '/var/lib/postgresql/data',
     image: 'postgres:17.7-alpine',
   },
-  redis: {
-    volume: 'redis-data',
-    target: '/data',
-    image: 'redis:7.4.7-alpine',
-    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction'],
-  },
   minio: {
     volume: 'minio-data',
     target: '/data',
@@ -48,25 +42,18 @@ const STORES = {
     command: ['server', '/data', '--console-address', ':9001'],
   },
   'postal-mariadb': { volume: 'postal-data', target: '/var/lib/mysql', image: 'mariadb:11.4.9' },
-  'novu-mongodb': { volume: 'novu-mongo-data', target: '/data/db', image: 'mongo:8.0.17' },
-  'novu-redis': {
-    volume: 'novu-redis-data',
-    target: '/data',
-    image: 'redis:7.4.7-alpine',
-    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction'],
-  },
 };
-const BASE_VOLUMES = [
-  ...Object.values(STORES).map((item) => item.volume),
-  'postal-config-data',
-].sort();
+const POSTAL = 'postal-mariadb';
+const POSTAL_FILES = [
+  'ops/postal/config/postal.yml',
+  'ops/postal/config/signing.key',
+  'ops/certs/postal-public.pem',
+];
+const storeNames = (postal) => Object.keys(STORES).filter((name) => postal || name !== POSTAL);
 const STORE_ENVIRONMENT = {
   postgres: ['POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB'],
-  redis: [],
   minio: ['MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD'],
   'postal-mariadb': ['MARIADB_ROOT_PASSWORD', 'MARIADB_DATABASE'],
-  'novu-mongodb': ['MONGO_INITDB_ROOT_USERNAME', 'MONGO_INITDB_ROOT_PASSWORD'],
-  'novu-redis': [],
 };
 function validateStoreEnvironment(service, environment) {
   for (const [key, value] of Object.entries(environment))
@@ -81,25 +68,21 @@ const PROFILES = {
   local: ['docker-compose.yml'],
   staging: ['docker-compose.yml', 'docker-compose.staging.yml'],
   acceptance: ['docker-compose.yml', 'docker-compose.acceptance.yml'],
-  'staging-inbound': [
-    'docker-compose.yml',
-    'docker-compose.staging.yml',
-    'ops/staging/postal-inbound.yml',
-  ],
+  'staging-smtp': ['docker-compose.yml', 'docker-compose.staging.yml', 'ops/staging/smtp.yml'],
   'staging-split-web': [
     'docker-compose.yml',
     'docker-compose.staging.yml',
     'docker-compose.staging-split-web.yml',
   ],
-  'staging-split-web-inbound': [
+  'staging-split-web-smtp': [
     'docker-compose.yml',
     'docker-compose.staging.yml',
     'docker-compose.staging-split-web.yml',
-    'ops/staging/postal-inbound.yml',
+    'ops/staging/smtp.yml',
   ],
 };
 const splitProfile = (profile) =>
-  profile === 'staging-split-web' || profile === 'staging-split-web-inbound';
+  profile === 'staging-split-web' || profile === 'staging-split-web-smtp';
 const profileAssets = (profile) => [
   ...(profile.startsWith('staging') ? ['ops/staging/Caddyfile'] : []),
   ...(splitProfile(profile) ? ['ops/staging/Caddyfile.split-web'] : []),
@@ -148,6 +131,15 @@ async function absent(path) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
+async function present(path) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return false;
+  }
+}
 async function regular(path, limit = MAX_JSON) {
   const stat = await lstat(path);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > limit)
@@ -165,9 +157,10 @@ async function newPath(path) {
   await absent(path);
   return path;
 }
-function volumeNames(profile) {
+function volumeNames(profile, postal) {
   return [
-    ...BASE_VOLUMES,
+    ...storeNames(postal).map((name) => STORES[name].volume),
+    ...(postal ? ['postal-config-data'] : []),
     ...(profile.startsWith('staging') ? ['staging-caddy-data', 'staging-caddy-config'] : []),
   ].sort();
 }
@@ -286,7 +279,7 @@ async function listPrivate(root, profile) {
     if (paths.length > 4096) die('Too many private configuration files');
   }
   await visit('ops/certs');
-  await visit('ops/postal/config');
+  if (await present(join(root, 'ops/postal/config'))) await visit('ops/postal/config');
   const files = {};
   let bytes = 0;
   for (const path of paths) {
@@ -297,12 +290,6 @@ async function listPrivate(root, profile) {
     if (bytes > MAX_JSON / 2) die('Private configuration exceeds size bound');
     files[path] = value.toString('base64');
   }
-  if (
-    !files['ops/postal/config/postal.yml'] ||
-    !files['ops/postal/config/signing.key'] ||
-    !files['ops/certs/postal-public.pem']
-  )
-    die('Required private Postal configuration is missing');
   return files;
 }
 export function allowedBind(root, profile, mount, definition, engine) {
@@ -333,11 +320,7 @@ export function allowedBind(root, profile, mount, definition, engine) {
       : undefined;
   if (ingressAsset && source === join(root, ingressAsset))
     return readOnly && mount.Destination === '/etc/caddy/Caddyfile';
-  return (
-    profile === 'acceptance' &&
-    (inside(join(root, 'acceptance'), source) ||
-      source === join(root, 'scripts/acceptance/postal-native.rb'))
-  );
+  return profile === 'acceptance' && readOnly && source === join(root, 'scripts/acceptance');
 }
 function envMap(values = []) {
   return Object.fromEntries(
@@ -345,6 +328,15 @@ function envMap(values = []) {
       const index = value.indexOf('=');
       return [value.slice(0, index), value.slice(index + 1)];
     }),
+  );
+}
+function setupServices(services) {
+  return new Set(
+    Object.values(services).flatMap((service) =>
+      Object.entries(service.depends_on ?? {})
+        .filter(([, dependency]) => dependency.condition === 'service_completed_successfully')
+        .map(([name]) => name),
+    ),
   );
 }
 
@@ -381,7 +373,7 @@ export async function inspectSource(options, runner = createRunner()) {
   if (splitEnvironment) {
     const ingress = config.services?.ingress;
     if (
-      config.services?.['flare-api']?.environment?.FLARE_DASHBOARD_PROXY_SECRET !==
+      config.services?.['flare-server']?.environment?.FLARE_DASHBOARD_PROXY_SECRET !==
         splitEnvironment.FLARE_DASHBOARD_PROXY_SECRET ||
       !(ingress?.volumes ?? []).some(
         (mount) =>
@@ -393,7 +385,10 @@ export async function inspectSource(options, runner = createRunner()) {
     )
       die('Split-web runtime does not match its private forwarding key and ingress asset');
   }
-  const logicalVolumes = volumeNames(profile);
+  const postal = Object.hasOwn(config.services ?? {}, POSTAL);
+  if (postal && POSTAL_FILES.some((path) => !privateFiles[path]))
+    die('Required private Postal configuration is missing');
+  const logicalVolumes = volumeNames(profile, postal);
   if (config.name !== project || !exactKeys(config.volumes ?? {}, logicalVolumes))
     die('Reviewed Compose volume/project identity mismatch');
   const volumes = {};
@@ -426,10 +421,10 @@ export async function inspectSource(options, runner = createRunner()) {
     (container) => container.Config?.Labels?.[`${COMPOSE_LABEL}project`] === project,
   );
   if (!selected.length) die('No verified source containers exist');
+  const setup = setupServices(config.services ?? {});
   const seen = new Set();
   const stores = {};
   const runtime = {};
-  const emptyMongoMounts = [];
   for (const container of all) {
     const labels = container.Config?.Labels ?? {},
       belongs = labels[`${COMPOSE_LABEL}project`] === project;
@@ -454,11 +449,13 @@ export async function inspectSource(options, runner = createRunner()) {
       die('Container Compose identity mismatch');
     seen.add(service);
     const environment = envMap(container.Config.Env);
-    for (const [key, value] of Object.entries(definition.environment ?? {}))
-      if (environment[key] !== String(value))
-        die(
-          'Runtime environment differs from private Compose configuration; reconcile before backup',
-        );
+    const drifted = Object.entries(definition.environment ?? {})
+      .filter(([key, value]) => environment[key] !== String(value))
+      .map(([key]) => key);
+    if (drifted.length && !setup.has(service))
+      die(
+        `Runtime environment of ${service} differs from private Compose configuration (${drifted.join(', ')}); recreate the service before backup`,
+      );
     runtime[service] = { image: container.Image, environment };
     if (
       splitEnvironment &&
@@ -475,16 +472,8 @@ export async function inspectSource(options, runner = createRunner()) {
     )
       die('Split-web ingress runtime is missing its exact read-only configuration mount');
     for (const mount of container.Mounts ?? []) {
-      if (mount.Type === 'volume' && !Object.values(volumes).includes(mount.Name)) {
-        if (
-          service === 'novu-mongodb' &&
-          mount.Destination === '/data/configdb' &&
-          /^[a-f0-9]{64}$/.test(mount.Name) &&
-          mount.RW
-        )
-          emptyMongoMounts.push(mount.Name);
-        else die('Unreviewed container volume');
-      }
+      if (mount.Type === 'volume' && !Object.values(volumes).includes(mount.Name))
+        die('Unreviewed container volume');
       if (mount.Type === 'bind' && !allowedBind(root, profile, mount, definition, engine))
         die('Unreviewed or writable deployment bind mount');
       if (!['volume', 'bind', 'tmpfs'].includes(mount.Type)) die('Unsupported container mount');
@@ -511,25 +500,19 @@ export async function inspectSource(options, runner = createRunner()) {
       stores[service] = { image, environment: definition.environment ?? {} };
     }
   }
-  for (const container of all.filter(
-    (item) => item.Config?.Labels?.[`${COMPOSE_LABEL}project`] !== project,
-  ))
-    if (container.Mounts?.some((mount) => emptyMongoMounts.includes(mount.Name) && mount.RW))
-      die('Mongo configuration volume has a foreign writer');
-  if (!exactKeys(stores, Object.keys(STORES)))
-    die('All six store containers must exist before backup');
-  if (splitEnvironment && (!seen.has('flare-api') || !seen.has('ingress')))
-    die('Split-web API and ingress containers must exist before backup');
+  if (!exactKeys(stores, storeNames(postal))) die('Every store container must exist before backup');
+  if (splitEnvironment && (!seen.has('flare-server') || !seen.has('ingress')))
+    die('Split-web server and ingress containers must exist before backup');
   for (const volume of Object.values(volumes))
     if (!selected.some((container) => container.Mounts?.some((mount) => mount.Name === volume)))
       die('A source volume has no reviewed container mount');
   const helper = stores.postgres.image;
   const migrations = {};
-  for (const name of (await readdir(join(root, 'packages/db/migrations'))).sort()) {
+  for (const name of (await readdir(join(root, 'migrations'))).sort()) {
     if (!name.endsWith('.sql')) continue;
-    await regular(join(root, 'packages/db/migrations', name));
+    await regular(join(root, 'migrations', name));
     migrations[name] = createHash('sha256')
-      .update(await readFile(join(root, 'packages/db/migrations', name)))
+      .update(await readFile(join(root, 'migrations', name)))
       .digest('hex');
   }
   return {
@@ -545,7 +528,6 @@ export async function inspectSource(options, runner = createRunner()) {
     migrations,
     privateFiles,
     containers: selected.map((container) => container.Id),
-    emptyMongoMounts,
     sourceRevision:
       /^FLARE_SOURCE_REVISION=([a-f0-9]{40})$/m.exec(
         Buffer.from(privateFiles['.env'], 'base64').toString('utf8'),
@@ -612,24 +594,6 @@ export async function backup(options, runner = createRunner()) {
     const confirmed = await inspectSource(options, runner);
     if (JSON.stringify(confirmed) !== JSON.stringify(source))
       die('Deployment configuration changed during maintenance');
-    for (const volume of source.emptyMongoMounts) {
-      const [metadata] = json(await runner.run(['volume', 'inspect', volume]));
-      if (metadata?.Driver !== 'local' || Object.keys(metadata?.Options ?? {}).length)
-        die('Mongo anonymous configuration volume uses an unsupported driver');
-      await runHelper(runner, [
-        '--rm',
-        '--network',
-        'none',
-        '--read-only',
-        '--mount',
-        `type=volume,src=${volume},dst=/snapshot,readonly`,
-        '--entrypoint',
-        '/bin/sh',
-        source.helper.id,
-        '-ec',
-        'test -z "$(find /snapshot -mindepth 1 -print -quit)"',
-      ]);
-    }
     const artifacts = [];
     for (const [name, volume] of Object.entries(source.volumes)) {
       const tar = join(scratch, `${name}.tar`);
@@ -680,7 +644,7 @@ export async function backup(options, runner = createRunner()) {
     if (JSON.stringify(await inspectSource(options, runner)) !== JSON.stringify(source))
       die('Deployment changed during snapshot capture');
     const manifest = {
-      version: 1,
+      version: 2,
       createdAt: new Date().toISOString(),
       id: randomBytes(16).toString('hex'),
       source: {
@@ -720,16 +684,17 @@ export async function backup(options, runner = createRunner()) {
 
 function validateManifest(manifest) {
   if (
-    manifest?.version !== 1 ||
+    manifest?.version !== 2 ||
     !Object.hasOwn(PROFILES, manifest.source?.profile ?? '') ||
     !/^\d{4}-\d\d-\d\dT/.test(manifest.createdAt ?? '') ||
     !/^[a-f0-9]{32}$/.test(manifest.id ?? '')
   )
     die('Unsupported backup manifest');
   projectName(manifest.source.project);
-  if (!exactKeys(manifest.stores ?? {}, Object.keys(STORES)) || !Array.isArray(manifest.artifacts))
+  const postal = Object.hasOwn(manifest.stores ?? {}, POSTAL);
+  if (!exactKeys(manifest.stores ?? {}, storeNames(postal)) || !Array.isArray(manifest.artifacts))
     die('Incomplete backup manifest');
-  const names = [...volumeNames(manifest.source.profile), 'private-config'].sort();
+  const names = [...volumeNames(manifest.source.profile, postal), 'private-config'].sort();
   if (
     JSON.stringify(manifest.artifacts.map((artifact) => artifact.name).sort()) !==
     JSON.stringify(names)
@@ -762,7 +727,7 @@ function validateManifest(manifest) {
     die('Unreviewed backup helper image');
   return manifest;
 }
-async function validatePrivate(path, profile) {
+async function validatePrivate(path, profile, postal) {
   await regular(path, MAX_JSON);
   const files = json(await readFile(path, 'utf8'));
   if (
@@ -775,9 +740,7 @@ async function validatePrivate(path, profile) {
   const required = [
     '.env',
     ...PROFILES[profile],
-    'ops/postal/config/postal.yml',
-    'ops/postal/config/signing.key',
-    'ops/certs/postal-public.pem',
+    ...(postal ? POSTAL_FILES : []),
     ...profileAssets(profile),
   ];
   if (required.some((name) => !Object.hasOwn(files, name))) die('Incomplete private configuration');
@@ -813,7 +776,9 @@ async function freshResources(runner, project) {
 }
 export function isolatedCompose(manifest, project) {
   const services = {};
-  for (const [service, spec] of Object.entries(STORES))
+  const postal = Object.hasOwn(manifest.stores, POSTAL);
+  for (const service of storeNames(postal)) {
+    const spec = STORES[service];
     services[service] = {
       image: manifest.stores[service].image.id,
       pull_policy: 'never',
@@ -829,11 +794,15 @@ export function isolatedCompose(manifest, project) {
       networks: { isolated: { aliases: [service] } },
       security_opt: ['no-new-privileges:true'],
     };
+  }
   return {
     name: project,
     services,
     volumes: Object.fromEntries(
-      volumeNames(manifest.source.profile).map((name) => [name, { name: `${project}_${name}` }]),
+      volumeNames(manifest.source.profile, postal).map((name) => [
+        name,
+        { name: `${project}_${name}` },
+      ]),
     ),
     networks: { isolated: { internal: true, name: `${project}_isolated` } },
   };
@@ -886,6 +855,7 @@ export async function restore(options, runner = createRunner()) {
     const privateFiles = await validatePrivate(
       join(scratch, 'private-config'),
       manifest.source.profile,
+      Object.hasOwn(manifest.stores, POSTAL),
     );
     await localDocker(runner);
     for (const store of Object.values(manifest.stores)) {
@@ -1010,7 +980,7 @@ export async function restore(options, runner = createRunner()) {
       `label=${COMPOSE_LABEL}project=${project}`,
     ]);
     if (
-      restored.length !== 6 ||
+      restored.length !== Object.keys(manifest.stores).length ||
       restored.some(
         (item) =>
           !Object.hasOwn(STORES, item.Config.Labels[`${COMPOSE_LABEL}service`]) ||
@@ -1025,7 +995,9 @@ export async function restore(options, runner = createRunner()) {
       root,
       composeFile,
       privateRoot: join(root, 'private'),
-      volumes: volumeNames(manifest.source.profile).map((name) => `${project}_${name}`),
+      volumes: manifest.artifacts
+        .filter((item) => item.kind === 'volume')
+        .map((item) => `${project}_${item.name}`),
       network,
       backupCreatedAt: manifest.createdAt,
       sourceUntouched: true,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { verifyDashboardForwarding } from '@flare/shared/dashboard-forwarding';
+import { verifyDashboardForwarding } from './forwarded-client.verify';
 import { dashboardBackend, dashboardConfig } from './dashboard-backend';
 
 const secret = `fdp_${Buffer.alloc(32, 7).toString('base64')}`;

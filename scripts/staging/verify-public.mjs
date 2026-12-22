@@ -1,4 +1,3 @@
-// Explicit, read-only public ingress checks. Importing this module performs no I/O.
 import { openSync, closeSync, fstatSync, readSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +8,7 @@ import { checkServerIdentity } from 'node:tls';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { publicHostname } from './preflight.mjs';
 
-const SERVICES = ['dashboard', 'api', 'ws', 'tracking', 'mail'];
+const SERVICES = ['dashboard', 'api', 'tracking', 'mail'];
 const TIMEOUT_MS = 5000;
 const BODY_LIMIT = 65536;
 const CERT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -18,7 +17,7 @@ export const UNVERIFIED = Object.freeze([
   'http-to-https-redirects',
   'port-25-ingress-and-egress',
   'spf-dkim-dmarc-and-receiver-evidence',
-  'physical-postal-pool-isolation',
+  'physical-provider-pool-isolation',
   'signed-delivery-and-inbound-callbacks',
   'password-mfa-and-inbox-session',
   'off-host-backup-restore-and-alerts',
@@ -56,9 +55,6 @@ export function publicIPv6(value) {
   if (typeof value !== 'string' || isIP(value) !== 6 || value.includes('%')) return false;
   const normalized = new URL(`http://[${value}]/`).hostname.slice(1, -1);
   const [first, second] = normalized.split(':').map((part) => parseInt(part || '0', 16));
-  // Conservatively permit ordinary global unicast, excluding special-purpose,
-  // transition, former 6bone and documentation allocations. Never treat an
-  // embedded IPv4, local, multicast or scoped address as public ingress.
   return (
     first >= 0x2000 &&
     first <= 0x3fff &&
@@ -130,8 +126,6 @@ function tlsErrorCode(error) {
   return 'https-unavailable';
 }
 
-// requestImpl is an injection seam for local TLS fixtures, never a CLI option.
-// Production uses Node's normal trust store and pins the connection without a second DNS lookup.
 export function requestPublicHttps(target, { requestImpl = request, timeoutMs = TIMEOUT_MS } = {}) {
   return new Promise((resolvePromise) => {
     const address = target.address ?? target.ipv4;
@@ -225,10 +219,11 @@ export function networkAdapters() {
 export const PUBLIC_PROBES = Object.freeze([
   { service: 'dashboard', path: '/login', status: 200, contentType: 'text/html' },
   { service: 'api', path: '/v1/domains', status: 401, contentType: 'application/json' },
-  { service: 'tracking', path: '/v1/domains', status: 401, contentType: 'application/json' },
-  { service: 'ws', path: '/', status: 404 },
-  ...['dashboard', 'api', 'tracking', 'ws'].flatMap((service) =>
-    ['/health', '/ready', '/internal/metrics', '/v1/internal', '/api/internal'].map((path) => ({
+  { service: 'api', path: '/domains', status: 401, contentType: 'application/json' },
+  { service: 'api', path: '/inbox/unread-count', status: 401, contentType: 'application/json' },
+  { service: 'tracking', path: '/v1/domains', status: 404 },
+  ...['dashboard', 'api', 'tracking'].flatMap((service) =>
+    ['/health', '/readyz', '/internal/metrics', '/v1/internal', '/api/internal'].map((path) => ({
       service,
       path,
       status: 404,
@@ -372,7 +367,6 @@ export async function main(args = process.argv.slice(2)) {
     try {
       const stat = fstatSync(descriptor);
       if (!stat.isFile() || stat.size > 16384) throw new Error();
-      // Also bound the read if the file grows after fstat. No deployment secrets are loaded.
       const bytes = Buffer.alloc(16385);
       let length = 0;
       for (;;) {

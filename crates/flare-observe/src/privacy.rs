@@ -21,7 +21,7 @@ const CONTENT: &[&str] = &[
     "automation-runs",
     "broadcasts",
 ];
-const CALLBACKS: &[&str] = &["postal", "sns", "novu", "trigger"];
+const CALLBACKS: &[&str] = &["postal", "sns", "trigger"];
 
 pub fn marker(path: &str) -> Option<&'static str> {
     let path = path.to_ascii_lowercase();

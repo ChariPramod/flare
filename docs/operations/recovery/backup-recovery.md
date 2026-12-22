@@ -1,88 +1,89 @@
 # Encrypted deployment backups and isolated recovery
 
-The deployment utility is `scripts/operations/backup.mjs`. It takes **cold snapshots** after an explicit maintenance stop and restores only the six backing stores on a new internal Docker network. It does not resume the source, start Flare/Novu/Postal delivery, upload a backup, or approve recovered sending. Use [the staging plan](../../planning/staging-execution-plan.md) to track real off-host recovery separately from local acceptance.
+`scripts/operations/backup.mjs` stops an installation, copies its volumes and private files, and encrypts them. It restores them into a new, separate Docker project that cannot reach the network. It never starts the source again, never uploads anything and never sends mail.
 
 ## Scope and prerequisites
 
-- Run on the deployment host with Node 22, a local Linux Docker engine and Compose. Remote Docker endpoints are refused. Docker access is privileged host access; restrict this tool and the backup key to the recovery operator.
-- Supply the canonical absolute deployment path, actual Compose project name and its reviewed profile from the table below. The guarded `acceptance` profile is only for the generated disposable fixture. Arbitrary Compose overlays, external storage drivers, renamed volumes and unreviewed mounts are refused.
-- Recovery requires the **exact source store images and architecture** already present locally. Preserve those images independently, including locally built MinIO, and record the deployment's release/dirty-tree status. A cold database volume is not a cross-version upgrade format. Use the [upgrade procedure](../deployment.md#upgrade-procedure) for migrations.
-- Source containers must match the project's working directory, ordered Compose files, declared environments and volume identities. A saved `.env` that differs from loaded credentials/encryption keys is refused. Reconcile drift before maintenance; never edit a key merely to make the check pass.
-- Store commands and configuration keys must retain the reviewed data locations. Custom entrypoints, relocated database directories and arbitrary store environment variables are refused rather than silently omitted from a snapshot. Docker Desktop's VM bind-path prefix is recognized only when it resolves to the exact declared source, destination and access mode.
-- Reserve private local disk for the encrypted bundle and temporary plaintext. Backup processes one volume at a time; restore authenticates all artifacts into private scratch before creating any target resource. Capacity planning must include the whole decrypted bundle and target volumes. Filesystems must provide sufficient disk and inode headroom. Neither a timeout nor successful encryption certifies available off-host storage.
+A backup holds:
 
-Seven base volumes are captured: PostgreSQL, Flare Redis, MinIO, Postal MariaDB, Postal's private runtime configuration, Novu MongoDB and Novu Redis. Staging adds both Caddy certificate/configuration volumes. The encrypted configuration includes `.env`, the exact Compose file set, `ops/certs`, `ops/postal/config`, and staging's Caddyfile. The encrypted manifest binds store image identities, migration hashes and artifact checksums. DNS, hosting firewall/PTR settings, cloud accounts, off-host storage and independently managed external resources are outside the bundle.
+- the volumes of PostgreSQL and MinIO;
+- with Postal, the volumes of its database and configuration;
+- on staging, the two volumes of Caddy, with the certificates;
+- `.env`, the Compose files, `ops/certs`, `ops/postal/config` and the Caddy file.
 
-| Profile                     | Compose files, in exact order                                                                                                |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `local`                     | `docker-compose.yml`                                                                                                         |
-| `staging`                   | `docker-compose.yml`, `docker-compose.staging.yml`                                                                           |
-| `staging-inbound`           | `docker-compose.yml`, `docker-compose.staging.yml`, `ops/staging/postal-inbound.yml`                                         |
-| `staging-split-web`         | `docker-compose.yml`, `docker-compose.staging.yml`, `docker-compose.staging-split-web.yml`                                   |
-| `staging-split-web-inbound` | `docker-compose.yml`, `docker-compose.staging.yml`, `docker-compose.staging-split-web.yml`, `ops/staging/postal-inbound.yml` |
+DNS, firewall rules, cloud accounts and the settings of a Vercel project are not in it. Write those down somewhere else.
 
-Split-web profiles require `STAGING_WEB_MODE=vercel` and a valid dedicated `FLARE_DASHBOARD_PROXY_SECRET` in the backend's private `.env`. The API’s loaded forwarding key must match that file. API and ingress containers must exist, although they can be stopped; ingress must mount the exact read-only `ops/staging/Caddyfile.split-web`. Both the split and original Caddyfiles are captured with the ordered overlays, preserving the configuration needed to review a self-hosted rollback. The same nine staging volumes are retained and only the same six stores start during isolated recovery.
+The tool runs on the host itself, with Node 22 and a local Docker. It refuses a remote Docker, a Compose file it does not know, and a container whose settings differ from `.env`; it then names the service and the settings. Run `docker compose up -d` for that service first. Services that only set things up, such as `flare-migrate`, may have run with older settings. Name the files you run with by profile:
 
-The backend forwarding secret is encrypted inside the backup. **Vercel project configuration is separate custody:** retain access to the owning account/project, custom-domain settings, deployment/release identity, build settings, exact `WEB_ORIGIN` and `FLARE_API_URL`, preview isolation policy, and the matching server-only forwarding key in the approved secret manager. A restored backend does not restore or update Vercel. Before reconnecting it, reconcile both origins and the key on both sides; the protocol supports one active key, so coordinate rotation during a maintenance window. Do not enable a preview against the restored production data or start archived application definitions as a recovery shortcut.
+| Profile                  | Compose files, in this order                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `local`                  | `docker-compose.yml`                                                                                               |
+| `staging`                | `docker-compose.yml`, `docker-compose.staging.yml`                                                                 |
+| `staging-smtp`           | `docker-compose.yml`, `docker-compose.staging.yml`, `ops/staging/smtp.yml`                                         |
+| `staging-split-web`      | `docker-compose.yml`, `docker-compose.staging.yml`, `docker-compose.staging-split-web.yml`                         |
+| `staging-split-web-smtp` | `docker-compose.yml`, `docker-compose.staging.yml`, `docker-compose.staging-split-web.yml`, `ops/staging/smtp.yml` |
 
-The pinned standalone Mongo image also creates an anonymous `/data/configdb` mount. The utility permits only that known local mount and verifies it is empty after shutdown; nonempty contents refuse the backup. No nonempty database state is silently omitted.
+Postal is included when `COMPOSE_PROFILES=postal` is in `.env`.
 
 ## Key custody and preparation
 
-Generate an independent cryptographically random **32-byte binary** key through the approved secret-management process. The existing key file must be owned by the invoking user, readable only by that user (normally `0600`), and outside the source, backup and restore directories. Keep a separately recoverable protected copy outside the source host. Do not reuse `FLARE_ENCRYPTION_KEY`, pass key bytes on the command line, put them in environment variables, or commit keys/backups to this public repository.
+The key is a file with 32 random bytes that only you can read:
 
-The CLI never generates a recovery key for you. Test retrieving the key independently before relying on an off-host bundle. Loss of this key makes the authenticated encrypted bundle unrecoverable; loss of the original application keys makes database ciphertext unusable even when the backup can be decrypted.
+```sh
+umask 077
+openssl rand 32 > /srv/recovery-keys/flare-backup.key
+```
 
-Before stopping anything, announce the maintenance window, identify the source and decide how to handle submissions during downtime. Arrange an explicitly bounded [alert silence](../monitoring/alerting.md) with an owner; the utility does not silence alerts. Stop unrelated writers and automation operating on the deployment. Retain the current release and exact image artifacts outside the host.
+Keep a copy away from the host. Without it nobody can open the backup, and without the `FLARE_ENCRYPTION_KEY` in the backup nobody can read the stored secrets.
 
-These examples use placeholder paths and project names. Replace them with reviewed canonical paths; do not run setup or overwrite existing secrets:
+First look at what would be copied. This changes nothing:
 
 ```sh
 node scripts/operations/backup.mjs plan \
   --root /srv/flare --project flare-staging --profile staging
+```
 
+Then make the backup. Flare is down from here until you start it again:
+
+```sh
 node scripts/operations/backup.mjs backup \
   --root /srv/flare --project flare-staging --profile staging \
-  --output /srv/private-backups/flare-2026-10-16 \
+  --output /srv/private-backups/flare-2026-12-22 \
   --key-file /srv/recovery-keys/flare-backup.key --maintenance
 ```
 
-Use `--profile staging-inbound` when the receiving override is part of the deployed file set. The destination must not already exist. The backup command validates identity/configuration, stops the reviewed project with a graceful deadline, verifies clean store shutdown and collects cold volume archives. Foreign writers, forced store termination, malformed archives or configuration changes cause failure. An authenticated success is reported only after the encrypted manifest is complete. **Once stopped, the source is never automatically restarted.** Preflight failures leave its prior state intact; an interrupted stop can leave a partially stopped project. Inspect maintenance state and unresolved provider acceptance before any manual resume using the same canonical Compose file set.
+The folder must not exist yet. All paths are absolute. Start Flare again with the Compose files you always use.
 
-For a Vercel dashboard use `--profile staging-split-web`, or `--profile staging-split-web-inbound` when receiving is enabled. These profiles must match the exact file order recorded on the source containers; they cannot be substituted for an existing all-Compose deployment merely by choosing another CLI flag.
-
-The bundle consists of `manifest.enc` and encrypted artifacts under `artifacts/`. AES-256-GCM uses an independent random nonce for each file and authenticates the artifact name. The manifest is encrypted too; it can contain private runtime configuration. Only fixed, redacted results belong in logs. Do not print Docker environment inspection, decrypted manifests, raw MIME or private restore errors into tickets or CI artifacts.
+You need free space for the backup and for the largest volume in plain form. The plain copy is deleted at the end; when the host loses power in between, look for it in the temporary folder.
 
 ## Off-host transfer and retention
 
-The current CLI creates a local encrypted bundle; it performs **no off-host upload, retention deletion or remote success check**. Transfer the complete closed bundle to approved private storage with separate, least-privilege credentials. Keep the key under independent custody. Verify download and authenticated restoration from that storage before calling a backup recoverable. An object upload acknowledgment alone is insufficient.
-
-Choose a measured recovery-point objective, schedule, retention policy and alert owner before the pilot. Monitor last verified **off-host** backup age and free disk/inodes through the deployment's real exporter/job evidence; these signals are not fabricated by Flare. Do not delete the last verified recovery point automatically. Provider-side accepted work can outlive any database snapshot, so retained backups do not authorize blind replay.
+Copy the whole folder to another provider, with an account that can only add files. Then fetch it again and restore it once: a finished upload is not yet a backup. Decide how often you back up, how long you keep a copy, and who looks at its age.
 
 ## Restore without delivery
 
-Use a new canonical directory and a fresh explicit Docker project. Existing target paths/resources are refused, never overwritten. Stage the exact source image IDs locally without changing their versions, then run:
+The host needs the same images as the source, with the same versions, already downloaded. Then:
 
 ```sh
 node scripts/operations/backup.mjs restore \
-  --archive /srv/private-backups/flare-2026-10-16 \
+  --archive /srv/private-backups/flare-2026-12-22 \
   --key-file /srv/recovery-keys/flare-backup.key \
-  --target-root /srv/recovery/flare-2026-10-16 \
-  --target-project flare-recovery-20261016 --isolated
+  --target-root /srv/recovery/flare-2026-12-22 \
+  --target-project flare-recovery-20261222 --isolated
 ```
 
-Every manifest/artifact is authenticated, checksummed and structurally validated **before target directories or Docker resources are created**. Wrong keys, tampering, unexpected files and unsafe archive entries fail closed. The utility generates its own store-only Compose file; it never executes archived Compose definitions. Restored stores have no published ports and use one `internal: true` network. Restored Caddy and Postal configuration volumes remain inactive. The result reports the new root, Compose file, private configuration path, volumes and network.
+The tool checks every file before it creates anything. A wrong key or a changed file ends it there. It then starts only PostgreSQL, MinIO and, when it is in the backup, the database of Postal, in a network without a way out. Look at the data and at `/srv/recovery/flare-2026-12-22/private`, which holds the private files.
 
-An isolated restore result means resources were created under the enforced boundary; it is not an application-data or delivery sign-off. Validate store readiness, migration ledger, roles/RLS, tenant isolation, database relationships, private-key decryption, object bytes/metadata, native workflow mappings and Redis state. Record measured time/data loss. Recovering the application requires a separately reviewed deployment using these resources and original keys; do not execute the archived Compose files or start all producers as a shortcut.
+To work with restored data, stop the restored project and start the same release with its name as the Compose project and the restored `.env`: Compose finds volumes by that name. Practise this before you need it, and check these first:
 
-Reconcile provider identities and every ambiguous send against actual provider/receiver evidence before delivery can resume. Review scheduled/held work, suppression, preferences and operator approval. No restoration operation can recall mail accepted before failure. Keep source and recovered producers mutually exclusive. Approve a controlled internal send/receive/Inbox/MFA test before reopening ingress or expanding the pilot.
+- The source must stay stopped. Two servers on copies of the same data send the same mail twice.
+- Emails that left after the backup are still waiting in it, and would be sent again. Scheduled emails and broadcasts start as soon as the jobs run.
+- `flare-server serve --no-worker` answers the API and the dashboard and runs no jobs, so it sends nothing. Use it to look at the data and to cancel what must not go out. `MAIL_SANDBOX=true` is not enough: it only catches mail that is accepted after it was set.
 
-Failures after target creation retain the new target for inspection and attempt to stop created stores. The utility never deletes source volumes or automatically restarts source services. Private temporary plaintext and incomplete local bundles are removed on handled failures. A forced process/host kill can prevent cleanup: inspect restricted temporary directories and incomplete targets with the recovery owner; filesystem deletion is not a promise of cryptographic erasure. Do not issue broad `docker system prune`, project deletion, or `down -v` against the source.
+## Backups of the TypeScript version
+
+A backup made before the change to `flare-server` contains Redis and MongoDB. This tool cannot open it. Restore it with the release that made it.
 
 ## Executed evidence
 
-The full-stack acceptance runner exercises this CLI through `scripts/acceptance/operations-backup.mjs`, after the separate logical restore rehearsal. It captures populated fixture fingerprints, runs a cold encrypted backup, checks wrong-key/tamper rejection before resource creation, restores fresh isolated stores and compares PostgreSQL policies/data/decryption, MongoDB/workflow mappings, Postal databases/private configuration, Redis AOF canaries and MinIO objects. It verifies the source remains stopped and removes only its owned disposable target. See [the acceptance ledger](../../development/acceptance.md) and [progress](../../../PROGRESS.md) for actual pass/failure results.
-
-The split-profile extension then stops that owned restored target, retains its populated volumes and creates stopped containers using the exact split-web-inbound profile. It checks ordered-profile recognition, the loaded forwarding key, both Caddy assets and canary bytes in the Caddy volumes, then repeats encrypted backup and six-store isolated restoration. It never starts ingress, ACME, the API or delivery services. This rehearses split-profile preservation; it does not establish public certificate recovery, Vercel configuration restoration or an executed deployment rollback. Its actual run status is recorded in the acceptance ledger.
-
-This local/CI fixture is not proof of off-host key custody, host loss recovery, real Postal sending-resource isolation, public DNS or safe replay of provider work. Those remain measured staging gates.
+The [acceptance run](../../development/acceptance.md) on GitHub makes an encrypted backup of a filled installation, restores it into a separate project and compares the number of emails, contacts and migrations. Before that it restores a dump of PostgreSQL into a second database, starts a server on it and reads the data through the API. Unit tests cover a wrong key, a changed file and unsafe archives. None of this shows that your copy reached another host, or that you can find the key.

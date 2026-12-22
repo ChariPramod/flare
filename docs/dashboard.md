@@ -8,10 +8,26 @@ Browse the [documentation index](README.md).
 
 [Open this section](product/dashboard.md#dashboard).
 
-## Deployment direction
+## Sign-in and sessions
 
-[Open this section](product/dashboard.md#deployment-direction).
+[Open this section](product/dashboard.md#sign-in-and-sessions).
 
-## Verification
+## Production is read-only
 
-[Open this section](product/dashboard.md#verification).
+[Open this section](product/dashboard.md#production-is-read-only).
+
+## The workflow editor
+
+[Open this section](product/dashboard.md#the-workflow-editor).
+
+## The in-app inbox of a subscriber
+
+[Open this section](product/dashboard.md#the-in-app-inbox-of-a-subscriber).
+
+## Tables and unfinished work
+
+[Open this section](product/dashboard.md#tables-and-unfinished-work).
+
+## Hosting
+
+[Open this section](product/dashboard.md#hosting).

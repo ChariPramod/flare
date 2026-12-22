@@ -12,6 +12,10 @@ Browse the [documentation index](README.md).
 
 [Open this section](operations/reliability.md#limits).
 
+## Email recovery
+
+[Open this section](operations/reliability.md#email-recovery).
+
 ## Workflow recovery
 
 [Open this section](operations/reliability.md#workflow-recovery).

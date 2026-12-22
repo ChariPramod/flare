@@ -134,8 +134,8 @@ impl Fixture {
 
     pub async fn with_env(env: &[(&str, &str)]) -> Self {
         let test = TestApp::with_env(env).await;
-        let router = test.authenticated(flare_notify::router(&test.app.config));
-        let public = flare_notify::public_router(&test.app.config)
+        let router = test.authenticated(flare_notify::router());
+        let public = flare_notify::public_router()
             .layer(axum::middleware::from_fn(flare_notify::inbox_cors))
             .with_state(test.app.clone());
         Self {

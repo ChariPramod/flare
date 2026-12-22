@@ -415,6 +415,28 @@ mod tests {
     }
 
     #[test]
+    fn a_person_named_twice_gets_one_copy_as_first_named() {
+        let request = with(
+            json!({"to": ["Ada <ADA@example.net>", "second@example.net"],
+            "cc": ["ada@example.net"], "bcc": ["hidden@example.net"]}),
+        )
+        .unwrap();
+        let envelope = request.envelope().unwrap();
+        let envelope: Vec<_> = envelope
+            .iter()
+            .map(|one| (one.kind, one.address.as_str()))
+            .collect();
+        assert_eq!(
+            envelope,
+            [
+                ("to", "ada@example.net"),
+                ("to", "second@example.net"),
+                ("bcc", "hidden@example.net")
+            ]
+        );
+    }
+
+    #[test]
     fn refuses_unsafe_or_incomplete_requests() {
         let many: Vec<String> = (0..51).map(|n| format!("u{n}@example.org")).collect();
         for changes in [
@@ -429,6 +451,7 @@ mod tests {
             json!({"attachments": [{"filename": "a", "content": "aGk=", "path": "https://x"}]}),
             json!({"tags": [{"name": "a b", "value": "x"}]}),
             json!({"template": {"id": "welcome"}}),
+            json!({"html": null}),
         ] {
             assert!(with(changes.clone()).is_err(), "{changes}");
         }

@@ -4,38 +4,14 @@ This document moved to [docs/planning/staging-execution-plan.md](planning/stagin
 
 Browse the [documentation index](README.md).
 
-# From reliability hardening to the first staging pilot
+# The first staging pilot
 
-[Open this section](planning/staging-execution-plan.md#from-reliability-hardening-to-the-first-staging-pilot).
+[Open this section](planning/staging-execution-plan.md#the-first-staging-pilot).
 
-## Current position
+## Steps
 
-[Open this section](planning/staging-execution-plan.md#current-position).
+[Open this section](planning/staging-execution-plan.md#steps).
 
-## Ordered checkpoints
+## Rules
 
-[Open this section](planning/staging-execution-plan.md#ordered-checkpoints).
-
-## A–B: implementation and verification now
-
-[Open this section](planning/staging-execution-plan.md#ab-implementation-and-verification-now).
-
-## C: operations tooling acceptance contract
-
-[Open this section](planning/staging-execution-plan.md#c-operations-tooling-acceptance-contract).
-
-## D: owner handoff and private bootstrap
-
-[Open this section](planning/staging-execution-plan.md#d-owner-handoff-and-private-bootstrap).
-
-## E: real DNS, Postal and browser evidence
-
-[Open this section](planning/staging-execution-plan.md#e-real-dns-postal-and-browser-evidence).
-
-## F–G: recovery and pilot release
-
-[Open this section](planning/staging-execution-plan.md#fg-recovery-and-pilot-release).
-
-## Where to add tests and evidence
-
-[Open this section](planning/staging-execution-plan.md#where-to-add-tests-and-evidence).
+[Open this section](planning/staging-execution-plan.md#rules).

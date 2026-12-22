@@ -39,8 +39,6 @@ hex = "0.4"
 hickory-resolver = "0.26"
 hmac = "0.12"
 http-body-util = "0.1"
-hyper = "1"
-hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 include_dir = "0.7"
 indexmap = { version = "2", features = ["serde"] }
@@ -80,7 +78,6 @@ subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-rustls = "0.26"
-tokio-tungstenite = "0.29"
 tokio-util = { version = "0.7", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "limit", "timeout", "trace", "catch-panic", "request-id", "compression-gzip"] }

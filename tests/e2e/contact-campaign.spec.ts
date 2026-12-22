@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createRequire } from 'node:module';
+import ExcelJS from 'exceljs';
 import { fixtureUrl, webUrl } from './origins';
 
 const headers = { Origin: webUrl };
@@ -258,15 +258,7 @@ test('campaign retry after a lost response reuses its intent across closing and 
 });
 
 test('Excel import previews the chosen worksheet and imports only that sheet', async ({ page }) => {
-  const { Workbook } = createRequire(`${process.cwd()}/packages/platform/package.json`)(
-    'exceljs',
-  ) as {
-    Workbook: new () => {
-      addWorksheet: (name: string) => { addRows: (rows: string[][]) => void };
-      xlsx: { writeBuffer: () => Promise<ArrayBuffer> };
-    };
-  };
-  const book = new Workbook();
+  const book = new ExcelJS.Workbook();
   book.addWorksheet('Notes').addRows([['Note'], ['Use the Customers worksheet']]);
   book.addWorksheet('Customers').addRows([
     ['Email', 'First Name'],

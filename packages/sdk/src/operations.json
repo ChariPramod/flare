@@ -4500,70 +4500,6 @@
     }
   },
   {
-    "id": "IdentityController_updateEnvironment",
-    "method": "PATCH",
-    "path": "/v1/environments/{id}",
-    "access": "manage_integrations",
-    "public": false,
-    "sessionOnly": true,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "type": "object",
-          "properties": {
-            "novu_api_key": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 1024
-            },
-            "novu_webhook_secret": {
-              "type": "string",
-              "pattern": "^whsec_[A-Za-z0-9+/]+={0,2}$",
-              "minLength": 38,
-              "maxLength": 512
-            },
-            "novu_application_id": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "bridge_url": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "uri"
-            }
-          },
-          "additionalProperties": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path",
-        "body"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "IdentityController_keys",
     "method": "GET",
     "path": "/v1/api-keys",
@@ -7789,59 +7725,6 @@
       },
       "required": [
         "path"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "OperationsController_engineEvent",
-    "method": "POST",
-    "path": "/v1/events/novu/{environment}",
-    "access": "write",
-    "public": true,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "environment": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "environment"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "pattern": "^(workflow|message|notification)\\.[a-z_.]+$"
-            },
-            "data": {
-              "type": "object",
-              "additionalProperties": {}
-            }
-          },
-          "required": [
-            "type",
-            "data"
-          ],
-          "additionalProperties": true
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path",
-        "body"
       ],
       "additionalProperties": false
     }

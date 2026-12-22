@@ -149,7 +149,7 @@ test('live large inbound body and exact original/attachment bytes bypass the pro
   );
   await page.goto(`/inbound/${id}`);
   await expect(
-    page.getByRole('heading', { name: 'Acceptance large inbound transfer', exact: true }),
+    page.getByRole('heading', { name: required('E2E_LARGE_SUBJECT'), exact: true }),
   ).toBeVisible();
   const body = await bodyResponse;
   expect(body.ok()).toBe(true);

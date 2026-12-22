@@ -1,9 +1,6 @@
 import { isIP } from 'node:net';
-import {
-  signDashboardForwarding,
-  validateDashboardProxySecret,
-} from '@flare/shared/dashboard-forwarding';
 import { clientAddressHeaders } from './client-address';
+import { signDashboardForwarding, validateDashboardProxySecret } from './forwarded-client';
 import { isPlatformTarget } from './platform-paths';
 
 export class DashboardProxyError extends Error {

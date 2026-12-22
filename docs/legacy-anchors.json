@@ -22,12 +22,7 @@
     "larger-roadmap--deployment-validation-and-internal-pilot",
     "acceptance-execution-history"
   ],
-  "docs/acceptance.md": [
-    "acceptance-and-evidence",
-    "completion-ledger",
-    "p0-sender-safety-evidence-map"
-  ],
-  "docs/adr/0001-wrap-novu.md": ["0001--keep-novu-unmodified"],
+  "docs/acceptance.md": [],
   "docs/alerting.md": [
     "staging-alerts-and-operational-evidence",
     "validate-without-hosting",
@@ -36,20 +31,8 @@
     "required-external-monitoring-gates",
     "live-notification-and-recovery-drill"
   ],
-  "docs/audience.md": [
-    "audience-templates-and-broadcasts",
-    "contacts-and-preferences",
-    "versioned-templates",
-    "broadcast-delivery",
-    "verification",
-    "broadcast-recovery-boundary"
-  ],
-  "docs/automations.md": [
-    "durable-contact-automations",
-    "definition",
-    "events-and-recovery",
-    "verification-limits"
-  ],
+  "docs/audience.md": [],
+  "docs/automations.md": [],
   "docs/backup-recovery.md": [
     "encrypted-deployment-backups-and-isolated-recovery",
     "scope-and-prerequisites",
@@ -66,7 +49,7 @@
     "caveats",
     "research-basis"
   ],
-  "docs/content.md": ["layouts-and-translations", "locale-dictionaries", "verification"],
+  "docs/content.md": ["layouts-and-translations"],
   "docs/dashboard-vercel-plan.md": [
     "flare-dashboard-polish-and-vercel-readiness",
     "summary",
@@ -77,49 +60,20 @@
     "deployment-compatibility",
     "checkpoint-3--verification-and-delivery"
   ],
-  "docs/dashboard.md": ["dashboard", "deployment-direction", "verification"],
+  "docs/dashboard.md": ["dashboard"],
   "docs/deployment.md": [
     "deployment-upgrades-and-recovery",
     "installation",
     "upgrade-procedure",
-    "populated-upgrade-and-snapshot-fallback-acceptance",
     "backup-and-restore",
-    "disposable-restore-acceptance",
     "journaled-uploads-and-orphan-cleanup",
     "troubleshooting"
   ],
   "docs/developer-tools.md": ["sdk-cli-and-local-mcp", "container-source-builds"],
-  "docs/email-pipeline.md": [
-    "email-pipeline",
-    "api",
-    "mime-storage-and-transport",
-    "provider-setup",
-    "domains-tracking-and-smtp",
-    "verification"
-  ],
-  "docs/evals.md": ["product-behavior-evals"],
-  "docs/inbound.md": [
-    "inbound-email",
-    "durability-and-limits",
-    "retrieval-and-forwarding",
-    "verification-status"
-  ],
-  "docs/novu-gaps.md": [
-    "novu-community-compatibility",
-    "flare-implementations",
-    "runtime-evidence",
-    "retry-ownership-and-failure-semantics",
-    "native-job-inspection-and-destructive-acceptance"
-  ],
-  "docs/operations.md": [
-    "webhooks-request-logs-and-metrics",
-    "delivery-and-verification",
-    "engine-events",
-    "request-logs",
-    "metrics",
-    "verification"
-  ],
-  "docs/publication.md": ["durable-publication", "dependencies-and-recovery", "verification"],
+  "docs/email-pipeline.md": ["provider-setup"],
+  "docs/inbound.md": [],
+  "docs/operations.md": ["webhooks-request-logs-and-metrics", "request-logs", "metrics"],
+  "docs/publication.md": [],
   "docs/reliability.md": [
     "reliability-and-operations",
     "limits",
@@ -130,46 +84,12 @@
     "verification-boundaries"
   ],
   "docs/sender-reputation.md": [
-    "sender-reputation-operating-guide",
-    "pilot-defaults-and-scope",
-    "bootstrap-a-platform-operator",
     "configure-named-transport-instances",
-    "register-and-bind-routes",
-    "ownership-and-production-readiness",
-    "approval-feedback-and-restoration",
-    "inspection-cli-and-recovery",
-    "upgrade-and-verification-boundary",
-    "provider-feedback-capability-boundary"
+    "ownership-and-production-readiness"
   ],
-  "docs/staging-execution-plan.md": [
-    "from-reliability-hardening-to-the-first-staging-pilot",
-    "current-position",
-    "ordered-checkpoints",
-    "ab-implementation-and-verification-now",
-    "c-operations-tooling-acceptance-contract",
-    "d-owner-handoff-and-private-bootstrap",
-    "e-real-dns-postal-and-browser-evidence",
-    "fg-recovery-and-pilot-release",
-    "where-to-add-tests-and-evidence"
-  ],
-  "docs/staging-owner-checklist.md": [
-    "flare-staging-what-the-owner-needs-to-do",
-    "1-choose-the-budget-location-and-pilot-scope",
-    "2-confirm-a-mail-capable-host-before-buying-it",
-    "3-own-a-domain-and-arrange-dns-access",
-    "4-prepare-safe-administrator-access",
-    "5-choose-secret-custody-and-an-off-host-backup-destination",
-    "6-prepare-pilot-mailboxes-and-operator-mfa",
-    "7-send-this-handoff-form-without-secrets",
-    "8-let-codex-deploy-then-check-the-evidence-together"
-  ],
-  "docs/staging-shopping-list.md": [
-    "staging-shopping-list-and-cost-estimate",
-    "recommendation",
-    "buy-these-items",
-    "confirm-postal-support-before-paying-for-the-server",
-    "owner-purchase-and-handoff-order"
-  ],
+  "docs/staging-execution-plan.md": [],
+  "docs/staging-owner-checklist.md": [],
+  "docs/staging-shopping-list.md": [],
   "docs/staging.md": [
     "staging-pilot-email-inbox-and-passwordmfa",
     "provisioning-checklist",
@@ -182,50 +102,18 @@
     "real-pilot-and-recovery-gates"
   ],
   "docs/testing-python.md": [
-    "optional-python-tests",
     "public-staging-checks",
     "internal-health-and-readiness-through-an-ssh-tunnel",
     "add-your-own-test"
   ],
-  "docs/testing.md": [
-    "where-to-write-tests-lint-rules-and-evals",
-    "a-useful-test-writing-loop",
-    "local-commands",
-    "sustained-load-and-populated-upgrade-rehearsals",
-    "ci-and-staging-gates"
-  ],
-  "docs/vercel.md": [
-    "vercel-dashboard-deployment",
-    "current-boundary",
-    "project-import-settings",
-    "runtime-configuration",
-    "forwarding-and-client-addresses",
-    "large-content-transfers",
-    "private-inbox-gateway",
-    "split-backend-profile-and-public-checks",
-    "backup-recovery-and-rollback",
-    "remaining-deployment-gates"
-  ],
+  "docs/testing.md": [],
+  "docs/vercel.md": [],
   "docs/website-and-backend-guide.md": [
-    "flare-website-navigation-and-backend-guide",
-    "reading-paths",
     "opening-flare",
-    "getting-oriented",
     "sidebar-map",
-    "workspace",
-    "email",
-    "developer",
     "guided-journeys",
-    "1-build-a-notification-and-inspect-its-inbox",
-    "2-send-email-and-understand-its-result",
-    "3-read-incoming-mail-or-configure-forwarding",
-    "4-reuse-content-and-publish-it",
-    "5-use-audiences-broadcasts-and-automations",
-    "6-investigate-a-problem",
     "what-is-built-and-what-is-verified",
     "what-runs-on-the-backend",
-    "following-the-data",
-    "vercel-and-supabase",
     "where-to-change-things",
     "where-to-write-tests-pytest-lint-and-evals",
     "what-remains-before-the-first-pilot"

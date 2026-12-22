@@ -13,21 +13,10 @@ afterEach(async () => {
 
 const stores = {
   postgres: 'postgres:17.7-alpine',
-  redis: 'redis:7.4.7-alpine',
   minio: 'flare-minio:RELEASE.2025-10-15T17-29-55Z',
   'postal-mariadb': 'mariadb:11.4.9',
-  'novu-mongodb': 'mongo:8.0.17',
-  'novu-redis': 'redis:7.4.7-alpine',
 };
-const volumes = [
-  'postgres-data',
-  'redis-data',
-  'minio-data',
-  'postal-data',
-  'novu-mongo-data',
-  'novu-redis-data',
-  'postal-config-data',
-];
+const volumes = ['postgres-data', 'minio-data', 'postal-data', 'postal-config-data'];
 
 function archiveMember(name: string, type = '0') {
   const header = Buffer.alloc(512);
@@ -91,7 +80,7 @@ async function signedFixture(mutate: Mutation) {
     architecture: 'arm64',
   });
   const manifest: Manifest = {
-    version: 1,
+    version: 2,
     id: randomBytes(16).toString('hex'),
     createdAt: new Date().toISOString(),
     source: { project: 'flare-original', profile: 'local', root: '/fixture/original' },
@@ -149,13 +138,13 @@ describe('independent authenticated backup input review', () => {
     'rejects authenticated split configuration %s before Docker or target effects',
     async (failure) => {
       const fixture = await signedFixture(({ manifest, privateFiles, bodies }) => {
-        manifest.source.profile = 'staging-split-web-inbound';
+        manifest.source.profile = 'staging-split-web-smtp';
         for (const name of ['staging-caddy-data', 'staging-caddy-config'])
           bodies[name] = Buffer.alloc(1024);
         for (const path of [
           'docker-compose.staging.yml',
           'docker-compose.staging-split-web.yml',
-          'ops/staging/postal-inbound.yml',
+          'ops/staging/smtp.yml',
           'ops/staging/Caddyfile',
           'ops/staging/Caddyfile.split-web',
         ])

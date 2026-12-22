@@ -21,9 +21,7 @@ const MAX_SMTP_CONNECTIONS_PER_IP: usize = 50;
 const DEFAULT_WORKER_PORT: u16 = 4001;
 const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(330);
 const LOG_FLUSH: Duration = Duration::from_secs(5);
-const MAIL_ENGINE: &str = "rust";
-const MAIL_TURN: Duration = Duration::from_secs(10);
-const MAIL_ENGINE_LEASE: Duration = Duration::from_secs(30);
+const HEARTBEAT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -164,11 +162,9 @@ impl Server {
             let (app, stop) = (app.clone(), stop.clone());
             let stopped = stop.clone().cancelled_owned();
             parts.spawn(async move {
-                if wait_for_mail_turn(&app, &stop).await {
-                    let mut work = background_jobs(&app);
-                    work.push(mail_turn());
-                    jobs::run(app, work, stop).await;
-                }
+                let mut work = background_jobs(&app);
+                work.push(Job::new("heartbeat", HEARTBEAT, heartbeat));
+                jobs::run(app, work, stop).await;
                 stopped.await;
                 Ok(())
             });
@@ -200,44 +196,14 @@ impl Server {
     }
 }
 
-async fn hold_mail_engine(app: &App) -> sqlx::Result<bool> {
-    let held = sqlx::query(
-        "insert into mail_engine(id, engine, renewed_at) values (1, $1, now())
-         on conflict (id) do update set engine = excluded.engine, renewed_at = excluded.renewed_at
-         where mail_engine.engine = excluded.engine
-            or mail_engine.renewed_at < now() - make_interval(secs => $2)",
+async fn heartbeat(app: App) -> Result<u64> {
+    sqlx::query(
+        "insert into mail_engine(id, engine, renewed_at) values (1, 'rust', now())
+         on conflict (id) do update set engine = excluded.engine, renewed_at = excluded.renewed_at",
     )
-    .bind(MAIL_ENGINE)
-    .bind(MAIL_ENGINE_LEASE.as_secs_f64())
     .execute(&app.db)
     .await?;
-    Ok(held.rows_affected() == 1)
-}
-
-async fn wait_for_mail_turn(app: &App, stop: &CancellationToken) -> bool {
-    loop {
-        match hold_mail_engine(app).await {
-            Ok(true) => return true,
-            Ok(false) => tracing::warn!(
-                "the TypeScript engine is doing email work; set FLARE_MAIL_ENGINE=rust for the Flare worker"
-            ),
-            Err(error) => tracing::error!(%error, "could not take over email work"),
-        }
-        tokio::select! {
-            () = stop.cancelled() => return false,
-            () = tokio::time::sleep(MAIL_TURN) => {}
-        }
-    }
-}
-
-fn mail_turn() -> Job {
-    Job::until_stopped("mail-engine", MAIL_TURN, |app, stop| async move {
-        if !hold_mail_engine(&app).await? {
-            tracing::error!("the TypeScript engine took over email work; stopping");
-            stop.cancel();
-        }
-        Ok(0)
-    })
+    Ok(0)
 }
 
 pub fn background_jobs(app: &App) -> Vec<Job> {

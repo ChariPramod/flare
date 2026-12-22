@@ -34,17 +34,17 @@ static EMBEDDED: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
 });
 
 fn sensitive(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+    let name = name.to_ascii_lowercase().replace(['_', '-'], "");
     matches!(
         name.as_str(),
         "authorization"
             | "cookie"
-            | "set-cookie"
+            | "setcookie"
             | "pass"
             | "credentials"
             | "code"
             | "content"
-            | "mfa_code"
+            | "mfacode"
             | "source"
             | "uri"
     ) || [
@@ -52,14 +52,10 @@ fn sensitive(name: &str) -> bool {
         "secret",
         "token",
         "cipher",
-        "api_key",
-        "api-key",
         "apikey",
-        "private_key",
-        "recovery_codes",
-        "recovery-codes",
-        "subscriber_hash",
-        "subscriber-hash",
+        "privatekey",
+        "recoverycodes",
+        "subscriberhash",
     ]
     .iter()
     .any(|part| name.contains(part))
@@ -209,6 +205,33 @@ mod tests {
         );
         for name in ["uri", "recovery_codes", "mfa_code"] {
             assert_eq!(clean[name], MARKER, "{name}");
+        }
+    }
+
+    #[test]
+    fn names_are_known_in_every_spelling() {
+        for name in [
+            "subscriberHash",
+            "subscriber_hash",
+            "subscriber-hash",
+            "SUBSCRIBERHASH",
+            "SuBsCrIbEr_HaSh",
+            "privateKey",
+            "recoveryCodes",
+            "mfaCode",
+            "Set-Cookie",
+        ] {
+            assert_eq!(
+                redact(
+                    &json!({"subscriberId": "customer-17", "nested": [{name: "a3a3", "contentHash": "sum"}]})
+                ),
+                json!({"subscriberId": "customer-17", "nested": [{name: MARKER, "contentHash": "sum"}]})
+            );
+            let link = format!("https://inbox.example.com/s?{name}=a3a3&page=2&{name}=b4b4#top");
+            assert_eq!(
+                redact(&link.into()),
+                format!("https://inbox.example.com/s?{name}={MARKER}&page=2&{name}={MARKER}#top")
+            );
         }
     }
 

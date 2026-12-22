@@ -4,18 +4,22 @@ This document moved to [docs/product/inbound.md](product/inbound.md). Existing s
 
 Browse the [documentation index](README.md).
 
-# Inbound email
+# Received email
 
-[Open this section](product/inbound.md#inbound-email).
+[Open this section](product/inbound.md#received-email).
 
-## Durability and limits
+## Two ways in
 
-[Open this section](product/inbound.md#durability-and-limits).
+[Open this section](product/inbound.md#two-ways-in).
 
-## Retrieval and forwarding
+## What happens to a message
 
-[Open this section](product/inbound.md#retrieval-and-forwarding).
+[Open this section](product/inbound.md#what-happens-to-a-message).
 
-## Verification status
+## Reading it
 
-[Open this section](product/inbound.md#verification-status).
+[Open this section](product/inbound.md#reading-it).
+
+## Forwarding
+
+[Open this section](product/inbound.md#forwarding).

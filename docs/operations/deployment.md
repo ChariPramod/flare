@@ -1,75 +1,170 @@
 # Deployment, upgrades and recovery
 
+Flare needs one Linux host with Docker and Compose v2. The host runs `flare-server`, PostgreSQL, MinIO and the dashboard; Postal is optional. For a host that the internet can reach, follow the [staging runbook](staging/staging.md), which adds HTTPS and a firewall boundary to the steps here.
+
 ## Installation
 
-Use the pinned images and MinIO source commits in Compose; do not substitute `latest`. Install Docker with Compose v2 or newer, Node 22 and pnpm 10.32.1. Run `make setup` once in a new checkout; it refuses to overwrite existing secrets. Keep `.env`, `ops/certs`, and `ops/postal/config` outside Git and in the deployment secret store. Setup records the host UID/GID for the relay so its private bind-mounted TLS key remains readable without making it world-readable. Postal configuration is copied into a private Docker volume owned by the pinned image's UID 999; its application containers mount that copy read-only. Runtime Flare services execute Node directly, avoiding package-manager cache writes under a different UID. For an existing installation set `FLARE_UID` and `FLARE_GID` to the private key owner's numeric IDs, or supply a secret mount readable by the configured service user.
+```sh
+make setup
+make up
+make seed
+```
 
-Set strong independent Flare and Novu encryption/signing secrets, database passwords, object-store credentials, owner credentials and metrics token. Set browser/API/tracking URLs to their actual HTTPS origins. Configure only known ingress addresses in `TRUST_PROXY`. Terminate public HTTPS at your authenticated ingress; internal administration and database ports must stay private. The generated TLS certificate is for local development. Replace it with a certificate for the relay hostname and install its trust chain in Novu before sending production mail. Novu’s `NOVU_SAFE_OUTBOUND_ALLOW` contains only `flare-smtp-relay`, allowing that internal service through its connect-time address checks; do not replace it with a private-subnet wildcard. Generated relay credentials require STARTTLS.
+- `make setup` builds the server image and writes `.env` with new secrets and a certificate for this machine. It keeps every value that is already there and adds what is missing, so it is safe to run again.
+- `make up` builds the images, runs the migrations and starts everything. It returns when all services are healthy.
+- `make seed` creates the first organization, its owner, an API key and a sample domain from the `SEED_` settings. It changes nothing that exists.
 
-For staging, follow the [staging bootstrap sequence](staging/staging.md#secrets-and-internal-relay-trust) and use its canonical base/staging Compose file set on every operation, including the receiving override when enabled. Base-only Make commands below do not apply that ingress, CA or network configuration.
+The dashboard is at `http://localhost:3000`, the API at `http://localhost:4000` and its reference at `http://localhost:4000/reference`. Sign in with `SEED_OWNER_EMAIL` and `SEED_OWNER_PASSWORD` from `.env`.
 
-For the base local deployment, run `make up`, inspect health with `docker compose ps`, then `make seed`. Create the Novu organization and copy each environment's own API key into Flare Settings. Keep Development and Production credentials separate. Flare maps its public `smtp` integration to Novu’s native `nodemailer` provider. If upgrading from a checkpoint that created an engine provider literally named `smtp`, delete and recreate that integration through Flare so the old relay key is revoked. Re-run the non-destructive seed after configuring Novu to create its demo subscriber/workflow. Provision Postal or SES according to [email setup](../product/email-pipeline.md), and receiving routes according to [inbound setup](../product/inbound.md). Add the actual DNS records shown in Domains and wait for verified status. Do not manually mark domains verified.
+Before other people use it:
 
-The local MinIO images are built from pinned official source commits, including the upstream October 2025 security patch. Preserve the corresponding source/license obligations in your distribution. Validate the object-store backup and upgrade process against your deployed version. Compose is a single-host baseline; redundant databases, external object storage, resource limits and a tested failover plan are deployment decisions, not implied by a green local test.
+1. Set `PUBLIC_API_URL`, `TRACKING_URL` and `WEB_ORIGIN` to the real HTTPS addresses, and `TRUST_PROXY` to the address of your reverse proxy. [`.env.example`](../../.env.example) explains every setting.
+2. Put a certificate for the name in `MAIL_HELO_NAME` at `ops/certs/relay.crt` and `ops/certs/relay.key`. The one from setup is for this machine only. `FLARE_UID` and `FLARE_GID` are the user that owns the key.
+3. Set `FLARE_ACCOUNT_EMAIL_FROM`, so that invitations and password resets can be sent.
+4. Say how mail leaves in `MAIL_TRANSPORTS` and [approve the organization](../product/sender-reputation.md). Until then real mail is held.
+5. Keep `.env`, `ops/certs` and, with Postal, `ops/postal/config` in your secret store. Without `FLARE_ENCRYPTION_KEY` the stored secrets cannot be read.
+
+### What the internet may reach
+
+| Address on the API port                                   | Who may call it                                      |
+| --------------------------------------------------------- | ---------------------------------------------------- |
+| The API at the root and at `/v1`, `/inbox`, `/t` and `/i` | Everybody. Each call checks its own key or signature |
+| `/internal/metrics`                                       | Only your monitoring. The proxy must refuse it       |
+| `/health`, `/ready`, `/livez`, `/readyz`                  | Only the host and your monitoring                    |
+
+`/metrics` without `/internal` is a call of the public API: the email figures of a team. PostgreSQL, MinIO and the administration of Postal must stay private. The Caddy files in `ops/staging` apply these rules.
+
+### Postal
+
+Postal is off by default. To run it on the same host, set `COMPOSE_PROFILES=postal` in `.env`, then run:
+
+```sh
+bash ops/postal/setup.sh
+make up
+docker compose run --rm postal postal make-user
+```
+
+The script writes `ops/postal/config` and a key pair. Keep the setting in `.env`: every Compose command and the backup tool read it. Then follow [provider setup](../product/email-pipeline.md#provider-setup).
+
+### One process or two
+
+`flare-server serve` runs the API and the jobs. To put them on two machines, run `serve --no-worker` for the API and `worker` for the jobs, with the same `.env`. Several workers can share the work, because PostgreSQL decides who does a job. Each API process counts request limits for itself, so two of them allow twice the rate.
 
 ## Upgrade procedure
 
-1. Record the running Git commit, Compose image digests, migration list and provider configuration. Verify the new checkpoint's CI evidence and outstanding external checks.
-2. Take and verify an encrypted consistent backup as described below. Announce a maintenance window; stop new ingress submissions, then stop Flare workers/relay/API and Novu/Postal workers so snapshots do not race external sends.
-3. Check out the reviewed release. Preserve the existing secrets; never rerun setup over them. Build images, start database dependencies, then run `docker compose run --rm flare-migrate`. The migration runner holds an advisory lock, so only one runs at a time, and hashes applied files. Each file is one transaction. It waits at most one second for a busy table, lets other work through, and tries again for up to five minutes. Files that end in `.concurrent.sql` contain only `CREATE INDEX` statements and are built without blocking writes. If a file fails, the files before it stay applied: fix the cause and run the command again. Never edit an applied migration or delete its ledger entry to bypass a mismatch.
-4. Start the stack and inspect `/ready`, queue backlog, database migrations and provider connectivity. Run tenant-isolated smoke sends with fresh idempotency keys, confirm MIME and provider delivery separately, then reopen ingress. Test publication in Development before promoting selected resources.
-5. If schema changes were applied, do not assume an older binary can use the new database. Roll forward with a repair or restore the entire consistent backup into an isolated replacement deployment. Reconcile accepted/ambiguous operations before enabling delivery; a database rollback alone can resend already accepted provider work.
+These steps are for an installation that already runs `flare-server`. For an older one, see [the TypeScript version](#upgrade-from-the-typescript-version).
 
-### Populated upgrade and snapshot fallback acceptance
+1. Read the change log and take a [backup](recovery/backup-recovery.md).
+2. Check out the new release. Keep `.env`; `make setup` adds settings that are new.
+3. Run `make up`, or the same Compose files that you always use. `flare-migrate` runs first, and the server starts when it has finished.
+4. Check `docker compose ps`, send an email to yourself, and look at **Dead letters** in the dashboard.
 
-The disposable acceptance runner uses `scripts/acceptance/upgrade-rehearsal.sh` before normal application scenarios. It populates the committed `62aaa57` schema across two organizations and four environments, including versioned templates, pending/scheduled mail, active leases/provider correlation, terminal history, idempotency, preferences, workflows, automations, webhooks and broadcasts. A private pre-upgrade PostgreSQL dump is restored into a separate database after the first upgrade. Both databases run the real migration runner twice; original values, safe backfills, migration hashes, no-op reruns, tenant isolation and composite keys are verified. Dumps and row snapshots are removed on exit.
+Only one migration runs at a time. Each file is one transaction. It waits at most one second for a busy table, lets other work through, and tries again for up to five minutes. Files that end in `.concurrent.sql` only create indexes and do not block writes. When a file fails, the files before it stay applied: fix the cause and run the command again. Never change a file that has been applied; the server compares each one with what the database remembers.
 
-This rehearses recovery of a pre-upgrade database snapshot within one disposable PostgreSQL cluster. Roles and PostgreSQL version are shared with the source, no older application binary is started, and no delivery is resumed. It does not prove compatibility of old binaries with a new schema or safe rollback after external side effects. The final drill below independently restores all stores, roles and keys onto fresh volumes.
+A database never goes back to an older version. If the new release does not work, restore the backup with the release that made it.
+
+## Upgrade from the TypeScript version
+
+This is for v0.1.0-rc.1 and every later version that still had `flare-api`, `flare-worker` and Novu. Plan a maintenance window. The new version uses the same PostgreSQL, MinIO and Postal volumes.
+
+What is **not** carried over from Novu:
+
+- **Runs that Novu had started.** A delay or a digest that was waiting there is not sent.
+- **Runs that were still waiting to be handed to Novu.** They stay in the list and never start. Trigger them again if they still matter.
+- **The in-app inbox.** Old notifications and what people had read are gone; the inbox starts empty.
+- **Choices that people made inside the Novu inbox.** Preferences saved through Flare's API or dashboard are kept.
+- **Steps of old runs.** Flare still lists the runs with their payload and status.
+- **Providers that Flare does not have.** Their integrations stay in the list and cannot send. SMS works with Twilio and Plivo, push with Apple, and chat with Slack and Discord.
+
+Workflows, subscribers, topics, integrations, layouts, translations, emails, contacts, domains, API keys, users and settings are in Flare's own database and are kept.
+
+### 1. Prepare
+
+1. Stop triggering workflows and wait until the delays and digests you care about have ended.
+2. Look for variables that a payload may not contain. A missing variable now fails the step and names it. Write `{{ payload.name|default('there') }}` where it can be missing.
+3. If your product shows the Novu inbox, prepare its replacement: your server asks `GET /v1/subscribers/{id}/inbox-token` for a token, and the browser uses it with `/inbox/*`.
+
+### 2. Stop the old version and back up
+
+In the old checkout, with the Compose files you always use:
+
+```sh
+docker compose stop flare-worker flare-smtp-relay flare-api
+```
+
+Then take a backup with the **old** checkout: its `scripts/operations/backup.mjs` includes the Redis and MongoDB volumes. The new tool cannot restore backups of the old one. Keep the old checkout, its `.env` and its images until you are sure.
+
+### 3. Change the settings
+
+Check out the new release in the same directory, so that Compose finds the same volumes. Then change `.env`:
+
+| Old                                                                                        | New                                                                                                                   |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `TRANSPORT`, `TRANSPORT_PRIORITY`, `POSTAL_API_URL`, `POSTAL_API_KEY` and the AWS settings | One entry for each server in [`MAIL_TRANSPORTS`](../product/sender-reputation.md#configure-named-transport-instances) |
+| Mailpit for development                                                                    | `MAIL_DEFAULT_DELIVERY_MODE=capture`: the test inbox of the dashboard. Mailpit still works through `SMTP_HOST`        |
+| `SMTP_RELAY_PORT`, SMTP with an API key on port 2525                                       | Port **2587**, user `resend`, the API key as the password. Port 2525 now receives mail from the internet              |
+| Postal, always on                                                                          | `COMPOSE_PROFILES=postal` when you use it                                                                             |
+| `REDIS_URL`, `STORE_ENCRYPTION_KEY`, every `NOVU_` setting                                 | Remove them. The server ignores them and names them once when it starts                                               |
+
+Keep `FLARE_ENCRYPTION_KEY`, `JWT_SECRET`, `POSTGRES_PASSWORD` and the S3 settings as they are.
+
+With Postal, add `flare-server` to `allowed_request_destinations` in `ops/postal/config/postal.yml`, and change the address of its webhooks and HTTP endpoints from `http://flare-api:4000` to `http://flare-server:4000`.
+
+### 4. Start and check
+
+```sh
+make setup
+make up
+docker compose up -d --remove-orphans
+```
+
+`--remove-orphans` removes the containers of the old services and keeps their volumes. Then:
+
+1. `docker compose logs flare-migrate` names each migration it applied, and `docker compose ps` shows every service as healthy.
+2. Sign in, open **Domains**, and check that your domains are verified.
+3. Send an email to yourself, and trigger a workflow for a test subscriber.
+4. Open each workflow that sends email. It needs an email integration with the provider `smtp` and a `from` address on a verified domain.
+5. Point alerts at `flare-server:4000/internal/metrics`. The targets of the worker and the relay are gone; see [alerting](monitoring/alerting.md).
+
+### 5. Go back if you must
+
+Nothing deletes the old volumes, but the migrations have changed the database, and the old version was not made for it. To go back, stop the new version and restore the backup from step 2 with the old checkout. Mail that the new version has sent is not known to the restored one, so compare the two before you start its worker.
+
+When you are sure, delete what is left of the old services. This cannot be undone:
+
+```sh
+docker volume rm flare_redis-data flare_novu-mongo-data flare_novu-redis-data
+```
+
+The names start with the name of your Compose project.
 
 ## Backup and restore
 
-Use [the encrypted backup and isolated recovery runbook](recovery/backup-recovery.md) for the deployment CLI. Its first version collects cold named-volume snapshots after explicit maintenance and restores the exact store images on an internal network. It covers private configuration and Caddy state as well as the six stores; it never uploads off-host or resumes sending. The logical snapshot instructions below describe an alternative operational procedure and the existing disposable drill, not the CLI's file format. Use [tested alert rules](monitoring/alerting.md) and complete real notification/off-host recovery gates before the pilot.
+`scripts/operations/backup.mjs` stops the installation, copies its volumes and private files, and encrypts them. The [backup guide](recovery/backup-recovery.md) has the commands and explains how to restore without sending anything.
 
-Back up PostgreSQL (`pg_dump -Fc` for the Flare database), Novu MongoDB (consistent `mongodump`, including its database), Postal MariaDB (transactionally consistent dump), all MinIO buckets and object metadata, and each Redis AOF/volume when queues are quiescent. Store versioned snapshots under one backup ID with a manifest of timestamps, Git/image versions, migration hashes and object counts. Encrypt backups and retain the encryption keys separately with access recovery procedures. Database ciphertext is unusable without the exact Flare/Novu keys; TLS/DKIM/Postal signing secrets must be included in the protected secret backup.
+A copy of PostgreSQL alone is `docker compose exec -T postgres pg_dump -U flare -Fc flare`. It is not enough: MIME and attachments are in the object store, and stored secrets need `FLARE_ENCRYPTION_KEY`.
 
-For a consistent single-host backup, close ingress, stop producers and consumers, wait for active work to settle, then dump/copy all stores. An in-flight timeout is ambiguous even if a process stopped cleanly; preserve its record for provider reconciliation. Snapshot volumes using your storage driver's supported procedure rather than copying live database files. Never run `docker compose down -v` on a deployment you intend to retain.
+<a id="journaled-uploads-and-orphan-cleanup"></a>
 
-Restore into an isolated network/project with delivery egress disabled. Restore secrets and all stores from the same manifest, then restore database permissions and object ownership. Validate migrations, tenant counts, representative inbound attachments and signed outgoing MIME. Restore Redis if available; otherwise Flare's database pollers reconstruct supported work after startup. Novu/Postal have separate queue semantics: restore their own consistent stores and follow the pinned providers' recovery procedures. Inspect ambiguous sends and provider IDs before allowing any external egress. Complete a controlled delivery, inbound, preference and publication smoke test before switching traffic. Record restore time and observed data loss against your recovery objectives; no recovery-time objective is certified until this drill passes.
+## Files and their cleanup
 
-### Disposable restore acceptance
+Before Flare writes a file, it notes the name in the database. A file that no email or received message uses an hour later is deleted, and Flare tries again later in case a slow upload arrives after the first delete. Content also goes when the retention of an environment ends or when somebody erases it.
 
-`bash scripts/acceptance.sh` ends with an executable restore drill in `scripts/acceptance/restore.sh`. The helper requires the generated acceptance directory, its `FLARE_ACCEPTANCE=true` marker, and the matching disposable Compose project. It cannot be used against the ordinary `flare` deployment. It stops all application producers before collecting a PostgreSQL custom-format dump and roles, a Novu MongoDB archive, all Postal application databases, both Redis RDB snapshots, and a filesystem archive of the stopped MinIO volume. Private snapshots are removed on success and failure; they are never CI artifacts or console output.
+**The bucket must not keep old versions.** Flare deletes a file by its name and does not look at the versioning of the bucket. In a bucket with versioning, deleted content stays behind as an old version. Use a bucket without versioning, or add a lifecycle rule that expires old versions. The bucket that `make up` creates has no versioning.
 
-The drill restores into fresh volumes in a second Compose project whose network is `internal: true`, without exposed ports or application workers. It compares every PostgreSQL table's count/content hash, foreign keys, tenant policies, forced-RLS flags and grants; confirms the tenant role cannot see another organization's domains; decrypts restored DKIM and Novu credentials with the preserved keys; and resolves Flare workflow identifiers to their restored Novu environment/template records. Rollback-only tenant writes verify restored insert permissions and UUID defaults without retaining probe data; foreign-environment parent references must fail composite keys, and six resource tables receive behavioral isolation probes. It also compares MongoDB documents and indexes, deterministic Postal database dumps, binary object contents and S3 metadata in both buckets, and non-expiring canaries in both Redis stores (databases 0 and 2). Redis starts with AOF disabled to load the restored RDB, then enables AOF, persists its configuration, waits for the rewrite, and verifies the canaries again after restart. Redis snapshots include existing queue state, but canary checks do not certify every native queue's replay semantics. MinIO's volume copy preserves bucket metadata and historical object files; the logical comparison checks current visible objects.
-
-The printed elapsed time measures this small synthetic fixture, not a production recovery-time objective. A passing drill establishes restoration and data consistency for the pinned local stores; it does not establish encrypted off-host backup custody, secret-store disaster recovery, external-provider reconciliation, or safe reactivation of delivery after a real outage. Keep those deployment checks separate. The restored project never starts Flare/Novu/Postal delivery processes; run the operator smoke tests and reconcile ambiguous provider acceptance before enabling outbound delivery in a real recovery.
-
-The local Apple Silicon Mac passed the expanded drill on `2080fce` in 29 seconds, including Redis RDB-to-AOF conversion/restart. [CI 38940822774](https://github.com/ChariPramod/flare/actions/runs/38940822774) independently passed the same checkpoint in 47 seconds; see the [acceptance ledger](../development/acceptance.md) for the full measurements. The production infrastructure drill, encrypted off-host custody and provider reconciliation remain pending.
-
-### Journaled uploads and orphan cleanup
-
-New inbound raw/body/attachment and outbound attachment/MIME uploads are journaled by migration `0018`. Each upload intent commits through a separate bounded database pool before PUT. The owning transaction locks the intent through PUT and adoption with its resource reference. The worker checks up to ten due journal entries every minute, skips active locks and checks all committed inbound/outbound reference locations before deletion. No bucket listing or legacy-object discovery occurs.
-
-Cleanup requires `s3:GetBucketVersioning` in addition to normal object permissions. Enabled or suspended versioning, unavailable metadata and changed storage identities refuse deletion; admission can still proceed. Identity includes endpoint, region and bucket, never credentials. Restoring to a different endpoint/bucket therefore preserves old journal objects until an operator reviews namespace migration. Do not blindly rewrite identities or treat a fixture restore as proof of cleanup continuity.
-
-New intents wait one hour before inspection, referenced objects are reconsidered after one day, and tombstones are retried hourly indefinitely. A tombstone commits before DELETE and prevents key reuse. Retaining it matters because an upload accepted before a crash may finish after DELETE; client timeouts do not fence server-side writes. SQL, metadata and deletion calls are bounded; the ten-second batch budget is checked between entries, not a strict overall deadline. Each service may lazily use two extra database connections for upload intents; budget these separately from the main pool.
-
-The composite environment foreign key restricts hard tenant/environment deletion while journal entries exist. There is no automatic tombstone retirement or version-history cleanup. Legacy untracked objects remain outside collection. Plan retention and tenant retirement explicitly; never apply blanket age-only deletion or bucket-wide orphan scripts to active application storage.
+Flare needs permission to read, write and delete objects. It does not need `s3:GetBucketVersioning`. When you move to another endpoint or bucket, files that were waiting for cleanup in the old one stay there.
 
 ## Troubleshooting
 
-| Symptom                          | First checks                                                                                                      |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| GitHub shows 404                 | Open the public repository at `https://github.com/ChariPramod/flare`; no collaborator access is required          |
-| Dashboard cannot log in          | `/ready`, API proxy URL, seeded owner, auth rate limit and HTTPS cookie/origin settings                           |
-| API 429 or 503                   | Rate-limit headers; Redis availability. Do not bypass fail-closed limiting                                        |
-| SMTP authentication or TLS fails | Relay key scope/revocation, private-key file ownership, certificate hostname/trust chain; AUTH requires STARTTLS  |
-| Domain stays pending             | Required DNS records, selected resolver, TXT chunk parsing, DKIM value and MX target; poll backoff is intentional |
-| Workflow cannot reach Novu       | Environment API key, pinned engine health, integration credentials and durable run error                          |
-| Message sent but not delivered   | `sent` means provider acceptance. Inspect native delivery callbacks/provider records                              |
-| Ambiguous operation              | Stop retries; investigate by stable transaction/message ID. Never blind-redrive                                   |
-| Pending publication              | Inspect item progress and engine state; use retry/replacement controls after correcting the cause                 |
-| Object storage readiness fails   | Bucket initialization, endpoint, region and credentials. A healthy MinIO process alone is insufficient            |
-| Migration hash mismatch          | Restore the original applied file and add a new migration; do not rewrite history                                 |
-
-Use [reliability operations](reliability.md) for metrics/traces, dead letters, shutdown and retention. Request logs omit credentials and incoming MIME; still treat provider logs, traces and backup files as confidential. Export sanitized diagnostics with request/operation IDs rather than copying secrets or raw email content into issue trackers.
+| Symptom                                      | Check first                                                                                                |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| The server does not start                    | `docker compose logs flare-server`. It names the setting that is missing or wrong                          |
+| Nobody can sign in                           | `WEB_ORIGIN` must be the exact address in the browser. `curl http://localhost:4000/ready` must say `ready` |
+| The API answers 429                          | The limit of the API key, in the `RateLimit-` headers                                                      |
+| SMTP refuses the password                    | User `resend`, the API key as the password, STARTTLS on port 2587                                          |
+| A domain stays pending                       | `flare domains dns example.com` shows each record and what is wrong with it                                |
+| Emails are held                              | The reason is on the email. Usually the organization is not approved, or the limit is reached              |
+| A workflow step fails                        | Open the run: every step shows its error. A missing variable is named                                      |
+| An email failed with an unknown outcome      | The mail server may have accepted it. Look there before you send it again                                  |
+| `/ready` says `unavailable`                  | The database or the object store does not answer                                                           |
+| A migration has changed since it was applied | Put the original file back and write a new migration                                                       |

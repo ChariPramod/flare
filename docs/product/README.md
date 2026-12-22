@@ -1,21 +1,19 @@
 # Product guides
 
-Start with the [website and backend guide](website-and-backend-guide.md). It maps the sidebar, roles, common journeys, backend services and the distinction between received email and a subscriber's in-app Inbox.
+Start with the [website and backend guide](website-and-backend-guide.md). It shows every page of the dashboard and what is behind it.
 
-| Area                                                                           | Guide                                              |
-| ------------------------------------------------------------------------------ | -------------------------------------------------- |
-| Dashboard, authentication and workflow canvas                                  | [Dashboard](dashboard.md)                          |
-| Campaigns view, Home, contacts, the visual editor, results and A/B tests       | [Campaign console](campaign-console.md)            |
-| Outbound email, domains, attachments and delivery outcomes                     | [Email pipeline](email-pipeline.md)                |
-| Rust server: Resend-compatible API, test inbox, live monitoring and SMTP       | [Rust email platform](rust-email-platform.md)      |
-| Operator approval, quotas, routes, sender readiness and protected suppressions | [Sender reputation controls](sender-reputation.md) |
-| Contacts, preferences, templates and broadcasts                                | [Audience](audience.md)                            |
-| Durable contact sequences, waits and event recovery                            | [Automations](automations.md)                      |
-| Received MIME, attachments and forwarding                                      | [Inbound email](inbound.md)                        |
-| Versioned layouts and locale dictionaries                                      | [Layouts and translations](content.md)             |
-| Promoting workflows and pinned dependencies to Production                      | [Publication](publication.md)                      |
-| Webhook delivery/replay, request logs and metrics                              | [Product operations](operations.md)                |
+| Area                                                            | Guide                                                   |
+| --------------------------------------------------------------- | ------------------------------------------------------- |
+| Sign-in, sessions and the workflow editor                       | [Dashboard](dashboard.md)                               |
+| Campaigns view, contacts, the visual editor, results, A/B tests | [Campaign console](campaign-console.md)                 |
+| The API for developers, test inbox, live events, SMTP           | [Email platform](rust-email-platform.md)                |
+| How an email is accepted, signed, sent and repeated             | [Email pipeline](email-pipeline.md)                     |
+| Approval, limits, transports, evidence, suppressions            | [Sending approval and reputation](sender-reputation.md) |
+| Contacts, imports, preferences, templates, campaigns            | [Audience](audience.md)                                 |
+| Sequences of emails and waits for a contact                     | [Automations](automations.md)                           |
+| Receiving email and forwarding it                               | [Received email](inbound.md)                            |
+| Layouts and languages of workflow emails                        | [Layouts and translations](content.md)                  |
+| Copying work from Development to Production                     | [Publishing](publication.md)                            |
+| Webhooks, request logs and metrics                              | [Webhooks, logs and metrics](operations.md)             |
 
-These guides own user-visible behavior and its API semantics. **Product operations** means the Webhooks, Logs and Metrics features; host administration, backups, alerts and deployment live in the separate [operations runbooks](../operations/README.md).
-
-Check [current progress](../../PROGRESS.md) and [acceptance evidence](../development/acceptance.md) for the tested revision and outstanding gates. A verified domain is not operator approval, provider acceptance is not delivery, and a local fixture pass is not real-provider evidence. See the [sender guide](sender-reputation.md) before enabling outbound traffic.
+How to run a server is in [operations](../operations/README.md). What has been tested is in [acceptance](../development/acceptance.md).

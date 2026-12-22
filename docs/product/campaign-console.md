@@ -9,7 +9,7 @@ The sidebar has a switch between **Campaigns** and **Developer**. Everyone start
 | View      | Menu                                                                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Campaigns | Home, Campaigns, Contacts, Templates, Automations, Results; then Domains, Sent emails, Suppressions and Test inbox; then Team and Settings |
-| Developer | Every page: workflows, subscribers, the email pages, monitoring, alerts, webhooks, logs, API keys, environments, bridge, team and settings |
+| Developer | Every page: workflows, subscribers, the email pages, monitoring, alerts, webhooks, logs, API keys, environments, team and settings         |
 
 The view is not a permission. No address changed, old links open in either view, and page search (`Ctrl K` or `⌘K`) finds every page from both. Roles decide what a person may change: a viewer can read everything and change nothing. The role stored as `developer` is shown as "Editor".
 
@@ -50,7 +50,7 @@ Saving a draft that a colleague changed in the meantime is refused with a messag
 
 ### A/B tests
 
-**Test different subjects and send the best one** sends each version to part of the audience, waits, then sends the winner to everyone else. Choose the share of the audience that takes part, whether opens or clicks decide, and how long to wait. A/B tests run on the Rust engine only: with `FLARE_MAIL_ENGINE=typescript` the option is hidden and scheduling one answers 409. A test is refused when tracking for its deciding metric is off on the sending domain.
+**Test different subjects and send the best one** sends each version to part of the audience, waits, then sends the winner to everyone else. Choose the share of the audience that takes part, whether opens or clicks decide, and how long to wait. A test is refused when tracking for its deciding metric is off on the sending domain.
 
 A `PATCH` that leaves out `variants` keeps the test; `variants: []` removes it.
 

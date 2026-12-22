@@ -50,7 +50,6 @@ type Health = {
     }[];
   };
 };
-const engines: Record<string, string> = { rust: 'Rust engine', typescript: 'TypeScript engine' };
 const transportStates: Record<TransportState, [string, Tone]> = {
   working: ['Working', 'sage'],
   degraded: ['Some failures', 'amber'],
@@ -112,7 +111,7 @@ export function OperatorHealth() {
 
 function Details({ health }: { health: Health }) {
   const { engine, mail, webhooks, received, transports, alerts } = health;
-  const name = engine && (engines[engine.engine] ?? engine.engine);
+  const name = engine && (engine.engine === 'rust' ? 'Rust engine' : engine.engine);
   const running = engine && (
     <>
       <strong>{name}</strong> is doing email work. Last renewed at{' '}

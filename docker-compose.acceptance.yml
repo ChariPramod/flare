@@ -1,46 +1,31 @@
-# Used only by scripts/acceptance.sh in a disposable generated directory.
 services:
+  fixtures:
+    image: node:22.23.3-bookworm-slim
+    command: [node, /acceptance/fixtures.mjs, '4100', '5353']
+    init: true
+    volumes: ['./scripts/acceptance:/acceptance:ro']
+    ports:
+      - '127.0.0.1:4000:4000'
+      - '127.0.0.1:2525:2525'
+      - '127.0.0.1:2587:2587'
+      - '127.0.0.1:4100:4100'
+    networks:
+      default:
+        aliases: [flare-server]
+    healthcheck:
+      test: [CMD, node, -e, 'fetch("http://localhost:4100/health").then(r=>process.exit(r.ok?0:1))']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  mailpit:
+    command: ['--max', '5000']
+  flare-server:
+    network_mode: service:fixtures
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgres://flare:${POSTGRES_PASSWORD}@postgres:5432/${ACCEPTANCE_DATABASE:-flare}
+    depends_on:
+      fixtures: { condition: service_healthy }
   flare-web:
     environment:
       FLARE_BROWSER_TRANSFERS: 'true'
-  mailpit:
-    # Keep the longest bounded soak's receipts for independent duplicate checks.
-    command: ['--max', '5000']
-  acceptance-dns:
-    image: coredns/coredns:1.12.4
-    command: [-conf, /zones/Corefile]
-    volumes: ['./acceptance/dns:/zones:ro']
-    networks:
-      default: { ipv4_address: 172.29.250.53 }
-  flare-api:
-    environment:
-      FLARE_DASHBOARD_INBOX_WS: 'true'
-      NOVU_WS_URL: http://novu-ws:3002
-    # Test fixtures and zone files exist only in the disposable acceptance checkout.
-    volumes:
-      [
-        './acceptance:/acceptance',
-        './ops/postal/config/signing.key:/acceptance-postal.key:ro',
-        './ops/certs/relay.crt:/app/ops/certs/relay.crt:ro',
-        './ops/certs/relay.key:/app/ops/certs/relay.key:ro',
-      ]
-    user: root
-  postal:
-    volumes:
-      - ./acceptance:/acceptance:ro
-      - ./scripts/acceptance/postal-native.rb:/acceptance-postal-native.rb:ro
-  flare-migrate:
-    volumes: ['./acceptance:/acceptance']
-  novu-api:
-    environment:
-      NOVU_SAFE_OUTBOUND_ALLOW: flare-smtp-relay,flare-api
-  novu-worker:
-    environment:
-      NOVU_SAFE_OUTBOUND_ALLOW: flare-smtp-relay,flare-api
-  flare-worker:
-    depends_on:
-      acceptance-dns: { condition: service_started }
-networks:
-  default:
-    ipam:
-      config: [{ subnet: 172.29.250.0/24 }]
