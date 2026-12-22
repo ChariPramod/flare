@@ -71,7 +71,7 @@ export const sections: Section[] = [
   {
     id: 'data',
     title: 'Data',
-    description: 'Tables, lists and stat tiles.',
+    description: 'Tables, filters and lists.',
     Icon: Table2,
     Component: dynamic(() => import('./data')),
   },

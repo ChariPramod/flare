@@ -1,5 +1,16 @@
-import { Coming } from '../specimen';
+import { TooltipProvider } from '../../../components/ds/tooltip';
+import { DataFilters } from './data-filters';
+import { DataLists } from './data-lists';
+import { DataSecret } from './data-secret';
+import { DataTables } from './data-tables';
 
 export default function Data() {
-  return <Coming>Coming: table, list, stat tile and pagination.</Coming>;
+  return (
+    <TooltipProvider>
+      <DataTables />
+      <DataFilters />
+      <DataLists />
+      <DataSecret />
+    </TooltipProvider>
+  );
 }

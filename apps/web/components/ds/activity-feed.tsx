@@ -1,8 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, useState, type ComponentProps, type ReactNode } from 'react';
+import { useId, type ComponentProps, type ReactNode } from 'react';
 import styles from './activity-feed.module.css';
+import { hasLeft, useLiveRows, type LivePhase } from './live-rows';
+import live from './live-rows.module.css';
 
 export type ActivityItem = {
   id: string;
@@ -19,22 +21,26 @@ export type ActivityFeedProps = Omit<ComponentProps<'div'>, 'children'> & {
   groups: ActivityGroup[];
 };
 
+const flatten = (groups: ActivityGroup[]) =>
+  groups.flatMap(({ label, items }) => items.map((item) => ({ ...item, group: label })));
+
 export function ActivityFeed({ groups, className = '', ...rest }: ActivityFeedProps) {
   const id = useId();
-  const [first] = useState(
-    () => new Set(groups.flatMap((group) => group.items.map((item) => item.id))),
-  );
+  const { rows, drop } = useLiveRows(groups, flatten);
+  const labels = [...new Set(rows.map(({ item }) => item.group))];
   return (
     <div {...rest} data-slot="activity-feed" className={`${styles.feed} ${className}`}>
-      {groups.map((group, index) => (
-        <div key={group.label} data-slot="activity-group">
+      {labels.map((label, index) => (
+        <div key={label} data-slot="activity-group">
           <h3 id={`${id}-${index}`} className={styles.label}>
-            {group.label}
+            {label}
           </h3>
           <ul aria-labelledby={`${id}-${index}`} className={styles.list}>
-            {group.items.map((item) => (
-              <ActivityRow key={item.id} {...item} arrived={!first.has(item.id)} />
-            ))}
+            {rows
+              .filter(({ item }) => item.group === label)
+              .map(({ item, phase }) => (
+                <ActivityRow key={item.id} {...item} phase={phase} onLeft={() => drop(item.id)} />
+              ))}
           </ul>
         </div>
       ))}
@@ -49,11 +55,12 @@ function ActivityRow({
   dateTime,
   failed,
   href,
-  arrived,
-}: ActivityItem & { arrived: boolean }) {
+  phase,
+  onLeft,
+}: ActivityItem & { phase: LivePhase; onLeft: () => void }) {
   const content = (
     <>
-      {arrived && <span aria-hidden="true" data-reduced="fade" className={styles.tint} />}
+      {phase === 'arrived' && <span aria-hidden="true" data-reduced="fade" className={live.tint} />}
       <span aria-hidden="true" className={styles.icon}>
         {icon}
       </span>
@@ -69,11 +76,13 @@ function ActivityRow({
     <li
       data-slot="activity-item"
       data-failed={failed || undefined}
-      data-arrived={arrived || undefined}
+      data-live={phase}
       data-reduced="fade"
-      className={styles.item}
+      inert={phase === 'leaving'}
+      className={`${live.row} ${styles.item}`}
+      onAnimationEnd={(event) => hasLeft(event) && onLeft()}
     >
-      <div className={styles.clip}>
+      <div className={live.clip}>
         {href === undefined ? (
           <div className={styles.row}>{content}</div>
         ) : (

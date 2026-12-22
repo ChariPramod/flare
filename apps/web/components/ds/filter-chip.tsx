@@ -3,7 +3,9 @@
 import { X } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import styles from './filter-chip.module.css';
+import { Menu, MenuContent, MenuTrigger } from './menu';
 import { formatNumber } from './motion';
+import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { useChosen } from './use-chosen';
 
 export function FilterChip({
@@ -46,27 +48,108 @@ export function FilterChip({
   );
 }
 
+type PartEditor = {
+  label: string;
+  menu?: ReactNode;
+  form?: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+};
+
+function Part({
+  name,
+  editor,
+  children,
+}: {
+  name: 'field' | 'operator' | 'value';
+  editor?: PartEditor;
+  children: ReactNode;
+}) {
+  if (!editor) {
+    return (
+      <span data-slot={`filter-${name}`} data-part={name} className={styles.part}>
+        {children}
+      </span>
+    );
+  }
+  const { label, menu, form, open, onOpenChange, onCloseAutoFocus } = editor;
+  const button = (
+    <button
+      type="button"
+      data-slot={`filter-${name}`}
+      data-part={name}
+      aria-label={label}
+      className={styles.part}
+    >
+      {children}
+    </button>
+  );
+  if (form) {
+    return (
+      <Popover open={open} onOpenChange={onOpenChange}>
+        <PopoverTrigger asChild>{button}</PopoverTrigger>
+        <PopoverContent aria-label={label} className={styles.form}>
+          {form}
+        </PopoverContent>
+      </Popover>
+    );
+  }
+  return (
+    <Menu open={open} onOpenChange={onOpenChange}>
+      <MenuTrigger asChild>{button}</MenuTrigger>
+      <MenuContent className={styles.menu} onCloseAutoFocus={onCloseAutoFocus}>
+        {menu}
+      </MenuContent>
+    </Menu>
+  );
+}
+
 export function AppliedFilter({
   name,
+  icon,
+  operator,
+  editors = {},
+  arrived = false,
   onRemove,
   className = '',
   children,
   ...rest
-}: ComponentProps<'span'> & { name: string; onRemove: () => void }) {
+}: ComponentProps<'span'> & {
+  name: string;
+  icon?: ReactNode;
+  operator?: ReactNode;
+  editors?: Partial<Record<'field' | 'operator' | 'value', PartEditor>>;
+  arrived?: boolean;
+  onRemove: () => void;
+}) {
   return (
     <span
+      role="group"
+      aria-label={`${name} filter`}
       data-slot="applied-filter"
+      data-arrived={arrived || undefined}
+      data-reduced="fade"
       {...rest}
-      className={`${styles.chip} ${styles.applied} ${className}`}
+      className={`${styles.applied} ${className}`}
     >
-      <span className={styles.words}>
-        <span className={styles.name}>{name}</span>
-        {children}
-      </span>
+      <Part name="field" editor={editors.field}>
+        {icon && <span className={styles.icon}>{icon}</span>}
+        {name}
+      </Part>
+      {operator && (
+        <Part name="operator" editor={editors.operator}>
+          {operator}
+        </Part>
+      )}
+      <Part name="value" editor={editors.value}>
+        <span className={styles.cut}>{children}</span>
+      </Part>
       <button
         type="button"
+        data-slot="filter-remove"
         aria-label={`Remove the ${name} filter`}
-        className={`pressable ${styles.remove}`}
+        className={`${styles.part} ${styles.remove}`}
         onClick={onRemove}
       >
         <X size={14} aria-hidden="true" />
