@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { openPageGroup, startInDeveloperView } from './workspace-view';
 import { textContrast } from './contrast';
 import { fixtureUrl, webUrl } from './origins';
+import { answerReceivedSearch } from './sending-fixture.js';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -60,22 +61,16 @@ test('Overview shows organization allowance, sender blockers and retained messag
     '0 of 1 sending domains pass Development checks',
   );
   await expect(page.getByRole('region', { name: 'Sender readiness', exact: true })).toContainText(
-    'They do not establish Production readiness or verify real-world delivery.',
+    'Emails from a domain that is not ready are refused or wait on hold.',
   );
-  const feedback = page.getByRole('region', { name: 'Recipient feedback', exact: true });
-  await expect(feedback).toContainText('Unknown bounce outcomes');
-  await expect(feedback).toContainText('No recorded feedback is not proof of delivery');
   const attention = page.getByRole('region', { name: 'Needs attention', exact: true });
-  await expect(attention).toContainText('Latest 100 emails · selected environment');
-  await expect(attention).toContainText('Held: sending not approved');
-  await expect(attention).toContainText(
-    'Review delivery details before retrying; provider acceptance may be uncertain.',
-  );
+  await expect(attention).toContainText('Emails of the latest 100 that did not arrive');
+  await expect(attention).toContainText('On hold');
   await page.screenshot({ path: testInfo.outputPath('overview-desktop.png'), fullPage: true });
   await attention.getByRole('link', { name: /Held policy fixture/ }).click();
   await expect(page).toHaveURL(new RegExp(`/emails/${id}$`));
   await expect(page.getByRole('region', { name: 'Email on hold', exact: true })).toContainText(
-    'Next eligibility check',
+    'Flare checks again',
   );
 });
 
@@ -284,13 +279,16 @@ test('received messages use server pagination and forwarding state survives inde
   await expect(messages.locator('tbody tr')).toHaveCount(11);
   await expect(forwarding.locator('tbody tr')).toHaveCount(1);
 
-  const urlBeforeLocalSearch = page.url();
+  await answerReceivedSearch(page);
   await page
-    .getByRole('searchbox', { name: 'Search this page…', exact: true })
+    .getByRole('searchbox', { name: 'Search received email…', exact: true })
     .fill('Received 061');
   await expect(messages.locator('tbody tr')).toHaveCount(1);
   await expect(forwarding.locator('tbody tr')).toHaveCount(1);
-  expect(page.url()).toBe(urlBeforeLocalSearch);
+  const address = new URL(page.url()).searchParams;
+  expect(address.get('q')).toBe('Received 061');
+  expect(address.has('page')).toBe(false);
+  expect(address.get('forwarding_q')).toBe('forward-31');
 });
 
 test('table sorting announces its direction and remains keyboard accessible', async ({
@@ -322,7 +320,9 @@ test('ambiguous provider acceptance remains visible without cancellation or rese
   const { id } = await result.json();
   await login(page);
   await page.goto(`/emails/${id}`);
-  await expect(page.getByText('Provider acceptance is uncertain', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('This email may have arrived, nobody can tell', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('postal · ambiguous', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cancel email', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Update schedule', exact: true })).toHaveCount(0);
@@ -341,7 +341,7 @@ test('one recipient bounce does not conceal another recipient’s ambiguous acce
   await page.goto(`/emails/${id}`);
   await expect(
     page.getByRole('region', { name: 'Uncertain email acceptance', exact: true }),
-  ).toContainText('Provider acceptance is uncertain');
+  ).toContainText('This email may have arrived, nobody can tell');
   await expect(page.getByText('postal · ambiguous', { exact: true })).toBeVisible();
   const recipients = page.getByRole('region', { name: 'Recipients', exact: true });
   await expect(

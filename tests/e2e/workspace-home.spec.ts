@@ -56,14 +56,14 @@ test('the address of the old bridge page opens Environments', async ({ page }) =
   await expect(page).toHaveURL(/\/environments$/);
   await expect(page.getByRole('heading', { name: 'Environments', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Configure/ })).toHaveCount(0);
-  const card = (name: string) => page.getByRole('region', { name, exact: true });
-  await expect(card('Development')).toContainText('All go to qa@example.test');
-  await expect(card('Development')).toContainText('Active API keys3');
-  await expect(card('Production')).toContainText('Emails go to their real recipients.');
-  await expect(card('Production')).toContainText('Verified domains2');
-  await expect(card('Production').getByRole('link')).toHaveCount(0);
-  await card('Development').getByRole('link', { name: 'Change delivery mode' }).click();
-  await expect(page).toHaveURL(/\/settings$/);
+  const compared = page.getByRole('region', { name: 'Side by side' });
+  const row = (name: RegExp) => compared.getByRole('row', { name });
+  await expect(row(/^Delivery mode/)).toContainText('Redirect to qa@example.test');
+  await expect(row(/^Delivery mode/)).toContainText('Live: real recipients');
+  await expect(row(/^Active API keys/)).toContainText('3');
+  await expect(row(/^Domains/)).toContainText('3, 2 verified');
+  await compared.getByRole('link', { name: 'Delivery mode' }).click();
+  await expect(page).toHaveURL(/\/settings\/sending$/);
 });
 
 test('the setup strip says what is done, what is next, and leaves when all is done', async ({
@@ -144,7 +144,9 @@ test('the setup strip says what is done, what is next, and leaves when all is do
     `/broadcasts/${launched}`,
   );
   await expect(
-    page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Broken' }) }),
+    page
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('link', { name: 'Broken', exact: true }) }),
   ).toContainText('Failed');
   await expect(page.getByRole('region', { name: 'Sending', exact: true })).toHaveCount(0);
   await expect(setup).toHaveCount(0);
@@ -160,7 +162,7 @@ test('test mode is announced on Home with a way to change it', async ({ page }) 
   await expect(banner).toContainText('captured, not delivered');
   await expect(banner.getByRole('link', { name: 'Change delivery mode' })).toHaveAttribute(
     'href',
-    '/settings',
+    '/settings/sending',
   );
   settings = { delivery_mode: 'redirect', redirect_to: 'qa@example.test' };
   await page.reload();
@@ -295,7 +297,7 @@ test('a paused client reads why on Home and in Settings, and nothing else', asyn
   await login(page);
   const reason = 'Reason: Recipient feedback requires review';
   await expect(page.getByRole('region', { name: 'Sending', exact: true })).toContainText(reason);
-  await page.goto('/settings');
+  await page.goto('/settings/sending');
   await expect(page.getByRole('region', { name: 'Sending is paused' })).toContainText(reason);
 });
 

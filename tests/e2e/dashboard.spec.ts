@@ -44,7 +44,7 @@ test('enrolls MFA, shows recovery codes once, requires recovery on login and cle
   page,
 }) => {
   await login(page);
-  await page.goto('/settings');
+  await page.goto('/settings/security');
   await turnOnTwoFactor(page);
   await turnOffTwoFactor(page);
   await turnOnTwoFactor(page);
@@ -62,7 +62,7 @@ test('enrolls MFA, shows recovery codes once, requires recovery on login and cle
   await page.getByLabel('Recovery code', { exact: true }).fill('browser-recovery-one');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
-  await page.goto('/settings');
+  await page.goto('/settings/security');
   await turnOffTwoFactor(page);
 });
 test('sign in, create and edit a workflow, trigger it, and inspect activity', async ({ page }) => {
@@ -252,7 +252,10 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   await expect(page.getByRole('heading', { name: 'Save your signing secret' })).toBeVisible();
   await expect(page.locator('[data-slot="secret-value"]')).toContainText('whsec_');
   await page.getByRole('button', { name: 'I’ve saved it' }).click();
-  await page.getByRole('link', { name: /Production receiver/ }).click();
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: /Production receiver/ })
+    .click();
   await expect(page.getByRole('heading', { name: 'Production receiver' })).toBeVisible();
   await page.getByRole('button', { name: 'Send test', exact: true }).click();
   await page.getByRole('button', { name: 'Send test event', exact: true }).click();
@@ -292,7 +295,7 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   await expect(page.getByText('Bounce rate exceeds 4%.')).toBeVisible();
   await expect(
     page.getByRole('group', { name: 'Totals' }).locator('[data-slot="card"]').first(),
-  ).toHaveText('Accepted messages12');
+  ).toHaveText('Sent12');
   const first = await initialMetrics;
   const firstTo = new URL(first.url()).searchParams.get('to');
   const refreshed = page.waitForResponse(
@@ -531,7 +534,8 @@ test('layout versions and translation dictionary import/export', async ({ page }
   });
   await expect(french).toHaveValue('Bonjour');
   const downloaded = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export JSON', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Export JSON', exact: true }).click();
   expect((await downloaded).suggestedFilename()).toBe('localized-welcome.fr_FR.json');
 });
 
@@ -561,12 +565,16 @@ test('inspects a failed operation and redrives it through the API', async ({ pag
   await login(page);
   await openPage(page, 'Monitoring', 'Dead letters');
   await expect(page.getByRole('heading', { name: 'Dead letters', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'workflow · 00000000' }).click();
-  await expect(page.getByRole('dialog').getByText('The provider is not configured')).toBeVisible();
+  const failed = page.getByRole('main').getByRole('button', { name: /^Notification/ });
+  await failed.click();
+  await expect(
+    page.getByRole('dialog').getByText('The provider is not configured', { exact: true }),
+  ).toBeVisible();
   await page.screenshot({ path: 'test-results/dead-letter-recovery.png', fullPage: true });
-  await page.getByRole('button', { name: 'Redrive operation', exact: true }).click();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
-  await expect(page.getByRole('button', { name: 'workflow · 00000000' })).toBeHidden();
+  await expect(failed).toBeHidden();
+  await expect(page.getByText('Nothing has failed')).toBeVisible();
 });
 
 test('lets an owner explicitly delegate publication when creating a full-access key', async ({

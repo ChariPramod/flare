@@ -32,6 +32,11 @@ async function editor(page: Page) {
   await form.getByLabel('Email subject', { exact: true }).fill('Hi {{first_name}}');
   return form;
 }
+async function duplicateAsDraft(page: Page) {
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Duplicate as draft', exact: true }).click();
+}
+
 test.beforeEach(async ({ request }) => {
   await request.post(`${fixtureUrl}/reset`);
 });
@@ -170,7 +175,7 @@ test('duplicating a scheduled campaign only saves a new idempotent draft and lea
     data: { scheduled_at: new Date(Date.now() + 3600000).toISOString() },
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Duplicate as draft', exact: true }).click();
+  await duplicateAsDraft(page);
   const copy = page.getByRole('region', { name: 'Duplicate campaign', exact: true });
   await copy.getByRole('button', { name: 'Edit name', exact: true }).click();
   await expect(copy.getByLabel('Campaign name', { exact: true })).toHaveValue(
@@ -190,7 +195,7 @@ test('duplicating a scheduled campaign only saves a new idempotent draft and lea
   await saveDraft(page);
   await expect(page.locator('[data-slot="banner-body"][data-tone="red"]')).toBeVisible();
   await copy.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('button', { name: 'Duplicate as draft', exact: true }).click();
+  await duplicateAsDraft(page);
   await copy.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Studio update — copy', exact: true }),

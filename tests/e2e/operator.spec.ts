@@ -127,7 +127,7 @@ test('viewer can inspect sending restrictions and held email without operator co
   await page.getByRole('link', { name: 'Held policy fixture' }).click();
   await expect(page).toHaveURL(new RegExp(`/emails/${id}$`));
   await expect(page.getByRole('region', { name: 'Email on hold' })).toContainText(
-    'Next eligibility check',
+    'Flare checks again',
   );
   await expect(page.getByText('Transactional', { exact: true })).toBeVisible();
   await expect(page.getByText(/Revision 2/)).toBeVisible();
@@ -183,7 +183,8 @@ test('owner can cancel an unsent held email without changing sending approval', 
   const { id } = await fixture.json();
   await login(page);
   await page.goto(`/emails/${id}`);
-  await page.getByRole('button', { name: 'Cancel email', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Cancel email', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('Cancel held email?');
   await dialog.getByRole('button', { name: 'Cancel email', exact: true }).click();

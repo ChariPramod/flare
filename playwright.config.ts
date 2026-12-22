@@ -1,5 +1,6 @@
 import { defineConfig } from '@playwright/test';
 import { fixtureUrl, webPort, webUrl } from './tests/e2e/origins';
+import { tourSeen } from './tests/e2e/workspace-view';
 const start = `pnpm --filter @flare/web start --port ${webPort}`;
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -15,6 +16,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     viewport: { width: 1440, height: 960 },
+    storageState: { cookies: [], origins: [{ origin: webUrl, localStorage: [tourSeen] }] },
   },
   webServer: [
     {

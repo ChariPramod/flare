@@ -268,21 +268,19 @@ test('alert rules can be created, changed and deleted', async ({ page, request }
 
 test('the delivery mode changes only after confirmation', async ({ page, request }) => {
   await start(page, request);
-  await page.goto('/settings');
+  await page.goto('/settings/sending');
   const panel = page.getByRole('region', { name: 'Delivery mode' });
   const save = panel.getByRole('button', { name: 'Save delivery mode' });
   await expect(panel).toContainText('Where emails from Development go');
   await expect(panel.getByLabel(/^Capture/)).toBeChecked();
   await expect(save).toBeDisabled();
   await panel.getByLabel(/^Redirect/).check();
-  await expect(save).toBeDisabled();
-  await panel.getByLabel('Send every email to').fill('nobody@invalid');
+  await save.click();
+  await expect(panel.getByText('Enter the address that gets every email.')).toBeVisible();
+  await panel.getByLabel('Send every email to').fill('nobody@invalid.test');
   await save.click();
   await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByRole('alertdialog').getByRole('alert')).toHaveText(
-    'Invalid `redirect_to` field. Use an address you read.',
-  );
-  await page.getByRole('button', { name: 'Keep it' }).click();
+  await expect(panel.getByText(/^Invalid redirect_to field\./)).toBeVisible();
   await panel.getByLabel('Send every email to').fill('dev@acme.test');
   await save.click();
   await expect(page.getByRole('alertdialog')).toContainText('instead of its real recipients');
@@ -315,9 +313,9 @@ test('a viewer can read everything and change nothing', async ({ page, request }
     page.getByText('Verifying and changing this domain needs the editor, admin or owner role.'),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rotate DKIM key' })).toHaveCount(0);
-  await page.goto('/settings');
+  await page.goto('/settings/sending');
   await expect(page.getByRole('radio', { name: /^Live/ })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Save delivery mode' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Save delivery mode' })).toHaveCount(0);
 });
 
 test('without the Rust engine new pages say so and existing pages stay as they were', async ({
@@ -335,8 +333,8 @@ test('without the Rust engine new pages say so and existing pages stay as they w
     await expect(page.getByText('The Rust email engine is not running')).toBeVisible();
     await expect(page.locator('.error-box')).toHaveCount(0);
   }
-  await page.goto('/settings');
-  await expect(page.getByRole('heading', { name: 'Profile' })).toBeVisible();
+  await page.goto('/settings/sending');
+  await expect(page.getByRole('heading', { name: 'Sending', exact: true, level: 2 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Delivery mode' })).toHaveCount(0);
   await page.goto(`/domains/${platformIds.domain}`);
   await expect(page.getByRole('button', { name: 'Copy dkim record' })).toBeVisible();

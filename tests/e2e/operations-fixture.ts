@@ -15,6 +15,8 @@ export const operationsIds = {
   worked: id('0c3'),
   later: id('0c4'),
   secret: id('0c5'),
+  domain: id('0d3'),
+  template: id('0d4'),
   automation: id('0d1'),
   broadcast: id('0d2'),
 };
@@ -48,6 +50,19 @@ const eventTypes = (
     data: { subject: 'Sending this example' },
   },
 }));
+
+const groups: Record<string, Row> = {
+  domain: { domain_id: operationsIds.domain, domain_name: 'mail.acme.test' },
+  template: { template_id: operationsIds.template, template_name: 'Order receipt' },
+};
+const sent = {
+  sent: 120,
+  delivered: 114,
+  bounced: 6,
+  complained: 0,
+  unique_opened: 57,
+  unique_clicked: 12,
+};
 
 const session = { api_key: null, user_agent: 'Mozilla/5.0', query: {} };
 const key = { api_key: { id: id('0f1'), name: 'Production key' }, user_agent: 'acme-orders/2.1' };
@@ -226,6 +241,21 @@ function store(row: Row, body: Row) {
   }
   if (body.headers !== undefined) headers.set(String(row.id), Object.keys(body.headers as Row));
 }
+const healthOf = (row: Row) => ({
+  object: 'webhook_health',
+  webhook_id: row.id,
+  status: row.enabled === false ? 'disabled' : 'idle',
+  disabled_reason: row.disabled_reason ?? null,
+  failing_since: null,
+  window_hours: 24,
+  attempts: 0,
+  success_rate: null,
+  latency_ms: { p50: null, p95: null },
+  last_success_at: null,
+  last_error: null,
+  waiting: 0,
+  failed: 0,
+});
 const originOf = (url: unknown) => new URL(String(url)).origin;
 
 function webhookAnswer(
@@ -305,6 +335,7 @@ function webhookAnswer(
       },
     };
   }
+  if (action === 'health') return { body: healthOf(row) };
   if (action === 'replay')
     return { body: { object: 'webhook_replay', queued: 250, has_more: false, next_from: null } };
   return { body: webhookOf(row) };
@@ -313,6 +344,7 @@ function webhookAnswer(
 export function operationsFixture({
   method,
   path,
+  params,
   body,
   viewer,
   endpoints,
@@ -320,6 +352,7 @@ export function operationsFixture({
 }: {
   method: string;
   path: string;
+  params: URLSearchParams;
   body: Row;
   viewer: boolean;
   endpoints: Rows;
@@ -339,6 +372,8 @@ export function operationsFixture({
     headers.set(operationsIds.webhook, ['x-gateway-key']);
     return { body: { id: operationsIds.webhook } };
   }
+  const compared = path === '/metrics/breakdown' && groups[params.get('by') ?? ''];
+  if (compared) return list([{ ...compared, ...sent }]);
   const webhooks = path === '/webhooks' || path.startsWith('/webhooks/');
   if (!webhooks && !path.startsWith('/logs/')) return undefined;
   if (viewer && method !== 'GET')

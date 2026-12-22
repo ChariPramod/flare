@@ -11,6 +11,7 @@ import {
   type Contact,
 } from './contract.js';
 import { testerId } from './workspace-view.js';
+import { connectionsFixture, resetConnectionsFixture } from './connections-fixture.js';
 import { audienceFixture, notReady, resetAudienceFixture } from './audience-fixture.js';
 import {
   contentFixture,
@@ -270,6 +271,7 @@ const server = createServer(async (req, res) => {
       mfaRecovery.clear();
       resetSettingsFixture(user);
       resetInboxesFixture();
+      resetConnectionsFixture();
       resetAudienceFixture();
       resetContentFixture();
       workflows.clear();
@@ -324,16 +326,16 @@ const server = createServer(async (req, res) => {
       : undefined;
     if (teamInbox) return reply(teamInbox.body, teamInbox.status);
     const sending =
-      platform &&
-      !(path === '/webhooks' && endpoints.size) &&
-      sendingFixture({
-        method: method!,
-        path,
-        text,
-        params: url.searchParams,
-        viewer: fixtureRole === 'viewer',
-        emails,
-      });
+      platform && !(path === '/webhooks' && endpoints.size)
+        ? sendingFixture({
+            method: method!,
+            path,
+            text,
+            params: url.searchParams,
+            viewer: fixtureRole === 'viewer',
+            emails,
+          })
+        : undefined;
     if (sending?.type) {
       res.writeHead(200, { 'Content-Type': sending.type }).end(sending.body);
       return;
@@ -341,6 +343,8 @@ const server = createServer(async (req, res) => {
     if (sending) return reply(sending.body, sending.status);
     const multipart = req.headers['content-type']?.startsWith('multipart/form-data');
     const body = text && !multipart ? JSON.parse(text) : {};
+    const connections = connectionsFixture(path, method!, body);
+    if (connections) return reply(connections);
     const settings = settingsFixture(path, method!, body, url.searchParams, user, mfaRecovery);
     if (settings?.csv) {
       res.writeHead(200, { 'Content-Type': 'text/csv' }).end(settings.body);
@@ -350,6 +354,7 @@ const server = createServer(async (req, res) => {
     const operations = operationsFixture({
       method: method!,
       path,
+      params: url.searchParams,
       body,
       viewer: fixtureRole === 'viewer',
       endpoints,
@@ -489,6 +494,15 @@ const server = createServer(async (req, res) => {
           domain_id: randomUUID(),
           from: 'sender@example.test',
           subject: `Page fixture ${String(ordinal).padStart(2, '0')}`,
+          request: {
+            from: 'sender@example.test',
+            to: ['reader@example.test'],
+            subject: `Page fixture ${String(ordinal).padStart(2, '0')}`,
+            attachments: [],
+          },
+          recipients: [],
+          attempts: [],
+          events: [],
           status: 'queued',
           created_at: new Date().toISOString(),
           scheduled_at: new Date().toISOString(),
@@ -673,7 +687,10 @@ const server = createServer(async (req, res) => {
         status: 'queued',
         attempts: 1,
         cancellation_status: 'none',
-        payload: { message: 'Queued child payload' },
+        payload: {
+          to: [{ subscriberId: 'browser-inbox-reader' }],
+          payload: { message: 'Queued child payload' },
+        },
         ...timestamps,
       });
       runs.set(accepted, {
@@ -684,7 +701,10 @@ const server = createServer(async (req, res) => {
         attempts: 1,
         cancellation_status: 'none',
         progress: 'unavailable',
-        payload: { message: 'Saved payload survives an outage' },
+        payload: {
+          to: [{ subscriberId: 'browser-inbox-reader' }],
+          payload: { message: 'Saved payload survives an outage' },
+        },
         ...timestamps,
       });
       const delayed = randomUUID(),
@@ -705,7 +725,7 @@ const server = createServer(async (req, res) => {
           status: 'accepted',
           attempts: 1,
           cancellation_status: 'none',
-          payload: {},
+          payload: { to: [{ subscriberId: 'browser-inbox-reader' }], payload: {} },
           progress,
           ...timestamps,
           cancellation: {
@@ -1138,25 +1158,40 @@ const server = createServer(async (req, res) => {
         resolved: {},
         dependencies: { layouts: [], templates: [], translations: [] },
       });
-    if (path === 'dead-letters')
-      return reply({
-        data: deadLetterRedriven
-          ? []
-          : [
-              {
-                id: '00000000-0000-4000-8000-000000000088',
-                kind: 'workflow',
-                status: 'failed',
-                error: 'The provider is not configured',
-                attempts: 1,
-                created_at: new Date().toISOString(),
-                redrivable: true,
-              },
-            ],
-      });
-    if (path.startsWith('dead-letters/') && method === 'POST') {
-      deadLetterRedriven = true;
-      return reply({ status: 'pending' });
+    if (path.startsWith('dead-letters')) {
+      const failures = deadLetterRedriven
+        ? []
+        : [
+            {
+              id: '00000000-0000-4000-8000-000000000088',
+              kind: 'workflow',
+              status: 'failed',
+              error: 'The provider is not configured',
+              attempts: 1,
+              created_at: new Date().toISOString(),
+              redrivable: true,
+              cause: 'provider',
+            },
+          ];
+      if (path === 'dead-letters') return reply({ data: failures });
+      if (path === 'dead-letters/causes')
+        return reply({
+          data: failures.map(({ kind, cause, error, created_at }) => ({
+            kind,
+            cause,
+            error,
+            count: 1,
+            redrivable: 1,
+            first_at: created_at,
+            last_at: created_at,
+          })),
+        });
+      if (method === 'POST') {
+        deadLetterRedriven = true;
+        return reply(
+          path === 'dead-letters/redrive' ? { queued: 1, skipped: 0 } : { status: 'pending' },
+        );
+      }
     }
     if (path === 'inbound' || path.startsWith('inbound/')) {
       const inbound = {
@@ -1227,25 +1262,6 @@ const server = createServer(async (req, res) => {
     if (path === '/emails/receiving/rules')
       return reply({ object: 'list', has_more: false, data: [...forwardingRules.values()] });
     if (path === 'auth/logout') return reply({ success: true });
-    if (path === 'environments')
-      return reply([
-        {
-          id: dev,
-          name: 'Development',
-          delivery_mode: 'redirect',
-          redirect_to: 'qa@example.test',
-          verified_domains: 1,
-          active_api_keys: 3,
-        },
-        {
-          id: prod,
-          name: 'Production',
-          delivery_mode: 'live',
-          redirect_to: null,
-          verified_domains: 2,
-          active_api_keys: 0,
-        },
-      ]);
     const edited = editorFixture(
       method!,
       path,
@@ -1297,7 +1313,13 @@ const server = createServer(async (req, res) => {
         attempts: 1,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
-        payload: body.payload,
+        payload: {
+          to: [body.to]
+            .flat()
+            .map((to) => (typeof to === 'string' ? { subscriberId: to } : to))
+            .filter((to) => to?.subscriberId),
+          payload: body.payload,
+        },
       });
       return reply({ ids: [id], transactionId, status: 'queued', recipients: 1 }, 201);
     }

@@ -69,6 +69,7 @@ let contents = new Map<string, Template>();
 let kept = new Map<string, Kept[]>();
 let dictionaries = new Map<string, Dictionary[]>();
 let images: Row[] = [];
+let events: Row[] = [];
 let failImages = 0;
 export function resetContentFixture() {
   drafts = new Map();
@@ -77,6 +78,7 @@ export function resetContentFixture() {
   kept = new Map();
   dictionaries = new Map();
   images = [];
+  events = [];
   failImages = 0;
 }
 export function setImageFailures(count: number) {
@@ -562,6 +564,32 @@ function imagesApi(
   return page(images, params);
 }
 
+function eventsApi(
+  [place, ...more]: string[],
+  method: string,
+  { name, schema, event }: Row,
+  params: URLSearchParams,
+  { viewer }: ContentStores,
+): ContentAnswer | undefined {
+  if (more.length) return undefined;
+  if (method === 'GET' && !place) return page(events, params);
+  const found = events.find((row) => row.id === place || row.name === place);
+  if (method === 'GET') return found ? { body: found } : missing('Event');
+  if (viewer) return failure(403, 'forbidden', 'Your role cannot change events.');
+  if (place === 'send') return { status: 202, body: { object: 'event', event } };
+  if (!place) {
+    if (events.some((row) => row.name === name))
+      return failure(409, 'conflict', 'An event with this name already exists.');
+    const row = { id: randomUUID(), name, schema, created_at: now(), updated_at: now() };
+    events.unshift(row);
+    return { status: 201, body: { object: 'event', id: row.id } };
+  }
+  if (!found) return missing('Event');
+  if (method === 'DELETE') events = events.filter((row) => row !== found);
+  else Object.assign(found, { schema, updated_at: now() });
+  return { body: { object: 'event', id: found.id, deleted: method === 'DELETE' } };
+}
+
 export function contentFixture(
   path: string,
   method: string,
@@ -582,6 +610,7 @@ export function contentFixture(
   if (path.startsWith('/')) {
     const rest = parts.slice(1);
     if (section === 'images') return imagesApi(rest, method, text, params, stores);
+    if (section === 'events') return eventsApi(rest, method, body as Row, params, stores);
     if (section === 'templates') return templatesApi(rest, method, body, params, stores);
     if (section !== 'layouts' && section !== 'translations') return undefined;
     if (method !== 'GET' && (viewer || production))

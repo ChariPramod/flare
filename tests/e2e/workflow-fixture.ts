@@ -245,9 +245,24 @@ const step = (part: Row) => ({
   email_id: null,
   ...part,
 });
-type Trigger = Row & { id: string; workflow_id: string; transaction_id: string; status: string };
+type Trigger = Row & {
+  id: string;
+  workflow_id: string;
+  transaction_id: string;
+  status: string;
+  payload?: { payload?: Row };
+};
 
-function runsOf(trigger: Trigger) {
+type Run = Row & {
+  id: string;
+  workflow_id: string;
+  subscriber_id: string;
+  transaction_id: string;
+  status: string;
+  steps: Row[];
+};
+
+function runsOf(trigger: Trigger): Run[] {
   const run = {
     object: 'workflow_run',
     id: trigger.id,
@@ -260,7 +275,9 @@ function runsOf(trigger: Trigger) {
     next_step_at: null,
     created_at: trigger.created_at,
     completed_at: trigger.updated_at,
-    payload: trigger.payload ?? {},
+    payload: trigger.payload?.payload ?? {},
+    trigger_id: trigger.id,
+    log_id: null,
     overrides: {},
     context: {},
     merged_into: null,
@@ -359,6 +376,42 @@ const catalog = {
     ],
   },
 };
+
+const runFilters = [
+  'status',
+  'subscriber_id',
+  'transaction_id',
+  'workflow_id',
+  'topic',
+  'integration',
+];
+const filterRuns = (runs: Run[], query: URLSearchParams) =>
+  runs.filter(
+    (row) =>
+      runFilters.every((name) => !query.get(name) || query.get(name) === row[name]) &&
+      (!query.get('channel') || row.steps.some(({ type }) => type === query.get('channel'))),
+  );
+
+function healthOf(triggers: Trigger[]) {
+  const rows = new Map<
+    string,
+    { runs: number; completed: number; failed: number; running: number }
+  >();
+  const last = new Map<string, unknown>();
+  for (const run of triggers.flatMap(runsOf)) {
+    const row = rows.get(run.workflow_id) ?? { runs: 0, completed: 0, failed: 0, running: 0 };
+    row.runs++;
+    if (run.status === 'completed' || run.status === 'failed' || run.status === 'running')
+      row[run.status]++;
+    rows.set(run.workflow_id, row);
+    last.set(run.workflow_id, run.created_at);
+  }
+  return [...rows].map(([workflow_id, row]) => ({
+    workflow_id,
+    ...row,
+    last_run_at: last.get(workflow_id),
+  }));
+}
 
 const refuse = (text: string, status = 422, hint?: string): Reply => [
   { statusCode: status, name: 'validation_error', message: text, ...(hint && { hint }) },
@@ -618,6 +671,9 @@ export function workflowFixture(
 ): Reply | undefined {
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   const [section, id, part, run, action] = parts;
+  if (path === '/workflows/runs')
+    return [{ object: 'list', has_more: false, data: filterRuns(triggers.flatMap(runsOf), query) }];
+  if (path === '/workflows/health') return [{ data: healthOf(triggers) }];
   if (section === 'workflows' && part === 'runs') {
     const mine = triggers.filter(({ workflow_id }) => workflow_id === id);
     if (mine.some(({ progress }) => progress === 'unavailable'))
@@ -630,12 +686,7 @@ export function workflowFixture(
       if (action === 'retry') trigger.progress = undefined;
       return [found];
     }
-    const data = runs.filter((row) =>
-      (['status', 'subscriber_id', 'transaction_id'] as const).every(
-        (name) => !query.get(name) || query.get(name) === row[name],
-      ),
-    );
-    return [{ object: 'list', has_more: false, data }];
+    return [{ object: 'list', has_more: false, data: filterRuns(runs, query) }];
   }
   if (path.startsWith('/')) return rootFixture(method, parts, query, body, triggers);
   if (section === 'subscribers') {
