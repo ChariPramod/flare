@@ -27,7 +27,11 @@ impl Deref for Audience {
 
 impl Audience {
     pub async fn new() -> Self {
-        let test = TestApp::new().await;
+        Self::with_env(&[]).await
+    }
+
+    pub async fn with_env(env: &[(&str, &str)]) -> Self {
+        let test = TestApp::with_env(env).await;
         let limit = DefaultBodyLimit::max(test.app.config.body_limit_bytes);
         let router = test.authenticated(flare_audience::router().layer(limit));
         let public = flare_audience::public_router().with_state(test.app.clone());

@@ -521,8 +521,11 @@ async fn emails_are_prepared_in_small_groups() {
         .execute(&app.app.db)
         .await
         .unwrap();
-    app.broadcast(news, json!({"rate_per_second": 60, "send": true}))
-        .await;
+    app.broadcast(
+        news,
+        json!({"rate_per_second": 60, "send": true, "allow_blocked": true}),
+    )
+    .await;
     app.run("broadcasts").await;
     let prepared: i64 = sqlx::query_scalar("select count(*) from object_uploads")
         .fetch_one(&app.app.db)
@@ -674,7 +677,11 @@ async fn policy_problems_pause_and_content_problems_fail() {
         .unwrap();
     let error = app.request("POST", "/broadcasts", Some(json!({"segment_id": news, "from": "a@unknown.example", "subject": "x", "html": "x", "send": true})), 403).await;
     assert!(error["message"].as_str().unwrap().contains("not verified"));
-    let broadcast = app.broadcast(news, json!({"send": true})).await;
+    let broadcast = app.broadcast(news, json!({})).await;
+    let send = format!("/broadcasts/{broadcast}/send");
+    let refused = app.request("POST", &send, Some(json!({})), 409).await;
+    assert_eq!(refused["checks"][0]["id"], "marketing_not_approved");
+    app.post(&send, json!({"allow_blocked": true})).await;
     let preflight = app.get(&format!("/broadcasts/{broadcast}/preflight")).await;
     assert_eq!(
         (
@@ -685,7 +692,8 @@ async fn policy_problems_pause_and_content_problems_fail() {
     );
     app.run("broadcasts").await;
     let found = app.get(&format!("/broadcasts/{broadcast}")).await;
-    assert_eq!(found["status"], "queued");
+    assert_eq!(found["status"], "waiting");
+    assert_eq!(found["waiting"]["reason"], "approval");
     assert!(
         found["error"]
             .as_str()

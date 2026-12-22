@@ -1,3 +1,5 @@
+mod inspect;
+
 use crate::{audit, input};
 use anyhow::Context;
 use axum::{
@@ -43,7 +45,13 @@ pub fn router() -> Router<App> {
         .route("/templates/{template}/publish", post(publish))
         .route("/templates/{template}/duplicate", post(duplicate))
         .route("/templates/{template}/preview", post(preview))
+        .route("/templates/{template}/render", post(inspect::render))
+        .route("/templates/{template}/variables", get(inspect::variables))
         .route("/templates/{template}/versions", get(versions))
+        .route(
+            "/templates/{template}/versions/{version}/diff/{other}",
+            get(inspect::diff),
+        )
         .route(
             "/templates/{template}/versions/{version}/restore",
             post(restore),
@@ -692,6 +700,16 @@ async fn duplicate(
     Ok(Json(json!({"object": "template", "id": id})))
 }
 
+async fn content_of(tx: &mut Tx, template: &Template, version: Option<i32>) -> Result<Content> {
+    match version {
+        Some(version) => VersionRow::find(tx, template.id, version)
+            .await?
+            .map(VersionRow::content)
+            .ok_or_else(|| ApiError::not_found("Template version")),
+        None => template.content(tx).await,
+    }
+}
+
 #[derive(Deserialize)]
 struct Preview {
     #[serde(default)]
@@ -707,13 +725,7 @@ async fn preview(
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     let template = find(&mut tx, &template).await?;
-    let content = match body.version {
-        Some(version) => VersionRow::find(&mut tx, template.id, version)
-            .await?
-            .map(VersionRow::content)
-            .ok_or_else(|| ApiError::not_found("Template version"))?,
-        None => template.content(&mut tx).await?,
-    };
+    let content = content_of(&mut tx, &template, body.version).await?;
     drop(tx);
     let used = content.used()?;
     let mut variables = content.fallbacks();

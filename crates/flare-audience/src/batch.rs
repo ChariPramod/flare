@@ -9,7 +9,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use flare_core::{ApiError, App, Body, Principal, Result, extract::parse_value, idempotency};
+use flare_core::{
+    ApiError, App, Body, Principal, Result, consent, extract::parse_value, idempotency,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -58,7 +60,9 @@ impl Outcome {
 }
 
 fn read(row: &Value) -> Result<Ready> {
-    parse_value::<Create>(row.clone())?.check()
+    let mut ready = parse_value::<Create>(row.clone())?.check()?;
+    ready.fields.in_bulk = true;
+    Ok(ready)
 }
 
 async fn save(
@@ -90,10 +94,11 @@ async fn save(
     }
     ready.sort_by(|(_, a), (_, b)| a.email.cmp(&b.email));
     let mut tx = app.tenant(principal.tenant).await?;
+    consent::given_by(&mut tx, &principal).await?;
     let definitions = Definitions::load(&mut tx).await?;
     let (mut created, mut updated) = (HashSet::new(), HashSet::new());
     for (index, contact) in ready {
-        let saved = contacts::save(&mut tx, principal.tenant, &definitions, contact).await;
+        let saved = contacts::save(&app, &mut tx, principal.tenant, &definitions, contact).await;
         let outcome = Outcome::new(index, saved)?;
         match &outcome {
             Outcome::Created { id, .. } => created.insert(*id),

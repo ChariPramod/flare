@@ -261,3 +261,177 @@ async fn a_deleted_contact_can_still_be_erased_by_its_owner_only() {
     assert_eq!(traces(&app, ADA).await, [""; 0]);
     assert_eq!(app.events("contact.deleted").await.len(), 1);
 }
+
+async fn is_out(app: &Audience, email: &str) -> bool {
+    app.get(&format!("/contacts/{email}")).await["unsubscribed"] == true
+}
+
+async fn erased(app: &Audience, emails: &[&str], unsubscribed: bool) {
+    for email in emails {
+        app.contact(email, json!({"unsubscribed": unsubscribed}))
+            .await;
+        let answer = app
+            .request("POST", &format!("/contacts/{email}/erase"), None, 200)
+            .await;
+        assert_eq!(answer["kept"]["opt_out"], unsubscribed, "{email}");
+    }
+}
+
+async fn memories(app: &Audience) -> i64 {
+    sqlx::query_scalar("select count(*) from contact_opt_outs")
+        .fetch_one(&app.app.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_erased_opt_out_survives_every_way_back() {
+    let app = Audience::new().await;
+    erased(&app, &["kept@example.org"], false).await;
+    assert_eq!(memories(&app).await, 0);
+    let people = [
+        "single@example.org",
+        "batch@example.org",
+        "file@example.org",
+        "old@example.org",
+        "dash@example.org",
+        "moved@example.org",
+    ];
+    erased(&app, &people, true).await;
+    assert_eq!(memories(&app).await, 6);
+    for person in people {
+        assert_eq!(traces(&app, person).await, [""; 0], "{person}");
+    }
+    let guessable: i64 = sqlx::query_scalar(
+        "select count(*) from contact_opt_outs where address_hash = any(
+            select sha256(email::bytea) from unnest($1::text[]) as email)",
+    )
+    .bind(people)
+    .fetch_one(&app.app.db)
+    .await
+    .unwrap();
+    assert_eq!(guessable, 0);
+
+    app.contact("Single@example.org", json!({})).await;
+    app.contact("kept@example.org", json!({})).await;
+    app.post(
+        "/contacts/batch",
+        json!([{"email": "batch@example.org", "unsubscribed": false}, {"email": "new@example.org"}]),
+    )
+    .await;
+    let (status, _) = app
+        .upload(&[("file", "email\nfile@example.org\nother@example.org\n")])
+        .await;
+    assert_eq!(status, 201);
+    app.settle("contact-imports").await;
+    app.request(
+        "POST",
+        "/v1/contacts/import",
+        Some(json!({
+            "source": {"format": "csv", "data": "email,out\nold@example.org,no\n"},
+            "mapping": {"email": "email", "out": "unsubscribed"},
+            "list_name": "Back",
+        })),
+        201,
+    )
+    .await;
+    app.request(
+        "POST",
+        "/v1/contacts",
+        Some(json!({"email": "dash@example.org"})),
+        201,
+    )
+    .await;
+    app.contact("before@example.org", json!({})).await;
+    app.request(
+        "PATCH",
+        "/contacts/before@example.org",
+        Some(json!({"email": "moved@example.org"})),
+        200,
+    )
+    .await;
+    for person in people {
+        assert!(is_out(&app, person).await, "{person}");
+    }
+    for person in ["kept@example.org", "new@example.org", "other@example.org"] {
+        assert!(!is_out(&app, person).await, "{person}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_consent_ends_the_memory() {
+    let app = Audience::new().await;
+    let people = [
+        "root@example.org",
+        "dash@example.org",
+        "later@example.org",
+        "page@example.org",
+    ];
+    erased(&app, &people, true).await;
+    app.contact("root@example.org", json!({"unsubscribed": false}))
+        .await;
+    app.request(
+        "POST",
+        "/v1/contacts",
+        Some(json!({"email": "dash@example.org", "unsubscribed": false})),
+        201,
+    )
+    .await;
+    app.contact("later@example.org", json!({})).await;
+    app.request(
+        "PATCH",
+        "/contacts/later@example.org",
+        Some(json!({"unsubscribed": false})),
+        200,
+    )
+    .await;
+    let page = app.contact("page@example.org", json!({})).await;
+    assert_eq!(memories(&app).await, 1);
+    let link = app
+        .request(
+            "POST",
+            &format!("/v1/contacts/{page}/preference-link"),
+            None,
+            201,
+        )
+        .await;
+    let token = link["url"].as_str().unwrap().rsplit('/').next().unwrap();
+    let answer = app
+        .call(
+            &app.public,
+            "PATCH",
+            &format!("/v1/preferences/{token}"),
+            Some(json!({"unsubscribed": false})),
+        )
+        .await;
+    assert_eq!(answer.status, 200);
+    assert_eq!(memories(&app).await, 0);
+    for person in people {
+        assert!(!is_out(&app, person).await, "{person}");
+        let id = id(&app.get(&format!("/contacts/{person}")).await);
+        app.request("DELETE", &format!("/contacts/{id}"), None, 200)
+            .await;
+        app.contact(person, json!({})).await;
+        assert!(!is_out(&app, person).await, "{person}");
+    }
+}
+
+#[tokio::test]
+async fn another_environment_does_not_learn_of_the_opt_out() {
+    let app = Audience::new().await;
+    erased(&app, &[ADA], true).await;
+    let stranger = app.stranger().await;
+    let body = json!({"email": ADA});
+    assert_eq!(
+        app.status_with(&stranger, "POST", "/contacts", Some(body))
+            .await,
+        201
+    );
+    let states: Vec<bool> =
+        sqlx::query_scalar("select unsubscribed from contacts where email = $1")
+            .bind(ADA)
+            .fetch_all(&app.app.db)
+            .await
+            .unwrap();
+    assert_eq!(states, [false]);
+}

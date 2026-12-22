@@ -27,7 +27,11 @@ enum Type {
     Sent,
     Delivered,
     Opened,
+    #[serde(rename = "not_opened")]
+    NotOpened,
     Clicked,
+    #[serde(rename = "not_clicked")]
+    NotClicked,
     Bounced,
     Complained,
     Unsubscribed,
@@ -73,6 +77,10 @@ struct Recipient {
     contact_id: Uuid,
     message_id: Option<Uuid>,
     email: String,
+    first_name: Option<String>,
+    last_name: Option<String>,
+    last_event: Option<String>,
+    last_event_at: Option<DateTime<Utc>>,
     open_count: i32,
     click_count: i32,
     bounce: Option<String>,
@@ -101,7 +109,7 @@ fn csv(broadcast: &Broadcast, rows: &[Recipient]) -> Response {
             .unwrap_or_default()
     };
     let mut text = String::from(
-        "email,outcome,reason,version,sent_at,delivered_at,opened_at,clicked_at,unsubscribed_at,opens,clicks\r\n",
+        "email,outcome,reason,version,sent_at,delivered_at,opened_at,clicked_at,unsubscribed_at,opens,clicks,first_name,last_name,last_event,last_event_at\r\n",
     );
     for row in rows {
         let line = [
@@ -116,6 +124,10 @@ fn csv(broadcast: &Broadcast, rows: &[Recipient]) -> Response {
             time(row.unsubscribed_at),
             row.open_count.to_string(),
             row.click_count.to_string(),
+            cell(row.first_name.as_deref().unwrap_or_default()),
+            cell(row.last_name.as_deref().unwrap_or_default()),
+            row.last_event.clone().unwrap_or_default(),
+            time(row.last_event_at),
         ];
         text.push_str(&line.join(","));
         text.push_str("\r\n");
@@ -146,7 +158,9 @@ pub async fn recipients(
     let mut tx = app.tenant(principal.tenant).await?;
     let broadcast = Broadcast::find(&mut tx, id).await?;
     let mut query = QueryBuilder::new(
-        "select *, coalesce(error, failure) as reason, case
+        "select recipients.*, coalesce(error, failure) as reason,
+            case when unsubscribed_at >= coalesce(last.at, '-infinity') then 'unsubscribed' else last.type end as last_event,
+            greatest(unsubscribed_at, last.at) as last_event_at, case
             when complained_at is not null then 'complained'
             when bounced_at is not null then 'bounced'
             when unsubscribed_at is not null then 'unsubscribed'
@@ -158,23 +172,33 @@ pub async fn recipients(
             else 'pending' end as outcome
          from (select r.contact_id, r.message_id, r.status, r.error, r.unsubscribed_at,
             coalesce(r.variant, b.winner) as variant, m.error as failure,
-            coalesce(m.address, c.email) as email, m.status as delivery, m.sent_at, m.delivered_at, m.opened_at,
+            coalesce(m.address, c.email) as email, c.first_name, c.last_name, m.status as delivery, m.sent_at, m.delivered_at, m.opened_at,
             m.clicked_at, m.bounced_at, m.complained_at, coalesce(m.open_count, 0) as open_count,
             coalesce(m.click_count, 0) as click_count,
             (select e.data ->> 'classification' from delivery_events e
                 where m.bounced_at is not null and e.message_id = r.message_id and e.type = 'bounced' limit 1) as bounce
          from broadcast_recipients r join broadcasts b on b.id = r.broadcast_id
-         cross join lateral (select email from contacts where id = r.contact_id offset 0) c
+         cross join lateral (select email, first_name, last_name from contacts where id = r.contact_id offset 0) c
          left join lateral (select * from message_recipients where message_id = r.message_id offset 0) m on true
          where r.broadcast_id = ",
     );
     query.push_bind(id);
-    query.push(") recipients where ");
+    query.push(
+        ") recipients left join lateral (select e.type, e.created_at as at from delivery_events e
+            where e.message_id = recipients.message_id and e.data ->> 'automated' is distinct from 'true'
+            order by e.created_at desc, e.id desc limit 1) last on true where ",
+    );
     match filter.r#type {
         Some(Type::Sent) => query.push("sent_at is not null"),
         Some(Type::Delivered) => query.push("mail_delivered(sent_at, delivered_at, bounced_at)"),
         Some(Type::Opened) => query.push("opened_at is not null"),
+        Some(Type::NotOpened) => query.push(
+            "mail_delivered(sent_at, delivered_at, bounced_at) and opened_at is null and clicked_at is null",
+        ),
         Some(Type::Clicked) => query.push("clicked_at is not null"),
+        Some(Type::NotClicked) => {
+            query.push("mail_delivered(sent_at, delivered_at, bounced_at) and clicked_at is null")
+        }
         Some(Type::Bounced) => query.push("bounced_at is not null"),
         Some(Type::Complained) => query.push("complained_at is not null"),
         Some(Type::Unsubscribed) => query.push("unsubscribed_at is not null"),
@@ -241,6 +265,12 @@ pub async fn recipients(
             "id": row.contact_id,
             "contact_id": row.contact_id,
             "email": row.email,
+            "first_name": row.first_name,
+            "last_name": row.last_name,
+            "opens": row.open_count,
+            "clicks": row.click_count,
+            "last_event": row.last_event,
+            "last_event_at": row.last_event_at,
             "outcome": row.outcome,
             "reason": row.reason,
             "variant": broadcast.variant_name(row.variant),
@@ -368,13 +398,17 @@ struct Counts {
     unsubscribed: i64,
 }
 
+pub fn rounded(share: f64) -> f64 {
+    (share * 10_000.0).round() / 10_000.0
+}
+
 impl Counts {
     fn json(&self) -> Map<String, Value> {
         let rate = |part: i64, whole: i64| {
             if whole == 0 {
                 Value::Null
             } else {
-                ((part as f64 / whole as f64 * 10_000.0).round() / 10_000.0).into()
+                rounded(part as f64 / whole as f64).into()
             }
         };
         let mut value = Map::new();
@@ -452,14 +486,8 @@ async fn activity(tx: &mut Tx, id: Uuid) -> Result<Value> {
     }))
 }
 
-pub async fn statistics(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
-    let mut tx = app.tenant(principal.tenant).await?;
-    let broadcast = Broadcast::find(&mut tx, id).await?;
-    let counts: Vec<Counts> = sqlx::query_as(
+async fn counts(tx: &mut Tx, id: Uuid, decide_at: Option<DateTime<Utc>>) -> Result<Vec<Counts>> {
+    Ok(sqlx::query_as(
         "select grouping(g.tested) = 1 as total, g.tested, g.variant, count(*) as recipients,
             count(*) filter (where r.status = 'pending') as pending,
             count(*) filter (where r.status = 'queued') as queued,
@@ -481,9 +509,28 @@ pub async fn statistics(
          order by total desc, g.variant",
     )
     .bind(id)
-    .bind(broadcast.decide_at)
-    .fetch_all(&mut *tx)
-    .await?;
+    .bind(decide_at)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+pub async fn total(tx: &mut Tx, id: Uuid) -> Result<Map<String, Value>> {
+    let counts = counts(tx, id, None).await?;
+    Ok(counts
+        .iter()
+        .find(|counts| counts.total)
+        .map(Counts::json)
+        .unwrap_or_default())
+}
+
+pub async fn statistics(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    let broadcast = Broadcast::find(&mut tx, id).await?;
+    let counts = counts(&mut tx, id, broadcast.decide_at).await?;
     let reasons: Vec<(String, i64)> = sqlx::query_as(
         "select error, count(*) from broadcast_recipients
          where broadcast_id = $1 and status in ('skipped', 'failed') and error is not null
@@ -499,6 +546,16 @@ pub async fn statistics(
         .unwrap_or_default();
     value.insert("object".into(), "broadcast_statistics".into());
     value.insert("broadcast_id".into(), json!(id));
+    let (first, last): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select min(coalesce(m.delivered_at, m.sent_at)), max(coalesce(m.delivered_at, m.sent_at))
+         from broadcast_recipients r join message_recipients m on m.message_id = r.message_id
+         where r.broadcast_id = $1 and mail_delivered(m.sent_at, m.delivered_at, m.bounced_at)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    value.insert("first_delivered_at".into(), json!(first));
+    value.insert("last_delivered_at".into(), json!(last));
     value.insert("activity".into(), activity(&mut tx, id).await?);
     value.insert(
         "reasons".into(),

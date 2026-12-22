@@ -108,7 +108,7 @@ async fn advance(app: &App, tenant: Tenant, id: Uuid) -> sqlx::Result<bool> {
     let failures = std::mem::take(&mut rows.failures);
     let duplicates = rows.duplicates;
     let (rows, opt_outs) = rows.finish();
-    let mut counts = store(&mut tx, tenant, &plan, &rows).await?;
+    let mut counts = store(app, &mut tx, tenant, &plan, &rows).await?;
     if plan.skip_existing {
         counts.skipped += duplicates;
     } else {

@@ -2,6 +2,7 @@ pub mod app;
 pub mod auth;
 pub mod client;
 pub mod config;
+pub mod consent;
 pub mod crypto;
 pub mod db;
 pub mod dkim_keys;

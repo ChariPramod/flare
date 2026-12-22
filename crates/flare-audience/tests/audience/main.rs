@@ -1,13 +1,16 @@
 mod activity;
 mod batch;
 mod broadcasts;
+mod campaigns;
 mod contacts;
 mod erase;
 mod export;
 mod imports;
+mod people;
 mod preferences;
 mod search;
 mod support;
 mod templates;
 mod v1;
+mod v1_campaigns;
 mod v1_imports;

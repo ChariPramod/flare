@@ -14,8 +14,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Body, Listing, Params, Principal, Result, Tenant, db::Tx, error::violates,
-    page::PageQuery,
+    ApiError, App, Body, Listing, Params, Principal, Result, Tenant, consent, db::Tx,
+    error::violates, opt_outs, page::PageQuery,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -167,6 +167,7 @@ pub struct Fields {
     pub last_name: Option<String>,
     pub properties: Map<String, Value>,
     pub unsubscribed: Option<bool>,
+    pub in_bulk: bool,
 }
 
 pub struct Saved {
@@ -174,13 +175,39 @@ pub struct Saved {
     pub created: bool,
 }
 
-pub async fn upsert(tx: &mut Tx, tenant: Tenant, email: &str, fields: Fields) -> Result<Saved> {
+async fn decide(
+    app: &App,
+    tx: &mut Tx,
+    tenant: Tenant,
+    email: &str,
+    fields: &Fields,
+) -> Result<Option<bool>> {
+    if fields.unsubscribed == Some(false) && !fields.in_bulk {
+        opt_outs::forget(app, tx, tenant, email).await?;
+        return Ok(Some(false));
+    }
+    let opted_out = opt_outs::is_remembered(app, tx, tenant, email).await?;
+    Ok(if opted_out {
+        Some(true)
+    } else {
+        fields.unsubscribed
+    })
+}
+
+pub async fn upsert(
+    app: &App,
+    tx: &mut Tx,
+    tenant: Tenant,
+    email: &str,
+    fields: Fields,
+) -> Result<Saved> {
     let revived: Option<bool> = sqlx::query_scalar(
         "select deleted_at is not null from contacts where email = $1 for update",
     )
     .bind(email)
     .fetch_optional(&mut **tx)
     .await?;
+    let unsubscribed = decide(app, tx, tenant, email, &fields).await?;
     let contact: Contact = sqlx::query_as(
         "insert into contacts as c (org_id, environment_id, email, first_name, last_name, properties, unsubscribed)
          values ($1, $2, $3, coalesce($4, ''), coalesce($5, ''), jsonb_strip_nulls($6), coalesce($7, false))
@@ -199,7 +226,7 @@ pub async fn upsert(tx: &mut Tx, tenant: Tenant, email: &str, fields: Fields) ->
     .bind(fields.first_name)
     .bind(fields.last_name)
     .bind(Value::Object(fields.properties))
-    .bind(fields.unsubscribed)
+    .bind(unsubscribed)
     .fetch_one(&mut **tx)
     .await?;
     Ok(Saved {
@@ -209,12 +236,17 @@ pub async fn upsert(tx: &mut Tx, tenant: Tenant, email: &str, fields: Fields) ->
 }
 
 pub async fn change(
+    app: &App,
     tx: &mut Tx,
     tenant: Tenant,
     id: Uuid,
     email: Option<String>,
     fields: Fields,
 ) -> Result<Contact> {
+    let unsubscribed = match &email {
+        Some(email) => decide(app, tx, tenant, email, &fields).await?,
+        None => fields.unsubscribed,
+    };
     let contact: Contact = sqlx::query_as(
         "update contacts set email = coalesce($2, email), first_name = coalesce($3, first_name),
             last_name = coalesce($4, last_name), unsubscribed = coalesce($5, unsubscribed),
@@ -226,7 +258,7 @@ pub async fn change(
     .bind(email)
     .bind(fields.first_name)
     .bind(fields.last_name)
-    .bind(fields.unsubscribed)
+    .bind(unsubscribed)
     .bind(Value::Object(fields.properties))
     .fetch_optional(&mut **tx)
     .await
@@ -241,8 +273,21 @@ pub async fn change(
         }
     })?
     .ok_or_else(|| ApiError::not_found("Contact"))?;
+    if unsubscribed == Some(false) {
+        opt_outs::forget(app, tx, tenant, &contact.email).await?;
+    }
     contact.emit(tx, tenant, "contact.updated").await?;
     Ok(contact)
+}
+
+pub async fn unsubscribe(tx: &mut Tx, contacts: &[Uuid]) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "update contacts set unsubscribed = true, updated_at = now()
+         where id = any($1) and deleted_at is null and not unsubscribed returning id",
+    )
+    .bind(contacts)
+    .fetch_all(&mut **tx)
+    .await
 }
 
 pub async fn delete(
@@ -270,7 +315,7 @@ pub async fn delete(
 
 pub struct Ready {
     pub email: String,
-    fields: Fields,
+    pub fields: Fields,
     segments: Vec<Uuid>,
     topics: Vec<Choice>,
 }
@@ -293,6 +338,7 @@ impl Create {
                 last_name: name("last_name", self.last_name)?,
                 properties: self.properties.unwrap_or_default(),
                 unsubscribed: self.unsubscribed,
+                in_bulk: false,
             },
             segments,
             topics: self.topics.unwrap_or_default(),
@@ -301,6 +347,7 @@ impl Create {
 }
 
 pub async fn save(
+    app: &App,
     tx: &mut Tx,
     tenant: Tenant,
     definitions: &Definitions,
@@ -309,7 +356,7 @@ pub async fn save(
     definitions.check(&ready.fields.properties)?;
     segments::require_static(tx, &ready.segments).await?;
     let topics = topics::require_all(tx, &ready.topics).await?;
-    let saved = upsert(tx, tenant, &ready.email, ready.fields).await?;
+    let saved = upsert(app, tx, tenant, &ready.email, ready.fields).await?;
     let id = saved.contact.id;
     if !ready.segments.is_empty() {
         segments::join(tx, &[id], &ready.segments).await?;
@@ -325,8 +372,10 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     let ready = body.check()?;
     let mut tx = app.tenant(principal.tenant).await?;
+    consent::given_by(&mut tx, &principal).await?;
     let definitions = Definitions::load(&mut tx).await?;
-    let Saved { contact, created } = save(&mut tx, principal.tenant, &definitions, ready).await?;
+    let Saved { contact, created } =
+        save(&app, &mut tx, principal.tenant, &definitions, ready).await?;
     let kind = if created {
         "contact.created"
     } else {
@@ -382,12 +431,13 @@ async fn retrieve(
     Path(contact): Path<String>,
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
-    let contact = find(&mut tx, &Reference::parse(&contact)?).await?;
-    let mut value = contact.summary();
+    let id = find(&mut tx, &Reference::parse(&contact)?).await?.id;
+    let detailed = search::describe(&mut tx, id).await?;
+    let mut value = detailed.summary();
     value["object"] = "contact".into();
     value["properties"] = Definitions::load(&mut tx)
         .await?
-        .describe(&contact.properties);
+        .describe(&detailed.contact.properties);
     Ok(Json(value))
 }
 
@@ -423,13 +473,15 @@ async fn update(
         last_name: name("last_name", body.last_name.map(Option::unwrap_or_default))?,
         properties: body.properties.unwrap_or_default(),
         unsubscribed: body.unsubscribed,
+        in_bulk: false,
     };
     let mut tx = app.tenant(principal.tenant).await?;
+    consent::given_by(&mut tx, &principal).await?;
     Definitions::load(&mut tx)
         .await?
         .check(&fields.properties)?;
     let id = find(&mut tx, &contact).await?.id;
-    change(&mut tx, principal.tenant, id, email, fields).await?;
+    change(&app, &mut tx, principal.tenant, id, email, fields).await?;
     tx.commit().await?;
     Ok(Json(json!({"object": "contact", "id": id})))
 }

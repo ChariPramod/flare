@@ -107,6 +107,21 @@ pub async fn test(
     ))
 }
 
+pub async fn check_rendering(tx: &mut Tx, broadcast: &Broadcast) -> Result<()> {
+    let count = broadcast.variants.len() as i16;
+    let composer = Arc::new(Composer::load(tx, broadcast.clone()).await?);
+    let variants: Vec<Option<i16>> = match count {
+        0 => vec![None],
+        _ => (0..count).map(Some).collect(),
+    };
+    for variant in variants {
+        composer
+            .render(sample("ada@example.com", variant), "https://example.test")
+            .await?;
+    }
+    Ok(())
+}
+
 struct Finding {
     id: &'static str,
     severity: &'static str,
@@ -120,19 +135,37 @@ impl Finding {
     }
 }
 
-pub async fn check(
-    State(app): State<App>,
-    principal: Principal,
-    Id(id): Id,
-) -> Result<Json<Value>> {
-    let mut tx = app.tenant(principal.tenant).await?;
-    let broadcast = Broadcast::find(&mut tx, id).await?;
-    let counts = audience_counts(&mut tx, &broadcast).await?;
-    let count = |reason: &str| counts.get(reason).copied().unwrap_or_default();
-    let eligible = count("");
+pub struct Readiness {
+    counts: HashMap<String, i64>,
+    score: u8,
+    blocking: Vec<Value>,
+    findings: Vec<Value>,
+}
+
+impl Readiness {
+    pub fn refusal(&self) -> Option<Value> {
+        let first = self.blocking.first()?["title"].as_str()?;
+        Some(json!({
+            "statusCode": 409,
+            "name": "campaign_not_ready",
+            "message": format!("This broadcast is not ready to send. {first}"),
+            "hint": "Fix the `checks`, or send `allow_blocked: true` to send it anyway.",
+            "checks": self.blocking,
+        }))
+    }
+}
+
+pub async fn examine(
+    app: &App,
+    tx: &mut Tx,
+    principal: &Principal,
+    broadcast: Broadcast,
+) -> Result<Readiness> {
+    let counts = audience_counts(tx, &broadcast).await?;
+    let eligible = counts.get("").copied().unwrap_or_default();
     let mut blocking = Vec::new();
     let mut findings = Vec::new();
-    let deleted = audience::deleted_choice(&mut tx, &broadcast).await?;
+    let deleted = audience::deleted_choice(tx, &broadcast).await?;
     if let Some(message) = deleted {
         blocking.push(Finding {
             id: "deleted_audience",
@@ -148,7 +181,7 @@ pub async fn check(
             fix: "Add contacts to the segment or choose another one.",
         });
     }
-    if let Err(error) = require_sender(&app, &mut tx, &principal, &broadcast.sender).await {
+    if let Err(error) = require_sender(app, tx, principal, &broadcast.sender).await {
         if error.is_internal() {
             return Err(error);
         }
@@ -159,17 +192,7 @@ pub async fn check(
             fix: "Verify the domain before sending.",
         });
     }
-    policy_findings(
-        &app,
-        &mut tx,
-        &principal,
-        eligible,
-        &mut blocking,
-        &mut findings,
-    )
-    .await?;
-    let rate = i64::from(broadcast.rate_per_second);
-    let test_seconds = i64::from(broadcast.decide_after_seconds.unwrap_or_default());
+    policy_findings(app, tx, principal, eligible, &mut blocking, &mut findings).await?;
     let variants: Vec<Option<i16>> = if broadcast.variants.is_empty() {
         vec![None]
     } else {
@@ -177,9 +200,8 @@ pub async fn check(
     };
     let sender = broadcast.sender.clone();
     let used = used_variables(&broadcast)?;
-    let composer = Arc::new(Composer::load(&mut tx, broadcast).await?);
-    tx.commit().await?;
-    let url = token::page_url(&app, token::PREVIEW);
+    let composer = Arc::new(Composer::load(tx, broadcast).await?);
+    let url = token::page_url(app, token::PREVIEW);
     let headers: BTreeMap<String, String> = parse_value(unsubscribe_headers(&url))?;
     let known = composer.values(&sample("ada@example.com", None), &url);
     let unknown: Vec<String> = used
@@ -238,25 +260,43 @@ pub async fn check(
             }
         }
     }
-    let ready = blocking.is_empty();
-    let findings: Vec<Value> = blocking
-        .into_iter()
-        .chain(findings)
-        .map(Finding::json)
-        .chain(linted)
-        .collect();
+    Ok(Readiness {
+        counts,
+        score,
+        blocking: blocking.into_iter().map(Finding::json).collect(),
+        findings: findings
+            .into_iter()
+            .map(Finding::json)
+            .chain(linted)
+            .collect(),
+    })
+}
+
+pub async fn check(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    let broadcast = Broadcast::find(&mut tx, id).await?;
+    let rate = i64::from(broadcast.rate_per_second);
+    let test_seconds = i64::from(broadcast.decide_after_seconds.unwrap_or_default());
+    let readiness = examine(&app, &mut tx, &principal, broadcast).await?;
+    let count = |reason: &str| readiness.counts.get(reason).copied().unwrap_or_default();
+    let eligible = count("");
+    let findings = [readiness.blocking.as_slice(), &readiness.findings].concat();
     Ok(Json(json!({
         "object": "broadcast_preflight",
-        "ready": ready,
+        "ready": readiness.blocking.is_empty(),
         "audience": {
-            "total": counts.values().sum::<i64>(),
+            "total": readiness.counts.values().sum::<i64>(),
             "eligible": eligible,
             "unsubscribed": count(UNSUBSCRIBED),
             "opted_out": count(OPTED_OUT),
             "suppressed": count(SUPPRESSED),
         },
         "estimated_seconds": (eligible + rate - 1) / rate + test_seconds,
-        "score": score,
+        "score": readiness.score,
         "findings": findings,
     })))
 }

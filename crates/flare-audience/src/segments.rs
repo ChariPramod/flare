@@ -88,14 +88,22 @@ pub async fn find(tx: &mut Tx, id: Uuid) -> Result<Segment> {
 }
 
 pub async fn lookup(tx: &mut Tx, id: Uuid) -> Result<Option<Segment>> {
-    Ok(sqlx::query_as(
-        "select id, name, created_at, null::jsonb as filter from contact_lists where id = $1
+    Ok(lookup_all(tx, &[id]).await?.remove(&id))
+}
+
+pub async fn lookup_all(tx: &mut Tx, ids: &[Uuid]) -> Result<HashMap<Uuid, Segment>> {
+    let segments: Vec<Segment> = sqlx::query_as(
+        "select id, name, created_at, null::jsonb as filter from contact_lists where id = any($1)
          union all
-         select id, name, created_at, definition from audience_segments where id = $1",
+         select id, name, created_at, definition from audience_segments where id = any($1)",
     )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?)
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(segments
+        .into_iter()
+        .map(|segment| (segment.id, segment))
+        .collect())
 }
 
 pub async fn require_static(tx: &mut Tx, ids: &[Uuid]) -> Result<()> {

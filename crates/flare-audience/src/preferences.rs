@@ -13,7 +13,13 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
-use flare_core::{ApiError, App, Result, db::Tx, extract::parse_json, v1};
+use flare_core::{
+    ApiError, App, Result,
+    consent::{self, Source},
+    db::Tx,
+    extract::parse_json,
+    opt_outs, v1,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -101,6 +107,7 @@ struct Change {
 async fn apply(app: &App, identity: &Identity, change: Change) -> Result<()> {
     let tenant = identity.tenant();
     let mut tx = app.tenant(tenant).await?;
+    consent::given_by(&mut tx, Source::Recipient).await?;
     let reader = reader(&mut tx, identity).await?;
     if reader.deleted && change.unsubscribed != Some(true) {
         return Err(ApiError::not_found("Contact"));
@@ -116,6 +123,9 @@ async fn apply(app: &App, identity: &Identity, change: Change) -> Result<()> {
             .await?;
         if !reader.deleted {
             contacts::emit(&mut tx, tenant, "contact.updated", &[identity.contact_id]).await?;
+        }
+        if !unsubscribed {
+            opt_outs::forget(app, &mut tx, tenant, &reader.email).await?;
         }
         left = unsubscribed;
     }

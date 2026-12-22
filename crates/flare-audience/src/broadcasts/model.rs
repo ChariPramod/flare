@@ -1,3 +1,4 @@
+use super::utm::Utm;
 use crate::{
     input, segments,
     templates::{MAX_HTML, MAX_SUBJECT, MAX_TEXT, check_size, variables_in},
@@ -39,6 +40,30 @@ pub enum Metric {
     Click,
 }
 
+impl Metric {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Click => "click",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum When {
+    #[default]
+    NotOpened,
+    NotClicked,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct FollowUp {
+    pub broadcast_id: Uuid,
+    pub when: When,
+}
+
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct Broadcast {
     pub id: Uuid,
@@ -58,6 +83,10 @@ pub struct Broadcast {
     pub decide_after_seconds: Option<i32>,
     pub decide_at: Option<DateTime<Utc>>,
     pub winner: Option<i16>,
+    pub utm: Option<Stored<Utm>>,
+    pub follow_up_of: Option<Uuid>,
+    pub follow_up_when: Option<When>,
+    pub created_by: Option<Uuid>,
     pub template_id: Uuid,
     pub template_version: i32,
     pub subject: String,
@@ -65,6 +94,8 @@ pub struct Broadcast {
     pub text_body: Option<String>,
     pub defaults: Value,
     pub scheduled_at: Option<DateTime<Utc>>,
+    pub next_dispatch_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -79,6 +110,24 @@ pub fn public_status(status: &str, scheduled_at: Option<DateTime<Utc>>) -> &str 
     }
 }
 
+pub fn waiting(
+    status: &str,
+    error: Option<&str>,
+    retry_at: Option<DateTime<Utc>>,
+) -> Option<Value> {
+    let error = error.filter(|_| ["scheduled", "sending"].contains(&status))?;
+    let (name, message) = error.split_once(": ").unwrap_or(("", error));
+    let reason = match name {
+        "daily_quota_exceeded" | "rate_limit_exceeded" => "limit",
+        "sending_not_approved" if message.contains("paused") => "pause",
+        "sending_not_approved" | "marketing_not_approved" => "approval",
+        _ => "problem",
+    };
+    let named = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let message = if named { message } else { error };
+    Some(json!({"reason": reason, "message": message, "retry_at": retry_at}))
+}
+
 impl Broadcast {
     pub async fn find(tx: &mut Tx, id: Uuid) -> Result<Self> {
         Self::load(tx, id, "").await
@@ -86,6 +135,10 @@ impl Broadcast {
 
     pub async fn lock(tx: &mut Tx, id: Uuid) -> Result<Self> {
         Self::load(tx, id, " for no key update of b").await
+    }
+
+    pub async fn share(tx: &mut Tx, id: Uuid) -> Result<Self> {
+        Self::load(tx, id, " for share of b").await
     }
 
     async fn load(tx: &mut Tx, id: Uuid, lock: &str) -> Result<Self> {
@@ -106,6 +159,13 @@ impl Broadcast {
         self.list_id.or(self.segment_id)
     }
 
+    pub fn follow_up(&self) -> Option<FollowUp> {
+        Some(FollowUp {
+            broadcast_id: self.follow_up_of?,
+            when: self.follow_up_when?,
+        })
+    }
+
     pub fn variant_name(&self, index: Option<i16>) -> Option<&str> {
         let variant = self.variants.0.get(usize::try_from(index?).ok()?)?;
         Some(&variant.name)
@@ -117,6 +177,11 @@ impl Broadcast {
 
     pub fn json(&self) -> Value {
         let sent_at = self.finished_at.filter(|_| self.status == "sent");
+        let waiting = waiting(&self.status, self.error.as_deref(), self.next_dispatch_at);
+        let status = match waiting {
+            Some(_) => "waiting",
+            None => public_status(&self.status, self.scheduled_at),
+        };
         json!({
             "object": "broadcast",
             "id": self.id,
@@ -127,7 +192,8 @@ impl Broadcast {
             "subject": self.subject,
             "reply_to": Some(&self.reply_to).filter(|list| !list.is_empty()),
             "preview_text": self.preview_text,
-            "status": public_status(&self.status, self.scheduled_at),
+            "status": status,
+            "waiting": waiting,
             "created_at": self.created_at,
             "scheduled_at": self.scheduled_at,
             "sent_at": sent_at,
@@ -140,6 +206,8 @@ impl Broadcast {
             "winner_metric": self.winner_metric,
             "decide_after_seconds": self.decide_after_seconds,
             "winner": self.variant_name(self.winner),
+            "utm": self.utm,
+            "follow_up": self.follow_up(),
             "error": self.error,
         })
     }
@@ -180,8 +248,12 @@ pub struct Input {
     winner_metric: Option<Option<Metric>>,
     #[serde(default, deserialize_with = "input::nullable")]
     decide_after: Option<Option<Value>>,
+    #[serde(default, deserialize_with = "input::nullable")]
+    utm: Option<Option<Utm>>,
     #[serde(default)]
     pub send: bool,
+    #[serde(default)]
+    pub allow_blocked: bool,
     pub scheduled_at: Option<String>,
 }
 
@@ -207,6 +279,8 @@ pub struct Draft {
     pub test_percent: Option<i32>,
     pub winner_metric: Option<Metric>,
     pub decide_after_seconds: Option<i32>,
+    pub utm: Option<Utm>,
+    pub follow_up: Option<FollowUp>,
 }
 
 impl From<&Broadcast> for Draft {
@@ -229,6 +303,8 @@ impl From<&Broadcast> for Draft {
             test_percent: broadcast.test_percent,
             winner_metric: broadcast.winner_metric,
             decide_after_seconds: broadcast.decide_after_seconds,
+            utm: broadcast.utm.as_ref().map(|utm| utm.0.clone()),
+            follow_up: broadcast.follow_up(),
         }
     }
 }
@@ -286,6 +362,8 @@ impl Draft {
             test_percent: None,
             winner_metric: None,
             decide_after_seconds: None,
+            utm: None,
+            follow_up: None,
         };
         draft.apply(tx, input).await?;
         Ok(draft)
@@ -361,6 +439,9 @@ impl Draft {
                 None => None,
             };
         }
+        if let Some(utm) = input.utm {
+            self.utm = utm;
+        }
         self.check()
     }
 
@@ -374,6 +455,9 @@ impl Draft {
             return Err(ApiError::validation(format!(
                 "The `rate_per_second` must be between 1 and {MAX_RATE}."
             )));
+        }
+        if let Some(utm) = &self.utm {
+            utm.check()?;
         }
         self.check_variants()
     }

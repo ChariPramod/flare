@@ -2,10 +2,12 @@ mod activity;
 mod audit;
 mod batch;
 mod broadcasts;
+mod bulk;
 mod contacts;
 mod erase;
 mod export;
 mod filter;
+mod growth;
 mod imports;
 mod input;
 mod preferences;
@@ -27,9 +29,11 @@ pub fn router() -> Router<App> {
         .merge(activity::router())
         .merge(batch::router())
         .merge(broadcasts::router())
+        .merge(bulk::router())
         .merge(contacts::router())
         .merge(erase::router())
         .merge(export::router())
+        .merge(growth::router())
         .merge(imports::router())
         .merge(properties::router())
         .merge(segments::router())
