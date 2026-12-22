@@ -13,7 +13,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Principal, Result, Tenant,
+    ApiError, App, Principal, Result,
     db::Tx,
     v1::{Body, Id, Params},
 };
@@ -166,18 +166,18 @@ async fn list(State(app): State<App>, principal: Principal) -> Result<Json<Vec<R
 
 pub async fn save_version(
     tx: &mut Tx,
-    tenant: Tenant,
+    principal: &Principal,
     template: Uuid,
     version: i32,
     content: &Content,
     design: Option<&Map<String, Value>>,
 ) -> Result<()> {
     sqlx::query(
-        "insert into template_versions(org_id, environment_id, template_id, version, subject, html, text_body, variables, design)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "insert into template_versions(org_id, environment_id, template_id, version, subject, html, text_body, variables, design, created_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
-    .bind(tenant.org_id)
-    .bind(tenant.environment_id)
+    .bind(principal.tenant.org_id)
+    .bind(principal.tenant.environment_id)
     .bind(template)
     .bind(version)
     .bind(&content.subject)
@@ -185,6 +185,7 @@ pub async fn save_version(
     .bind(&content.text)
     .bind(json!(content.variables))
     .bind(design.map(|design| json!(design)))
+    .bind(principal.actor_id())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -235,7 +236,7 @@ async fn create(
     })?;
     save_version(
         &mut tx,
-        principal.tenant,
+        &principal,
         row.id,
         1,
         &body.content,
@@ -356,7 +357,7 @@ async fn add(
     .ok_or_else(|| ApiError::not_found("Template"))?;
     save_version(
         &mut tx,
-        principal.tenant,
+        &principal,
         id,
         version,
         &content,

@@ -107,13 +107,13 @@ fn has_value(values: &Map<String, Value>, path: &str) -> bool {
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-struct Missing {
+pub struct Missing {
     name: String,
     part: &'static str,
     line: usize,
 }
 
-fn missing(content: &Content, values: &Map<String, Value>) -> Result<BTreeSet<Missing>> {
+pub fn missing(content: &Content, values: &Map<String, Value>) -> Result<BTreeSet<Missing>> {
     let tags = tags(content);
     let absent = content.used()?;
     let absent = absent.iter().filter(|name| !has_value(values, name));

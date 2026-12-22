@@ -1,6 +1,6 @@
 mod broadcasts;
 mod contacts;
-mod content;
+pub mod content;
 mod imports;
 mod lists;
 mod plain;

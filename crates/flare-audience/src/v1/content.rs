@@ -42,7 +42,7 @@ pub fn router() -> Router<App> {
         .route("/v1/content/preview", post(preview))
 }
 
-fn require_development(principal: &Principal) -> Result<()> {
+pub fn require_development(principal: &Principal) -> Result<()> {
     if principal.production {
         return Err(ApiError::forbidden(
             "validation_error",
@@ -61,7 +61,7 @@ fn check_identifier(field: &str, value: &str) -> Result<()> {
     ))
 }
 
-fn check_locale(locale: &str) -> Result<()> {
+pub fn check_locale(locale: &str) -> Result<()> {
     let bytes = locale.as_bytes();
     if bytes.len() == 5
         && bytes[..2].iter().all(u8::is_ascii_lowercase)
@@ -74,22 +74,22 @@ fn check_locale(locale: &str) -> Result<()> {
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-struct Row {
-    id: Uuid,
+pub struct LayoutRow {
+    pub id: Uuid,
     org_id: Uuid,
     environment_id: Uuid,
-    identifier: String,
-    name: String,
-    current_version: i32,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    pub identifier: String,
+    pub name: String,
+    pub current_version: i32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
 struct Listed {
     #[serde(flatten)]
     #[sqlx(flatten)]
-    row: Row,
+    row: LayoutRow,
     html: String,
     translations: bool,
 }
@@ -117,7 +117,7 @@ struct Version {
 #[derive(Serialize)]
 struct Detail {
     #[serde(flatten)]
-    row: Row,
+    row: LayoutRow,
     versions: Vec<Version>,
 }
 
@@ -128,7 +128,7 @@ async fn retrieve(
 ) -> Result<Json<Detail>> {
     check_identifier("identifier", &identifier)?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let row: Row = sqlx::query_as("select * from layouts where identifier = $1")
+    let row: LayoutRow = sqlx::query_as("select * from layouts where identifier = $1")
         .bind(identifier)
         .fetch_optional(&mut *tx)
         .await?
@@ -144,90 +144,129 @@ async fn retrieve(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Layout {
-    identifier: String,
-    name: String,
-    html: String,
+pub struct Layout {
+    pub identifier: String,
+    pub name: String,
+    pub html: String,
     #[serde(default)]
-    translations: bool,
+    pub translations: bool,
 }
 
 impl Layout {
-    fn read(body: Value) -> Result<Self> {
-        let mut layout: Self = parse_value(body)?;
+    pub fn read(body: Value) -> Result<Self> {
+        parse_value::<Self>(body)?.check()
+    }
+
+    pub fn check(mut self) -> Result<Self> {
         let refuse = |message: String| Err(ApiError::validation(message));
-        check_identifier("identifier", &layout.identifier)
+        check_identifier("identifier", &self.identifier)
             .map_err(|error| ApiError::validation(error.message))?;
-        layout.name = crate::input::required_text("name", &layout.name, MAX_NAME)?;
-        if plain::units(&layout.html) > MAX_HTML || layout.html.contains('\0') {
+        self.name = crate::input::required_text("name", &self.name, MAX_NAME)?;
+        if plain::units(&self.html) > MAX_HTML || self.html.contains('\0') {
             return refuse(format!(
                 "The `html` can have at most {MAX_HTML} characters, without null characters."
             ));
         }
-        if layout.html.matches(BODY).count() != 1 {
+        if self.html.matches(BODY).count() != 1 {
             return refuse("Layout needs exactly one {{{body}}} marker".into());
         }
-        let rest = layout.html.replacen(BODY, "", 1);
-        let translated = TRANSLATION.is_match(&rest) && !layout.translations;
+        let rest = self.html.replacen(BODY, "", 1);
+        let translated = TRANSLATION.is_match(&rest) && !self.translations;
         let rest = TRANSLATION.replace_all(&rest, "");
         if translated || rest.contains("{{") || rest.contains("{%") {
             return refuse("Layouts allow only the body marker and enabled {{t.key}} translations; payload variables are forbidden".into());
         }
-        Ok(layout)
+        Ok(self)
     }
 }
 
-async fn save_version(
-    tx: &mut Tx,
-    principal: &Principal,
-    row: &Row,
-    layout: &Layout,
-    action: &str,
-) -> Result<()> {
-    sqlx::query(
-        "insert into layout_versions(org_id, environment_id, layout_id, version, html, translations)
-         values ($1, $2, $3, $4, $5, $6)",
+async fn next_version(tx: &mut Tx, kind: &str, identifier: &str) -> Result<i32> {
+    Ok(sqlx::query_scalar(
+        "select coalesce((select last_version from deleted_content where kind = $1 and identifier = $2), 0) + 1",
     )
-    .bind(row.org_id)
-    .bind(row.environment_id)
-    .bind(row.id)
-    .bind(row.current_version)
-    .bind(&layout.html)
-    .bind(layout.translations)
-    .execute(&mut **tx)
-    .await?;
-    audit::record(tx, principal, action, row.id, json!({})).await?;
-    Ok(())
+    .bind(kind)
+    .bind(identifier)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+impl LayoutRow {
+    pub async fn create(tx: &mut Tx, principal: &Principal, layout: &Layout) -> Result<Self> {
+        let version = next_version(tx, "layout", &layout.identifier).await?;
+        let row: Self = sqlx::query_as(
+            "insert into layouts(org_id, environment_id, identifier, name, current_version)
+             values ($1, $2, $3, $4, $5) returning *",
+        )
+        .bind(principal.tenant.org_id)
+        .bind(principal.tenant.environment_id)
+        .bind(&layout.identifier)
+        .bind(&layout.name)
+        .bind(version)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|error| {
+            if violates(&error, "layouts_org_id_environment_id_identifier_key") {
+                ApiError::conflict(
+                    "validation_error",
+                    "A layout with this identifier already exists. Choose another.",
+                )
+            } else {
+                error.into()
+            }
+        })?;
+        row.keep(tx, principal, layout, "layout.created").await?;
+        Ok(row)
+    }
+
+    async fn keep(
+        &self,
+        tx: &mut Tx,
+        principal: &Principal,
+        layout: &Layout,
+        action: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "insert into layout_versions(org_id, environment_id, layout_id, version, html, translations, created_by)
+             values ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(self.org_id)
+        .bind(self.environment_id)
+        .bind(self.id)
+        .bind(self.current_version)
+        .bind(&layout.html)
+        .bind(layout.translations)
+        .bind(principal.actor_id())
+        .execute(&mut **tx)
+        .await?;
+        audit::record(tx, principal, action, self.id, json!({})).await?;
+        Ok(())
+    }
+}
+
+pub async fn save_layout(tx: &mut Tx, principal: &Principal, layout: &Layout) -> Result<LayoutRow> {
+    let row: LayoutRow = sqlx::query_as(
+        "update layouts set current_version = current_version + 1, name = $2, updated_at = now()
+         where identifier = $1 returning *",
+    )
+    .bind(&layout.identifier)
+    .bind(&layout.name)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Layout"))?;
+    row.keep(tx, principal, layout, "layout.version_created")
+        .await?;
+    Ok(row)
 }
 
 async fn create(
     State(app): State<App>,
     principal: Principal,
     body: Result<Body<Value>>,
-) -> Result<(StatusCode, Json<Row>)> {
+) -> Result<(StatusCode, Json<LayoutRow>)> {
     require_development(&principal)?;
     let layout = Layout::read(body?.0)?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let row: Row = sqlx::query_as(
-        "insert into layouts(org_id, environment_id, identifier, name) values ($1, $2, $3, $4) returning *",
-    )
-    .bind(principal.tenant.org_id)
-    .bind(principal.tenant.environment_id)
-    .bind(&layout.identifier)
-    .bind(&layout.name)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|error| {
-        if violates(&error, "layouts_org_id_environment_id_identifier_key") {
-            ApiError::conflict(
-                "validation_error",
-                "A layout with this identifier already exists. Choose another.",
-            )
-        } else {
-            error.into()
-        }
-    })?;
-    save_version(&mut tx, &principal, &row, &layout, "layout.created").await?;
+    let row = LayoutRow::create(&mut tx, &principal, &layout).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -237,23 +276,14 @@ async fn change(
     principal: Principal,
     Path(identifier): Path<String>,
     body: Result<Body<Value>>,
-) -> Result<Json<Row>> {
+) -> Result<Json<LayoutRow>> {
     require_development(&principal)?;
     let layout = Layout::read(body?.0)?;
     if layout.identifier != identifier {
         return Err(ApiError::validation("Layout identifier is immutable"));
     }
     let mut tx = app.tenant(principal.tenant).await?;
-    let row: Row = sqlx::query_as(
-        "update layouts set current_version = current_version + 1, name = $2, updated_at = now()
-         where identifier = $1 returning *",
-    )
-    .bind(&identifier)
-    .bind(&layout.name)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| ApiError::not_found("Layout"))?;
-    save_version(&mut tx, &principal, &row, &layout, "layout.version_created").await?;
+    let row = save_layout(&mut tx, &principal, &layout).await?;
     tx.commit().await?;
     Ok(Json(row))
 }
@@ -293,7 +323,12 @@ fn is_entry_key(key: &str) -> bool {
 
 fn read_entries(body: Value) -> Result<Entries> {
     let entries: Entries = parse_value(body)?;
-    for (key, text) in &entries {
+    check_entries(&entries)?;
+    Ok(entries)
+}
+
+pub fn check_entries(entries: &Entries) -> Result<()> {
+    for (key, text) in entries {
         if !is_entry_key(key) {
             return Err(ApiError::validation(format!(
                 "`{key:.100}` is not a translation key. Use up to {MAX_KEY} lowercase letters, digits and underscores, starting with a letter."
@@ -314,7 +349,67 @@ fn read_entries(body: Value) -> Result<Entries> {
             "Dictionary exceeds 256 KiB or 1,000 keys",
         ));
     }
-    Ok(entries)
+    Ok(())
+}
+
+pub async fn lock_workflow(tx: &mut Tx, workflow: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "select array(select jsonb_array_elements(content_dependencies -> 'translations') ->> 'key')
+         from workflows where identifier = $1 for update",
+    )
+    .bind(workflow)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Workflow"))
+}
+
+pub async fn save_entries(
+    tx: &mut Tx,
+    principal: &Principal,
+    workflow: &str,
+    locale: &str,
+    entries: &Entries,
+    needed: &[String],
+) -> Result<i32> {
+    if locale == BASE_LOCALE
+        && let Some(key) = needed.iter().find(|key| !entries.contains_key(*key))
+    {
+        return Err(ApiError::validation(format!(
+            "Default dictionary requires {key}"
+        )));
+    }
+    let tenant = principal.tenant;
+    let name = format!("{workflow}/{locale}");
+    let first = next_version(tx, "translation", &name).await?;
+    let version: i32 = sqlx::query_scalar(
+        "insert into translations as t (org_id, environment_id, workflow_identifier, locale, current_version)
+         values ($1, $2, $3, $4, $5)
+         on conflict (org_id, environment_id, workflow_identifier, locale)
+            do update set current_version = t.current_version + 1, updated_at = now()
+         returning current_version",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.environment_id)
+    .bind(workflow)
+    .bind(locale)
+    .bind(first)
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query(
+        "insert into translation_versions(org_id, environment_id, workflow_identifier, locale, version, entries, created_by)
+         values ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.environment_id)
+    .bind(workflow)
+    .bind(locale)
+    .bind(version)
+    .bind(json!(entries))
+    .bind(principal.actor_id())
+    .execute(&mut **tx)
+    .await?;
+    audit::record_named(tx, principal, "translation.version_created", &name).await?;
+    Ok(version)
 }
 
 async fn translate(
@@ -327,59 +422,9 @@ async fn translate(
     let entries = read_entries(body?.0)?;
     check_locale(&locale)?;
     check_identifier("workflow", &workflow)?;
-    let tenant = principal.tenant;
-    let mut tx = app.tenant(tenant).await?;
-    let dependencies: Value = sqlx::query_scalar(
-        "select content_dependencies from workflows where identifier = $1 for update",
-    )
-    .bind(&workflow)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| ApiError::not_found("Workflow"))?;
-    if locale == BASE_LOCALE {
-        let needed = dependencies["translations"]
-            .as_array()
-            .into_iter()
-            .flatten();
-        for key in needed.filter_map(|item| item["key"].as_str()) {
-            if !entries.contains_key(key) {
-                return Err(ApiError::validation(format!(
-                    "Default dictionary requires {key}"
-                )));
-            }
-        }
-    }
-    let version: i32 = sqlx::query_scalar(
-        "insert into translations as t (org_id, environment_id, workflow_identifier, locale) values ($1, $2, $3, $4)
-         on conflict (org_id, environment_id, workflow_identifier, locale)
-            do update set current_version = t.current_version + 1, updated_at = now()
-         returning current_version",
-    )
-    .bind(tenant.org_id)
-    .bind(tenant.environment_id)
-    .bind(&workflow)
-    .bind(&locale)
-    .fetch_one(&mut *tx)
-    .await?;
-    sqlx::query(
-        "insert into translation_versions(org_id, environment_id, workflow_identifier, locale, version, entries)
-         values ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(tenant.org_id)
-    .bind(tenant.environment_id)
-    .bind(&workflow)
-    .bind(&locale)
-    .bind(version)
-    .bind(json!(entries))
-    .execute(&mut *tx)
-    .await?;
-    audit::record_named(
-        &mut tx,
-        &principal,
-        "translation.version_created",
-        &format!("{workflow}/{locale}"),
-    )
-    .await?;
+    let mut tx = app.tenant(principal.tenant).await?;
+    let needed = lock_workflow(&mut tx, &workflow).await?;
+    let version = save_entries(&mut tx, &principal, &workflow, &locale, &entries, &needed).await?;
     tx.commit().await?;
     Ok(Json(
         json!({"locale": locale, "version": version, "entries": entries}),

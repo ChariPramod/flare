@@ -324,7 +324,15 @@ impl Draft {
         .bind(format!("campaign-{campaign}"))
         .fetch_one(&mut **tx)
         .await?;
-        save_version(tx, tenant, template, version, content, self.design.as_ref()).await?;
+        save_version(
+            tx,
+            principal,
+            template,
+            version,
+            content,
+            self.design.as_ref(),
+        )
+        .await?;
         audit::record(
             tx,
             principal,

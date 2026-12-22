@@ -1,5 +1,6 @@
 mod activity;
 mod audit;
+mod authors;
 mod batch;
 mod broadcasts;
 mod bulk;
@@ -8,8 +9,10 @@ mod erase;
 mod export;
 mod filter;
 mod growth;
+mod images;
 mod imports;
 mod input;
+mod layouts;
 mod preferences;
 mod properties;
 mod search;
@@ -18,6 +21,7 @@ mod shared;
 mod templates;
 mod token;
 mod topics;
+mod translations;
 mod v1;
 
 use axum::Router;
@@ -34,16 +38,19 @@ pub fn router() -> Router<App> {
         .merge(erase::router())
         .merge(export::router())
         .merge(growth::router())
+        .merge(images::router())
         .merge(imports::router())
+        .merge(layouts::router())
         .merge(properties::router())
         .merge(segments::router())
         .merge(templates::router())
         .merge(topics::router())
+        .merge(translations::router())
         .merge(v1::router())
 }
 
 pub fn public_router() -> Router<App> {
-    preferences::router()
+    preferences::router().merge(images::public_router())
 }
 
 pub fn jobs(_app: &App) -> Vec<Job> {

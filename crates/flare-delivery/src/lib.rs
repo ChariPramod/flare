@@ -20,7 +20,7 @@ pub mod transports;
 pub mod visitor;
 
 pub use request::{Attachment, EmailRequest, TemplateRef};
-pub use retention::purge;
+pub use retention::{purge, remove_files, tombstone_files};
 pub use settings::EnvironmentSettings;
 pub use submit::{
     Accepted, Campaign, ItemError, Outcome, Prepared, Submission, commit, prepare, submit,

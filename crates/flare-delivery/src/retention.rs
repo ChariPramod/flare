@@ -1,6 +1,6 @@
 use crate::dmarc;
 use anyhow::Result;
-use flare_core::App;
+use flare_core::{App, db::Tx};
 use uuid::Uuid;
 
 const PURGE_BATCH: i64 = 200;
@@ -29,21 +29,26 @@ pub async fn purge(app: &App, ids: &[Uuid]) -> Result<u64> {
         .into_iter()
         .flat_map(|(mime_key, files)| mime_key.into_iter().chain(files))
         .collect();
+    tombstone_files(app, &mut tx, &keys).await?;
+    tx.commit().await?;
+    remove_files(app, &keys).await?;
+    Ok(count)
+}
+
+pub async fn tombstone_files(app: &App, tx: &mut Tx, keys: &[String]) -> sqlx::Result<()> {
     sqlx::query(
         "update object_uploads set state = 'tombstoned', tombstoned_at = coalesce(tombstoned_at, now()),
             next_check_at = now() + interval '1 hour'
          where storage_identity = $1 and object_key = any($2)",
     )
     .bind(app.store.identity())
-    .bind(&keys)
-    .execute(&mut *tx)
+    .bind(keys)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    remove(app, &keys).await?;
-    Ok(count)
+    Ok(())
 }
 
-async fn remove(app: &App, keys: &[String]) -> Result<()> {
+pub async fn remove_files(app: &App, keys: &[String]) -> Result<()> {
     for key in keys {
         app.store.remove(key).await?;
     }
@@ -130,7 +135,7 @@ pub(crate) async fn sweep_uploads(app: &App) -> Result<u64> {
     .bind(SWEEP_BATCH)
     .fetch_all(&app.db)
     .await?;
-    remove(app, &abandoned).await?;
+    remove_files(app, &abandoned).await?;
     Ok(abandoned.len() as u64)
 }
 

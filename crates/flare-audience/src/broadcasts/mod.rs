@@ -1,5 +1,4 @@
 mod audience;
-mod authors;
 mod bulk;
 mod compose;
 mod engine;
@@ -17,8 +16,7 @@ pub use engine::run;
 pub use model::{Broadcast, Metric, Variant};
 pub use preflight::check_rendering;
 
-use crate::audit;
-use authors::Authors;
+use crate::{audit, authors::Authors};
 use axum::{
     Json, Router,
     extract::State,
@@ -33,6 +31,7 @@ use flare_core::{
     crypto::sha256_hex,
     db::{Tx, advisory_lock},
     extract::parse_value,
+    idempotency::{self, Request},
     outbox,
 };
 use flare_delivery::{EnvironmentSettings, policy::lock_policy};
@@ -295,11 +294,20 @@ async fn duplicate(
     State(app): State<App>,
     principal: Principal,
     Id(id): Id,
-) -> Result<(StatusCode, Json<Value>)> {
+    headers: HeaderMap,
+) -> Result<Response> {
+    let operation = "broadcasts.duplicate";
+    let request = json!({"id": id});
+    let claim = match idempotency::begin(&app, &principal, &headers, operation, &request).await? {
+        Request::Replayed(response) => return Ok(response),
+        Request::Fresh(claim) => claim,
+    };
     let mut tx = app.tenant(principal.tenant).await?;
     let id = copy(&mut tx, &principal, id).await?;
+    let Json(body) = reference(id);
+    idempotency::finish(&mut tx, &principal, claim, StatusCode::CREATED, &body).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, reference(id)))
+    Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
 async fn require_sender(app: &App, tx: &mut Tx, principal: &Principal, from: &str) -> Result<()> {

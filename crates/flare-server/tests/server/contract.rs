@@ -761,7 +761,7 @@ async fn content(api: &mut Api) {
     let change = json!({"html": "<div>{{{body}}}</div>"});
     api.call("PATCH /layouts/{layout}", &["main"], change).await;
     let step = json!({"stepId": "mail", "name": "Mail", "type": "email", "controlValues":
-        {"subject": "{{t.title}}", "body": "<p>Hi</p>", "layoutIdentifier": "main"}});
+        {"subject": "Hi", "body": "<p>Hi</p>", "layoutIdentifier": "main"}});
     let used = json!({"workflowId": "framed", "name": "Framed", "steps": [step]});
     v1(api, Method::POST, "/v1/workflows", used).await;
     let layouts = api.get("/layouts?search=main", &[]).await;
@@ -1411,8 +1411,10 @@ async fn v1(api: &Api, method: Method, path: &str, body: Value) -> Value {
         .send()
         .await
         .unwrap();
-    assert!(response.status().is_success(), "{path}");
-    response.json().await.unwrap()
+    let status = response.status();
+    let answer = response.json().await.unwrap();
+    assert!(status.is_success(), "{path}: {answer}");
+    answer
 }
 
 async fn members(api: &mut Api) {

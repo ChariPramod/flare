@@ -539,9 +539,9 @@ pub async fn save_content(
     .fetch_one(&mut **tx)
     .await?;
     let version: i32 = sqlx::query_scalar(
-        "insert into template_versions(org_id, environment_id, template_id, version, subject, html, text_body, design)
+        "insert into template_versions(org_id, environment_id, template_id, version, subject, html, text_body, design, created_by)
          values ($1, $2, $3, (select coalesce(max(version), 0) + 1 from template_versions where template_id = $3), $4, $5, $6,
-            (select design from broadcasts where id = $7))
+            (select design from broadcasts where id = $7), $8)
          returning version",
     )
     .bind(principal.tenant.org_id)
@@ -551,6 +551,7 @@ pub async fn save_content(
     .bind(&content.html)
     .bind(&content.text)
     .bind(design_of)
+    .bind(principal.actor_id())
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query("update email_templates set current_version = $2 where id = $1")

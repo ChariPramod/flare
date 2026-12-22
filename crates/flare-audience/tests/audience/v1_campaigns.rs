@@ -36,21 +36,29 @@ async fn count(app: &Audience, source: &str) -> i64 {
         .unwrap()
 }
 
-async fn approve_marketing(app: &Audience) {
+pub async fn with_relay() -> Audience {
+    let relay = json!([{"id": "relay", "kind": "smtp", "server_id": "relay", "pool_id": "pool",
+        "credential_version": "v1", "host": "127.0.0.1", "port": 9, "secure": false, "delivery_tls_required": false}])
+    .to_string();
+    Audience::with_env(&[("MAIL_TRANSPORTS", &relay)]).await
+}
+
+pub async fn approve_route(app: &Audience, class: &str) {
     let transports = Transports::from_config(&app.app.config).unwrap();
     let identity = json!([transports.find("relay").unwrap().identity.clone()]);
     let route: Uuid = sqlx::query_scalar(
         "insert into mail_routes(id, revision, name, traffic_class, trust_tier, transport_instances,
             instance_snapshot, physical_ips, verified_at, created_by)
-         values (gen_random_uuid(), 1, 'News', 'marketing', 'customer', '[\"relay\"]', $1, '[\"8.8.8.8\"]', now(), 'test')
+         values (gen_random_uuid(), 1, 'News', $2, 'customer', '[\"relay\"]', $1, '[\"8.8.8.8\"]', now(), 'test')
          returning id",
     )
     .bind(identity)
+    .bind(class)
     .fetch_one(&app.app.db)
     .await
     .unwrap();
     sqlx::query("update sending_policies set marketing_enabled = true, daily_limit = 1, route_bindings = $1")
-        .bind(json!({"marketing": {"id": route, "revision": 1}}))
+        .bind(json!({class: {"id": route, "revision": 1}}))
         .execute(&app.app.db)
         .await
         .unwrap();
@@ -651,12 +659,9 @@ async fn concurrent_tests_with_one_key_send_one_email() {
 
 #[tokio::test]
 async fn separate_tests_share_the_real_quota() {
-    let relay = json!([{"id": "relay", "kind": "smtp", "server_id": "relay", "pool_id": "pool",
-        "credential_version": "v1", "host": "127.0.0.1", "port": 9, "secure": false, "delivery_tls_required": false}])
-    .to_string();
-    let app = Audience::with_env(&[("MAIL_TRANSPORTS", &relay)]).await;
+    let app = with_relay().await;
     app.live().await;
-    approve_marketing(&app).await;
+    approve_route(&app, "marketing").await;
     let id = campaign(&app, json!({})).await;
     let path = format!("/v1/broadcasts/{id}/test");
     let body = test_body(&app, id, &["reviewer@example.net"]).await;
