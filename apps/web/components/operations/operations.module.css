@@ -1,0 +1,81 @@
+.body {
+  display: grid;
+  gap: var(--spacing-5);
+  min-width: 0;
+}
+.part {
+  display: grid;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.part h3 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-body-strong);
+}
+.part > p {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.attempt {
+  display: grid;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.attempt > span {
+  overflow-wrap: anywhere;
+}
+.attempt > [data-tone='red'] {
+  color: var(--color-red-ink);
+}
+.events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+.oneLine {
+  display: flex;
+  gap: var(--spacing-1);
+  min-width: 0;
+  overflow: hidden;
+}
+.form {
+  display: grid;
+  gap: var(--spacing-4);
+}
+.wide {
+  overflow-wrap: anywhere;
+}
+.request {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.request > code {
+  overflow: hidden;
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.narrow {
+  width: 152px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
+  gap: var(--spacing-3);
+}
+.basis {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.days {
+  width: 224px;
+  max-width: 100%;
+}
