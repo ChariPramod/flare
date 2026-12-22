@@ -19,7 +19,7 @@
 }
 .durations > li {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) 52px 240px;
+  grid-template-columns: 96px minmax(0, 1fr) 52px 320px;
   align-items: center;
   gap: var(--spacing-4);
   min-height: 24px;
@@ -142,6 +142,32 @@
 .line[data-spring] {
   padding-right: 20%;
 }
+.values {
+  display: grid;
+  gap: var(--spacing-0-5);
+  margin: var(--spacing-2) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-label);
+}
+.noForm {
+  height: 8px;
+  margin-bottom: var(--spacing-2);
+}
+.values > div {
+  display: flex;
+  padding: 0;
+  border: 0;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+.values dt {
+  color: var(--color-muted);
+}
+.values dd {
+  margin: 0;
+  font-family: var(--font-mono), monospace;
+  text-align: right;
+}
 .picker {
   position: relative;
   isolation: isolate;
@@ -159,7 +185,7 @@
   font-weight: var(--font-weight-medium);
   line-height: var(--leading-body-strong);
   white-space: nowrap;
-  transition: color var(--duration-2) var(--ease-hover);
+  transition: color var(--duration-2) var(--ease-soft);
 }
 .picker > button[aria-pressed='true'] {
   color: var(--color-ink);
@@ -252,7 +278,7 @@
   font-weight: var(--font-weight-medium);
 }
 .iconButton {
-  --press-scale: 0.94;
+  --press-scale: 0.95;
 }
 .field {
   display: flex;
@@ -303,7 +329,7 @@
 }
 @media (max-width: 760px) {
   .durations > li {
-    grid-template-columns: 84px minmax(0, 1fr) 52px;
+    grid-template-columns: 96px minmax(0, 1fr) 52px;
     gap: var(--spacing-2) var(--spacing-3);
   }
   .durations .use {

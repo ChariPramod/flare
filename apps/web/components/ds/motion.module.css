@@ -16,32 +16,43 @@
   display: inline-block;
 }
 .change {
-  --shift: 0.6em;
+  --shift: 0.14em;
   position: relative;
-  display: inline-block;
+  display: inline-grid;
+  justify-items: end;
 }
-.change > span {
-  display: inline-block;
+.change[data-direction='down'] {
+  --shift: -0.14em;
 }
-.change > .changeIn {
-  animation: change-in var(--duration-3) var(--ease-out) backwards;
+.change::before {
+  content: attr(data-widest);
+  grid-area: 1 / 1;
+  visibility: hidden;
 }
-.change > .changeOut {
-  position: absolute;
-  top: 0;
-  right: 0;
-  animation: change-out var(--duration-3) var(--ease-out) both;
+.glyphs {
+  display: inline-flex;
+  grid-area: 1 / 1;
 }
-@keyframes change-in {
-  from {
+.glyphs > span {
+  display: inline-grid;
+}
+.glyphs > span > span {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--duration-4) var(--ease-out),
+    transform var(--duration-4) var(--ease-out);
+}
+.glyphs > span > span::before {
+  content: attr(data-char);
+}
+.glyphs > span > [data-state='leaving'] {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--shift)));
+}
+@starting-style {
+  .glyphs > span > [data-state='arriving'] {
     opacity: 0;
     transform: translateY(var(--shift));
-  }
-}
-@keyframes change-out {
-  to {
-    opacity: 0;
-    transform: translateY(calc(-1 * var(--shift)));
   }
 }
 .swap {
@@ -54,8 +65,8 @@
   grid-area: 1 / 1;
   place-items: center;
   opacity: 0;
-  transform: scale(0.8);
-  filter: blur(2px);
+  transform: scale(0.7);
+  filter: blur(4px);
   transition:
     opacity var(--duration-2) var(--ease-out),
     transform var(--duration-2) var(--ease-out),
@@ -65,6 +76,7 @@
   opacity: 1;
   transform: scale(1);
   filter: blur(0);
+  transition-duration: var(--duration-3);
 }
 .magnetic {
   display: inline-flex;
@@ -108,15 +120,21 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .change {
+  .change,
+  .change[data-direction='down'] {
     --shift: 0em;
+  }
+  .glyphs > span > span {
+    transition-duration: var(--duration-2);
   }
   .stagger > * {
     --rise: 0px;
+    animation-duration: var(--duration-2);
   }
   .swap > span,
   .swap > span[data-shown] {
     transform: none;
     filter: none;
+    transition-duration: var(--duration-2);
   }
 }

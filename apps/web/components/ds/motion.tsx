@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -33,12 +34,18 @@ export type SpringConfig = {
 export type SpringName = 'snap' | 'slide' | 'soft' | 'pull';
 
 export const springs: Record<SpringName, SpringConfig> = {
-  snap: { type: 'spring', duration: 0.3, bounce: 0 },
-  slide: { type: 'spring', duration: 0.4, bounce: 0.15 },
+  snap: { type: 'spring', stiffness: 380, damping: 35, mass: 0.75 },
+  slide: { type: 'spring', stiffness: 700, damping: 50, mass: 0.8 },
   soft: { type: 'spring', duration: 0.5, bounce: 0.2 },
-  pull: { type: 'spring', stiffness: 150, damping: 15, mass: 0.1 },
+  pull: { type: 'spring', stiffness: 200, damping: 15, mass: 0.3 },
 };
-export const durations = { 1: 100, 2: 160, 3: 200, 4: 280, 5: 400, 6: 700 } as const;
+export const durations = { 1: 100, 2: 150, 3: 200, 4: 260, 5: 300, 6: 700, exit: 120 } as const;
+export const springLengths: Record<SpringName, number> = {
+  slide: 300,
+  snap: 380,
+  soft: 800,
+  pull: 280,
+};
 export const slowFactor = 5;
 
 export function slowSpring(config: SpringConfig, factor: number): SpringConfig {
@@ -59,9 +66,10 @@ export function springAt(name: SpringName, milliseconds: number) {
 }
 
 export function springTiming(name: SpringName, factor = 1) {
-  const text = springSolver({ keyframes: [0, 1], ...solverOptions(name, factor) }).toString();
-  const split = text.indexOf(' ');
-  return { duration: Number.parseFloat(text), easing: text.slice(split + 1) };
+  const points = Array.from({ length: 40 }, (_, step) =>
+    springAt(name, (step / 40) * springLengths[name]).toFixed(4),
+  );
+  return { duration: springLengths[name] * factor, easing: `linear(${points.join(', ')}, 1)` };
 }
 
 const slowChanged = 'flare:motion-changed';
@@ -245,7 +253,15 @@ function useArrivedWithPage() {
   return useState(hydrating)[0];
 }
 
-function CountUp({ value, decimals }: { value: number; decimals: number }) {
+function CountUp({
+  value,
+  decimals,
+  onCounted,
+}: {
+  value: number;
+  decimals: number;
+  onCounted: () => void;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   const latest = useRef(value);
   const arrivedWithPage = useArrivedWithPage();
@@ -255,7 +271,7 @@ function CountUp({ value, decimals }: { value: number; decimals: number }) {
   useLayoutEffect(() => {
     const element = ref.current;
     const text = element?.firstChild;
-    if (arrivedWithPage || !element || !text || prefersReduced()) return;
+    if (arrivedWithPage || !element || !text || prefersReduced()) return onCounted();
     const length = durations[6] * motionFactor();
     const start = performance.now();
     let frame = 0;
@@ -266,7 +282,10 @@ function CountUp({ value, decimals }: { value: number; decimals: number }) {
     };
     const draw = (now: number) => {
       const progress = (now - start) / length;
-      if (progress >= 1) return finish();
+      if (progress >= 1) {
+        finish();
+        return onCounted();
+      }
       text.nodeValue = countAt(latest.current, progress, decimals);
       frame = requestAnimationFrame(draw);
     };
@@ -275,7 +294,7 @@ function CountUp({ value, decimals }: { value: number; decimals: number }) {
       cancelAnimationFrame(frame);
       finish();
     };
-  }, [arrivedWithPage, decimals]);
+  }, [arrivedWithPage, decimals, onCounted]);
   return (
     <span ref={ref} className={styles.count}>
       {formatNumber(value, decimals)}
@@ -283,26 +302,74 @@ function CountUp({ value, decimals }: { value: number; decimals: number }) {
   );
 }
 
-function SlideChange({ text }: { text: string }) {
-  const [state, setState] = useState({ text, previous: '', turn: 0 });
-  if (text !== state.text) setState({ text, previous: state.text, turn: state.turn + 1 });
-  const { previous, turn } = state;
+export type Glyph = { key: string; char: string; place: number; state?: 'arriving' | 'leaving' };
+export function changeGlyphs(glyphs: Glyph[], text: string, turn: number): Glyph[] {
+  const current = glyphs.filter(({ state }) => state !== 'leaving');
+  const moves = (char: string) => /\d/.test(char);
+  const next = [...text].reverse().map((char, place): Glyph => {
+    const kept = current.find((glyph) => glyph.place === place);
+    if (kept?.char === char) return kept;
+    return {
+      key: `${turn}-${place}`,
+      char,
+      place,
+      state: turn && moves(char) ? 'arriving' : undefined,
+    };
+  });
+  const left = current
+    .filter((glyph) => next[glyph.place] !== glyph && moves(glyph.char))
+    .map((glyph): Glyph => ({ ...glyph, state: 'leaving' }));
+  return [...next, ...left];
+}
+
+function DigitChange({ value, decimals }: { value: number; decimals: number }) {
+  const text = formatNumber(value, decimals);
+  const [state, setState] = useState(() => ({
+    value,
+    text,
+    widest: text,
+    turn: 0,
+    direction: 'up',
+    glyphs: changeGlyphs([], text, 0),
+  }));
+  if (value !== state.value || text !== state.text) {
+    const turn = state.turn + 1;
+    setState({
+      value,
+      text,
+      widest: text.length > state.widest.length ? text : state.widest,
+      turn,
+      direction: value < state.value ? 'down' : 'up',
+      glyphs: changeGlyphs(state.glyphs, text, turn),
+    });
+  }
+  const settle = (key: string) =>
+    setState((now) => ({
+      ...now,
+      glyphs: now.glyphs
+        .filter((glyph) => glyph.key !== key || glyph.state !== 'leaving')
+        .map((glyph) => (glyph.key === key ? { ...glyph, state: undefined } : glyph)),
+    }));
+  const places = Math.max(...state.glyphs.map(({ place }) => place)) + 1;
   return (
-    <span className={styles.change}>
-      <span key={turn} className={turn ? styles.changeIn : undefined} data-reduced="fade">
-        {state.text}
+    <span className={styles.change} data-direction={state.direction} data-widest={state.widest}>
+      <span className="visually-hidden">{state.text}</span>
+      <span className={styles.glyphs} aria-hidden="true">
+        {Array.from({ length: places }, (_, index) => places - 1 - index).map((place) => (
+          <span key={place}>
+            {state.glyphs
+              .filter((glyph) => glyph.place === place)
+              .map((glyph) => (
+                <span
+                  key={glyph.key}
+                  data-char={glyph.char}
+                  data-state={glyph.state}
+                  onTransitionEnd={glyph.state ? () => settle(glyph.key) : undefined}
+                />
+              ))}
+          </span>
+        ))}
       </span>
-      {previous && (
-        <span
-          key={`previous-${turn}`}
-          aria-hidden="true"
-          className={styles.changeOut}
-          data-reduced="fade"
-          onAnimationEnd={() => setState((now) => ({ ...now, previous: '' }))}
-        >
-          {previous}
-        </span>
-      )}
     </span>
   );
 }
@@ -322,12 +389,14 @@ export function AnimatedNumber({
   className?: string;
   unitClassName?: string;
 }) {
+  const [counting, setCounting] = useState(motion === 'count');
+  const stopCounting = useCallback(() => setCounting(false), []);
   return (
     <span className={`${styles.number} ${className}`}>
-      {motion === 'count' ? (
-        <CountUp value={value} decimals={decimals} />
+      {counting ? (
+        <CountUp value={value} decimals={decimals} onCounted={stopCounting} />
       ) : (
-        <SlideChange text={formatNumber(value, decimals)} />
+        <DigitChange value={value} decimals={decimals} />
       )}
       {unit !== undefined && <span className={unitClassName}>{unit}</span>}
     </span>
@@ -355,13 +424,19 @@ export function IconSwap({
   );
 }
 
-export const magnet = { reach: 1.5, pull: 6, label: 3 } as const;
-export function magneticPull(dx: number, dy: number, width: number, height: number) {
-  const x = dx / ((width * magnet.reach) / 2);
-  const y = dy / ((height * magnet.reach) / 2);
-  if (Math.abs(x) > 1 || Math.abs(y) > 1) return null;
-  const strength = magnet.pull / Math.max(1, Math.hypot(x, y));
-  return { x: x * strength, y: y * strength };
+export const magnet = { zone: 16, strength: 0.2, x: 6, y: 4, label: 2 } as const;
+const limit = (value: number, most: number) => Math.max(-most, Math.min(most, value));
+export function magneticPull(
+  dx: number,
+  dy: number,
+  width: number,
+  height: number,
+  pressed = false,
+) {
+  const outside = Math.max(Math.abs(dx) - width / 2, Math.abs(dy) - height / 2, 0);
+  if (outside >= magnet.zone || (pressed && outside > 0)) return null;
+  const strength = magnet.strength * (1 - outside / magnet.zone);
+  return { x: limit(dx * strength, magnet.x), y: limit(dy * strength, magnet.y) };
 }
 
 export function Magnetic({
@@ -382,48 +457,56 @@ export function Magnetic({
     const element = ref.current;
     if (!enabled || !element) return;
     const label = element.querySelector<HTMLElement>('[data-magnetic-label]');
+    const options = solverOptions('pull', slow ? slowFactor : 1);
     const axes = [0, 1].map(() => ({ target: motionValue(0), value: motionValue(0) }));
     const [x, y] = axes as [(typeof axes)[0], (typeof axes)[0]];
-    let mode: SpringName | undefined;
-    let detach: (() => void)[] = [];
-    const steer = (name: SpringName, to: { x: number; y: number }) => {
-      if (mode !== name) {
-        for (const stop of detach) stop();
-        const options = solverOptions(name, slow ? slowFactor : 1);
-        detach = axes.map(({ value, target }) => attachSpring(value, target, options));
-        mode = name;
-      }
+    let rest: DOMRect | undefined;
+    const pullTo = (to: { x: number; y: number }) => {
       x.target.set(to.x);
       y.target.set(to.y);
     };
+    const release = () => pullTo({ x: 0, y: 0 });
+    const forget = () => {
+      rest = undefined;
+      release();
+    };
+    const atRest = () =>
+      axes.every(({ target, value }) => target.get() === 0 && Math.abs(value.get()) < 0.01);
     const write = () => {
       const [left, top] = [x.value.get(), y.value.get()];
-      const extra = magnet.label / magnet.pull;
+      const extra = magnet.label / magnet.x;
       element.style.transform = `translate(${left}px, ${top}px)`;
       if (label) label.style.transform = `translate(${left * extra}px, ${top * extra}px)`;
     };
-    const release = () => {
-      if (mode === 'pull') steer('soft', { x: 0, y: 0 });
-    };
     const follow = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
-      const box = element.getBoundingClientRect();
+      if (atRest()) rest = element.getBoundingClientRect();
+      if (!rest) return;
       const pull = magneticPull(
-        event.clientX - (box.left - x.value.get() + box.width / 2),
-        event.clientY - (box.top - y.value.get() + box.height / 2),
-        box.width,
-        box.height,
+        event.clientX - rest.left - rest.width / 2,
+        event.clientY - rest.top - rest.height / 2,
+        rest.width,
+        rest.height,
+        event.buttons !== 0,
       );
-      if (pull) steer('pull', pull);
+      if (pull) pullTo(pull);
       else release();
     };
-    const writers = axes.map(({ value }) => value.on('change', write));
-    window.addEventListener('pointermove', follow, { passive: true });
-    document.documentElement.addEventListener('pointerleave', release);
+    const stops = axes.flatMap(({ value, target }) => [
+      attachSpring(value, target, options),
+      value.on('change', write),
+    ]);
+    const listening = new AbortController();
+    const { signal } = listening;
+    window.addEventListener('pointermove', follow, { passive: true, signal });
+    window.addEventListener('scroll', forget, { passive: true, capture: true, signal });
+    window.addEventListener('resize', forget, { signal });
+    window.addEventListener('blur', release, { signal });
+    element.addEventListener('focusout', release, { signal });
+    document.documentElement.addEventListener('pointerleave', release, { signal });
     return () => {
-      window.removeEventListener('pointermove', follow);
-      document.documentElement.removeEventListener('pointerleave', release);
-      for (const stop of [...writers, ...detach]) stop();
+      listening.abort();
+      for (const stop of stops) stop();
       element.style.transform = '';
       if (label) label.style.transform = '';
     };
@@ -438,25 +521,24 @@ export function Magnetic({
 const staggerLimit = 8;
 export function Stagger({
   as: Tag = 'div',
-  gap = 40,
+  gap = 30,
   className = '',
   style,
   children,
   ...rest
 }: { as?: ElementType; gap?: number } & HTMLAttributes<HTMLElement>) {
   const [entering, setEntering] = useState(true);
-  const step = Math.min(60, Math.max(30, gap));
   useEffect(() => {
-    const length = (step * (staggerLimit - 1) + durations[3]) * motionFactor();
+    const length = (gap * (staggerLimit - 1) + durations[3]) * motionFactor();
     const timer = setTimeout(() => setEntering(false), length + 50);
     return () => clearTimeout(timer);
-  }, [step]);
+  }, [gap]);
   return (
     <Tag
       {...rest}
       className={entering ? `${styles.stagger} ${className}` : className}
       data-reduced="fade"
-      style={{ ...style, '--stagger-gap': `${step}ms` } as CSSProperties}
+      style={{ ...style, '--stagger-gap': `${gap}ms` } as CSSProperties}
     >
       {children}
     </Tag>

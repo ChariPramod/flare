@@ -8,10 +8,11 @@ import styles from './foundations.module.css';
 
 const themes = ['light', 'dark'] as const;
 const surfaces = ['canvas', 'panel', 'surface', 'well'];
+const signals = ['sage', 'amber', 'red', 'blue'];
 const colours = [
   {
     name: 'Surfaces',
-    description: 'What things sit on. Each one is a step above or below the last.',
+    description: 'What things sit on. Scrim dims the page behind a dialog or a drawer.',
     tokens: ['canvas', 'panel', 'surface', 'well', 'subtle', 'selected', 'scrim'],
   },
   {
@@ -22,21 +23,32 @@ const colours = [
   {
     name: 'Action and inverse',
     description:
-      'Primary means something to press. Inverse is the same pair for tooltips and data.',
-    tokens: ['primary', 'on-primary', 'inverse', 'on-inverse'],
+      'Primary means something to press. Inverse is the same pair for tooltips and data. Red-strong is for the danger button only.',
+    tokens: ['primary', 'on-primary', 'inverse', 'on-inverse', 'red-strong', 'on-red'],
   },
   {
     name: 'Signals',
-    description: 'Each signal has a mark, a soft fill, and the text that goes on that fill.',
-    tokens: ['sage', 'amber', 'red', 'blue'].flatMap((name) => [
-      name,
-      `${name}-soft`,
-      `${name}-ink`,
-    ]),
+    description:
+      'One solid per signal. The soft fill and the line are that solid, thinned out, so they sit on any surface.',
+    tokens: signals.flatMap((name) => [name, `${name}-soft`, `${name}-line`, `${name}-ink`]),
   },
 ];
-const textTokens = new Set(['ink', 'ink-soft', 'muted', 'faint', 'on-primary', 'on-inverse']);
-const backing: Record<string, string> = { 'on-primary': 'primary', 'on-inverse': 'inverse' };
+const textTokens = new Set([
+  'ink',
+  'ink-soft',
+  'muted',
+  'faint',
+  'on-primary',
+  'on-inverse',
+  'on-red',
+  ...signals.map((name) => `${name}-ink`),
+]);
+const backing: Record<string, string> = {
+  'on-primary': 'primary',
+  'on-inverse': 'inverse',
+  'on-red': 'red-strong',
+  ...Object.fromEntries(signals.map((name) => [`${name}-ink`, `${name}-soft`])),
+};
 
 const typeStyles = [
   ['display', '32 / 38', '500', '32px', 'Your campaign is on its way'],
@@ -50,6 +62,7 @@ const typeStyles = [
   ['small', '13 / 18', '400', '13px', 'Contacts who opened at least one email.'],
   ['label', '12 / 16', '500', '12px', 'Sending'],
   ['mono', '13 / 18', '400', '13px', '1,204 / 5,000'],
+  ['2xs', '11 / 15', '500', '11px', '⌘K   20K   75%', 'mono only'],
 ];
 const spacing = [
   ['0-5', 2],
@@ -69,6 +82,7 @@ const radii = [
   ['xs', 6],
   ['sm', 8],
   ['md', 10],
+  ['ml', 12],
   ['lg', 14],
   ['xl', 20],
   ['2xl', 24],
@@ -105,6 +119,7 @@ function Value({ token }: { token: string }) {
         if (!element) return;
         const value = getComputedStyle(element).getPropertyValue(`--color-${token}`).trim();
         element.textContent = value
+          .replace(/^color-mix\(.+ (\d+)%, transparent\)$/, '$1 % solid')
           .replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3')
           .replace(/^#.+/, (hex) => hex.toUpperCase());
       }}
@@ -193,16 +208,17 @@ export default function Foundations() {
       ))}
       <Specimen
         title="Type"
-        description="Geist for words, Geist Mono for labels, counts, times and ids."
+        description="Geist for words, Geist Mono for labels, counts, times and ids. 2xs is for key caps and axis ticks, never a sentence."
         layout="block"
       >
         <ul className={styles.types}>
-          {typeStyles.map(([name, size, weight, pixels, sample]) => (
+          {typeStyles.map(([name, size, weight, pixels, sample, note]) => (
             <li key={name}>
               <strong>
                 {name}
                 <span>
                   {size} · {weight}
+                  {note && ` · ${note}`}
                 </span>
               </strong>
               <p
@@ -258,7 +274,7 @@ export default function Foundations() {
       </Specimen>
       <Specimen
         title="Shadows"
-        description="An edge first, then a little depth. In the dark the top edge catches the light."
+        description="An edge first, then a little depth. In the light the small shadows are a warm near-black; in the dark the top edge catches the light."
         layout="block"
       >
         <div className={styles.themes}>

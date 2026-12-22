@@ -2,14 +2,17 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   carriedBox,
+  changeGlyphs,
   countAt,
   durations,
   formatNumber,
   magneticPull,
   slowSpring,
   springAt,
+  springLengths,
   springTiming,
   springs,
+  type Glyph,
 } from './motion';
 
 describe('numbers', () => {
@@ -34,22 +37,52 @@ describe('numbers', () => {
   });
 });
 
+describe('changing digits', () => {
+  const shown = (glyphs: Glyph[], state?: Glyph['state']) =>
+    glyphs
+      .filter((glyph) => glyph.state === state)
+      .sort((a, b) => b.place - a.place)
+      .map(({ char }) => char)
+      .join('');
+  it('moves only the digits that changed', () => {
+    const next = changeGlyphs(changeGlyphs([], '1,204', 0), '1,214', 1);
+    expect(shown(next)).toBe('1,24');
+    expect(shown(next, 'arriving')).toBe('1');
+    expect(shown(next, 'leaving')).toBe('0');
+  });
+  it('lines digits up from the right and never moves a separator', () => {
+    const next = changeGlyphs(changeGlyphs([], '999', 0), '1,000', 1);
+    expect(shown(next)).toBe(',');
+    expect(shown(next, 'arriving')).toBe('1000');
+    expect(shown(next, 'leaving')).toBe('999');
+  });
+  it('turns an arriving digit into a leaving one when the next change interrupts it', () => {
+    const first = changeGlyphs(changeGlyphs([], '412', 0), '413', 1);
+    const second = changeGlyphs(first, '414', 2);
+    const arrived = first.find(({ state }) => state === 'arriving')!;
+    expect(second.filter(({ state }) => state === 'leaving')).toEqual([
+      { ...arrived, state: 'leaving' },
+    ]);
+  });
+});
+
 describe('magnetic pull', () => {
-  it('lets go outside 1.5 times the size', () => {
-    expect(magneticPull(76, 0, 100, 40)).toBeNull();
-    expect(magneticPull(0, 31, 100, 40)).toBeNull();
-    expect(magneticPull(75, 0, 100, 40)).toEqual({ x: 6, y: 0 });
+  it('lets go 16px outside the button', () => {
+    expect(magneticPull(66, 0, 100, 40)).toBeNull();
+    expect(magneticPull(0, -36, 100, 40)).toBeNull();
+    expect(magneticPull(65.9, 0, 100, 40)).not.toBeNull();
   });
-  it('never pulls further than 6px in any direction', () => {
-    for (let x = -75; x <= 75; x += 5) {
-      for (let y = -30; y <= 30; y += 5) {
-        const pull = magneticPull(x, y, 100, 40)!;
-        expect(Math.hypot(pull.x, pull.y)).toBeLessThanOrEqual(6.000001);
-      }
-    }
-  });
-  it('rests at the centre', () => {
+  it('is a fifth of the distance, fading from the edge to the end of the zone', () => {
+    expect(magneticPull(20, 10, 100, 40)).toEqual({ x: 4, y: 2 });
+    expect(magneticPull(10, 28, 100, 40)).toEqual({ x: 1, y: expect.closeTo(2.8) });
     expect(magneticPull(0, 0, 100, 40)).toEqual({ x: 0, y: 0 });
+  });
+  it('never pulls further than 6px sideways and 4px up or down', () => {
+    expect(magneticPull(-100, -40, 200, 80)).toEqual({ x: -6, y: -4 });
+  });
+  it('lets go when a press is dragged off the button', () => {
+    expect(magneticPull(50, 0, 100, 40, true)).toEqual({ x: 6, y: 0 });
+    expect(magneticPull(51, 0, 100, 40, true)).toBeNull();
   });
 });
 
@@ -89,19 +122,35 @@ describe('timing', () => {
       expect(css).toContain(`--duration-${step}: calc(${milliseconds}ms * var(--motion-scale));`);
     }
   });
+  it('writes the CSS springs from the same springs', () => {
+    const css = readFileSync(new URL('../../app/globals.css', import.meta.url), 'utf8');
+    for (const name of ['slide', 'snap', 'pull'] as const) {
+      const milliseconds = springLengths[name];
+      const curve = css.match(new RegExp(`--spring-${name}: linear\\(([^)]+)\\)`))![1]!;
+      const points = curve.split(',').map(Number);
+      expect(css).toContain(`--duration-${name}: calc(${milliseconds}ms * var(--motion-scale));`);
+      for (const [index, point] of points.entries()) {
+        const time = (index / (points.length - 1)) * milliseconds;
+        expect(Math.abs(springAt(name, time) - point)).toBeLessThan(0.01);
+      }
+    }
+  });
   it('slows every spring down five times without changing its shape', () => {
-    expect(slowSpring(springs.slide, 5)).toEqual({ type: 'spring', duration: 2, bounce: 0.15 });
-    expect(slowSpring(springs.pull, 5)).toEqual({
+    expect(slowSpring(springs.soft, 5)).toEqual({ type: 'spring', duration: 2.5, bounce: 0.2 });
+    expect(slowSpring(springs.slide, 5)).toEqual({
       type: 'spring',
-      stiffness: 6,
-      damping: 3,
-      mass: 0.1,
+      stiffness: 28,
+      damping: 10,
+      mass: 0.8,
     });
   });
   it('settles on the target', () => {
     for (const name of ['snap', 'slide', 'soft', 'pull'] as const) {
       expect(springAt(name, 2000)).toBeCloseTo(1, 2);
+      expect(Math.abs(springAt(name, springLengths[name]) - 1)).toBeLessThan(0.01);
     }
-    expect(springTiming('slide', 5).duration).toBeGreaterThan(springTiming('slide').duration * 4.5);
+    expect(springTiming('slide').duration).toBe(300);
+    expect(springTiming('slide', 5).duration).toBe(1500);
+    expect(springTiming('slide', 5).easing).toBe(springTiming('slide').easing);
   });
 });

@@ -75,11 +75,7 @@ export function Gallery({ children }: { children: ReactNode }) {
                 aria-current={id === active ? 'page' : undefined}
               >
                 {id === active && (
-                  <SlidingHighlight
-                    group="design-system-index"
-                    spring="snap"
-                    className={styles.selected}
-                  />
+                  <SlidingHighlight group="design-system-index" className={styles.selected} />
                 )}
                 <Icon size={16} aria-hidden="true" />
                 {title}

@@ -70,7 +70,7 @@
   line-height: var(--leading-nav);
   letter-spacing: var(--tracking-nav);
   white-space: nowrap;
-  transition: background-color var(--duration-1) var(--ease-hover);
+  transition: background-color var(--duration-1) var(--ease-soft);
 }
 .row > svg {
   flex: none;
@@ -99,8 +99,8 @@
   font-size: var(--text-sm);
   white-space: nowrap;
   transition:
-    background-color var(--duration-1) var(--ease-hover),
-    color var(--duration-1) var(--ease-hover);
+    background-color var(--duration-1) var(--ease-soft),
+    color var(--duration-1) var(--ease-soft);
 }
 @media (hover: hover) and (pointer: fine) {
   .row:not([aria-current]):hover,
@@ -152,7 +152,7 @@
   cursor: pointer;
 }
 .theme {
-  --press-scale: 0.94;
+  --press-scale: 0.95;
   width: 36px;
   height: 36px;
 }
