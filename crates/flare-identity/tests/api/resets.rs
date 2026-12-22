@@ -111,7 +111,7 @@ async fn the_email_carries_a_link_that_works() {
     let relay = crate::shared::Relay::start().await;
     let port = relay.port.to_string();
     let api = Api::with_env(&[
-        ("SMTP_HOST", "127.0.0.1"),
+        ("SMTP_HOST", "localhost"),
         ("SMTP_PORT", &port),
         ("FLARE_ACCOUNT_EMAIL_FROM", "Flare <no-reply@flare.example>"),
         ("WEB_ORIGIN", "https://app.flare.example"),

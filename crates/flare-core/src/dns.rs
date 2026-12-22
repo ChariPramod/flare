@@ -7,6 +7,7 @@ use hickory_resolver::{
     proto::rr::{RData, RecordType},
 };
 use std::{collections::HashMap, net::IpAddr, sync::Mutex};
+use tokio::net::lookup_host;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mx {
@@ -22,6 +23,16 @@ pub trait Dns: Send + Sync {
     async fn ips(&self, name: &str) -> Result<Vec<IpAddr>>;
     async fn ns(&self, _name: &str) -> Result<Vec<String>> {
         Ok(Vec::new())
+    }
+}
+
+pub async fn system_ips(host: &str) -> Vec<IpAddr> {
+    if let Ok(ip) = host.parse() {
+        return vec![ip];
+    }
+    match lookup_host((host, 0)).await {
+        Ok(addresses) => addresses.map(|address| address.ip()).collect(),
+        Err(_) => Vec::new(),
     }
 }
 

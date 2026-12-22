@@ -1,13 +1,13 @@
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
-use flare_core::{App, config::SmtpUpstream};
+use flare_core::{App, config::SmtpUpstream, dns::system_ips};
 use flare_delivery::transports::{Client, Envelope, Instance, Settings, Transports};
 use flare_mail::{
     address::Mailbox,
     mime::{Message, build},
     smtp::{RecipientResult, Target, TlsPolicy, Verdict, deliver},
 };
-use std::{collections::BTreeMap, net::IpAddr, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -96,10 +96,7 @@ async fn relay(
     to: &[String],
     raw: &[u8],
 ) -> Result<Vec<RecipientResult>> {
-    let ips = match smtp.host.parse::<IpAddr>() {
-        Ok(ip) => vec![ip],
-        Err(_) => app.dns.ips(&smtp.host).await.unwrap_or_default(),
-    };
+    let ips = system_ips(&smtp.host).await;
     ensure!(!ips.is_empty(), "SMTP_HOST has no address");
     let credentials = smtp.user.clone().zip(smtp.password.clone());
     let target = Target {
