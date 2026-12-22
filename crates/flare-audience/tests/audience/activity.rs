@@ -1,4 +1,5 @@
 use crate::support::{Audience, id};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -118,9 +119,9 @@ async fn one_timeline_tells_everything_about_a_contact() {
     assert!(!all.to_string().contains("192.0.2.1"));
 
     let data = all["data"].as_array().unwrap();
-    let times: Vec<&str> = data
+    let times: Vec<DateTime<Utc>> = data
         .iter()
-        .map(|entry| entry["created_at"].as_str().unwrap())
+        .map(|entry| entry["created_at"].as_str().unwrap().parse().unwrap())
         .collect();
     assert!(times.windows(2).all(|pair| pair[0] >= pair[1]), "{times:?}");
     let by_email = "/contacts/Ada@example.org/activity";
