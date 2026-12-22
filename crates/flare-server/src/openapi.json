@@ -13236,7 +13236,14 @@
         "parameters": [
           { "$ref": "#/components/parameters/Limit" },
           { "$ref": "#/components/parameters/After" },
-          { "$ref": "#/components/parameters/Before" }
+          { "$ref": "#/components/parameters/Before" },
+          {
+            "name": "include",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "`unread_total` adds how many unread threads all the inboxes hold together, whatever the `limit`",
+            "example": "unread_total"
+          }
         ],
         "responses": {
           "200": {
@@ -13248,12 +13255,33 @@
                   "properties": {
                     "object": { "type": "string", "const": "list" },
                     "has_more": { "type": "boolean" },
+                    "unread_total": {
+                      "type": "integer",
+                      "description": "Only with `include=unread_total`"
+                    },
                     "data": {
                       "type": "array",
                       "items": { "$ref": "#/components/schemas/InboxSummary" }
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "5b0c6a8e-0f3d-4a53-9d0a-1c1d2f6f9a10",
+                      "name": "Support",
+                      "email_address": "support@acme.com",
+                      "from_name": "Acme support",
+                      "unread": 3,
+                      "last_received": "2026-12-22T09:30:00Z",
+                      "created_at": "2026-12-22T09:30:00Z",
+                      "updated_at": "2026-12-22T09:30:00Z"
+                    }
+                  ],
+                  "unread_total": 12
                 }
               }
             }
@@ -13389,6 +13417,35 @@
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                      "subject": "Refund for order 1041",
+                      "snippet": "Can you check this one?",
+                      "assignee": null,
+                      "from": "Ada <ada@example.org>",
+                      "to": ["support@acme.com"],
+                      "cc": [],
+                      "bcc": [],
+                      "labels": [
+                        {
+                          "id": "a1b2c3d4-e5f6-4789-90ab-cdef01234576",
+                          "name": "Billing",
+                          "color": "#F76B15"
+                        }
+                      ],
+                      "email_count": 2,
+                      "has_attachment": true,
+                      "has_draft": false,
+                      "read": false,
+                      "received_at": "2026-12-22T09:30:00Z",
+                      "folder": "inbox"
+                    }
+                  ]
                 }
               }
             }
@@ -13401,6 +13458,7 @@
       "get": {
         "tags": ["Inboxes"],
         "summary": "Search threads",
+        "description": "Each thread comes with the email that fits best in `matched_email_id`.",
         "parameters": [
           {
             "name": "inbox",
@@ -13425,12 +13483,22 @@
             "description": "Comma-separated label ids"
           },
           { "name": "read", "in": "query", "schema": { "type": "boolean" } },
-          { "name": "query", "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Words of the subject, the people, the file names or the text. The beginning of a word is enough, so `ord` finds `order`. `\"sign in\"` finds the exact words and `-invoice` leaves an email out"
+          },
           { "name": "from", "in": "query", "schema": { "type": "string" } },
           { "name": "to", "in": "query", "schema": { "type": "string" } },
           { "name": "cc", "in": "query", "schema": { "type": "string" } },
           { "name": "bcc", "in": "query", "schema": { "type": "string" } },
-          { "name": "has_attachment", "in": "query", "schema": { "type": "boolean" } },
+          {
+            "name": "has_attachment",
+            "in": "query",
+            "schema": { "type": "boolean" },
+            "description": "Threads where any email has a file, or none has"
+          },
           { "name": "start_date", "in": "query", "schema": { "type": "string" } },
           { "name": "end_date", "in": "query", "schema": { "type": "string" } }
         ],
@@ -13450,6 +13518,36 @@
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                      "subject": "Refund for order 1041",
+                      "snippet": "Can you check this one?",
+                      "assignee": null,
+                      "from": "Ada <ada@example.org>",
+                      "to": ["support@acme.com"],
+                      "cc": [],
+                      "bcc": [],
+                      "labels": [
+                        {
+                          "id": "a1b2c3d4-e5f6-4789-90ab-cdef01234576",
+                          "name": "Billing",
+                          "color": "#F76B15"
+                        }
+                      ],
+                      "email_count": 2,
+                      "has_attachment": true,
+                      "has_draft": false,
+                      "read": false,
+                      "received_at": "2026-12-22T09:30:00Z",
+                      "folder": "inbox",
+                      "matched_email_id": "c2a4f7de-52f7-4b0e-93b0-8a1c5a7d3e32"
+                    }
+                  ]
                 }
               }
             }
@@ -13489,7 +13587,7 @@
       },
       "patch": {
         "tags": ["Inboxes"],
-        "summary": "Mark or move a thread",
+        "summary": "Mark, move or assign a thread",
         "parameters": [
           {
             "name": "inbox",
@@ -13513,9 +13611,14 @@
                 "type": "object",
                 "properties": {
                   "read": { "type": "boolean" },
-                  "folder": { "type": "string", "enum": ["inbox", "archive", "spam", "trash"] }
+                  "folder": { "type": "string", "enum": ["inbox", "archive", "spam", "trash"] },
+                  "assignee": {
+                    "type": ["string", "null"],
+                    "description": "Email address of the member of your team who takes care of it, or null for nobody"
+                  }
                 }
-              }
+              },
+              "example": { "assignee": "grace@acme.com" }
             }
           }
         },
@@ -14025,7 +14128,13 @@
           },
           { "$ref": "#/components/parameters/Limit" },
           { "$ref": "#/components/parameters/After" },
-          { "$ref": "#/components/parameters/Before" }
+          { "$ref": "#/components/parameters/Before" },
+          {
+            "name": "thread_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Only the drafts of this thread"
+          }
         ],
         "responses": {
           "200": {
@@ -14043,6 +14152,32 @@
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "3f9a1b7c-8e2d-4c6f-a5b4-9d8e7f6a5b54",
+                      "type": "reply",
+                      "to": ["ada@example.org"],
+                      "cc": [],
+                      "bcc": [],
+                      "subject": null,
+                      "snippet": "Your refund is on its way.",
+                      "thread_id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                      "reply_to_email_id": "c2a4f7de-52f7-4b0e-93b0-8a1c5a7d3e32",
+                      "author": "user",
+                      "created_by": {
+                        "type": "person",
+                        "id": "9e8d7c6b-5a49-4382-b716-05f4e3d2c187",
+                        "name": "Grace Hopper"
+                      },
+                      "needs_approval": false,
+                      "updated_at": "2026-12-22T09:30:00Z",
+                      "attachments": []
+                    }
+                  ]
                 }
               }
             }
@@ -14228,6 +14363,255 @@
         }
       }
     },
+    "/inboxes/{inbox}/drafts/{draft}/attachments": {
+      "post": {
+        "tags": ["Inboxes"],
+        "summary": "Add a file to a draft",
+        "description": "The files that are there stay. Send the file as base64 in `content`, or a public URL in `path`.",
+        "parameters": [
+          {
+            "name": "inbox",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Id or email address of the inbox"
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileInput"
+              },
+              "example": {
+                "filename": "refund.pdf",
+                "content": "JVBERi0xLjcK",
+                "content_type": "application/pdf"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "const": "attachment"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "filename": {
+                      "type": "string"
+                    },
+                    "content_type": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": ["object", "id", "filename", "content_type", "size"]
+                },
+                "example": {
+                  "object": "attachment",
+                  "id": "7d6c5b4a-3928-4716-8504-f3e2d1c0b965",
+                  "filename": "refund.pdf",
+                  "content_type": "application/pdf",
+                  "size": 18211
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/inboxes/{inbox}/drafts/{draft}/attachments/{attachment}": {
+      "get": {
+        "tags": ["Inboxes"],
+        "summary": "Retrieve a file of a draft",
+        "description": "With a link to download it, until the draft is sent.",
+        "parameters": [
+          {
+            "name": "inbox",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Id or email address of the inbox"
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "attachment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "const": "attachment"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "filename": {
+                      "type": "string"
+                    },
+                    "content_type": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "integer"
+                    },
+                    "download_url": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "id",
+                    "filename",
+                    "content_type",
+                    "size",
+                    "download_url",
+                    "expires_at"
+                  ]
+                },
+                "example": {
+                  "object": "attachment",
+                  "id": "7d6c5b4a-3928-4716-8504-f3e2d1c0b965",
+                  "filename": "refund.pdf",
+                  "content_type": "application/pdf",
+                  "size": 18211,
+                  "download_url": "https://api.acme.com/inbound/files/eyJvcmciOi...",
+                  "expires_at": "2026-12-22T10:30:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Inboxes"],
+        "summary": "Remove a file from a draft",
+        "parameters": [
+          {
+            "name": "inbox",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Id or email address of the inbox"
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "attachment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "const": "attachment"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["object", "id", "deleted"]
+                },
+                "example": {
+                  "object": "attachment",
+                  "id": "7d6c5b4a-3928-4716-8504-f3e2d1c0b965",
+                  "deleted": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/inboxes/{inbox}/drafts/{draft}/send": {
       "post": {
         "tags": ["Inboxes"],
@@ -14302,9 +14686,27 @@
                       "type": "array",
                       "items": { "$ref": "#/components/schemas/AgentAction" }
                     },
-                    "auto_send": { "type": "boolean" }
+                    "auto_send": { "type": "boolean" },
+                    "include_read": { "type": "boolean" }
                   },
-                  "required": ["object", "id", "instructions", "tone", "actions", "auto_send"]
+                  "required": [
+                    "object",
+                    "id",
+                    "instructions",
+                    "tone",
+                    "actions",
+                    "auto_send",
+                    "include_read"
+                  ]
+                },
+                "example": {
+                  "object": "inbox_agent",
+                  "id": "24681357-9bdf-4ace-8642-13579bdf2498",
+                  "instructions": "Refunds take three days.",
+                  "tone": "concise_casual",
+                  "actions": ["draft_reply", "add_labels", "archive"],
+                  "auto_send": false,
+                  "include_read": false
                 }
               }
             }
@@ -14342,8 +14744,16 @@
                   "auto_send": {
                     "type": "boolean",
                     "description": "Send its drafts without your approval"
+                  },
+                  "include_read": {
+                    "type": "boolean",
+                    "description": "Also hand over threads that a person has read and nobody has answered. Off by default"
                   }
                 }
+              },
+              "example": {
+                "actions": ["draft_reply", "add_labels", "archive"],
+                "include_read": true
               }
             }
           }
@@ -14372,7 +14782,7 @@
       "post": {
         "tags": ["Inboxes"],
         "summary": "Take the next thread to answer",
-        "description": "For a program that writes answers. Everything is null when nothing waits.",
+        "description": "For a program that writes answers. The answer also holds the settings of the assistant. Everything is null when nothing waits. A thread is handed over once per email of the customer: after an answer or an action it only comes back when the customer writes again.",
         "parameters": [
           {
             "name": "inbox",
@@ -14398,9 +14808,63 @@
                     },
                     "email": {
                       "anyOf": [{ "$ref": "#/components/schemas/ThreadEmail" }, { "type": "null" }]
+                    },
+                    "instructions": { "type": ["string", "null"] },
+                    "tone": {
+                      "anyOf": [{ "$ref": "#/components/schemas/Tone" }, { "type": "null" }]
+                    },
+                    "actions": {
+                      "type": ["array", "null"],
+                      "items": { "$ref": "#/components/schemas/AgentAction" },
+                      "description": "What the assistant may do"
                     }
                   },
-                  "required": ["object", "claim_id", "claimed_until", "thread", "email"]
+                  "required": [
+                    "object",
+                    "claim_id",
+                    "claimed_until",
+                    "thread",
+                    "email",
+                    "instructions",
+                    "tone",
+                    "actions"
+                  ]
+                },
+                "example": {
+                  "object": "inbox_agent_claim",
+                  "claim_id": "24681357-9bdf-4ace-8642-13579bdf2498",
+                  "claimed_until": "2026-12-22T09:40:00Z",
+                  "thread": {
+                    "object": "inbox_thread",
+                    "id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                    "subject": "Refund for order 1041",
+                    "folder": "inbox",
+                    "labels": [],
+                    "read": false,
+                    "assignee": null
+                  },
+                  "email": {
+                    "id": "c2a4f7de-52f7-4b0e-93b0-8a1c5a7d3e32",
+                    "direction": "inbound",
+                    "from": "Ada <ada@example.org>",
+                    "to": ["support@acme.com"],
+                    "cc": [],
+                    "bcc": [],
+                    "reply_to": [],
+                    "subject": "Refund for order 1041",
+                    "message_id": "<1041@example.org>",
+                    "attachments": [],
+                    "read": false,
+                    "received_at": "2026-12-22T09:30:00Z",
+                    "email_id": null,
+                    "last_event": null,
+                    "html": null,
+                    "text": "Please refund me",
+                    "reply_text": "Please refund me"
+                  },
+                  "instructions": "Refunds take three days.",
+                  "tone": "concise_casual",
+                  "actions": ["draft_reply", "add_labels", "archive"]
                 }
               }
             }
@@ -14412,7 +14876,8 @@
     "/inboxes/{inbox}/agent/drafts": {
       "post": {
         "tags": ["Inboxes"],
-        "summary": "Hand in an answer",
+        "summary": "Hand in an answer or an action",
+        "description": "Send a text, actions, or both: everything is done together or nothing is. Each action must be ticked in the `actions` of the assistant, otherwise the answer is a 403 that names the missing one. When someone else moved, labelled, assigned or answered the thread since the claim, actions are refused with a 409 and the claim stays valid for the text alone.",
         "parameters": [
           {
             "name": "inbox",
@@ -14430,6 +14895,21 @@
                 "type": "object",
                 "properties": {
                   "claim_id": { "type": "string", "format": "uuid" },
+                  "labels": {
+                    "type": ["array", "null"],
+                    "items": { "type": "string", "format": "uuid" },
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "description": "Ids of labels to add. Needs `add_labels`"
+                  },
+                  "assignee": {
+                    "type": ["string", "null"],
+                    "description": "Email address of the member of your team who takes over. Needs `assign_thread`"
+                  },
+                  "folder": {
+                    "enum": ["archive", "spam", "trash", null],
+                    "description": "Where to move the thread. Needs `archive`, `mark_as_spam` or `move_to_trash`"
+                  },
                   "to": {
                     "anyOf": [{ "$ref": "#/components/schemas/Addresses" }, { "type": "null" }]
                   },
@@ -14448,33 +14928,84 @@
                   }
                 },
                 "required": ["claim_id"]
+              },
+              "example": {
+                "claim_id": "24681357-9bdf-4ace-8642-13579bdf2498",
+                "text": "Your refund is on its way.",
+                "labels": ["a1b2c3d4-e5f6-4789-90ab-cdef01234576"],
+                "assignee": "grace@acme.com",
+                "folder": "archive"
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Created",
+            "description": "A draft was made",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "object": { "type": "string", "const": "inbox_draft" },
-                    "id": { "type": "string", "format": "uuid" },
-                    "thread_id": { "type": "string", "format": "uuid" },
-                    "needs_approval": { "type": "boolean" },
-                    "email_id": { "type": ["string", "null"], "format": "uuid" },
-                    "send_error": {}
-                  },
-                  "required": [
-                    "object",
-                    "id",
-                    "thread_id",
-                    "needs_approval",
-                    "email_id",
-                    "send_error"
-                  ]
+                "schema": { "$ref": "#/components/schemas/AgentResult" },
+                "example": {
+                  "object": "inbox_draft",
+                  "id": "3f9a1b7c-8e2d-4c6f-a5b4-9d8e7f6a5b54",
+                  "thread_id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                  "needs_approval": true,
+                  "email_id": null,
+                  "send_error": null,
+                  "thread": {
+                    "object": "inbox_thread",
+                    "id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                    "subject": "Refund for order 1041",
+                    "folder": "archive",
+                    "labels": [
+                      {
+                        "id": "a1b2c3d4-e5f6-4789-90ab-cdef01234576",
+                        "name": "Billing",
+                        "color": "#F76B15"
+                      }
+                    ],
+                    "read": false,
+                    "assignee": {
+                      "id": "9e8d7c6b-5a49-4382-b716-05f4e3d2c187",
+                      "name": "Grace Hopper",
+                      "email": "grace@acme.com"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "There was no text, only actions",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AgentResult" },
+                "example": {
+                  "object": "inbox_draft",
+                  "id": null,
+                  "thread_id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                  "needs_approval": false,
+                  "email_id": null,
+                  "send_error": null,
+                  "thread": {
+                    "object": "inbox_thread",
+                    "id": "0b6f2f2e-6b0e-4a39-8d7e-6d2c1f0f4b21",
+                    "subject": "Refund for order 1041",
+                    "folder": "archive",
+                    "labels": [
+                      {
+                        "id": "a1b2c3d4-e5f6-4789-90ab-cdef01234576",
+                        "name": "Billing",
+                        "color": "#F76B15"
+                      }
+                    ],
+                    "read": false,
+                    "assignee": {
+                      "id": "9e8d7c6b-5a49-4382-b716-05f4e3d2c187",
+                      "name": "Grace Hopper",
+                      "email": "grace@acme.com"
+                    }
+                  }
                 }
               }
             }
@@ -20149,13 +20680,27 @@
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "subject": { "type": ["string", "null"] },
-          "from": { "type": ["string", "null"] },
+          "snippet": {
+            "type": ["string", "null"],
+            "description": "First words of the latest email, without what it quotes"
+          },
+          "assignee": {
+            "anyOf": [{ "$ref": "#/components/schemas/TeamMember" }, { "type": "null" }],
+            "description": "Who takes care of it"
+          },
+          "from": {
+            "type": ["string", "null"],
+            "description": "Sender of the latest email that is not a forward"
+          },
           "to": { "type": "array", "items": { "type": "string" } },
           "cc": { "type": "array", "items": { "type": "string" } },
           "bcc": { "type": "array", "items": { "type": "string" } },
           "labels": { "type": "array", "items": { "$ref": "#/components/schemas/AppliedLabel" } },
           "email_count": { "type": "integer" },
-          "has_attachment": { "type": "boolean" },
+          "has_attachment": {
+            "type": "boolean",
+            "description": "Any email of the thread has a file"
+          },
           "has_draft": { "type": "boolean" },
           "read": { "type": "boolean" },
           "received_at": { "type": "string", "format": "date-time" },
@@ -20165,6 +20710,8 @@
         "required": [
           "id",
           "subject",
+          "snippet",
+          "assignee",
           "from",
           "to",
           "cc",
@@ -20186,9 +20733,13 @@
           "subject": { "type": ["string", "null"] },
           "folder": { "type": "string", "enum": ["inbox", "archive", "spam", "sent", "trash"] },
           "labels": { "type": "array", "items": { "$ref": "#/components/schemas/AppliedLabel" } },
-          "read": { "type": "boolean" }
+          "read": { "type": "boolean" },
+          "assignee": {
+            "anyOf": [{ "$ref": "#/components/schemas/TeamMember" }, { "type": "null" }],
+            "description": "Who takes care of it"
+          }
         },
-        "required": ["object", "id", "subject", "folder", "labels", "read"]
+        "required": ["object", "id", "subject", "folder", "labels", "read", "assignee"]
       },
       "DeletedThread": {
         "type": "object",
@@ -20223,6 +20774,15 @@
           "attachments": { "type": "array", "items": { "$ref": "#/components/schemas/InboxFile" } },
           "read": { "type": "boolean" },
           "received_at": { "type": "string", "format": "date-time" },
+          "email_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The sent email to open with `GET /emails/{id}`. Null for received mail"
+          },
+          "last_event": {
+            "type": ["string", "null"],
+            "description": "What happened last to the sent email, such as `delivered` or `bounced`. Null for received mail"
+          },
           "html": { "type": ["string", "null"] },
           "text": { "type": ["string", "null"] },
           "reply_text": { "type": ["string", "null"] }
@@ -20240,6 +20800,8 @@
           "attachments",
           "read",
           "received_at",
+          "email_id",
+          "last_event",
           "html",
           "text",
           "reply_text"
@@ -20292,6 +20854,7 @@
           "thread_id": { "type": ["string", "null"], "format": "uuid" },
           "reply_to_email_id": { "type": ["string", "null"], "format": "uuid" },
           "author": { "type": "string" },
+          "created_by": { "$ref": "#/components/schemas/DraftAuthor" },
           "needs_approval": { "type": "boolean" },
           "updated_at": { "type": "string", "format": "date-time" },
           "attachments": {
@@ -20319,6 +20882,7 @@
           "thread_id",
           "reply_to_email_id",
           "author",
+          "created_by",
           "needs_approval",
           "updated_at",
           "attachments",
@@ -20337,6 +20901,7 @@
           "thread_id": { "type": ["string", "null"], "format": "uuid" },
           "reply_to_email_id": { "type": ["string", "null"], "format": "uuid" },
           "author": { "type": "string" },
+          "created_by": { "$ref": "#/components/schemas/DraftAuthor" },
           "needs_approval": { "type": "boolean" },
           "updated_at": { "type": "string", "format": "date-time" },
           "attachments": {
@@ -20368,6 +20933,7 @@
           "thread_id",
           "reply_to_email_id",
           "author",
+          "created_by",
           "needs_approval",
           "updated_at",
           "attachments",
@@ -20376,6 +20942,88 @@
           "created_at",
           "html",
           "text"
+        ]
+      },
+      "TeamMember": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name", "email"]
+      },
+      "DraftAuthor": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["person", "api_key"]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["type", "id", "name"]
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Who wrote it. Null when the person or API key no longer exists"
+      },
+      "AgentResult": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "inbox_draft"
+          },
+          "id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The draft, or null without a text"
+          },
+          "thread_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "needs_approval": {
+            "type": "boolean"
+          },
+          "email_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The email, when the draft was sent"
+          },
+          "send_error": {
+            "type": ["string", "null"]
+          },
+          "thread": {
+            "$ref": "#/components/schemas/Thread"
+          }
+        },
+        "required": [
+          "object",
+          "id",
+          "thread_id",
+          "needs_approval",
+          "email_id",
+          "send_error",
+          "thread"
         ]
       },
       "DraftRef": {

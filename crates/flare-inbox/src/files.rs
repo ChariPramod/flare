@@ -4,6 +4,7 @@ use axum::{
     http::{HeaderValue, Response, header},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use bytes::Bytes;
 use chrono::{DateTime, Duration, Utc};
 use flare_core::{
     ApiError, App, Result, Tenant,
@@ -21,6 +22,7 @@ const MAX_TOKEN: usize = 512;
 pub enum File {
     Raw(Uuid),
     Attachment(Uuid),
+    Draft(Uuid),
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -85,6 +87,9 @@ pub async fn download(State(app): State<App>, Path(token): Path<String>) -> Resu
         org_id: link.org,
         environment_id: link.env,
     };
+    if let File::Draft(id) = link.file {
+        return draft_file(&app, tenant, id).await?.ok_or_else(missing);
+    }
     let mut tx = app.tenant(tenant).await?;
     let found: Option<(String, i32, String, String)> = match link.file {
         File::Raw(id) => {
@@ -103,16 +108,35 @@ pub async fn download(State(app): State<App>, Path(token): Path<String>) -> Resu
             .fetch_optional(&mut *tx)
             .await?
         }
+        File::Draft(_) => None,
     };
     tx.commit().await?;
     let (key, size, content_type, filename) = found.ok_or_else(missing)?;
     let content = app.store.get(&key, size as usize).await?;
+    Ok(respond(content, &content_type, &filename))
+}
+
+async fn draft_file(app: &App, tenant: Tenant, id: Uuid) -> Result<Option<Response<Body>>> {
+    let mut tx = app.tenant(tenant).await?;
+    let found: Option<(Vec<u8>, String, String)> = sqlx::query_as(
+        "select content, content_type, filename from inbox_draft_files
+         where id = $1 and content is not null",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(found
+        .map(|(content, content_type, filename)| respond(content.into(), &content_type, &filename)))
+}
+
+fn respond(content: Bytes, content_type: &str, filename: &str) -> Response<Body> {
     let mut response = Response::new(Body::from(content));
     let headers = response.headers_mut();
-    let content_type = HeaderValue::from_str(&content_type)
+    let content_type = HeaderValue::from_str(content_type)
         .unwrap_or(HeaderValue::from_static("application/octet-stream"));
     headers.insert(header::CONTENT_TYPE, content_type);
-    if let Ok(disposition) = HeaderValue::from_str(&disposition(&filename)) {
+    if let Ok(disposition) = HeaderValue::from_str(&disposition(filename)) {
         headers.insert(header::CONTENT_DISPOSITION, disposition);
     }
     for (name, value) in [
@@ -126,7 +150,7 @@ pub async fn download(State(app): State<App>, Path(token): Path<String>) -> Resu
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
-    Ok(response)
+    response
 }
 
 fn disposition(filename: &str) -> String {

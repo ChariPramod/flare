@@ -7,7 +7,7 @@ use crate::{
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Body, Listing, Principal, Result,
+    ApiError, App, Body, Listing, Principal, Result, Tenant,
     crypto::random_bytes,
     db::{Tx, advisory_lock},
     error::violates,
@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 const MAX_LABELS: i64 = 100;
-const MAX_ADDED: usize = 10;
+pub const MAX_ADDED: usize = 10;
 const PALETTE: [&str; 10] = [
     "#E93D82", "#E5484D", "#F76B15", "#FFC53D", "#46A758", "#12A594", "#0090FF", "#3E63DD",
     "#8E4EC6", "#8D8D8D",
@@ -224,7 +224,7 @@ pub async fn check(tx: &mut Tx, inbox_id: Uuid, labels: &BTreeSet<Uuid>) -> Resu
     Ok(())
 }
 
-enum Change {
+pub enum Change {
     Add(BTreeSet<Uuid>),
     Set(BTreeSet<Uuid>),
     Remove(Uuid),
@@ -237,23 +237,49 @@ async fn change(
     thread_id: Uuid,
     change: Change,
 ) -> Result<Json<Value>> {
-    let tenant = principal.tenant;
-    let mut tx = app.tenant(tenant).await?;
+    let mut tx = app.tenant(principal.tenant).await?;
     let inbox = inboxes::find(&mut tx, principal, inbox).await?;
     threads::lock(&mut tx, inbox.id, thread_id).await?;
-    let before = applied(&mut tx, thread_id).await?;
+    let source = Source::of(principal);
+    let (labels, changed) = apply(
+        &mut tx,
+        principal.tenant,
+        source,
+        inbox.id,
+        thread_id,
+        change,
+    )
+    .await?;
+    if changed {
+        threads::touch(&mut tx, principal, thread_id).await?;
+    }
+    tx.commit().await?;
+    app.events_ready.notify_waiters();
+    let Listing { object, data, .. } = Listing::all(labels);
+    Ok(Json(json!({"object": object, "data": data})))
+}
+
+pub async fn apply(
+    tx: &mut Tx,
+    tenant: Tenant,
+    source: Source,
+    inbox_id: Uuid,
+    thread_id: Uuid,
+    change: Change,
+) -> Result<(Vec<Applied>, bool)> {
+    let before = applied(tx, thread_id).await?;
     let current: BTreeSet<Uuid> = before.iter().map(|label| label.id).collect();
     let wanted: BTreeSet<Uuid> = match &change {
         Change::Add(labels) => {
-            check(&mut tx, inbox.id, labels).await?;
+            check(tx, inbox_id, labels).await?;
             current.union(labels).copied().collect()
         }
         Change::Set(labels) => {
-            check(&mut tx, inbox.id, labels).await?;
+            check(tx, inbox_id, labels).await?;
             labels.clone()
         }
         Change::Remove(label) => {
-            check(&mut tx, inbox.id, &BTreeSet::from([*label])).await?;
+            check(tx, inbox_id, &BTreeSet::from([*label])).await?;
             current.iter().copied().filter(|id| id != label).collect()
         }
     };
@@ -262,7 +288,7 @@ async fn change(
     sqlx::query("delete from inbox_thread_labels where thread_id = $1 and label_id = any($2)")
         .bind(thread_id)
         .bind(&removed)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     sqlx::query(
         "insert into inbox_thread_labels(org_id, environment_id, thread_id, label_id)
@@ -272,10 +298,11 @@ async fn change(
     .bind(tenant.environment_id)
     .bind(thread_id)
     .bind(&added)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    let after = applied(&mut tx, thread_id).await?;
-    if !added.is_empty() || !removed.is_empty() {
+    let after = applied(tx, thread_id).await?;
+    let changed = !added.is_empty() || !removed.is_empty();
+    if changed {
         let pick = |labels: &[Applied], ids: &[Uuid]| -> Vec<Applied> {
             labels
                 .iter()
@@ -284,20 +311,17 @@ async fn change(
                 .collect()
         };
         events::thread(
-            &mut tx,
+            tx,
             tenant,
             "inbox.thread.labels.updated",
-            Source::of(principal),
-            inbox.id,
+            source,
+            inbox_id,
             thread_id,
             json!({"added": pick(&after, &added), "removed": pick(&before, &removed)}),
         )
         .await?;
     }
-    tx.commit().await?;
-    app.events_ready.notify_waiters();
-    let Listing { object, data, .. } = Listing::all(after);
-    Ok(Json(json!({"object": object, "data": data})))
+    Ok((after, changed))
 }
 
 pub async fn add_to_thread(

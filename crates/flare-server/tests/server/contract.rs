@@ -1291,6 +1291,7 @@ async fn inboxes(api: &mut Api) {
     api.call("POST /emails/receiving/simulate", &[], arrived)
         .await;
     api.get("/inboxes", &[]).await;
+    api.get("/inboxes?limit=1&include=unread_total", &[]).await;
     api.get("/inboxes/{inbox}", &[inbox]).await;
 
     let label = json!({"name": "Billing", "color": "#F76B15"});
@@ -1336,6 +1337,15 @@ async fn inboxes(api: &mut Api) {
         read,
     )
     .await;
+    let owner = json!({"assignee": "owner@example.com"});
+    api.call(
+        "PATCH /inboxes/{inbox}/threads/{thread}",
+        &[inbox, &thread],
+        owner,
+    )
+    .await;
+    api.get("/inboxes/{inbox}/threads?folders=archive", &[inbox])
+        .await;
     let emails = "/inboxes/{inbox}/threads/{thread}/emails";
     let email = id(&api.get(emails, &[inbox, &thread]).await["data"][0]);
     let one = format!("{emails}/{{email}}");
@@ -1357,6 +1367,21 @@ async fn inboxes(api: &mut Api) {
     api.get(drafts, &[inbox]).await;
     let one_draft = format!("{drafts}/{{draft}}");
     api.get(&one_draft, &[inbox, &draft]).await;
+    api.get(&format!("{drafts}?thread_id={thread}"), &[inbox])
+        .await;
+    let files = format!("{one_draft}/attachments");
+    let file = json!({"filename": "b.txt", "content": "bnVtYmVycw=="});
+    let file = id(&api
+        .call(&format!("POST {files}"), &[inbox, &draft], file)
+        .await);
+    let one_file = format!("{files}/{{attachment}}");
+    api.get(&one_file, &[inbox, &draft, &file]).await;
+    api.call(
+        &format!("DELETE {one_file}"),
+        &[inbox, &draft, &file],
+        Value::Null,
+    )
+    .await;
     let better = json!({"text": "Very soon", "attachments": [{"filename": "a.txt", "content": "bnVtYmVycw=="}]});
     api.call(&format!("PATCH {one_draft}"), &[inbox, &draft], better)
         .await;
@@ -1382,6 +1407,7 @@ async fn inboxes(api: &mut Api) {
         reply,
     )
     .await;
+    api.get(emails, &[inbox, &thread]).await;
 
     agent(api, inbox).await;
     api.call(
@@ -1402,7 +1428,7 @@ async fn inboxes(api: &mut Api) {
 
 async fn agent(api: &mut Api, inbox: &str) {
     let claim = "POST /inboxes/{inbox}/agent/claim";
-    let settings = json!({"instructions": "Be kind", "tone": "concise_casual", "actions": ["draft_reply"], "auto_send": false});
+    let settings = json!({"instructions": "Be kind", "tone": "concise_casual", "actions": ["draft_reply", "archive"], "auto_send": false, "include_read": true});
     api.call("PATCH /inboxes/{inbox}/agent", &[inbox], settings)
         .await;
     api.get("/inboxes/{inbox}/agent", &[inbox]).await;
@@ -1412,6 +1438,13 @@ async fn agent(api: &mut Api, inbox: &str) {
     let work = api.call(claim, &[inbox], Value::Null).await;
     let answer = json!({"claim_id": work["claim_id"], "text": "Not much."});
     api.call("POST /inboxes/{inbox}/agent/drafts", &[inbox], answer)
+        .await;
+    let arrived = json!({"from": "bob@example.org", "to": "support@example.com", "subject": "Thanks", "text": "Bye"});
+    api.call("POST /emails/receiving/simulate", &[], arrived)
+        .await;
+    let work = api.call(claim, &[inbox], Value::Null).await;
+    let done = json!({"claim_id": work["claim_id"], "folder": "archive"});
+    api.call("POST /inboxes/{inbox}/agent/drafts", &[inbox], done)
         .await;
     let nothing = api.call(claim, &[inbox], Value::Null).await;
     assert_eq!(nothing["claim_id"], Value::Null);

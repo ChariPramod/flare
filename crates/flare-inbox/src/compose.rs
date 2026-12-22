@@ -347,6 +347,7 @@ async fn deliver(
     inbox: &Inbox,
     thread: Uuid,
     request: Value,
+    forwarded: bool,
     claim: Option<idempotency::Claim>,
 ) -> Result<Response> {
     let prepared = prepare(app, principal, vec![request], Submission::default()).await?;
@@ -357,6 +358,14 @@ async fn deliver(
         app, &mut tx, principal, inbox.id, prepared, placement, source,
     )
     .await?;
+    if forwarded {
+        sqlx::query("update inbox_emails set forwarded = true where inbox_id = $1 and id = $2")
+            .bind(inbox.id)
+            .bind(email.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    threads::touch(&mut tx, principal, email.thread_id).await?;
     let response = json!({"id": email.id});
     idempotency::finish(&mut tx, principal, claim, StatusCode::OK, &response).await?;
     tx.commit().await?;
@@ -386,7 +395,7 @@ pub async fn reply(
             Request::Fresh(claim) => claim,
         };
     let request = reply_request(parsed, &original, inbox.sender(), subject.as_deref())?;
-    deliver(&app, &principal, &inbox, thread, request, claim).await
+    deliver(&app, &principal, &inbox, thread, request, false, claim).await
 }
 
 pub async fn thread_subject(tx: &mut Tx, inbox_id: Uuid, thread: Uuid) -> Result<Option<String>> {
@@ -477,7 +486,8 @@ pub async fn forward(
         outgoing.attachments.push(file.load(&app).await?);
     }
     outgoing.attachments.extend(added);
-    deliver(&app, &principal, &inbox, thread, outgoing.request(), claim).await
+    let request = outgoing.request();
+    deliver(&app, &principal, &inbox, thread, request, true, claim).await
 }
 
 pub struct StoredFile {

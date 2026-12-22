@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 const ATTRIBUTION_LINES: usize = 4;
 const BLOCK_LINES: usize = 6;
+const SNIPPET: usize = 200;
 
 fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("the pattern is valid")
@@ -55,6 +56,31 @@ pub fn new_text(text: Option<&str>, html: Option<&str>) -> Option<String> {
     } else {
         kept
     })
+}
+
+pub fn is_forward(text: Option<&str>, html: Option<&str>) -> bool {
+    plain_text(text, html)
+        .is_some_and(|text| text.lines().any(|line| FORWARDED.is_match(line.trim())))
+}
+
+pub fn snippet(text: Option<&str>, html: Option<&str>) -> String {
+    let text = new_text(text, html).unwrap_or_default().replace('\0', "");
+    let mut lines = text.lines();
+    let note: Vec<&str> = lines
+        .by_ref()
+        .take_while(|line| !FORWARDED.is_match(line.trim()))
+        .collect();
+    let words = first_words(&note.join("\n"));
+    if !words.is_empty() {
+        return words;
+    }
+    let original: Vec<&str> = lines.skip_while(|line| !line.trim().is_empty()).collect();
+    first_words(&original.join("\n"))
+}
+
+pub fn first_words(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").chars().take(SNIPPET).collect()
 }
 
 fn strip(lines: &[&str]) -> String {
@@ -179,6 +205,27 @@ mod tests {
         ] {
             assert_eq!(reply(text), text);
         }
+    }
+
+    #[test]
+    fn snippets_hold_the_first_new_words() {
+        let forward = "---------- Forwarded message ---------\nFrom: Ada <ada@example.org>\nSubject: Refund\n\nPlease  refund\nme";
+        for (text, expected) in [
+            (
+                "Thanks!\n\nOn Mon, May 4, 2026 Ada <ada@example.org> wrote:\n> Hello",
+                "Thanks!",
+            ),
+            ("  Two\n\nlines\0 ", "Two lines"),
+            (forward, "Please refund me"),
+            (&format!("Can you check?\n\n{forward}"), "Can you check?"),
+            ("", ""),
+        ] {
+            assert_eq!(snippet(Some(text), None), expected);
+        }
+        assert_eq!(snippet(None, Some("<p>Hi <b>Bob</b></p>")), "Hi Bob");
+        assert_eq!(snippet(Some(&"é".repeat(500)), None).chars().count(), 200);
+        assert!(is_forward(Some(forward), None));
+        assert!(!is_forward(Some("Forwarded message"), None));
     }
 
     #[test]

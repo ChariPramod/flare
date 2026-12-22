@@ -3,9 +3,11 @@ use crate::{
     events::{self, Source},
     inboxes::{self, Inbox},
     input::{Segments, addresses, check_addresses, nullable},
-    reply_text::plain_text,
+    people,
+    reply_text::{first_words, plain_text},
     thread_emails,
     threading::Placement,
+    threads,
 };
 use anyhow::{Context, ensure};
 use axum::{
@@ -36,8 +38,7 @@ use uuid::Uuid;
 const MAX_RECIPIENTS: usize = 50;
 const MAX_BODY: usize = 2_000_000;
 const MAX_FILE_FIELD: usize = 255;
-const MAX_FILES: usize = 100;
-const SNIPPET: usize = 200;
+pub const MAX_FILES: usize = 100;
 const DOWNLOAD_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -73,7 +74,7 @@ const PREVIEW_COLUMNS: &str =
 pub struct FileInfo {
     #[serde(skip_serializing)]
     draft_id: Uuid,
-    id: Uuid,
+    pub id: Uuid,
     filename: String,
     content_type: String,
     size: i32,
@@ -224,12 +225,11 @@ impl Draft {
 
     fn snippet(&self) -> Option<String> {
         let text = plain_text(self.text_body.as_deref(), self.html.as_deref())?;
-        let words: Vec<&str> = text.split_whitespace().collect();
-        let snippet: String = words.join(" ").chars().take(SNIPPET).collect();
+        let snippet = first_words(&text);
         (!snippet.is_empty()).then_some(snippet)
     }
 
-    fn require_unsent(&self) -> Result<()> {
+    pub fn require_unsent(&self) -> Result<()> {
         if self.email_id.is_some() {
             return Err(ApiError::conflict(
                 "validation_error",
@@ -268,6 +268,17 @@ fn invalid_file(message: String) -> ApiError {
     )
 }
 
+pub fn too_many_files() -> ApiError {
+    ApiError::validation("A draft can have at most 100 files.")
+}
+
+pub fn files_too_large(app: &App) -> ApiError {
+    invalid_file(format!(
+        "The files of a draft must total at most {} bytes.",
+        app.config.attachment_max_bytes
+    ))
+}
+
 fn single_line(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= MAX_FILE_FIELD && !value.contains(char::is_control)
 }
@@ -288,19 +299,16 @@ fn is_mime_type(value: &str) -> bool {
 
 pub async fn load_files(app: &App, inputs: Vec<FileInput>) -> Result<Vec<File>> {
     if inputs.len() > MAX_FILES {
-        return Err(ApiError::validation("A draft can have at most 100 files."));
+        return Err(too_many_files());
     }
     tokio::time::timeout(DOWNLOAD_TIME, async {
         let mut remaining = app.config.attachment_max_bytes;
         let mut files = Vec::with_capacity(inputs.len());
         for (index, input) in inputs.into_iter().enumerate() {
             let file = load_file(app, index, input, remaining).await?;
-            remaining = remaining.checked_sub(file.content.len()).ok_or_else(|| {
-                invalid_file(format!(
-                    "The files of a draft must total at most {} bytes.",
-                    app.config.attachment_max_bytes
-                ))
-            })?;
+            remaining = remaining
+                .checked_sub(file.content.len())
+                .ok_or_else(|| files_too_large(app))?;
             files.push(file);
         }
         Ok(files)
@@ -374,7 +382,7 @@ async fn download(app: &App, path: &str, limit: usize) -> anyhow::Result<(Bytes,
     Ok((response.body, content_type))
 }
 
-async fn files(tx: &mut Tx, drafts: &[Uuid]) -> sqlx::Result<Vec<FileInfo>> {
+pub async fn files(tx: &mut Tx, drafts: &[Uuid]) -> sqlx::Result<Vec<FileInfo>> {
     sqlx::query_as(
         "select draft_id, id, filename, content_type, size from inbox_draft_files
          where draft_id = any($1) order by created_at, id",
@@ -394,6 +402,15 @@ async fn store_files(
         .bind(draft_id)
         .execute(&mut **tx)
         .await?;
+    insert_files(tx, tenant, draft_id, files).await
+}
+
+pub async fn insert_files(
+    tx: &mut Tx,
+    tenant: Tenant,
+    draft_id: Uuid,
+    files: &[File],
+) -> sqlx::Result<()> {
     for file in files {
         sqlx::query(
             "insert into inbox_draft_files(org_id, environment_id, draft_id, filename, content_type, size, content)
@@ -479,6 +496,9 @@ pub async fn insert(
         Source::of(principal)
     };
     events::draft(tx, tenant, "inbox.draft.created", source, &draft).await?;
+    if let Some(thread_id) = draft.thread_id {
+        threads::touch(tx, principal, thread_id).await?;
+    }
     Ok(Some(draft))
 }
 
@@ -511,7 +531,7 @@ async fn replace_files(
     Ok(draft)
 }
 
-async fn touch(tx: &mut Tx, draft: &Draft) -> sqlx::Result<Draft> {
+pub async fn touch(tx: &mut Tx, draft: &Draft) -> sqlx::Result<Draft> {
     sqlx::query_as(
         "update inbox_drafts set to_addresses = $2, cc_addresses = $3, bcc_addresses = $4, subject = $5,
             html = $6, text_body = $7, updated_at = clock_timestamp() where id = $1
@@ -614,13 +634,26 @@ pub async fn reply_recipients(
     Ok(original.to)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    limit: Option<i64>,
+    after: Option<Uuid>,
+    before: Option<Uuid>,
+    thread_id: Option<Uuid>,
+}
+
 pub async fn list(
     State(app): State<App>,
     principal: Principal,
     Segments(inbox): Segments<String>,
-    Params(query): Params<PageQuery>,
+    Params(query): Params<ListQuery>,
 ) -> Result<Json<Listing<Value>>> {
-    let page = Page::try_from(query)?;
+    let thread_id = query.thread_id;
+    let page = Page::try_from(PageQuery {
+        limit: query.limit,
+        after: query.after,
+        before: query.before,
+    })?;
     let mut tx = app.tenant(principal.tenant).await?;
     let inbox = inboxes::find(&mut tx, &principal, &inbox).await?;
     let (cursor, comparison, direction) = match page.cursor {
@@ -632,6 +665,9 @@ pub async fn list(
     query
         .push(" and email_id is null and inbox_id = ")
         .push_bind(inbox.id);
+    if let Some(thread_id) = thread_id {
+        query.push(" and thread_id = ").push_bind(thread_id);
+    }
     if let Some(id) = cursor {
         let draft = find(&mut tx, inbox.id, id, false).await?;
         if draft.email_id.is_some() {
@@ -655,9 +691,13 @@ pub async fn list(
     for file in files(&mut tx, &ids).await? {
         stored.entry(file.draft_id).or_default().push(file);
     }
+    let writers: Vec<Uuid> = listing.data.iter().map(|draft| draft.created_by).collect();
+    let authors = people::authors(&app, &mut tx, &writers).await?;
     tx.commit().await?;
     Ok(Json(listing.map(|draft| {
-        draft.list_item(&stored.remove(&draft.id).unwrap_or_default())
+        let mut item = draft.list_item(&stored.remove(&draft.id).unwrap_or_default());
+        item["created_by"] = json!(authors.get(&draft.created_by));
+        item
     })))
 }
 
@@ -670,7 +710,9 @@ pub async fn get(
     let inbox = inboxes::find(&mut tx, &principal, &inbox).await?;
     let draft = find(&mut tx, inbox.id, id, false).await?;
     let mut view = describe(&mut tx, &draft).await?;
+    let authors = people::authors(&app, &mut tx, &[draft.created_by]).await?;
     tx.commit().await?;
+    view["created_by"] = json!(authors.get(&draft.created_by));
     view["html"] = json!(draft.html);
     view["text"] = json!(draft.text_body);
     Ok(Json(view))
@@ -819,6 +861,7 @@ pub async fn deliver(
         app, &mut tx, principal, inbox.id, prepared, placement, source,
     )
     .await?;
+    threads::touch(&mut tx, principal, email.thread_id).await?;
     sqlx::query("update inbox_drafts set email_id = $2, needs_approval = false, updated_at = clock_timestamp() where id = $1")
         .bind(draft.id)
         .bind(email.id)

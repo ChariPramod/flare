@@ -19,7 +19,8 @@ async fn requests(fixture: &Fixture) -> Vec<Request> {
         .await;
     let threads = fixture.get(&format!("/inboxes/{inbox}/threads")).await;
     let root = format!("/inboxes/{inbox}");
-    let thread = format!("{root}/threads/{}", ids(&threads)[0]);
+    let first = ids(&threads)[0];
+    let thread = format!("{root}/threads/{first}");
     let label = json!({"name": "Urgent", "color": "#FF0000"});
     let label = fixture
         .call("POST", &format!("{root}/labels"), Some(label.clone()))
@@ -32,6 +33,12 @@ async fn requests(fixture: &Fixture) -> Vec<Request> {
         .await
         .expect(201);
     let draft = format!("{root}/drafts/{}", id(&draft));
+    let file = json!({"filename": "a.txt", "content": "aGk="});
+    let stored = fixture
+        .call("POST", &format!("{draft}/attachments"), Some(file.clone()))
+        .await
+        .expect(201);
+    let stored = format!("{draft}/attachments/{}", id(&stored));
     let rule = json!({"recipient": "*@example.com", "inbox_id": inbox});
     let rule = fixture
         .call("POST", "/emails/receiving/rules", Some(rule))
@@ -101,6 +108,20 @@ async fn requests(fixture: &Fixture) -> Vec<Request> {
         ("POST", format!("{root}/drafts"), Some(new_draft)),
         ("GET", draft.clone(), None),
         ("PATCH", draft.clone(), Some(text)),
+        ("GET", format!("{root}/drafts?thread_id={first}"), None),
+        ("POST", format!("{draft}/attachments"), Some(file)),
+        ("GET", stored.clone(), None),
+        ("DELETE", stored, None),
+        (
+            "PATCH",
+            thread.clone(),
+            Some(json!({"assignee": "owner@example.com"})),
+        ),
+        (
+            "POST",
+            format!("{root}/agent/drafts"),
+            Some(json!({"claim_id": uuid::Uuid::new_v4(), "folder": "archive"})),
+        ),
         ("POST", format!("{draft}/send"), None),
         ("DELETE", draft, None),
         ("DELETE", thread, None),
