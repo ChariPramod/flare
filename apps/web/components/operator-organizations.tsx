@@ -1,24 +1,149 @@
 'use client';
-import Link from 'next/link';
-import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { date, useAction, useApi } from '../lib/api';
-import { Badge, Button, CopyButton, DataTable, ErrorBox, Field, Modal } from './ui';
-import { count, percent, stateLabels, stateTones } from './operator-types';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useAction, useApi } from '../lib/api';
+import { momentText } from './campaign-model';
+import { StatusPill } from './ds/badge';
+import { Button } from './ds/button';
+import { CopyButton } from './ds/copy-button';
+import { DataTable, type TableColumn, type TableSort } from './ds/data-table';
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+} from './ds/dialog';
+import { EmptyPicture } from './ds/empty-picture';
+import { EmptyState } from './ds/empty-state';
+import { PageHeader } from './ds/page-header';
+import { PageBody } from './ds/page-layout';
+import { Pagination } from './ds/pagination';
+import { sortRows, type SortValue } from './ds/table-logic';
+import { TableSearch, TableToolbar } from './ds/table-toolbar';
+import { Field, Input } from './ds/text-field';
+import { count, percent, rateLimits, stateLabels, stateTones } from './operator-types';
 import type { OrganizationSummary, OwnerInvite } from './operator-types';
+import { message, ProblemBanner, Quiet } from './sending-parts';
+import { focusFirstField } from './first-field';
 import styles from './operator.module.css';
 
-const approvedFor = (row: OrganizationSummary) =>
-  [
-    row.transactional_approved ? 'Transactional' : '',
-    row.marketing_approved ? 'Marketing' : '',
-  ].filter(Boolean);
-
+const approvedMail = ({ transactional_approved, marketing_approved }: OrganizationSummary) =>
+  transactional_approved && marketing_approved
+    ? 'All mail'
+    : transactional_approved
+      ? 'Transactional'
+      : marketing_approved
+        ? 'Marketing'
+        : 'None';
 const pageSize = 25;
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type Column = TableColumn<OrganizationSummary> & {
+  read: (row: OrganizationSummary) => SortValue;
+};
+const columns: Column[] = [
+  { id: 'name', header: 'Organization', read: ({ name }) => name, cell: ({ name }) => name },
+  {
+    id: 'state',
+    header: 'Sending',
+    kind: 'pill',
+    width: 136,
+    read: ({ state }) => stateLabels[state],
+    cell: ({ state }) => <StatusPill tone={stateTones[state]}>{stateLabels[state]}</StatusPill>,
+  },
+  {
+    id: 'approved_for',
+    header: 'Approved mail',
+    width: 132,
+    read: approvedMail,
+    cell: approvedMail,
+  },
+  {
+    id: 'recipients_24h',
+    header: '24 hours',
+    kind: 'number',
+    width: 98,
+    read: ({ recipients_24h }) => recipients_24h,
+    cell: ({ recipients_24h }) => count(recipients_24h),
+  },
+  {
+    id: 'recipients_30d',
+    header: '30 days',
+    kind: 'number',
+    width: 94,
+    read: ({ recipients_30d }) => recipients_30d,
+    cell: ({ recipients_30d }) => count(recipients_30d),
+  },
+  {
+    id: 'bounce_rate',
+    header: 'Bounces',
+    kind: 'number',
+    width: 98,
+    read: ({ bounce_rate }) => bounce_rate,
+    cell: (row) => <Rate value={row.bounce_rate} limit={rateLimits.bounce} row={row} />,
+  },
+  {
+    id: 'complaint_rate',
+    header: 'Complaints',
+    kind: 'number',
+    width: 118,
+    read: ({ complaint_rate }) => complaint_rate,
+    cell: (row) => <Rate value={row.complaint_rate} limit={rateLimits.complaint} row={row} />,
+  },
+  {
+    id: 'daily_limit',
+    header: 'Daily limit',
+    kind: 'number',
+    width: 112,
+    read: ({ daily_limit }) => daily_limit,
+    cell: ({ daily_limit }) => count(daily_limit),
+  },
+  {
+    id: 'per_minute_limit',
+    header: 'Per minute',
+    kind: 'number',
+    width: 112,
+    read: ({ per_minute_limit }) => per_minute_limit,
+    cell: ({ per_minute_limit }) => count(per_minute_limit),
+  },
+  {
+    id: 'verified_domains',
+    header: 'Domains',
+    kind: 'number',
+    width: 100,
+    read: ({ verified_domains }) => verified_domains,
+    cell: ({ verified_domains }) => count(verified_domains),
+  },
+  {
+    id: 'members',
+    header: 'Members',
+    kind: 'number',
+    width: 100,
+    read: ({ members }) => members,
+    cell: ({ members }) => count(members),
+  },
+  {
+    id: 'created_at',
+    header: 'Created',
+    kind: 'number',
+    width: 116,
+    read: ({ created_at }) => Date.parse(created_at),
+    cell: ({ created_at }) =>
+      new Date(created_at).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+  },
+];
 
 export function OperatorOrganizations() {
   const [search, setSearch] = useState('');
   const [request, setRequest] = useState({ q: '', page: 1 });
+  const [sort, setSort] = useState<TableSort | null>(null);
+  const [open, setOpen] = useState(false);
   const { q, page } = request;
   useEffect(() => {
     if (search === q) return;
@@ -32,228 +157,246 @@ export function OperatorOrganizations() {
   );
   const rows = query.data?.data ?? [];
   const total = query.data?.total ?? 0;
-  const [open, setOpen] = useState(false);
+  const read = columns.find(({ id }) => id === sort?.column)?.read;
+  const shown = sort && read ? sortRows(rows, sort.direction, read) : rows;
+  const retry = (
+    <Button
+      size="sm"
+      variant="outline"
+      loading={query.isFetching}
+      onClick={() => void query.refetch()}
+    >
+      Retry
+    </Button>
+  );
   return (
-    <div className={`${styles.stack} ${styles.dense}`}>
-      <div className={styles.toolbar}>
-        <Button className="primary" onClick={() => setOpen(true)}>
-          <Plus size={15} aria-hidden="true" />
-          New organization
-        </Button>
-      </div>
+    <PageBody className={styles.wide}>
+      <PageHeader
+        title="Organizations"
+        description="Every client workspace on this platform, and how its mail is doing."
+        primary={{
+          label: 'New organization',
+          icon: <Plus size={16} aria-hidden="true" />,
+          onSelect: () => setOpen(true),
+        }}
+      />
+      {rows.length > 0 && (
+        <ProblemBanner
+          title="Refresh failed, showing the last results"
+          error={query.error}
+          busy={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
+      )}
       <DataTable
         label="Organizations"
-        searchMode="external"
-        searchPlaceholder="Search organizations…"
-        searchValue={search}
-        onSearchChange={setSearch}
-        paginate={false}
+        noun="organizations"
+        density="compact"
+        rows={shown}
+        rowId={({ id }) => id}
+        rowName={({ name }) => name}
+        rowHref={({ id }) => `/operator/organizations/${id}`}
+        total={total}
         loading={query.isPending}
         refreshing={query.isFetching && !query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        onRefresh={() => void query.refetch()}
-        data={rows}
-        columns={[
-          {
-            accessorKey: 'name',
-            header: 'Organization',
-            cell: ({ row }) => (
-              <Link className="strong" href={`/operator/organizations/${row.original.id}`}>
-                {row.original.name}
-              </Link>
-            ),
-          },
-          {
-            id: 'state',
-            accessorFn: (row) => stateLabels[row.state],
-            header: 'Sending',
-            cell: ({ row }) => (
-              <Badge tone={stateTones[row.original.state]}>{stateLabels[row.original.state]}</Badge>
-            ),
-          },
-          {
-            id: 'approved_for',
-            accessorFn: (row) => approvedFor(row).join(', '),
-            header: 'Approved mail',
-            cell: ({ getValue }) => getValue<string>() || <span className="muted">None</span>,
-          },
-          {
-            accessorKey: 'recipients_24h',
-            header: '24 hours',
-            enableGlobalFilter: false,
-            cell: ({ row }) => (
-              <span className={styles.number}>{count(row.original.recipients_24h)}</span>
-            ),
-          },
-          {
-            accessorKey: 'recipients_30d',
-            header: '30 days',
-            enableGlobalFilter: false,
-            cell: ({ row }) => (
-              <span className={styles.number}>{count(row.original.recipients_30d)}</span>
-            ),
-          },
-          {
-            accessorKey: 'bounce_rate',
-            header: 'Bounces',
-            enableGlobalFilter: false,
-            cell: ({ row }) => (
-              <Rate value={row.original.bounce_rate} limit={0.04} total={row.original} />
-            ),
-          },
-          {
-            accessorKey: 'complaint_rate',
-            header: 'Complaints',
-            enableGlobalFilter: false,
-            cell: ({ row }) => (
-              <Rate value={row.original.complaint_rate} limit={0.0008} total={row.original} />
-            ),
-          },
-          {
-            accessorKey: 'daily_limit',
-            header: 'Limits',
-            enableGlobalFilter: false,
-            cell: ({ row }) => (
-              <span className={styles.number}>
-                {count(row.original.daily_limit)}/day
-                <small className="muted block">{count(row.original.per_minute_limit)}/min</small>
-              </span>
-            ),
-          },
-          {
-            accessorKey: 'verified_domains',
-            header: 'Domains',
-            enableGlobalFilter: false,
-          },
-          { accessorKey: 'members', header: 'Members', enableGlobalFilter: false },
-          {
-            accessorKey: 'created_at',
-            header: 'Created',
-            enableGlobalFilter: false,
-            cell: ({ row }) => (
-              <span className={styles.number}>
-                {new Date(row.original.created_at).toLocaleDateString()}
-              </span>
-            ),
-          },
-        ]}
+        columns={columns.map((column) => ({ ...column, sortable: true }))}
+        sort={sort}
+        onSortChange={setSort}
+        toolbar={
+          <TableToolbar
+            search={
+              <TableSearch
+                label="Search organizations…"
+                value={search}
+                loading={query.isFetching && search !== ''}
+                onValueChange={setSearch}
+              />
+            }
+          />
+        }
+        empty={
+          query.error ? (
+            <EmptyState
+              kind="failure"
+              picture={<EmptyPicture name="events" />}
+              title="Organizations could not be loaded"
+              action={retry}
+            >
+              {message(query.error)}
+            </EmptyState>
+          ) : q ? (
+            <EmptyState
+              kind="no-results"
+              picture={<EmptyPicture name="search" />}
+              title={`No organization matches “${q}”`}
+              action={
+                <Button size="sm" variant="outline" onClick={() => setSearch('')}>
+                  Clear search
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              picture={<EmptyPicture name="contacts" />}
+              title="No client yet"
+              action={
+                <Button size="sm" variant="primary" onClick={() => setOpen(true)}>
+                  Add the first organization
+                </Button>
+              }
+            >
+              Create a client organization and invite its first owner.
+            </EmptyState>
+          )
+        }
+        footer={
+          total > 0 && (
+            <Pagination
+              aria-label="Organizations pages"
+              page={page}
+              total={total}
+              pageSize={pageSize}
+              onPageChange={(next) => setRequest({ q, page: next })}
+            />
+          )
+        }
       />
-      <div className="server-pages">
-        <span>
-          {rows.length
-            ? `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + rows.length} of ${total.toLocaleString()} ${total === 1 ? 'organization' : 'organizations'}`
-            : 'No organizations to show'}
-        </span>
-        <Button
-          disabled={page === 1 || query.isFetching}
-          onClick={() => setRequest({ q, page: page - 1 })}
-        >
-          Previous
-        </Button>
-        <Button
-          disabled={page * pageSize >= total || query.isFetching}
-          onClick={() => setRequest({ q, page: page + 1 })}
-        >
-          Next
-        </Button>
-      </div>
-      <p className="small muted">
+      <Quiet>
         Recipients count real mail handed to a transport. Bounce and complaint rates cover the last
-        30 days.
-      </p>
-      {open && <Onboard close={() => setOpen(false)} />}
-    </div>
+        30 days; red means above {percent(rateLimits.bounce)} bounces or{' '}
+        {percent(rateLimits.complaint)} complaints.
+        {total > pageSize && ' Sorting orders the organizations on this page.'}
+      </Quiet>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent onOpenAutoFocus={focusFirstField}>
+          <Onboard />
+        </DialogContent>
+      </Dialog>
+    </PageBody>
   );
 }
 
 function Rate({
   value,
   limit,
-  total,
+  row,
 }: {
   value: number | null;
   limit: number;
-  total: OrganizationSummary;
+  row: OrganizationSummary;
 }) {
-  if (total.recipients_30d === 0) return <span className="muted">—</span>;
+  if (row.recipients_30d === 0) return <span className={styles.muted}>–</span>;
+  const high = value !== null && value > limit;
   return (
-    <span className={`${styles.number} ${value !== null && value > limit ? styles.warn : ''}`}>
+    <span className={high ? styles.bad : undefined}>
       {percent(value)}
+      {high && <span className="visually-hidden">, above the limit</span>}
     </span>
   );
 }
 
-function Onboard({ close }: { close: () => void }) {
+function Onboard() {
   const create = useAction<{ id: string; name: string; invite: OwnerInvite }>(
     'operator/organizations',
     'POST',
     false,
     { successMessage: 'Organization created' },
   );
-  const created = create.data;
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [checked, setChecked] = useState(false);
+  const nameProblem = name.trim() ? '' : 'Enter the client’s name.';
+  const emailProblem = emailPattern.test(email.trim())
+    ? ''
+    : 'Enter an email address, like owner@client.com.';
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setChecked(true);
+    if (!nameProblem && !emailProblem)
+      create.mutate({ name: name.trim(), owner_email: email.trim() });
+  };
+  if (create.data)
+    return (
+      <>
+        <DialogHeader
+          title={`${create.data.name} is ready`}
+          description="It has a Development and a Production environment, and it cannot send until you approve it."
+        />
+        <DialogBody>
+          <InviteResult invite={create.data.invite} />
+        </DialogBody>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">Done</Button>
+          </DialogClose>
+          <Button variant="primary" href={`/operator/organizations/${create.data.id}`}>
+            Open organization
+          </Button>
+        </DialogFooter>
+      </>
+    );
   return (
-    <Modal
-      open
-      onOpenChange={(open) => !open && close()}
-      pending={create.isPending}
-      title={created ? `${created.name} is ready` : 'New organization'}
-      description={
-        created
-          ? 'It has a Development and a Production environment, and it cannot send until you approve it.'
-          : 'Create a client organization and invite its first owner.'
-      }
-    >
-      {created ? (
-        <>
-          <InviteResult invite={created.invite} />
-          <div className="dialog-actions">
-            <Link className="button primary" href={`/operator/organizations/${created.id}`}>
-              Open organization
-            </Link>
-          </div>
-        </>
-      ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            create.mutate(Object.fromEntries(new FormData(e.currentTarget)));
-          }}
-        >
-          <Field label="Organization name">
-            <input name="name" required maxLength={120} autoComplete="off" />
+    <form noValidate className={styles.dialogForm} onSubmit={submit}>
+      <DialogHeader
+        title="New organization"
+        description="Create a client organization and invite its first owner."
+        closeDisabled={create.isPending}
+      />
+      <DialogBody>
+        <div className={styles.fields}>
+          <Field label="Organization name" error={checked && nameProblem}>
+            <Input
+              autoComplete="off"
+              maxLength={120}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
           </Field>
           <Field
             label="First owner’s email"
-            hint="They get a link to set a password and sign in. It works once, for 7 days."
+            help="They get a link to set a password and sign in. It works once, for 7 days."
+            error={checked && emailProblem}
           >
-            <input name="owner_email" type="email" required maxLength={254} autoComplete="off" />
+            <Input
+              type="email"
+              autoComplete="off"
+              maxLength={254}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
           </Field>
-          <ErrorBox error={create.error} />
-          <div className="dialog-actions">
-            <Button className="primary" disabled={create.isPending}>
-              {create.isPending ? 'Creating…' : 'Create and invite'}
-            </Button>
-          </div>
-        </form>
-      )}
-    </Modal>
+          <ProblemBanner title="The organization was not created" error={create.error} />
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="outline" disabled={create.isPending}>
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" loading={create.isPending}>
+          Create and invite
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 
 export function InviteResult({ invite }: { invite: OwnerInvite }) {
   return (
-    <>
+    <div className={styles.invite}>
       <p role="status">
         {invite.email_sent
           ? `We emailed the invitation to ${invite.email}. You can also share this link.`
           : `The invitation was not emailed. Send this link to ${invite.email} yourself.`}
       </p>
-      <div className="secret-box">
+      <div className={styles.link}>
         <code>{invite.accept_url}</code>
-        <CopyButton value={invite.accept_url} label="Copy invitation link" />
+        <CopyButton value={invite.accept_url} label="Copy invitation link" size="xs" />
       </div>
-      <p className="small muted">This link is shown once. It expires {date(invite.expires_at)}.</p>
-    </>
+      <p className={styles.muted}>
+        This link is shown once. It expires {momentText(invite.expires_at)}.
+      </p>
+    </div>
   );
 }

@@ -1,121 +1,166 @@
 'use client';
-import Link from 'next/link';
-import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { date, isMissing, useAction, useApi } from '../lib/api';
-import { Badge, Button, Empty, ErrorBox, Field, Loading, Modal } from './ui';
+import { useState, type FormEvent } from 'react';
+import { isMissing, useAction, useApi } from '../lib/api';
+import { suspensionReason } from '../lib/campaign-home';
+import { DomainStatus } from './domain-details';
+import { StatusPill, type Tone } from './ds/badge';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { Card } from './ds/card';
+import { TableTitle } from './ds/data-table';
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+} from './ds/dialog';
+import { EmptyPicture } from './ds/empty-picture';
+import { EmptyState } from './ds/empty-state';
+import { PageHeader } from './ds/page-header';
+import { PageBody, SectionCard, StatRow } from './ds/page-layout';
+import { Tab, TabPanel, Tabs, TabsList } from './ds/tabs';
+import { Field, Input } from './ds/text-field';
+import { roleLabel } from './navigation';
 import { OperatorAudit, PolicyMoved } from './operator-audit';
 import { InviteResult } from './operator-organizations';
-import { isStale, OperatorPolicy } from './operator-policy';
-import type { Policy } from './operator-policy';
-import { suspensionReason } from '../lib/campaign-home';
-import { count, percent, stateLabels, stateTones } from './operator-types';
+import { Block, isStale, ReasonField, Tile, useReason, Waiting } from './operator-parts';
+import { OperatorPolicy, type Policy } from './operator-policy';
+import { count, percent, rateLimits, stateLabels, stateTones } from './operator-types';
 import type { OrganizationDetail, OwnerInvite } from './operator-types';
+import { DeliveryPill, NotFound, ProblemBanner, When, words } from './sending-parts';
+import { focusFirstField } from './first-field';
 import styles from './operator.module.css';
 
-const tabs = [
-  ['summary', 'Summary'],
-  ['sending', 'Sending policy'],
-  ['audit', 'Staff actions'],
-] as const;
+type NextState = 'suspended' | 'approved';
+const back = { label: 'Organizations', href: '/operator' };
 
 export function OperatorOrganization({ id }: { id: string }) {
   const query = useApi<OrganizationDetail>(`operator/organizations/${id}`, 30000);
   const policy = useApi<Policy>(`operator/sending-policies/${id}`);
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>('summary');
+  const [tab, setTab] = useState('summary');
   const [saving, setSaving] = useState(false);
-  const [change, setChange] = useState<'suspended' | 'approved' | null>(null);
-  if (query.isPending) return <Loading />;
-  if (isMissing(query.error))
+  const [open, setOpen] = useState(false);
+  const [change, setChange] = useState<NextState>('suspended');
+  if (query.isPending)
     return (
-      <section className="panel">
-        <Empty title="Organization not found">
-          <Link href="/operator">Back to organizations</Link>
-        </Empty>
-      </section>
+      <PageBody>
+        <Waiting label="Loading the organization" />
+      </PageBody>
     );
-  if (!query.data)
+  if (!query.data || isMissing(query.error))
     return (
-      <div className={styles.stack}>
-        <ErrorBox error={query.error} />
-        <Button onClick={() => void query.refetch()}>Retry</Button>
-      </div>
+      <PageBody>
+        {isMissing(query.error) ? (
+          <Card>
+            <EmptyState
+              headingLevel={2}
+              picture={<EmptyPicture name="search" />}
+              title="Organization not found"
+              action={
+                <Button size="sm" variant="outline" href={back.href}>
+                  Back to organizations
+                </Button>
+              }
+            >
+              It may have been removed, or the address is wrong.
+            </EmptyState>
+          </Card>
+        ) : (
+          <NotFound
+            title="The organization could not be loaded"
+            error={query.error}
+            back={back}
+            busy={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        )}
+      </PageBody>
     );
   const org = query.data;
   const refresh = () => void policy.refetch();
-  const open = (state: 'suspended' | 'approved') => {
+  const ask = (state: NextState) => {
     refresh();
     setChange(state);
+    setOpen(true);
   };
+  const loading = policy.error ? (
+    <ProblemBanner
+      title="The sending policy could not be loaded"
+      error={policy.error}
+      busy={policy.isFetching}
+      onRetry={refresh}
+    />
+  ) : (
+    <Waiting label="Loading the sending policy" />
+  );
   return (
-    <div className={styles.stack}>
-      <div className={styles.heading}>
-        <div>
-          <div className={styles.title}>
-            <h2>{org.name}</h2>
-            <Badge tone={stateTones[org.state]}>{stateLabels[org.state]}</Badge>
-          </div>
-          <p className="small muted">
-            {org.slug} · created {new Date(org.created_at).toLocaleDateString()}
-          </p>
-        </div>
-        {org.state === 'approved' && (
-          <Button className="danger" onClick={() => open('suspended')}>
-            Suspend sending
-          </Button>
-        )}
-        {org.state === 'suspended' && (
-          <Button className="primary" onClick={() => open('approved')}>
-            Resume sending
-          </Button>
-        )}
-        {org.state === 'pending_review' && tab !== 'sending' && (
-          <Button className="primary" onClick={() => setTab('sending')}>
-            Review for sending
-          </Button>
-        )}
-      </div>
-      <ErrorBox error={query.error ?? policy.error} />
+    <PageBody>
+      <PageHeader
+        title={org.name}
+        status={<StatusPill tone={stateTones[org.state]}>{stateLabels[org.state]}</StatusPill>}
+        description={
+          <>
+            {org.slug} · created <When at={org.created_at} />
+          </>
+        }
+        back={back}
+        actions={
+          org.state === 'approved'
+            ? [{ label: 'Suspend sending', danger: true, onSelect: () => ask('suspended') }]
+            : undefined
+        }
+        primary={
+          org.state === 'suspended'
+            ? { label: 'Resume sending', onSelect: () => ask('approved') }
+            : org.state === 'pending_review' && tab !== 'sending'
+              ? { label: 'Review for sending', onSelect: () => setTab('sending') }
+              : undefined
+        }
+      />
+      <ProblemBanner
+        title="Refresh failed, showing the last results"
+        error={query.error}
+        busy={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
       {org.state === 'suspended' && (
-        <p className={styles.notice} role="status">
-          <strong>Sending is suspended.</strong> {suspensionReason(org.suspension_reason)}
-        </p>
+        <Banner tone="red" title="Sending is suspended.">
+          {suspensionReason(org.suspension_reason)}
+        </Banner>
       )}
-      <div className={`section-tabs ${styles.tabs}`} role="group" aria-label="Organization details">
-        {tabs.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={tab === value}
-            onClick={() => setTab(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === 'summary' ? (
-        <Summary org={org} />
-      ) : tab === 'sending' ? (
-        policy.data ? (
-          <OperatorPolicy org={id} policy={policy.data} domains={org.domains} refresh={refresh} />
-        ) : (
-          <PolicyLoading error={policy.error} retry={refresh} />
-        )
-      ) : (
-        <OperatorAudit org={id} />
-      )}
-      {change && (
-        <Modal
-          open
-          onOpenChange={(open) => !open && setChange(null)}
-          pending={saving}
-          title={`${change === 'suspended' ? 'Suspend' : 'Resume'} sending for ${org.name}?`}
-          description={
-            change === 'suspended'
-              ? 'New mail is refused and waiting mail is held. Nothing is deleted.'
-              : 'New mail is accepted again and held mail goes out.'
-          }
-        >
+      <Tabs value={tab} onValueChange={setTab} className={styles.panel}>
+        <TabsList label="Organization details">
+          <Tab value="summary">Summary</Tab>
+          <Tab value="sending">Sending policy</Tab>
+          <Tab value="audit">Staff actions</Tab>
+        </TabsList>
+        <TabPanel value="summary" className={styles.panel}>
+          <Summary org={org} />
+        </TabPanel>
+        <TabPanel value="sending" className={styles.panel}>
+          {policy.data ? (
+            <OperatorPolicy org={id} policy={policy.data} domains={org.domains} refresh={refresh} />
+          ) : (
+            loading
+          )}
+        </TabPanel>
+        <TabPanel value="audit" className={styles.panel}>
+          <OperatorAudit org={id} />
+        </TabPanel>
+      </Tabs>
+      <Dialog open={open} onOpenChange={(next) => !saving && setOpen(next)}>
+        <DialogContent onOpenAutoFocus={focusFirstField}>
+          <DialogHeader
+            title={`${change === 'suspended' ? 'Suspend' : 'Resume'} sending for ${org.name}?`}
+            description={
+              change === 'suspended'
+                ? 'New mail is refused and waiting mail is held, for every key, campaign and automation of this client. Nothing is deleted.'
+                : 'New mail is accepted again and held mail goes out.'
+            }
+            closeDisabled={saving}
+          />
           {policy.data ? (
             <ChangeSending
               id={id}
@@ -124,24 +169,14 @@ export function OperatorOrganization({ id }: { id: string }) {
               refresh={refresh}
               state={change}
               onSaving={setSaving}
-              close={() => setChange(null)}
+              close={() => setOpen(false)}
             />
           ) : (
-            <PolicyLoading error={policy.error} retry={refresh} />
+            <DialogBody>{loading}</DialogBody>
           )}
-        </Modal>
-      )}
-    </div>
-  );
-}
-
-function PolicyLoading({ error, retry }: { error: unknown; retry: () => void }) {
-  if (!error) return <Loading />;
-  return (
-    <div className={styles.stack}>
-      <ErrorBox error={error} />
-      <Button onClick={retry}>Retry</Button>
-    </div>
+        </DialogContent>
+      </Dialog>
+    </PageBody>
   );
 }
 
@@ -158,172 +193,256 @@ function ChangeSending({
   policy: Policy;
   checking: boolean;
   refresh: () => void;
-  state: 'suspended' | 'approved';
+  state: NextState;
   onSaving: (saving: boolean) => void;
   close: () => void;
 }) {
   const suspend = state === 'suspended';
   const [opened] = useState(policy);
+  const reason = useReason();
   const update = useAction(`operator/sending-policies/${id}`, 'PATCH', false, {
     successMessage: suspend ? 'Sending suspended' : 'Sending resumed',
   });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (reason.missing() || checking) return;
+    onSaving(true);
+    update.mutate(
+      { state, expected_revision: policy.revision, reason: reason.value },
+      {
+        onSuccess: close,
+        onError: (error) => {
+          if (isStale(error)) refresh();
+        },
+        onSettled: () => onSaving(false),
+      },
+    );
+  };
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSaving(true);
-        update.mutate(
-          {
-            state,
-            expected_revision: policy.revision,
-            reason: new FormData(e.currentTarget).get('reason'),
-          },
-          {
-            onSuccess: close,
-            onError: (error) => {
-              if (isStale(error)) refresh();
-            },
-            onSettled: () => onSaving(false),
-          },
-        );
-      }}
-    >
-      <PolicyMoved before={opened} after={policy} />
-      <Field
-        label="Reason"
-        hint={
-          suspend
-            ? 'The organization sees this reason in its dashboard. At least 10 characters.'
-            : 'Kept in the staff audit trail. At least 10 characters.'
-        }
-      >
-        <textarea name="reason" required minLength={10} maxLength={2000} />
-      </Field>
-      <ErrorBox
-        error={
-          isStale(update.error)
-            ? 'Nothing was saved, because the policy had changed. Read what changed, then confirm again.'
-            : update.error
-        }
-      />
-      <div className="dialog-actions">
-        <Button className={suspend ? 'danger' : 'primary'} disabled={update.isPending || checking}>
+    <form noValidate className={styles.dialogForm} onSubmit={submit}>
+      <DialogBody>
+        <div className={styles.fields}>
+          <PolicyMoved before={opened} after={policy} />
+          <ReasonField
+            label="Reason"
+            reason={reason}
+            help={
+              suspend
+                ? 'The organization sees this reason in its dashboard. At least 10 characters.'
+                : undefined
+            }
+          />
+          <ProblemBanner
+            title={suspend ? 'Sending was not suspended' : 'Sending was not resumed'}
+            error={
+              isStale(update.error)
+                ? 'Nothing was saved, because the policy had changed. Read what changed, then confirm again.'
+                : update.error
+            }
+          />
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="outline" disabled={update.isPending}>
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button
+          type="submit"
+          variant={suspend ? 'danger' : 'primary'}
+          disabled={checking}
+          loading={update.isPending}
+        >
           {suspend ? 'Suspend sending' : 'Resume sending'}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
 
+const campaignTones: Record<string, Tone> = {
+  scheduled: 'blue',
+  sending: 'blue',
+  sent: 'sage',
+  completed: 'sage',
+  paused: 'amber',
+  failed: 'red',
+};
+const delivery = ({ delivery_mode, redirect_to }: OrganizationDetail['environments'][number]) =>
+  delivery_mode === 'redirect'
+    ? `Redirect to ${redirect_to}`
+    : delivery_mode === 'capture'
+      ? 'Capture (nothing leaves)'
+      : 'Live';
+
 function Summary({ org }: { org: OrganizationDetail }) {
+  const quiet = org.recipients_30d === 0;
   const approved = [
-    org.transactional_approved ? 'Transactional' : '',
-    org.marketing_approved ? 'Marketing' : '',
+    org.transactional_approved ? 'transactional' : '',
+    org.marketing_approved ? 'marketing' : '',
   ].filter(Boolean);
-  const tiles: [string, string, string][] = [
-    ['Last 24 hours', count(org.recipients_24h), `of ${count(org.daily_limit)} allowed`],
-    ['Last 30 days', count(org.recipients_30d), 'recipients'],
-    [
-      'Bounce rate',
-      org.recipients_30d !== 0 ? percent(org.bounce_rate) : '—',
-      `${count(org.bounced_30d)} in 30 days`,
-    ],
-    [
-      'Complaint rate',
-      org.recipients_30d !== 0 ? percent(org.complaint_rate) : '—',
-      `${count(org.complained_30d)} in 30 days`,
-    ],
-    ['Approved mail', approved.length ? String(approved.length) : 'None', approved.join(', ')],
-  ];
+  const above = (rate: number | null, limit: number) => !quiet && rate !== null && rate > limit;
   return (
     <>
-      <dl className={styles.tiles}>
-        {tiles.map(([label, value, note]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>
-              {value}
-              <small>{note}</small>
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <StatRow label="Mail">
+        <Tile
+          label="Last 24 hours"
+          value={count(org.recipients_24h)}
+          note={`of ${count(org.daily_limit)} allowed · ${count(org.per_minute_limit)} a minute`}
+        />
+        <Tile
+          label="Last 30 days"
+          value={count(org.recipients_30d)}
+          note={
+            approved.length ? `approved for ${approved.join(' and ')} mail` : 'no approved mail'
+          }
+        />
+        <Tile
+          label="Bounce rate"
+          value={quiet ? '–' : percent(org.bounce_rate)}
+          note={`${count(org.bounced_30d)} in 30 days`}
+          bad={above(org.bounce_rate, rateLimits.bounce)}
+        />
+        <Tile
+          label="Complaint rate"
+          value={quiet ? '–' : percent(org.complaint_rate)}
+          note={`${count(org.complained_30d)} in 30 days`}
+          bad={above(org.complaint_rate, rateLimits.complaint)}
+        />
+      </StatRow>
       {!org.member_list.length && <OwnerMissing org={org} />}
       <Block
         title="Members"
         empty="Nobody has joined yet."
-        head={['Member', 'Role', 'Two-factor', 'Joined']}
-        rows={org.member_list.map((member) => [
-          <>
-            <strong>{member.name}</strong>
-            <small className="muted block">{member.email}</small>
-          </>,
-          member.role,
-          member.mfa_enabled ? 'On' : 'Off',
-          date(member.created_at),
-        ])}
+        lines={2}
+        rows={org.member_list}
+        rowId={({ id }) => id}
+        columns={[
+          {
+            id: 'name',
+            header: 'Member',
+            cell: ({ name, email }) => <TableTitle title={name} detail={email} />,
+          },
+          { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
+          {
+            id: 'mfa',
+            header: 'Two-factor',
+            width: 120,
+            cell: ({ mfa_enabled }) => (mfa_enabled ? 'On' : 'Off'),
+          },
+          {
+            id: 'joined',
+            header: 'Joined',
+            width: 140,
+            cell: ({ created_at }) => <When at={created_at} />,
+          },
+        ]}
       />
       {org.invites.length > 0 && (
         <Block
           title="Open invitations"
           empty=""
-          head={['Email', 'Role', 'Expires']}
-          rows={org.invites.map((invite) => [
-            invite.email,
-            invite.role,
-            invite.expired ? 'Expired' : date(invite.expires_at),
-          ])}
+          rows={org.invites}
+          rowId={({ id }) => id}
+          columns={[
+            { id: 'email', header: 'Email', cell: ({ email }) => email },
+            { id: 'role', header: 'Role', width: 140, cell: ({ role }) => roleLabel(role) },
+            {
+              id: 'expires',
+              header: 'Expires',
+              width: 140,
+              cell: ({ expired, expires_at }) => (expired ? 'Expired' : <When at={expires_at} />),
+            },
+          ]}
         />
       )}
       <div className={styles.pair}>
         <Block
           title="Environments"
           empty="No environments."
-          head={['Environment', 'Delivery']}
-          rows={org.environments.map((environment) => [
-            environment.name,
-            environment.delivery_mode === 'redirect'
-              ? `Redirect to ${environment.redirect_to}`
-              : environment.delivery_mode === 'capture'
-                ? 'Capture (nothing leaves)'
-                : 'Live',
-          ])}
+          rows={org.environments}
+          rowId={({ id }) => id}
+          columns={[
+            { id: 'name', header: 'Environment', cell: ({ name }) => name },
+            { id: 'delivery', header: 'Delivery', width: 220, cell: delivery },
+          ]}
         />
         <Block
           title="Domains"
           empty="No domains yet."
-          head={['Domain', 'State']}
-          rows={org.domains.map((domain) => [
-            <>
-              <strong>{domain.name}</strong>
-              <small className="muted block">
-                {domain.environment} · checked {date(domain.checked_at)}
-              </small>
-            </>,
-            <Badge key="state" tone={domain.status}>
-              {domain.status.replaceAll('_', ' ')}
-            </Badge>,
-          ])}
+          lines={2}
+          rows={org.domains}
+          rowId={({ id }) => id}
+          columns={[
+            {
+              id: 'name',
+              header: 'Domain',
+              cell: ({ name, environment, checked_at }) => (
+                <TableTitle
+                  title={name}
+                  detail={
+                    <>
+                      {environment} · checked <When at={checked_at} />
+                    </>
+                  }
+                />
+              ),
+            },
+            {
+              id: 'state',
+              header: 'State',
+              width: 160,
+              cell: ({ status }) => <DomainStatus status={status} />,
+            },
+          ]}
         />
       </div>
       <Block
         title="Recent campaigns"
         empty="No campaigns yet."
-        head={['Campaign', 'Status', 'Sent', 'Delivered', 'Opened', 'Bounced', 'Complaints']}
-        rows={org.campaigns.map((campaign) => [
-          <>
-            <strong>{campaign.name}</strong>
-            <small className="muted block">
-              {campaign.environment} · {date(campaign.started_at ?? campaign.created_at)}
-            </small>
-          </>,
-          <Badge key="status">{campaign.status}</Badge>,
-          `${count(campaign.sent)} of ${count(campaign.recipients)}`,
-          count(campaign.delivered),
-          count(campaign.opened),
-          count(campaign.bounced),
-          count(campaign.complained),
-        ])}
+        lines={2}
+        rows={org.campaigns}
+        rowId={({ id }) => id}
+        columns={[
+          {
+            id: 'name',
+            header: 'Campaign',
+            cell: ({ name, environment, started_at, created_at }) => (
+              <TableTitle
+                title={name}
+                detail={
+                  <>
+                    {environment} · <When at={started_at ?? created_at} />
+                  </>
+                }
+              />
+            ),
+          },
+          {
+            id: 'status',
+            header: 'Status',
+            kind: 'pill',
+            width: 132,
+            cell: ({ status }) => (
+              <StatusPill tone={campaignTones[status] ?? 'neutral'}>{words(status)}</StatusPill>
+            ),
+          },
+          {
+            id: 'sent',
+            header: 'Sent',
+            kind: 'number',
+            width: 148,
+            cell: ({ sent, recipients }) => `${count(sent)} of ${count(recipients)}`,
+          },
+          ...(['delivered', 'opened', 'bounced', 'complained'] as const).map((result) => ({
+            id: result,
+            header: words(result),
+            kind: 'number' as const,
+            width: 112,
+            cell: (campaign: OrganizationDetail['campaigns'][number]) => count(campaign[result]),
+          })),
+        ]}
       />
       <Block
         title="Recent failures"
@@ -332,62 +451,43 @@ function Summary({ org }: { org: OrganizationDetail }) {
             ? 'No failed, bounced or reported mail in the last 30 days.'
             : 'Not available right now.'
         }
-        head={['Email', 'Result', 'When', 'Error']}
-        rows={(org.failures ?? []).map((failure) => [
-          <>
-            <strong>{failure.subject || '(No subject)'}</strong>
-            <small className="muted block">{failure.environment}</small>
-          </>,
-          <Badge key="status">{failure.status}</Badge>,
-          date(failure.updated_at),
-          failure.error ?? '—',
-        ])}
+        lines={2}
+        rows={org.failures ?? []}
+        rowId={({ id }) => id}
+        columns={[
+          {
+            id: 'subject',
+            header: 'Email',
+            cell: ({ subject, environment }) => (
+              <TableTitle title={subject || '(No subject)'} detail={environment} />
+            ),
+          },
+          {
+            id: 'result',
+            header: 'Result',
+            kind: 'pill',
+            width: 140,
+            cell: ({ status }) => <DeliveryPill status={status} />,
+          },
+          {
+            id: 'when',
+            header: 'When',
+            width: 140,
+            cell: ({ updated_at }) => <When at={updated_at} />,
+          },
+          {
+            id: 'error',
+            header: 'Error',
+            width: 360,
+            cell: ({ error }) => (
+              <span className={styles.lines}>
+                <small>{error ?? '–'}</small>
+              </span>
+            ),
+          },
+        ]}
       />
     </>
-  );
-}
-
-export function Block({
-  title,
-  head,
-  rows,
-  empty,
-}: {
-  title: string;
-  head: string[];
-  rows: ReactNode[][];
-  empty: string;
-}) {
-  return (
-    <section className={`panel ${styles.block} ${styles.dense}`} aria-label={title}>
-      <h2>{title}</h2>
-      {rows.length ? (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                {head.map((label) => (
-                  <th key={label} scope="col">
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((cells, row) => (
-                <tr key={row}>
-                  {cells.map((cell, column) => (
-                    <td key={column}>{cell}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className="muted small">{empty}</p>
-      )}
-    </section>
   );
 }
 
@@ -398,32 +498,47 @@ function OwnerMissing({ org }: { org: OrganizationDetail }) {
     false,
     { successMessage: 'Invitation created' },
   );
+  const [email, setEmail] = useState(org.invites[0]?.email ?? '');
   return (
-    <section className="panel" aria-label="First owner">
-      <h2>Waiting for the first owner</h2>
-      <p>Send a new invitation if the first one was lost or expired. Earlier links stop working.</p>
+    <SectionCard
+      role="region"
+      aria-label="First owner"
+      title="Waiting for the first owner"
+      description="Send a new invitation if the first one was lost or expired. Earlier links stop working."
+    >
       {invite.data ? (
         <InviteResult invite={invite.data} />
       ) : (
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            invite.mutate(Object.fromEntries(new FormData(e.currentTarget)));
+          noValidate
+          className={styles.ownerForm}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (email.trim()) invite.mutate({ email: email.trim() });
           }}
         >
-          <Field label="Owner’s email">
-            <input
-              name="email"
+          <Field
+            label="Owner’s email"
+            error={invite.error && <span role="alert">{invite.error.message}</span>}
+          >
+            <Input
               type="email"
-              required
+              autoComplete="off"
               maxLength={254}
-              defaultValue={org.invites[0]?.email ?? ''}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
             />
           </Field>
-          <ErrorBox error={invite.error} />
-          <Button disabled={invite.isPending}>Send a new invitation</Button>
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={!email.trim()}
+            loading={invite.isPending}
+          >
+            Send a new invitation
+          </Button>
         </form>
       )}
-    </section>
+    </SectionCard>
   );
 }

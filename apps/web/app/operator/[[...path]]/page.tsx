@@ -3,6 +3,8 @@ import { notFound, redirect } from 'next/navigation';
 import { OperatorPage } from '../../../components/operator-page';
 import type { OperatorView } from '../../../components/operator-page';
 
+export const metadata = { title: 'Hosting team · Flare' };
+
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function viewFor(path: string[]): OperatorView | null {

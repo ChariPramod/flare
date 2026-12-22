@@ -1,9 +1,17 @@
 'use client';
-import Link from 'next/link';
-import { date, duration, useApi } from '../lib/api';
-import { Badge, Button, ErrorBox, Loading } from './ui';
-import { Block } from './operator-organization';
+import { duration, useApi } from '../lib/api';
+import { StatusPill, type Tone } from './ds/badge';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { EmptyPicture } from './ds/empty-picture';
+import { EmptyState } from './ds/empty-state';
+import { PageHeader } from './ds/page-header';
+import { PageBody, StatRow } from './ds/page-layout';
+import { TextLink } from './ds/text-link';
+import { Block, Tile, Waiting } from './operator-parts';
 import { count } from './operator-types';
+import { message, ProblemBanner, When } from './sending-parts';
+import { clock } from './side-panel/sections/numbers';
 import styles from './operator.module.css';
 
 type TransportState = 'working' | 'degraded' | 'failing' | 'idle' | 'missing' | 'unknown';
@@ -43,113 +51,222 @@ type Health = {
   };
 };
 const engines: Record<string, string> = { rust: 'Rust engine', typescript: 'TypeScript engine' };
-const transportStates: Record<TransportState, [string, string]> = {
-  working: ['Working', 'active'],
-  degraded: ['Some failures', 'pending'],
-  failing: ['Failing', 'failed'],
-  idle: ['No mail in the last hour', 'inactive'],
-  missing: ['Not configured', 'failed'],
-  unknown: ['Configuration unavailable', 'failed'],
+const transportStates: Record<TransportState, [string, Tone]> = {
+  working: ['Working', 'sage'],
+  degraded: ['Some failures', 'amber'],
+  failing: ['Failing', 'red'],
+  idle: ['No mail in the last hour', 'neutral'],
+  missing: ['Not configured', 'red'],
+  unknown: ['Configuration unavailable', 'red'],
 };
 const oldest = (waiting: number, seconds: number) =>
   waiting ? `oldest ${duration(seconds * 1000)}` : 'nothing waiting';
 
 export function OperatorHealth() {
   const query = useApi<Health>('operator/health', 10000);
-  if (query.isPending) return <Loading />;
   const health = query.data;
-  if (!health)
-    return (
-      <div className={styles.stack}>
-        <ErrorBox error={query.error} />
-        <Button onClick={() => void query.refetch()}>Retry</Button>
-      </div>
-    );
-  const { engine, mail, webhooks, received } = health;
-  const tiles: [string, string, string][] = [
-    ['Mail waiting', count(mail.waiting), oldest(mail.waiting, mail.oldest_seconds)],
-    ['Failed in the last hour', count(mail.failed_last_hour), 'emails'],
-    ['Held', count(mail.held), 'by approval, limits or readiness'],
-    ['Emails scheduled for later', count(mail.scheduled), `${count(mail.in_progress)} being sent now`],
-    [
-      'Webhooks waiting',
-      count(webhooks.waiting),
-      oldest(webhooks.waiting, webhooks.oldest_seconds),
-    ],
-    [
-      'Received mail waiting',
-      count(received.waiting),
-      oldest(received.waiting, received.oldest_seconds),
-    ],
-    ['Open alerts', count(health.alerts.open), 'across organizations'],
-  ];
   return (
-    <div className={styles.stack}>
-      <ErrorBox error={query.error} />
-      <p className={`${styles.notice} ${engine?.active ? styles.neutral : ''}`} role="status">
-        {engine?.active ? (
-          <>
-            <strong>{engines[engine.engine] ?? engine.engine}</strong> is doing email work. Last
-            renewed {new Date(engine.renewed_at).toLocaleTimeString()}.
-          </>
-        ) : engine ? (
-          <>
-            <strong>No engine is doing email work.</strong> The{' '}
-            {engines[engine.engine] ?? engine.engine} last renewed {date(engine.renewed_at)}.
-          </>
-        ) : (
-          <strong>No engine has started yet.</strong>
-        )}
-      </p>
-      <dl className={styles.tiles}>
-        {tiles.map(([label, value, note]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>
-              {value}
-              <small>{note}</small>
-            </dd>
-          </div>
-        ))}
-      </dl>
+    <PageBody>
+      <PageHeader
+        title="Platform health"
+        description={
+          health
+            ? `Checked at ${clock(new Date(health.checked_at))}. Refreshes every 10 seconds.`
+            : 'The mail engine, its queues and its transports, right now.'
+        }
+      />
+      {query.isPending ? (
+        <Waiting label="Loading platform health" />
+      ) : health ? (
+        <>
+          <ProblemBanner
+            title="Refresh failed, showing the last results"
+            error={query.error}
+            busy={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+          <Details health={health} />
+        </>
+      ) : (
+        <EmptyState
+          kind="failure"
+          picture={<EmptyPicture name="events" />}
+          title="Platform health could not be loaded"
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              loading={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {message(query.error)}
+        </EmptyState>
+      )}
+    </PageBody>
+  );
+}
+
+function Details({ health }: { health: Health }) {
+  const { engine, mail, webhooks, received, transports, alerts } = health;
+  const name = engine && (engines[engine.engine] ?? engine.engine);
+  return (
+    <>
+      {engine?.active ? (
+        <Banner tone="sage">
+          <strong>{name}</strong> is doing email work. Last renewed at{' '}
+          {clock(new Date(engine.renewed_at))}.
+        </Banner>
+      ) : (
+        <Banner
+          tone="red"
+          title={engine ? 'No engine is doing email work' : 'No engine has started yet'}
+        >
+          {engine ? (
+            <>
+              No mail leaves until one runs. The {name} last renewed <When at={engine.renewed_at} />
+              .
+            </>
+          ) : (
+            'No mail leaves until one runs.'
+          )}
+        </Banner>
+      )}
+      <StatRow label="Queues">
+        <Tile
+          label="Mail waiting"
+          value={count(mail.waiting)}
+          note={oldest(mail.waiting, mail.oldest_seconds)}
+        />
+        <Tile
+          label="Failed in the last hour"
+          value={count(mail.failed_last_hour)}
+          note="emails"
+          bad={mail.failed_last_hour > 0}
+        />
+        <Tile label="Held" value={count(mail.held)} note="by approval, limits or readiness" />
+        <Tile
+          label="Scheduled for later"
+          value={count(mail.scheduled)}
+          note={`${count(mail.in_progress)} being sent now`}
+        />
+      </StatRow>
+      <StatRow label="Around the mail">
+        <Tile
+          label="Webhooks waiting"
+          value={count(webhooks.waiting)}
+          note={oldest(webhooks.waiting, webhooks.oldest_seconds)}
+        />
+        <Tile
+          label="Received mail waiting"
+          value={count(received.waiting)}
+          note={oldest(received.waiting, received.oldest_seconds)}
+        />
+        <Tile
+          label="Open alerts"
+          value={count(alerts.open)}
+          note="across organizations"
+          bad={alerts.open > 0}
+        />
+      </StatRow>
       <Block
         title="Transports"
         empty="No transport is configured."
-        head={['Transport', 'State', 'Last hour', 'Last attempt', 'Active routes']}
-        rows={health.transports.map((transport) => [
-          <>
-            <strong>{transport.id}</strong>
-            <small className="muted block">{transport.kind ?? 'unknown'}</small>
-          </>,
-          <>
-            <Badge tone={transportStates[transport.state][1]}>
-              {transportStates[transport.state][0]}
-            </Badge>
-            {transport.last_error && <small className="muted block">{transport.last_error}</small>}
-          </>,
-          `${count(transport.accepted_last_hour)} accepted, ${count(transport.failed_last_hour)} failed`,
-          date(transport.last_attempt_at),
-          transport.routes.join(', ') || 'None',
-        ])}
+        lines={2}
+        rows={transports}
+        rowId={({ id }) => id}
+        columns={[
+          {
+            id: 'id',
+            header: 'Transport',
+            cell: ({ id, kind }) => (
+              <span className={styles.lines}>
+                {id}
+                <small>{kind ?? 'unknown'}</small>
+              </span>
+            ),
+          },
+          {
+            id: 'state',
+            header: 'State',
+            width: 240,
+            cell: ({ state, last_error }) => (
+              <span className={styles.lines}>
+                <StatusPill tone={transportStates[state][1]}>
+                  {transportStates[state][0]}
+                </StatusPill>
+                {last_error && <small>{last_error}</small>}
+              </span>
+            ),
+          },
+          {
+            id: 'accepted',
+            header: 'Accepted, 1 hour',
+            kind: 'number',
+            width: 136,
+            cell: ({ accepted_last_hour }) => count(accepted_last_hour),
+          },
+          {
+            id: 'failed',
+            header: 'Failed, 1 hour',
+            kind: 'number',
+            width: 128,
+            cell: ({ failed_last_hour }) => (
+              <span className={failed_last_hour ? styles.bad : undefined}>
+                {count(failed_last_hour)}
+              </span>
+            ),
+          },
+          {
+            id: 'last',
+            header: 'Last attempt',
+            width: 128,
+            cell: ({ last_attempt_at }) => <When at={last_attempt_at} />,
+          },
+          {
+            id: 'routes',
+            header: 'Active routes',
+            width: 220,
+            cell: ({ routes }) => (
+              <span className={styles.lines}>{routes.join(', ') || 'None'}</span>
+            ),
+          },
+        ]}
       />
       <Block
         title="Open alerts"
         empty="No open alerts."
-        head={['Organization', 'Alert', 'Since']}
-        rows={health.alerts.latest.map((alert) => [
-          <>
-            <Link className="strong" href={`/operator/organizations/${alert.org_id}`}>
-              {alert.organization}
-            </Link>
-            <small className="muted block">{alert.environment}</small>
-          </>,
-          alert.message,
-          date(alert.created_at),
-        ])}
+        lines={2}
+        rows={alerts.latest}
+        rowId={({ id }) => id}
+        columns={[
+          {
+            id: 'organization',
+            header: 'Organization',
+            cell: ({ org_id, organization, environment }) => (
+              <span className={styles.lines}>
+                <TextLink href={`/operator/organizations/${org_id}`}>{organization}</TextLink>
+                <small>{environment}</small>
+              </span>
+            ),
+          },
+          {
+            id: 'message',
+            header: 'Alert',
+            width: 520,
+            cell: ({ message: words }) => <span className={styles.lines}>{words}</span>,
+          },
+          {
+            id: 'since',
+            header: 'Since',
+            width: 136,
+            cell: ({ created_at }) => <When at={created_at} />,
+          },
+        ]}
       />
-      <p className="small muted">
-        Checked {new Date(health.checked_at).toLocaleTimeString()}. Refreshes every 10 seconds.
-      </p>
-    </div>
+    </>
   );
 }
