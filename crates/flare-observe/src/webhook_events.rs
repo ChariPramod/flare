@@ -4,7 +4,7 @@ use crate::{
     events::{Event, OutboxRow, check_filters, enrich, push_filters},
     fanout::{Subscription, queue},
     range,
-    webhooks::not_found,
+    webhooks::{not_found, resolve_alert},
 };
 use axum::{
     Json, Router,
@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 const MAX_REPLAY: i64 = 10_000;
 const SCAN: i64 = 500;
+const LEAD: chrono::Duration = chrono::Duration::minutes(5);
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -33,6 +34,7 @@ pub fn router() -> Router<App> {
         .route("/webhooks/{id}/events/{event_id}/replay", post(replay))
         .route("/webhooks/{id}/events/{event_id}/attempts", get(attempts))
         .route("/webhooks/{id}/replay", post(replay_many))
+        .route("/webhooks/{id}/resume", post(resume))
         .route("/webhooks/{id}/health", get(health))
 }
 
@@ -200,7 +202,7 @@ async fn retrieve(
 
 fn disabled() -> ApiError {
     ApiError::validation("The webhook is disabled, so nothing can be replayed to it.")
-        .hint("Enable it first with PATCH /webhooks/{id} and `{\"status\": \"enabled\"}`.")
+        .hint("Turn it on first with POST /webhooks/{id}/resume.")
 }
 
 async fn replay(
@@ -384,6 +386,75 @@ async fn replay_many(
     Ok(Json(json!({
         "object": "webhook_replay",
         "webhook_id": id,
+        "queued": queued,
+        "has_more": next_from.is_some(),
+        "next_from": next_from,
+    })))
+}
+
+#[derive(Deserialize)]
+struct Resume {
+    #[serde(default)]
+    replay_missed: bool,
+}
+
+async fn resume(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+    Body(input): Body<Resume>,
+) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    let enabled: bool =
+        sqlx::query_scalar("select enabled from webhook_endpoints where id = $1 for update")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(not_found)?;
+    let failing_since: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "select coalesce((details->>'failing_since')::timestamptz, created_at) from operation_alerts
+         where resource_id = $1 and kind = 'webhook.disabled' and resolved_at is null
+         order by created_at desc limit 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let from = failing_since.map(|at| at - LEAD);
+    if input.replay_missed && from.is_none() {
+        return Err(ApiError::validation(match enabled {
+            true => "The webhook is not paused, so it has not missed anything.",
+            false => "A person turned this webhook off, so Flare does not know what to replay.",
+        })
+        .hint("Resume it without `replay_missed`, then call POST /webhooks/{id}/replay with `\"status\": \"missed\"` and a `from` date."));
+    }
+    sqlx::query(
+        "update webhook_endpoints set enabled = true, disabled_reason = null, failing_since = null,
+            updated_at = now() where id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    resolve_alert(&mut tx, id).await?;
+    let mut queued = 0;
+    let mut next_from = None;
+    if input.replay_missed {
+        let range = Range {
+            from,
+            to: None,
+            events: Vec::new(),
+        };
+        let (failed, failed_next) = restart(&mut tx, id, Replayed::Failed, &range).await?;
+        let (missed, missed_next) = queue_missed(&mut tx, principal.tenant, id, &range).await?;
+        queued = failed + missed;
+        next_from = failed_next.into_iter().chain(missed_next).min();
+    }
+    audit::record(&mut tx, &principal, "webhook.resumed", id).await?;
+    tx.commit().await?;
+    app.events_ready.notify_waiters();
+    Ok(Json(json!({
+        "object": "webhook",
+        "id": id,
+        "status": "enabled",
         "queued": queued,
         "has_more": next_from.is_some(),
         "next_from": next_from,

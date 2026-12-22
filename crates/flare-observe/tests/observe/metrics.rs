@@ -212,6 +212,9 @@ async fn metrics_never_include_another_tenant() {
         ("/metrics/latency", "/totals/recipients", json!(0)),
         ("/metrics/bounces", "/data", json!([])),
         ("/metrics/links", "/data", json!([])),
+        ("/metrics", "/totals/received", json!(0)),
+        ("/metrics/heatmap?metric=sent", "/total", json!(0)),
+        ("/metrics/destinations", "/data", json!([])),
     ] {
         let joint = if path.contains('?') { '&' } else { '?' };
         for path in [path.to_owned(), format!("{path}{joint}domain_id={domain}")] {
@@ -223,4 +226,159 @@ async fn metrics_never_include_another_tenant() {
             assert_eq!(body.pointer(pointer), Some(&empty), "{path}");
         }
     }
+}
+
+#[tokio::test]
+async fn the_overview_compares_with_the_period_before() {
+    let bench = Bench::new(&[]).await;
+    let (first, second) = mail(&bench).await;
+    for (id, at) in [
+        (first, "2026-03-10T12:00:00Z"),
+        (second, "2026-03-08T23:30:00Z"),
+    ] {
+        sqlx::query("update messages set created_at = $2::timestamptz where id = $1")
+            .bind(id)
+            .bind(at.parse::<chrono::DateTime<chrono::Utc>>().unwrap())
+            .execute(&bench.test.app.db)
+            .await
+            .unwrap();
+    }
+    let path =
+        "/metrics?start_date=2026-03-09&end_date=2026-03-10&metrics=sent,bounced,bounce_rate";
+    let report = bench.get(path).await;
+    assert_eq!(report["object"], "metrics_overview");
+    assert_eq!(
+        report["totals"],
+        json!({"sent": 2, "bounced": 1, "bounce_rate": 50.0})
+    );
+    assert_eq!(
+        report["previous"],
+        json!({"start_date": "2026-03-07T00:00:00.000Z", "end_date": "2026-03-09T00:00:00.000Z",
+            "totals": {"sent": 1, "bounced": 0, "bounce_rate": 0.0}})
+    );
+    assert_eq!(
+        report["change"],
+        json!({"sent": 100.0, "bounced": null, "bounce_rate": 50.0})
+    );
+}
+
+#[tokio::test]
+async fn the_heatmap_uses_the_callers_timezone() {
+    let bench = Bench::new(&[]).await;
+    mail(&bench).await;
+    bench
+        .sql("update messages set created_at = '2026-03-08T10:00:00Z'")
+        .await;
+    bench
+        .sql("update message_recipients set opened_at = '2026-03-08T23:30:00Z' where opened_at is not null")
+        .await;
+    let range = "start_date=2026-03-08&end_date=2026-03-08";
+    let utc = bench.get(&format!("/metrics/heatmap?{range}")).await;
+    assert_eq!(utc["metric"], "opened");
+    assert_eq!(utc["data"].as_array().unwrap().len(), 168);
+    assert_eq!(
+        utc["busiest"],
+        json!({"weekday": 7, "hour": 23, "count": 1})
+    );
+    let paris = bench
+        .get(&format!("/metrics/heatmap?{range}&timezone=Europe/Paris"))
+        .await;
+    assert_eq!(paris["total"], 1);
+    assert_eq!(
+        paris["data"][0],
+        json!({"weekday": 1, "hour": 0, "count": 1})
+    );
+    let none = bench
+        .get("/metrics/heatmap?metric=clicked&start_date=2025-01-01&end_date=2025-01-02")
+        .await;
+    assert_eq!(
+        (&none["busiest"], &none["total"]),
+        (&Value::Null, &json!(0))
+    );
+    bench
+        .fails("GET", "/metrics/heatmap?metric=read", Value::Null, 422)
+        .await;
+}
+
+#[tokio::test]
+async fn destinations_show_who_slows_email_down_and_why() {
+    let bench = Bench::new(&[]).await;
+    let email = bench
+        .send(json!({"to": ["ada@gmail.com", "cy@gmail.com", "bob@acme.org"]}))
+        .await;
+    bench.sql("update messages set sandbox = false").await;
+    let slow = json!({"delay": {"message": "421 4.7.28 Our system has detected an unusual rate"}});
+    for (kind, to, data) in [
+        (EventKind::DeliveryDelayed, "ada@gmail.com", slow.clone()),
+        (EventKind::DeliveryDelayed, "ada@gmail.com", slow.clone()),
+        (EventKind::DeliveryDelayed, "cy@gmail.com", slow),
+        (EventKind::Sent, "cy@gmail.com", json!({})),
+        (EventKind::Delivered, "cy@gmail.com", json!({})),
+        (EventKind::Sent, "bob@acme.org", json!({})),
+    ] {
+        bench.happened(email, kind, to, data).await;
+    }
+    let found = bench.get("/metrics/destinations").await;
+    assert_eq!(found["object"], "metrics_destinations");
+    let gmail = &found["data"][0];
+    assert_eq!(gmail["provider"], "gmail.com");
+    for (field, value) in [
+        ("recipients", 2),
+        ("sent", 1),
+        ("delivered", 1),
+        ("deferred", 2),
+        ("waiting", 1),
+        ("bounced", 0),
+    ] {
+        assert_eq!(gmail[field], value, "{field}");
+    }
+    assert_eq!(gmail["deferral_rate"], 100.0);
+    assert_eq!(gmail["usual_reason"]["code"], "4.7.28");
+    assert_eq!(gmail["usual_reason"]["count"], 3);
+    assert!(
+        gmail["usual_reason"]["meaning"]
+            .as_str()
+            .unwrap()
+            .contains("slows your email down")
+    );
+    assert_eq!(found["data"][1]["provider"], "acme.org");
+    assert_eq!(found["data"][1]["usual_reason"], Value::Null);
+    bench
+        .sql("update delivery_events set created_at = now() - interval '25 hours'")
+        .await;
+    assert_eq!(bench.get("/metrics/destinations").await["data"], json!([]));
+}
+
+#[tokio::test]
+async fn latency_has_a_series_and_domains_are_shown_next_to_providers() {
+    let bench = Bench::new(&[]).await;
+    mail(&bench).await;
+    bench
+        .sql("update messages set created_at = '2026-03-09T10:00:00Z', scheduled_at = '2026-03-09T10:00:00Z'")
+        .await;
+    bench
+        .sql("update message_recipients set sent_at = '2026-03-09T10:00:03Z'")
+        .await;
+    let path = "/metrics/latency?start_date=2026-03-08&end_date=2026-03-09";
+    assert!(bench.get(path).await.get("series").is_none());
+    let latency = bench.get(&format!("{path}&granularity=daily")).await;
+    assert_eq!(latency["granularity"], "daily");
+    assert_eq!(
+        latency["series"],
+        json!([{"period": "2026-03-08", "recipients": 0, "p50_ms": null, "p95_ms": null},
+            {"period": "2026-03-09", "recipients": 3, "p50_ms": 3000, "p95_ms": 3000}])
+    );
+    let hours = bench.get(&format!("{path}&granularity=hour")).await;
+    assert_eq!(hours["series"].as_array().unwrap().len(), 48);
+    let bad = format!("{path}&granularity=minute");
+    bench.fails("GET", &bad, Value::Null, 422).await;
+    let rows = bench
+        .get("/metrics/breakdown?by=provider,recipient_domain&metrics=sent&start_date=2026-03-09&end_date=2026-03-09")
+        .await;
+    assert_eq!(
+        rows["data"],
+        json!([{"provider": "acme.org", "recipient_domain": "acme.org", "sent": 1},
+            {"provider": "gmail.com", "recipient_domain": "gmail.com", "sent": 1},
+            {"provider": "outlook.com", "recipient_domain": "hotmail.fr", "sent": 1}])
+    );
 }

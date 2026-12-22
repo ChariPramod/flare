@@ -321,6 +321,24 @@ async fn enabling_needs_a_verified_sender_outside_capture_mode() {
 }
 
 #[tokio::test]
+async fn a_run_names_its_contact_and_steps() {
+    let app = Fixture::new().await;
+    let mut pause = delay("pause", "1 day");
+    pause["name"] = json!("Let them settle in");
+    let automation = app.simple(vec![trigger("user.created"), pause]).await;
+    app.send("user.created", "ada@example.org", json!({})).await;
+    app.settle().await;
+    let listed = app.runs(automation).await.remove(0);
+    assert_eq!(listed["contact"]["email"], "ada@example.org");
+    let run = app
+        .get(&format!("/automations/{automation}/runs/{}", id(&listed)))
+        .await;
+    assert_eq!(run["contact"], listed["contact"]);
+    assert_eq!(run["steps"][0].get("name"), None);
+    assert_eq!(run["steps"][1]["name"], "Let them settle in");
+}
+
+#[tokio::test]
 async fn another_tenant_sees_nothing() {
     let app = Fixture::new().await;
     let automation = app

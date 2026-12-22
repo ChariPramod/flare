@@ -214,17 +214,21 @@ async fn prometheus_needs_its_token() {
     let bench = Bench::new(&[]).await;
     bench
         .test
-        .call(&public(&bench), "GET", "/metrics", None)
+        .call(&public(&bench), "GET", "/internal/metrics", None)
         .await
         .expect(404);
     let token = "metrics-token-that-is-long-enough-000";
-    let bench = Bench::new(&[("METRICS_TOKEN", token)]).await;
+    let bench = Bench::new(&[
+        ("METRICS_TOKEN", token),
+        ("OTEL_SERVICE_NAME", "flare-worker"),
+    ])
+    .await;
     let api = public(&bench);
     bench
         .test
-        .call(&api, "GET", "/metrics", None)
+        .call(&api, "GET", "/internal/metrics", None)
         .await
-        .expect(401);
+        .expect(404);
     bench.send(json!({})).await;
     bench.emit("contact.created", json!({})).await;
     bench.deliver().await;
@@ -235,7 +239,7 @@ async fn prometheus_needs_its_token() {
         .call_with(
             &api,
             "GET",
-            "/metrics",
+            "/internal/metrics",
             None,
             &[("authorization", &authorization)],
         )
@@ -243,13 +247,24 @@ async fn prometheus_needs_its_token() {
     assert_eq!(page.status, 200);
     let text = String::from_utf8(page.bytes.to_vec()).unwrap();
     for line in [
-        "flare_messages{status=\"queued\"} 1",
-        "flare_pending_operations{kind=\"webhook\"} 0",
-        "flare_due_operations{kind=\"outbox\"} 1",
-        "flare_due_operations{kind=\"email\"} 1",
+        "flare_messages{status=\"queued\",service=\"flare-worker\"} 1",
+        "flare_pending_operations{kind=\"webhook\",service=\"flare-worker\"} 0",
+        "flare_pending_operations{kind=\"email\",service=\"flare-worker\"} 1",
+        "flare_due_operations{kind=\"outbox\",service=\"flare-worker\"} 3",
+        "flare_due_operations{kind=\"email\",service=\"flare-worker\"} 1",
+        "flare_due_operations{kind=\"publication\",service=\"flare-worker\"} 0",
+        "flare_oldest_due_operation_seconds{kind=\"workflow\",service=\"flare-worker\"} 0",
+        "flare_dead_letters{kind=\"automation\",service=\"flare-worker\"} 0",
+        "flare_sending_safety_issues{kind=\"stale_transport\",service=\"flare-worker\"} 0",
+        "flare_operational_collection_success{service=\"flare-worker\"} 1",
+        "flare_operational_collection_timestamp_seconds{service=\"flare-worker\"}",
+        "flare_dependency_ready{dependency=\"database\",service=\"flare-worker\"} 1",
+        "flare_dependency_ready{dependency=\"objects\",service=\"flare-worker\"} 1",
+        "flare_jobs_total{queue=\"webhook",
+        "# TYPE flare_provider_attempts_total counter",
         "# TYPE flare_http_seconds histogram",
-        "flare_events_total{type=\"contact.created\"}",
-        "flare_database_connections{state=\"idle\"}",
+        "flare_events_total{type=\"contact.created\"",
+        "flare_database_connections{state=\"idle\"",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
@@ -286,6 +301,50 @@ async fn old_records_are_removed_but_unfinished_work_stays() {
         ),
         ("select count(*) from webhook_deliveries", 1),
         ("select count(*) from webhook_attempts", 1),
+    ] {
+        assert_eq!(bench.count(query).await, left, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn ended_workflow_runs_and_inbox_items_expire_but_consent_stays() {
+    let bench = Bench::new(&[]).await;
+    bench
+        .sql(
+            "insert into subscribers(org_id, environment_id, subscriber_id, profile)
+                select org_id, id, 'ada', '{}' from environments where name = 'Development';
+             insert into workflow_runs(org_id, environment_id, workflow_id, transaction_id, parent_transaction_id, payload, status, created_at)
+                select org_id, id, 'welcome', run, run, '{}', 'accepted', now() - interval '91 days'
+                from environments, unnest(array['ended', 'active', 'late']) run where name = 'Development';
+             insert into workflow_runs(org_id, environment_id, workflow_id, transaction_id, parent_transaction_id, payload, status)
+                select org_id, id, 'welcome', 'recent', 'recent', '{}', 'accepted' from environments where name = 'Development';
+             insert into workflow_attempts(org_id, environment_id, run_id, kind, ordinal)
+                select org_id, environment_id, id, 'trigger', 1 from workflow_runs;
+             insert into workflow_executions(org_id, environment_id, run_id, workflow_id, subscriber_id, status, finished_at)
+                select org_id, environment_id, id, workflow_id, 'ada',
+                    case transaction_id when 'active' then 'waiting' else 'completed' end,
+                    case transaction_id when 'ended' then now() - interval '91 days' when 'active' then null else now() end
+                from workflow_runs;
+             insert into workflow_execution_steps(org_id, environment_id, execution_id, step_id, ordinal, type, status)
+                select org_id, environment_id, id, 'bell', 0, 'in_app', 'completed' from workflow_executions;
+             insert into inbox_items(org_id, environment_id, subscriber_id, execution_id, step_id, workflow_id, body, created_at)
+                select org_id, id, 'ada', gen_random_uuid(), 'bell', 'welcome', 'Hello', now() - n * interval '60 days'
+                from environments, generate_series(0, 2) n where name = 'Development';
+             insert into contacts(org_id, environment_id, email)
+                select org_id, id, 'ada@example.org' from environments where name = 'Development';
+             insert into contact_events(org_id, environment_id, contact_id, type, created_at)
+                select org_id, environment_id, id, kind, now() - interval '5 years' from contacts,
+                    unnest(array['subscribed', 'unsubscribed', 'segment_added', 'segment_removed', 'topic_opted_in', 'topic_opted_out']) kind;",
+        )
+        .await;
+    while bench.job("history-retention").await > 0 {}
+    for (query, left) in [
+        ("select count(*) from workflow_runs", 3),
+        ("select count(*) from workflow_attempts", 3),
+        ("select count(*) from workflow_executions", 3),
+        ("select count(*) from workflow_execution_steps", 3),
+        ("select count(*) from inbox_items", 2),
+        ("select count(*) from contact_events", 4),
     ] {
         assert_eq!(bench.count(query).await, left, "{query}");
     }

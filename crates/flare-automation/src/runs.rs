@@ -24,7 +24,9 @@ use uuid::Uuid;
 
 const RETRY_DAYS: i64 = 30;
 const SELECT: &str = "select automation_runs.id, automation_runs.status, automation_runs.status_reason,
-    automation_runs.created_at, automation_runs.finished_at from automation_runs where automation_runs.automation_id = ";
+    automation_runs.created_at, automation_runs.finished_at, automation_runs.contact_id, contacts.email
+    from automation_runs join contacts on contacts.id = automation_runs.contact_id
+    where automation_runs.automation_id = ";
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -70,6 +72,14 @@ struct Row {
     status_reason: Option<String>,
     created_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
+    contact_id: Uuid,
+    email: String,
+}
+
+#[derive(Serialize)]
+struct Contact {
+    id: Uuid,
+    email: String,
 }
 
 #[derive(Serialize)]
@@ -81,6 +91,7 @@ struct Summary {
     started_at: DateTime<Utc>,
     completed_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+    contact: Contact,
 }
 
 impl From<Row> for Summary {
@@ -95,6 +106,10 @@ impl From<Row> for Summary {
             started_at: row.created_at,
             completed_at: row.finished_at,
             created_at: row.created_at,
+            contact: Contact {
+                id: row.contact_id,
+                email: row.email,
+            },
         }
     }
 }
@@ -136,8 +151,6 @@ async fn list(
 
 #[derive(sqlx::FromRow)]
 struct Detail {
-    contact_id: Uuid,
-    email: String,
     event_id: Uuid,
     event_name: String,
     payload: Value,
@@ -213,7 +226,6 @@ async fn retrieve(
     let steps = describe_steps(&graph, &run, rows);
     let mut body = json!({
         "object": "automation_run",
-        "contact": {"id": run.contact_id, "email": run.email},
         "event": {"id": run.event_id, "name": run.event_name, "payload": run.payload},
         "revision": run.revision,
         "retry_of": run.retry_of,
@@ -244,6 +256,9 @@ fn describe_steps(graph: &Graph, run: &Detail, rows: Vec<StepRow>) -> Vec<Value>
         .into_iter()
         .map(|step| {
             let mut body = json!({"key": step.key, "type": step.action.kind()});
+            if let Some(name) = &step.name {
+                body["name"] = json!(name);
+            }
             let detail = match rows.remove(&step.key) {
                 _ if matches!(step.action, Action::Trigger(_)) => json!({
                     "status": "completed", "started_at": run.row.created_at, "completed_at": run.row.created_at,

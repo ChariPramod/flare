@@ -19,6 +19,14 @@ static EMBEDDED: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
             r"-----BEGIN[^-]*PRIVATE KEY-----[\s\S]*?-----END[^-]*PRIVATE KEY-----",
             "[REDACTED]",
         ),
+        (
+            r"(?i)(hooks\.slack(?:-gov)?\.com/)[A-Za-z0-9_/-]+",
+            "${1}[REDACTED]",
+        ),
+        (
+            r"(?i)(discord(?:app)?\.com/api/(?:v\d+/)?webhooks/)[A-Za-z0-9_/-]+",
+            "${1}[REDACTED]",
+        ),
     ]
     .into_iter()
     .filter_map(|(pattern, marker)| Some((Regex::new(pattern).ok()?, marker)))
@@ -219,6 +227,14 @@ mod tests {
             (
                 "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY----- after",
                 "[REDACTED] after",
+            ),
+            (
+                "https://hooks.slack.com/services/T0/B0/abcDEF123",
+                "https://hooks.slack.com/[REDACTED]",
+            ),
+            (
+                "https://discord.com/api/v10/webhooks/12/ab_C-d?wait=true",
+                "https://discord.com/api/v10/webhooks/[REDACTED]?wait=true",
             ),
             ("a plain / slash", "a plain / slash"),
         ] {

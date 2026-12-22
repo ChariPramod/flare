@@ -12,6 +12,7 @@ use crate::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use flare_core::{
+    consent::{self, Source},
     db::{Tx, advisory_lock},
     outbox,
 };
@@ -350,6 +351,7 @@ pub async fn contact_update(
         .ok_or_else(|| Failure::fatal("contact_not_found", "The contact no longer exists."))?;
     let changed = changes.fields(&contact);
     if !changed.is_empty() {
+        consent::given_by(tx, Source::Automation).await?;
         sqlx::query(
             "update contacts set first_name = coalesce($2, first_name), last_name = coalesce($3, last_name),
                 unsubscribed = coalesce($4, unsubscribed), properties = jsonb_strip_nulls(properties || $5), updated_at = now() where id = $1",

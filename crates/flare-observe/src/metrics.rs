@@ -41,6 +41,7 @@ const METRICS: &[&str] = &[
 pub fn router() -> Router<App> {
     Router::new()
         .route("/emails/metrics", get(emails))
+        .route("/metrics", get(overview))
         .route("/metrics/timeseries", get(timeseries))
         .route("/metrics/breakdown", get(breakdown))
 }
@@ -54,6 +55,7 @@ enum Dimension {
     Tag,
     Template,
     Provider,
+    RecipientDomain,
     Transport,
 }
 
@@ -65,11 +67,12 @@ const DIMENSIONS: &[(&str, Dimension)] = &[
     ("tag", Dimension::Tag),
     ("template", Dimension::Template),
     ("provider", Dimension::Provider),
+    ("recipient_domain", Dimension::RecipientDomain),
     ("transport", Dimension::Transport),
 ];
 
 #[derive(Clone, Copy, Debug)]
-enum Granularity {
+pub enum Granularity {
     Hourly,
     Daily,
     Weekly,
@@ -77,7 +80,7 @@ enum Granularity {
 }
 
 impl Granularity {
-    fn parse(value: &str) -> Result<Self> {
+    pub fn parse(value: &str) -> Result<Self> {
         match value {
             "hourly" | "hour" => Ok(Self::Hourly),
             "daily" | "day" => Ok(Self::Daily),
@@ -89,7 +92,7 @@ impl Granularity {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Hourly => "hourly",
             Self::Daily => "daily",
@@ -98,7 +101,7 @@ impl Granularity {
         }
     }
 
-    fn unit(self) -> &'static str {
+    pub fn unit(self) -> &'static str {
         match self {
             Self::Hourly => "hour",
             Self::Daily => "day",
@@ -114,6 +117,39 @@ impl Granularity {
             Self::Weekly => 24 * 7,
             Self::Monthly => 24 * 28,
         }
+    }
+
+    pub fn check(self, scope: &Scope) -> Result<()> {
+        if (scope.end - scope.start).num_hours() / self.hours() < MAX_PERIODS {
+            return Ok(());
+        }
+        Err(ApiError::validation(format!(
+            "The date range produces more than {MAX_PERIODS} periods."
+        ))
+        .hint("Choose a shorter range or a larger `granularity`."))
+    }
+
+    pub fn show(self, at: DateTime<Utc>, scope: &Scope) -> String {
+        match self {
+            Self::Hourly => iso(at),
+            _ => at
+                .with_timezone(&scope.timezone)
+                .format("%Y-%m-%d")
+                .to_string(),
+        }
+    }
+
+    pub async fn periods(self, tx: &mut Tx, scope: &Scope) -> sqlx::Result<Vec<DateTime<Utc>>> {
+        sqlx::query_scalar(
+            "select p from generate_series(date_trunc($1, $2::timestamptz, $4), $3::timestamptz,
+                ('1 ' || $1)::interval, $4) as p where p < $3 or p = date_trunc($1, $2::timestamptz, $4)",
+        )
+        .bind(self.unit())
+        .bind(scope.start)
+        .bind(scope.end)
+        .bind(scope.timezone.name())
+        .fetch_all(&mut **tx)
+        .await
     }
 }
 
@@ -161,12 +197,8 @@ impl Report {
         let granularity = fields
             .one("granularity")
             .map_or(Ok(Granularity::Daily), Granularity::parse)?;
-        let periods = (scope.end - scope.start).num_hours() / granularity.hours();
-        if by(Dimension::Period) && periods >= MAX_PERIODS {
-            return Err(ApiError::validation(format!(
-                "The date range produces more than {MAX_PERIODS} periods."
-            ))
-            .hint("Choose a shorter range or a larger `granularity`."));
+        if by(Dimension::Period) {
+            granularity.check(&scope)?;
         }
         Ok(Self {
             scope,
@@ -231,6 +263,7 @@ impl Report {
             ("tag_value", "null::text"),
             ("provider", "null::text"),
             ("transport", "null::text"),
+            ("recipient_domain", "null::text"),
         ];
         let mut used = Vec::new();
         for dimension in dimensions {
@@ -243,6 +276,7 @@ impl Report {
                 Dimension::Tag => &[(5, "t.name"), (6, "t.value")],
                 Dimension::Provider => &[(7, "mail_provider(r.address)")],
                 Dimension::Transport => &[(8, "coalesce(a.provider, 'none')")],
+                Dimension::RecipientDomain => &[(9, "lower(split_part(r.address, '@', 2))")],
             };
             for (index, expression) in selected {
                 columns[*index].1 = expression;
@@ -299,8 +333,8 @@ impl Report {
         }
         if !used.is_empty() {
             let order = match dimensions.contains(&Dimension::Period) {
-                true => " order by 1, received desc, 2, 3, 4, 5, 6, 7, 8, 9 limit ",
-                false => " order by received desc, 2, 3, 4, 5, 6, 7, 8, 9 limit ",
+                true => " order by 1, received desc, 2, 3, 4, 5, 6, 7, 8, 9, 10 limit ",
+                false => " order by received desc, 2, 3, 4, 5, 6, 7, 8, 9, 10 limit ",
             };
             query
                 .push(" group by ")
@@ -312,16 +346,7 @@ impl Report {
     }
 
     async fn without_gaps(&self, tx: &mut Tx, rows: Vec<Row>) -> Result<Vec<Row>> {
-        let periods: Vec<DateTime<Utc>> = sqlx::query_scalar(
-            "select p from generate_series(date_trunc($1, $2::timestamptz, $4), $3::timestamptz,
-                ('1 ' || $1)::interval, $4) as p where p < $3 or p = date_trunc($1, $2::timestamptz, $4)",
-        )
-        .bind(self.granularity.unit())
-        .bind(self.scope.start)
-        .bind(self.scope.end)
-        .bind(self.scope.timezone.name())
-        .fetch_all(&mut **tx)
-        .await?;
+        let periods = self.granularity.periods(tx, &self.scope).await?;
         let mut known: HashMap<Option<DateTime<Utc>>, Row> =
             rows.into_iter().map(|row| (row.period, row)).collect();
         Ok(periods
@@ -333,16 +358,6 @@ impl Report {
                 })
             })
             .collect())
-    }
-
-    fn period(&self, at: DateTime<Utc>) -> String {
-        match self.granularity {
-            Granularity::Hourly => iso(at),
-            _ => at
-                .with_timezone(&self.scope.timezone)
-                .format("%Y-%m-%d")
-                .to_string(),
-        }
     }
 
     fn values(&self, row: &Row) -> Map<String, Value> {
@@ -358,7 +373,10 @@ impl Report {
         for dimension in &self.dimensions {
             match dimension {
                 Dimension::Period => {
-                    put("period", json!(row.period.map(|at| self.period(at))));
+                    put(
+                        "period",
+                        json!(row.period.map(|at| self.granularity.show(at, &self.scope))),
+                    );
                 }
                 Dimension::Domain => {
                     put("domain_id", json!(row.domain_id));
@@ -387,6 +405,9 @@ impl Report {
                 }
                 Dimension::Provider => {
                     put("provider", json!(row.provider));
+                }
+                Dimension::RecipientDomain => {
+                    put("recipient_domain", json!(row.recipient_domain));
                 }
                 Dimension::Transport => {
                     put("transport", json!(row.transport));
@@ -458,6 +479,7 @@ struct Row {
     tag_value: Option<String>,
     provider: Option<String>,
     transport: Option<String>,
+    recipient_domain: Option<String>,
     received: i64,
     sent: i64,
     delivered: i64,
@@ -515,6 +537,53 @@ impl Row {
     }
 }
 
+fn change(name: &str, before: &Value, now: &Value) -> Value {
+    let (Some(before), Some(now)) = (before.as_f64(), now.as_f64()) else {
+        return Value::Null;
+    };
+    let round = |value: f64| (value * 100.0).round() / 100.0;
+    if name.ends_with("_rate") {
+        return round(now - before).into();
+    }
+    match before == 0.0 {
+        true => Value::Null,
+        false => round((now - before) / before * 100.0).into(),
+    }
+}
+
+async fn overview(
+    State(app): State<App>,
+    principal: Principal,
+    Params(query): Params<Vec<(String, String)>>,
+) -> Result<Json<Value>> {
+    let current = Report::parse(&Fields(query), Vec::new())?;
+    let before = Report {
+        scope: current.scope.previous(),
+        granularity: current.granularity,
+        dimensions: Vec::new(),
+        metrics: current.metrics.clone(),
+    };
+    let mut tx = app.tenant(principal.tenant).await?;
+    let now = current.rows(&mut tx, &[]).await?.pop().unwrap_or_default();
+    let then = before.rows(&mut tx, &[]).await?.pop().unwrap_or_default();
+    tx.commit().await?;
+    let (now, then) = (current.values(&now), before.values(&then));
+    let changes: Map<String, Value> = current
+        .metrics
+        .iter()
+        .map(|name| ((*name).to_owned(), change(name, &then[*name], &now[*name])))
+        .collect();
+    let mut body = current.scope.describe("metrics_overview");
+    body["totals"] = Value::Object(now);
+    body["previous"] = json!({
+        "start_date": iso(before.scope.start),
+        "end_date": iso(before.scope.end),
+        "totals": then,
+    });
+    body["change"] = Value::Object(changes);
+    Ok(Json(body))
+}
+
 async fn emails(
     State(app): State<App>,
     principal: Principal,
@@ -547,7 +616,7 @@ async fn breakdown(
     let dimensions = names(&fields.list("by"), "by", &DIMENSIONS[1..])?;
     if dimensions.is_empty() {
         return Err(ApiError::missing_field("by").hint(
-            "Use `domain`, `provider`, `tag`, `template`, `broadcast`, `transport` or `email`.",
+            "Use `domain`, `provider`, `recipient_domain`, `tag`, `template`, `broadcast`, `transport` or `email`.",
         ));
     }
     let report = Report::parse(&fields, dimensions)?;

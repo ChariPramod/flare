@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use flare_core::{Result, Tenant, db::Tx, outbox};
+use flare_core::{App, Result, Tenant, consent, db::Tx, opt_outs, outbox};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -91,21 +91,30 @@ pub async fn fallbacks(tx: &mut Tx) -> sqlx::Result<Map<String, Value>> {
     Ok(rows.into_iter().collect())
 }
 
-pub async fn find_or_create(tx: &mut Tx, tenant: Tenant, email: &str) -> Result<Uuid> {
+pub async fn find_or_create(
+    app: &App,
+    tx: &mut Tx,
+    tenant: Tenant,
+    email: &str,
+    source: impl Into<consent::Source>,
+) -> Result<Uuid> {
     if let Some(contact) = load_by_email(tx, email).await? {
         return Ok(contact.id);
     }
+    consent::given_by(tx, source).await?;
+    let opted_out = opt_outs::is_remembered(app, tx, tenant, email).await?;
     let created: Option<Uuid> = sqlx::query_scalar(
-        "insert into contacts(org_id, environment_id, email) values ($1, $2, lower($3))
+        "insert into contacts(org_id, environment_id, email, unsubscribed) values ($1, $2, lower($3), $4)
          on conflict (org_id, environment_id, email) do update
             set first_name = '', last_name = '', properties = '{}', deleted_at = null,
-                created_at = now(), updated_at = now()
+                unsubscribed = contacts.unsubscribed or excluded.unsubscribed, created_at = now(), updated_at = now()
             where contacts.deleted_at is not null
          returning id",
     )
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
     .bind(email)
+    .bind(opted_out)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(id) = created else {
