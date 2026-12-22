@@ -360,6 +360,33 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+.older {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+.shared {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.url {
+  display: block;
+  padding: var(--spacing-3);
+  border-radius: var(--radius-ml);
+  background: var(--color-well);
+  box-shadow: var(--shadow-well);
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  letter-spacing: var(--tracking-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .downloads {
   display: flex;
   flex-direction: column;
@@ -546,6 +573,26 @@
 .problems p + p {
   margin-top: var(--spacing-1);
 }
+.problems h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.problems .expected {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-1);
+}
+.expected > span:first-child {
+  min-width: 0;
+}
+.advice {
+  display: block;
+  color: var(--color-ink-soft);
+  white-space: normal;
+  text-wrap: pretty;
+}
 .readiness {
   display: flex;
   flex-direction: column;
@@ -590,6 +637,17 @@
   font-variant-numeric: tabular-nums;
   font-weight: var(--font-weight-semibold);
 }
+.check {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  padding-top: var(--spacing-4);
+  border-top: 1px solid var(--color-line);
+  scroll-margin-top: var(--spacing-4);
+}
+.check:focus {
+  outline: none;
+}
 .checks {
   gap: var(--spacing-2);
   color: var(--color-ink-soft);
@@ -612,6 +670,16 @@
 }
 .checks [data-tone='red'] svg {
   color: var(--color-red);
+}
+@container page (max-width: 639px) {
+  .records > div:first-child {
+    flex-wrap: wrap;
+  }
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
 }
 .between {
   display: flex;

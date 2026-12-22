@@ -1,3 +1,5 @@
+import { holdReason } from './hold-reasons';
+
 export type TimelineEntry = {
   at: string;
   type: string;
@@ -166,17 +168,12 @@ const ambiguous: Help = {
   meaning: 'The connection ended before the server confirmed the email, so it may have arrived.',
   next: 'Ask the recipient whether it arrived before you send it again.',
 };
-const unverified: Help = {
-  meaning: 'The sending domain is not verified.',
-  next: 'Fix its DNS records. Flare then sends the email on its own.',
-  href: '/domains',
-  link: 'Open domains',
-};
 
 export function explain(entry: TimelineEntry): Help | undefined {
   const help = events[entry.type];
   if (entry.type === 'email.failed' && entry.data?.ambiguous) return ambiguous;
-  if (entry.type === 'email.held' && entry.data?.reason === 'domain_unverified') return unverified;
+  if (entry.type === 'email.held' && typeof entry.data?.reason === 'string')
+    return holdReason(entry.data.reason);
   if (!['email.bounced', 'email.delivery_delayed', 'email.failed'].includes(entry.type))
     return help;
   const code = /\b[245]\.\d{1,3}\.\d{1,3}\b/.exec(`${entry.summary} ${JSON.stringify(entry.data)}`);

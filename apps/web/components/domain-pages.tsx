@@ -3,6 +3,7 @@ import { Globe, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { date, useAction, useApi } from '../lib/api';
 import { AddDomain, regions } from './add-domain';
+import { DomainClaim } from './domain-claim';
 import {
   DomainHealth,
   DomainRecords,
@@ -11,6 +12,7 @@ import {
   statusOf,
   type DomainDetails,
 } from './domain-details';
+import { DomainDmarc } from './domain-dmarc';
 import { Badge, StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
@@ -486,11 +488,20 @@ function DomainDetail({ id, writable }: { id: string; writable: boolean }) {
         busy={query.isFetching}
         onRetry={() => void query.refetch()}
       />
+      {details.data && status !== 'verified' && (
+        <DomainClaim
+          id={id}
+          name={domain.name}
+          writable={writable}
+          held={details.data.records.some(({ problem }) => problem?.includes('/domains/claim'))}
+        />
+      )}
       <DomainReadiness domain={domain} />
       {details.data ? (
         <>
           <DomainRecords domain={details.data} writable={writable} />
           <DomainHealth id={id} />
+          <DomainDmarc id={id} verified={status === 'verified'} writable={writable} />
         </>
       ) : (
         !details.isPending && <LegacyRecords domain={domain} />

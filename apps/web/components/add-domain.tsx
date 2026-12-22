@@ -2,7 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { useAction } from '../lib/api';
+import { ApiError, useAction } from '../lib/api';
+import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import {
   Dialog,
@@ -33,15 +34,24 @@ export function AddDomain({
   const create = useAction<{ id: string }>('domains', 'POST', false, {
     successMessage: 'Domain added',
   });
+  const claim = useAction<{ domain_id: string }>('platform/domains/claim', 'POST', false, {
+    successMessage: 'Claim started',
+  });
+  const held = create.error instanceof ApiError && create.error.status === 403;
   const router = useRouter();
   const [name, setName] = useState('');
   const [region, setRegion] = useState('us-east-1');
   const [problem, setProblem] = useState('');
   const change = (next: boolean) => {
-    if (create.isPending) return;
+    if (create.isPending || claim.isPending) return;
     create.reset();
+    claim.reset();
     setProblem('');
     onOpenChange(next);
+  };
+  const show = (id: string) => {
+    onOpenChange(false);
+    router.push(`/domains/${id}`);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -49,10 +59,7 @@ export function AddDomain({
     create.mutate(
       { name: name.trim(), region },
       {
-        onSuccess: (domain) => {
-          onOpenChange(false);
-          router.push(`/domains/${domain.id}`);
-        },
+        onSuccess: ({ id }) => show(id),
       },
     );
   };
@@ -78,6 +85,8 @@ export function AddDomain({
                   onChange={(event) => {
                     setName(event.target.value);
                     setProblem('');
+                    create.reset();
+                    claim.reset();
                   }}
                 />
               </Field>
@@ -90,7 +99,14 @@ export function AddDomain({
                   ))}
                 </Select>
               </Field>
-              <ProblemBanner title="The domain was not added" error={create.error} />
+              {held ? (
+                <Banner tone="amber" title="Another organization already uses this domain">
+                  If {name.trim()} is yours, you can take it over. You prove it with one DNS record.
+                </Banner>
+              ) : (
+                <ProblemBanner title="The domain was not added" error={create.error} />
+              )}
+              <ProblemBanner title="The claim was not started" error={claim.error} />
             </div>
           </DialogBody>
           <DialogFooter>
@@ -99,9 +115,24 @@ export function AddDomain({
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" variant="primary" loading={create.isPending}>
-              Add domain
-            </Button>
+            {held ? (
+              <Button
+                variant="primary"
+                loading={claim.isPending}
+                onClick={() =>
+                  claim.mutate(
+                    { name: name.trim(), region },
+                    { onSuccess: ({ domain_id }) => show(domain_id) },
+                  )
+                }
+              >
+                Claim this domain
+              </Button>
+            ) : (
+              <Button type="submit" variant="primary" loading={create.isPending}>
+                Add domain
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>
