@@ -1,5 +1,5 @@
 use super::{
-    audience::{assign_variants, plan_for_many, refusal, skip_refused, snapshot},
+    audience::{assign_variants, drop_answered, plan_for_many, refusal, skip_refused, snapshot},
     compose::{Composer, Person, engine_principal},
     model::{Broadcast, Metric},
 };
@@ -131,7 +131,8 @@ fn judge(error: ApiError) -> Verdict {
     }
 }
 
-async fn start(app: &App, tenant: Tenant, id: Uuid) -> Result<()> {
+async fn start(app: &App, tenant: Tenant, due: &Due) -> Result<()> {
+    let id = due.id;
     let mut tx = app.tenant(tenant).await?;
     advisory_lock(&mut tx, &format!("{id}/audience")).await?;
     let mut broadcast = Broadcast::find(&mut tx, id).await?;
@@ -143,11 +144,13 @@ async fn start(app: &App, tenant: Tenant, id: Uuid) -> Result<()> {
         snapshot(&mut tx, tenant, &broadcast).await?;
     } else {
         broadcast = Broadcast::lock(&mut tx, id).await?;
+        drop_answered(&mut tx, &broadcast).await?;
     }
     skip_refused(&mut tx, id).await?;
     assign_variants(&mut tx, &broadcast).await?;
     let current = Broadcast::lock(&mut tx, id).await?;
-    if current.status != "scheduled" || current.updated_at != broadcast.updated_at {
+    let postponed = current.scheduled_at.is_some_and(|at| at > due.claimed_at);
+    if current.status != "scheduled" || current.updated_at != broadcast.updated_at || postponed {
         return Ok(());
     }
     sqlx::query(
@@ -169,7 +172,7 @@ async fn start(app: &App, tenant: Tenant, id: Uuid) -> Result<()> {
 }
 
 async fn step(app: &App, tenant: Tenant, due: &Due) -> Result<()> {
-    start(app, tenant, due.id).await?;
+    start(app, tenant, due).await?;
     let mut tx = app.tenant(tenant).await?;
     let broadcast = Broadcast::lock(&mut tx, due.id).await?;
     if broadcast.status != "sending" {

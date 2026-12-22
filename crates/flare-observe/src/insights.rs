@@ -1,14 +1,16 @@
 use crate::{
     events::bounce_type,
     fields::Fields,
-    metrics::percent,
+    metrics::{Granularity, percent},
     scope::{SENT_TO, Scope},
 };
 use axum::{Json, Router, extract::State, routing::get};
-use flare_core::{ApiError, App, Params, Principal, Result};
+use chrono::{DateTime, Utc};
+use flare_core::{ApiError, App, Params, Principal, Result, db::Tx};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
+use std::collections::HashMap;
 
 const MAX_REASONS: i64 = 100;
 const DEFAULT_LINKS: i64 = 20;
@@ -49,7 +51,15 @@ async fn latency(
     principal: Principal,
     Params(query): Params<Vec<(String, String)>>,
 ) -> Result<Json<Value>> {
-    let scope = Scope::parse(&Fields(query))?;
+    let fields = Fields(query);
+    let scope = Scope::parse(&fields)?;
+    let granularity = fields
+        .one("granularity")
+        .map(Granularity::parse)
+        .transpose()?;
+    if let Some(granularity) = granularity {
+        granularity.check(&scope)?;
+    }
     let mut query = QueryBuilder::<Postgres>::new(
         "select provider, grouping(provider) = 1 as is_total, count(*) as recipients,
             percentile_cont(0.5) within group (order by ms) as p50,
@@ -64,8 +74,16 @@ async fn latency(
     query.push(") s group by grouping sets ((provider), ()) order by recipients desc, provider");
     let mut tx = app.tenant(principal.tenant).await?;
     let rows: Vec<Latency> = query.build_query_as().fetch_all(&mut *tx).await?;
+    let series = match granularity {
+        Some(granularity) => Some(latency_series(&mut tx, &scope, granularity).await?),
+        None => None,
+    };
     tx.commit().await?;
     let mut body = scope.describe("metrics_latency");
+    if let Some((granularity, series)) = granularity.zip(series) {
+        body["granularity"] = granularity.name().into();
+        body["series"] = series;
+    }
     body["measures"] = "queued_to_accepted".into();
     body["totals"] = rows
         .iter()
@@ -82,6 +100,44 @@ async fn latency(
         })
         .collect();
     Ok(Json(body))
+}
+
+async fn latency_series(tx: &mut Tx, scope: &Scope, granularity: Granularity) -> Result<Value> {
+    let mut query = QueryBuilder::<Postgres>::new("select date_trunc(");
+    query
+        .push_bind(granularity.unit())
+        .push(", at, ")
+        .push_bind(scope.timezone.name())
+        .push(
+            ") as period, count(*) as recipients,
+            percentile_cont(0.5) within group (order by ms) as p50,
+            percentile_cont(0.95) within group (order by ms) as p95
+         from (select m.created_at as at,
+            greatest(extract(epoch from r.sent_at - greatest(m.created_at, m.scheduled_at)), 0)::float8 * 1000 as ms",
+        )
+        .push(SENT_TO)
+        .push(" where r.sent_at is not null");
+    scope.push(&mut query);
+    query.push(") s group by 1");
+    let rows: Vec<(DateTime<Utc>, i64, f64, f64)> =
+        query.build_query_as().fetch_all(&mut **tx).await?;
+    let known: HashMap<DateTime<Utc>, (i64, f64, f64)> = rows
+        .into_iter()
+        .map(|(period, recipients, p50, p95)| (period, (recipients, p50, p95)))
+        .collect();
+    let periods = granularity.periods(tx, scope).await?;
+    Ok(periods
+        .into_iter()
+        .map(|period| {
+            let found = known.get(&period);
+            json!({
+                "period": granularity.show(period, scope),
+                "recipients": found.map_or(0, |(recipients, _, _)| *recipients),
+                "p50_ms": found.map(|(_, p50, _)| p50.round() as i64),
+                "p95_ms": found.map(|(_, _, p95)| p95.round() as i64),
+            })
+        })
+        .collect())
 }
 
 #[derive(sqlx::FromRow)]
@@ -106,7 +162,9 @@ struct BounceReason {
     share: f64,
 }
 
-fn meaning(code: Option<&str>) -> &'static str {
+const SLOWED: &str = "The receiving server slows your email down for now, usually because of volume or reputation. Flare tries again.";
+
+pub fn meaning(code: Option<&str>) -> &'static str {
     let Some((class, rest)) = code.and_then(|code| code.split_once('.')) else {
         return "The receiving server gave no standard reason code.";
     };
@@ -123,9 +181,11 @@ fn meaning(code: Option<&str>) -> &'static str {
         (_, "7.1") => {
             "The receiving server refused the email by policy. Check your reputation and content."
         }
+        ("4", "7.0" | "7.28") => SLOWED,
         (_, "7.20" | "7.21" | "7.22" | "7.23" | "7.24" | "7.25" | "7.26" | "7.27" | "7.28") => {
             "Authentication or reputation check failed. Check SPF, DKIM, DMARC and reverse DNS."
         }
+        ("4", rest) if rest.starts_with("7.") => SLOWED,
         (_, rest) if rest.starts_with("7.") => {
             "The receiving server refused the email for security or policy reasons."
         }

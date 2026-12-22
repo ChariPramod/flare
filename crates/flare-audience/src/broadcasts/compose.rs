@@ -52,6 +52,7 @@ pub fn engine_principal(tenant: Tenant) -> Principal {
         sending_only: false,
         domain_id: None,
         can_manage_keys: false,
+        allow_publish: false,
         production: false,
     }
 }
@@ -75,6 +76,51 @@ fn with_preview(html: &str, preview: &str) -> String {
     format!("{}{hidden}{}", &html[..at], &html[at..])
 }
 
+pub fn recipient_values<'a>(
+    defaults: &Map<String, Value>,
+    fallbacks: impl IntoIterator<Item = (&'a String, &'a Value)>,
+    person: &'a Person,
+    unsubscribe_url: &str,
+) -> Map<String, Value> {
+    let mut own: Map<String, Value> = fallbacks
+        .into_iter()
+        .chain(person.properties.as_object().into_iter().flatten())
+        .filter(|(_, value)| !value.is_null())
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    for (name, value) in [
+        ("email", &person.email),
+        ("first_name", &person.first_name),
+        ("last_name", &person.last_name),
+    ] {
+        own.insert(name.into(), value.as_str().into());
+    }
+    let mut values = defaults.clone();
+    for (name, value) in &own {
+        let blank = value.as_str() == Some("");
+        if !blank || values.get(name).is_none_or(Value::is_null) {
+            values.insert(name.clone(), value.clone());
+        }
+    }
+    for (name, value) in [
+        ("EMAIL", &person.email),
+        ("FIRST_NAME", &person.first_name),
+        ("LAST_NAME", &person.last_name),
+    ] {
+        values.insert(name.into(), value.as_str().into());
+    }
+    for name in [
+        "FLARE_UNSUBSCRIBE_URL",
+        "RESEND_UNSUBSCRIBE_URL",
+        "UNSUBSCRIBE_URL",
+    ] {
+        values.insert(name.into(), unsubscribe_url.into());
+    }
+    own.insert("id".into(), person.contact_id.to_string().into());
+    values.insert("contact".into(), Value::Object(own));
+    values
+}
+
 impl Composer {
     pub async fn load(tx: &mut Tx, broadcast: Broadcast) -> Result<Self> {
         let fallbacks = Definitions::load(tx)
@@ -91,44 +137,7 @@ impl Composer {
     }
 
     pub fn values(&self, person: &Person, unsubscribe_url: &str) -> Map<String, Value> {
-        let mut own: Map<String, Value> = self
-            .fallbacks
-            .iter()
-            .chain(person.properties.as_object().into_iter().flatten())
-            .filter(|(_, value)| !value.is_null())
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect();
-        for (name, value) in [
-            ("email", &person.email),
-            ("first_name", &person.first_name),
-            ("last_name", &person.last_name),
-        ] {
-            own.insert(name.into(), value.as_str().into());
-        }
-        let mut values = self.defaults.clone();
-        for (name, value) in &own {
-            let blank = value.as_str() == Some("");
-            if !blank || values.get(name).is_none_or(Value::is_null) {
-                values.insert(name.clone(), value.clone());
-            }
-        }
-        for (name, value) in [
-            ("EMAIL", &person.email),
-            ("FIRST_NAME", &person.first_name),
-            ("LAST_NAME", &person.last_name),
-        ] {
-            values.insert(name.into(), value.as_str().into());
-        }
-        for name in [
-            "FLARE_UNSUBSCRIBE_URL",
-            "RESEND_UNSUBSCRIBE_URL",
-            "UNSUBSCRIBE_URL",
-        ] {
-            values.insert(name.into(), unsubscribe_url.into());
-        }
-        own.insert("id".into(), person.contact_id.to_string().into());
-        values.insert("contact".into(), Value::Object(own));
-        values
+        recipient_values(&self.defaults, &self.fallbacks, person, unsubscribe_url)
     }
 
     pub async fn render(self: &Arc<Self>, person: Person, unsubscribe_url: &str) -> Result<Email> {
@@ -155,6 +164,13 @@ impl Composer {
         let values = self.values(person, unsubscribe_url);
         let (subject, rendered, text) =
             render_parts(subject, html.as_deref().unwrap_or_default(), text, &values)?;
+        let (rendered, text) = match &self.broadcast.utm {
+            Some(utm) => (
+                utm.html(&rendered, unsubscribe_url)?,
+                text.map(|text| utm.text(&text, unsubscribe_url)),
+            ),
+            None => (rendered, text),
+        };
         Ok(Email {
             subject,
             html: html.map(|_| rendered),
@@ -180,7 +196,12 @@ impl Composer {
         tenant: Tenant,
         person: Person,
     ) -> Result<Value> {
-        let identity = Identity::new(tenant, person.contact_id, self.broadcast.id, Utc::now());
+        let identity = Identity::new(
+            tenant,
+            person.contact_id,
+            Some(self.broadcast.id),
+            Utc::now(),
+        );
         let url = page_url(app, &identity.sign(&app.config.jwt_secret)?);
         let address = person.email.clone();
         let email = self.render(person, &url).await?;

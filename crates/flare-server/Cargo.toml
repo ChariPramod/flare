@@ -13,6 +13,9 @@ flare-audience.workspace = true
 flare-observe.workspace = true
 flare-automation.workspace = true
 flare-inbox.workspace = true
+flare-identity.workspace = true
+flare-operator.workspace = true
+flare-notify.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
@@ -24,11 +27,13 @@ hyper.workspace = true
 hyper-rustls.workspace = true
 hyper-util.workspace = true
 mail-parser.workspace = true
+rcgen.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -39,7 +44,6 @@ axum = { workspace = true, features = ["ws"] }
 flare-core = { workspace = true, features = ["testing"] }
 flare-sdk = { path = "../flare-sdk" }
 jsonschema.workspace = true
-rcgen.workspace = true
 reqwest.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true

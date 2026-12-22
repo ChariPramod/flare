@@ -7,33 +7,27 @@ use crate::{
     step::{Action, Step},
     webhook,
 };
-use flare_core::{App, Tenant, db::Tx};
+use flare_core::{
+    App, Tenant,
+    cause::caused_by,
+    db::Tx,
+    jobs::{Limits, work},
+};
 use serde_json::json;
-use std::collections::HashMap;
-use tokio::task::{self, JoinSet};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const MAX_RUNNING: usize = 32;
-const MAX_RUNNING_PER_ORG: usize = 4;
+const LIMITS: Limits = Limits {
+    total: 32,
+    per_org: 4,
+    poll: POLL,
+};
 
 pub struct Engine {
     pub app: App,
 }
 
-fn at_limit(running: &HashMap<task::Id, Uuid>) -> Vec<Uuid> {
-    let mut counts = HashMap::new();
-    for org_id in running.values() {
-        *counts.entry(*org_id).or_insert(0) += 1;
-    }
-    counts
-        .into_iter()
-        .filter(|(_, count)| *count >= MAX_RUNNING_PER_ORG)
-        .map(|(org_id, _)| org_id)
-        .collect()
-}
-
-async fn claim(app: &App, full: &[Uuid]) -> sqlx::Result<Option<Claim>> {
+async fn claim(app: App, full: Vec<Uuid>) -> sqlx::Result<Option<(Uuid, Claim)>> {
     let claim_id = Uuid::new_v4();
     let found: Option<(Uuid, Uuid, Uuid, i32)> = sqlx::query_as(
         "with due as materialized (
@@ -54,8 +48,8 @@ async fn claim(app: &App, full: &[Uuid]) -> sqlx::Result<Option<Claim>> {
     .bind(full)
     .fetch_optional(&app.db)
     .await?;
-    Ok(
-        found.map(|(run_id, org_id, environment_id, attempts)| Claim {
+    Ok(found.map(|(run_id, org_id, environment_id, attempts)| {
+        let claim = Claim {
             tenant: Tenant {
                 org_id,
                 environment_id,
@@ -63,62 +57,28 @@ async fn claim(app: &App, full: &[Uuid]) -> sqlx::Result<Option<Claim>> {
             run_id,
             claim_id,
             attempts,
-        }),
-    )
+        };
+        (org_id, claim)
+    }))
 }
 
 pub async fn advance_runs(app: App, stop: CancellationToken) -> anyhow::Result<u64> {
-    let mut tasks = JoinSet::new();
-    let mut running = HashMap::new();
-    let mut advanced = 0;
-    loop {
-        let woken = app.events_ready.notified();
-        let claimed = if running.len() < MAX_RUNNING && !stop.is_cancelled() {
-            claim(&app, &at_limit(&running)).await
-        } else {
-            Ok(None)
-        };
-        match claimed {
-            Ok(Some(claim)) => {
-                let task = tasks.spawn(advance_run(app.clone(), claim));
-                running.insert(task.id(), claim.tenant.org_id);
-                advanced += 1;
-                continue;
-            }
-            Ok(None) if running.is_empty() => return Ok(advanced),
-            Ok(None) => {}
-            Err(error) if running.is_empty() => return Err(error.into()),
-            Err(error) => tracing::error!(error = %error, "could not claim an automation run"),
-        }
-        tokio::select! {
-            Some(ended) = tasks.join_next_with_id() => {
-                let id = match ended {
-                    Ok((id, Ok(()))) => id,
-                    Ok((id, Err(error))) => {
-                        tracing::error!(error = %format!("{error:#}"), "an automation run stopped");
-                        id
-                    }
-                    Err(error) => {
-                        tracing::error!(error = %error, "an automation run stopped");
-                        error.id()
-                    }
-                };
-                running.remove(&id);
-            }
-            () = woken => {}
-            () = tokio::time::sleep(POLL) => {}
-        }
-    }
+    let ready = app.events_ready.clone();
+    work(app, stop, LIMITS, ready, claim, advance_run).await
 }
 
 async fn advance_run(app: App, claim: Claim) -> anyhow::Result<()> {
-    let engine = Engine { app };
-    if let Err(failure) = engine.advance_until_parked(&claim).await {
-        let mut tx = engine.app.tenant(claim.tenant).await?;
-        run::record_failure(&mut tx, &claim, failure).await?;
-        tx.commit().await?;
-    }
-    Ok(())
+    let cause = format!("automation_run:{}", claim.run_id);
+    caused_by(cause, async {
+        let engine = Engine { app };
+        if let Err(failure) = engine.advance_until_parked(&claim).await {
+            let mut tx = engine.app.tenant(claim.tenant).await?;
+            run::record_failure(&mut tx, &claim, failure).await?;
+            tx.commit().await?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 impl Engine {

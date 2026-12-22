@@ -56,6 +56,74 @@
     }
   },
   {
+    "id": "AudienceController_upsert",
+    "method": "POST",
+    "path": "/v1/contacts",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string",
+              "format": "email"
+            },
+            "first_name": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "last_name": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "properties": {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 4000
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "enum": [
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                ]
+              }
+            },
+            "unsubscribed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "email"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "AudienceController_contactTotals",
     "method": "GET",
     "path": "/v1/contacts/summary",
@@ -190,74 +258,6 @@
               "additionalProperties": false
             }
           ]
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "body"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "AudienceController_upsert",
-    "method": "POST",
-    "path": "/v1/contacts",
-    "access": "write",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "type": "object",
-          "properties": {
-            "email": {
-              "type": "string",
-              "format": "email"
-            },
-            "first_name": {
-              "type": "string",
-              "maxLength": 120
-            },
-            "last_name": {
-              "type": "string",
-              "maxLength": 120
-            },
-            "properties": {
-              "type": "object",
-              "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 4000
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "enum": [
-                      "null"
-                    ],
-                    "nullable": true
-                  }
-                ]
-              }
-            },
-            "unsubscribed": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "email"
-          ],
-          "additionalProperties": false
         },
         "idempotencyKey": {
           "type": "string",
@@ -716,40 +716,6 @@
     }
   },
   {
-    "id": "AudienceController_activity",
-    "method": "GET",
-    "path": "/v1/contacts/{id}/activity",
-    "access": "read",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "AudienceController_update",
     "method": "PATCH",
     "path": "/v1/contacts/{id}",
@@ -829,6 +795,40 @@
     "method": "DELETE",
     "path": "/v1/contacts/{id}",
     "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AudienceController_activity",
+    "method": "GET",
+    "path": "/v1/contacts/{id}/activity",
+    "access": "read",
     "public": false,
     "sessionOnly": false,
     "inputSchema": {
@@ -1994,6 +1994,47 @@
               ],
               "minimum": 60,
               "maximum": 2592000
+            },
+            "utm": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "medium": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "campaign": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "term": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "content": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "description": "Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.",
+              "example": {
+                "source": "newsletter",
+                "medium": "email",
+                "campaign": "spring"
+              }
             }
           },
           "required": [
@@ -2238,6 +2279,47 @@
             "updated_at": {
               "type": "string",
               "format": "date-time"
+            },
+            "utm": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "medium": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "campaign": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "term": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "content": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "description": "Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.",
+              "example": {
+                "source": "newsletter",
+                "medium": "email",
+                "campaign": "spring"
+              }
             }
           },
           "required": [
@@ -2379,7 +2461,7 @@
         },
         "idempotencyKey": {
           "type": "string",
-          "maxLength": 256
+          "maxLength": 200
         }
       },
       "required": [
@@ -2418,6 +2500,11 @@
             "scheduled_at": {
               "type": "string",
               "maxLength": 100
+            },
+            "allow_blocked": {
+              "type": "boolean",
+              "default": false,
+              "description": "Schedule it even when the checks block it. A 409 `campaign_not_ready` lists them."
             }
           },
           "additionalProperties": false
@@ -3023,40 +3110,6 @@
     }
   },
   {
-    "id": "AutomationController_detail",
-    "method": "GET",
-    "path": "/v1/automations/{id}",
-    "access": "read",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "AutomationController_create",
     "method": "POST",
     "path": "/v1/automations",
@@ -3311,6 +3364,40 @@
       },
       "required": [
         "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "AutomationController_detail",
+    "method": "GET",
+    "path": "/v1/automations/{id}",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     }
@@ -3918,40 +4005,6 @@
     }
   },
   {
-    "id": "ContentController_detail",
-    "method": "GET",
-    "path": "/v1/layouts/{identifier}",
-    "access": "read",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "identifier": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_-]{1,99}$"
-            }
-          },
-          "required": [
-            "identifier"
-          ],
-          "additionalProperties": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "ContentController_create",
     "method": "POST",
     "path": "/v1/layouts",
@@ -3995,6 +4048,40 @@
       },
       "required": [
         "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ContentController_detail",
+    "method": "GET",
+    "path": "/v1/layouts/{identifier}",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "identifier": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{1,99}$"
+            }
+          },
+          "required": [
+            "identifier"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     }
@@ -6121,6 +6208,25 @@
     }
   },
   {
+    "id": "MailController_list",
+    "method": "GET",
+    "path": "/v1/emails",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "MailController_batch",
     "method": "POST",
     "path": "/v1/emails/batch",
@@ -6636,25 +6742,6 @@
     }
   },
   {
-    "id": "MailController_list",
-    "method": "GET",
-    "path": "/v1/emails",
-    "access": "read",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "MailController_get",
     "method": "GET",
     "path": "/v1/emails/{id}",
@@ -6670,39 +6757,6 @@
             "id": {
               "type": "string",
               "format": "uuid"
-            }
-          },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "MailController_source",
-    "method": "GET",
-    "path": "/v1/emails/{id}/source",
-    "access": "read",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
             }
           },
           "required": [
@@ -6764,6 +6818,39 @@
       "required": [
         "path",
         "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "MailController_source",
+    "method": "GET",
+    "path": "/v1/emails/{id}/source",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     }
@@ -6915,40 +7002,6 @@
     }
   },
   {
-    "id": "MailController_verify",
-    "method": "POST",
-    "path": "/v1/domains/{id}/verify",
-    "access": "write",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "MailController_updateDomain",
     "method": "PATCH",
     "path": "/v1/domains/{id}",
@@ -7009,28 +7062,43 @@
     }
   },
   {
-    "id": "MailController_suppressions",
-    "method": "GET",
-    "path": "/v1/suppressions",
-    "access": "read",
+    "id": "MailController_verify",
+    "method": "POST",
+    "path": "/v1/domains/{id}/verify",
+    "access": "write",
     "public": false,
     "sessionOnly": false,
     "inputSchema": {
       "type": "object",
       "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
         "idempotencyKey": {
           "type": "string",
           "maxLength": 256
         }
       },
-      "required": [],
+      "required": [
+        "path"
+      ],
       "additionalProperties": false
     }
   },
   {
-    "id": "MailController_suppressionTotals",
+    "id": "MailController_suppressions",
     "method": "GET",
-    "path": "/v1/suppressions/summary",
+    "path": "/v1/suppressions",
     "access": "read",
     "public": false,
     "sessionOnly": false,
@@ -7077,6 +7145,25 @@
       "required": [
         "body"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "MailController_suppressionTotals",
+    "method": "GET",
+    "path": "/v1/suppressions/summary",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
       "additionalProperties": false
     }
   },
@@ -9060,39 +9147,6 @@
     }
   },
   {
-    "id": "WorkflowController_get",
-    "method": "GET",
-    "path": "/v1/workflows/{id}",
-    "access": "read",
-    "public": false,
-    "sessionOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 256
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "WorkflowController_create",
     "method": "POST",
     "path": "/v1/workflows",
@@ -9244,6 +9298,39 @@
       },
       "required": [
         "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "WorkflowController_get",
+    "method": "GET",
+    "path": "/v1/workflows/{id}",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     }

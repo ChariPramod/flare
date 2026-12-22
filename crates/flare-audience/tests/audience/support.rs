@@ -1,6 +1,7 @@
 use axum::{
     Router,
     body::Body,
+    extract::DefaultBodyLimit,
     http::{Request, header},
 };
 use flare_core::{Job, Tenant, testing::TestApp};
@@ -26,8 +27,13 @@ impl Deref for Audience {
 
 impl Audience {
     pub async fn new() -> Self {
-        let test = TestApp::new().await;
-        let router = test.authenticated(flare_audience::router());
+        Self::with_env(&[]).await
+    }
+
+    pub async fn with_env(env: &[(&str, &str)]) -> Self {
+        let test = TestApp::with_env(env).await;
+        let limit = DefaultBodyLimit::max(test.app.config.body_limit_bytes);
+        let router = test.authenticated(flare_audience::router().layer(limit));
         let public = flare_audience::public_router().with_state(test.app.clone());
         Self {
             test,
@@ -96,13 +102,20 @@ impl Audience {
     pub async fn drain(&self) {
         for _ in 0..200 {
             self.run("broadcasts").await;
-            let due = sqlx::query(
+            sqlx::query(
                 "update broadcasts set next_dispatch_at = now() where status = 'sending' and error is null",
             )
             .execute(&self.app.db)
             .await
             .unwrap();
-            if due.rows_affected() == 0 {
+            let due: bool = sqlx::query_scalar(
+                "select exists(select 1 from broadcasts
+                 where status in ('scheduled', 'sending') and next_dispatch_at <= now() and error is null)",
+            )
+            .fetch_one(&self.app.db)
+            .await
+            .unwrap();
+            if !due {
                 return;
             }
         }
@@ -157,6 +170,28 @@ impl Audience {
             .unwrap();
     }
 
+    pub async fn deliver(&self) {
+        let jobs = flare_delivery::jobs(&self.app);
+        let dispatch = jobs.iter().find(|job| job.name == "mail-dispatch").unwrap();
+        dispatch.run_once(&self.app).await.unwrap();
+    }
+
+    pub async fn happened(&self, message: Uuid, kind: &str, recipient: &str, data: Value) {
+        sqlx::query(
+            "insert into delivery_events(org_id, environment_id, message_id, source, source_id, type, recipient, data)
+             values ($1, $2, $3, 'test', gen_random_uuid()::text, $4, $5, $6)",
+        )
+        .bind(self.org_id)
+        .bind(self.development)
+        .bind(message)
+        .bind(kind)
+        .bind(recipient)
+        .bind(data)
+        .execute(&self.app.db)
+        .await
+        .unwrap();
+    }
+
     pub async fn events(&self, kind: &str) -> Vec<Value> {
         sqlx::query_scalar("select data from event_outbox where type = $1 order by created_at, id")
             .bind(kind)
@@ -171,6 +206,40 @@ impl Audience {
             environment_id: self.production,
         };
         self.create_key(tenant, "full_access", None).await.1
+    }
+
+    pub async fn viewer(&self) -> String {
+        let (id, key) = self.create_key(self.tenant(), "full_access", None).await;
+        sqlx::query(
+            "with full_key as (update api_keys set revoked_at = now() where id = $1 returning *)
+             insert into api_keys(org_id, environment_id, name, token_hash, prefix, permission)
+             select org_id, environment_id, name, 'restricted:' || token_hash, prefix, 'read_only' from full_key",
+        )
+        .bind(id)
+        .execute(&self.app.db)
+        .await
+        .unwrap();
+        key
+    }
+
+    pub async fn status_with(
+        &self,
+        key: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> u16 {
+        let bearer = format!("Bearer {key}");
+        let headers = [("authorization", bearer.as_str())];
+        let response = self
+            .call_with(&self.router, method, path, body, &headers)
+            .await;
+        response.status.as_u16()
+    }
+
+    pub async fn define(&self, name: &str, kind: &str) {
+        let body = json!({"key": name, "type": kind});
+        self.post("/contact-properties", body).await;
     }
 
     pub async fn upload(&self, parts: &[(&str, &str)]) -> (u16, Value) {

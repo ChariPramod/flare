@@ -8,10 +8,13 @@ use crate::{
     events::Events,
     metrics::Metrics,
     segments::Segments,
+    suppressions::Suppressions,
     templates::Templates,
     test_inbox::TestInbox,
     webhooks::Webhooks,
+    workflows::Workflows,
 };
+use bytes::Bytes;
 use reqwest::{Method, Response, StatusCode, header};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -156,6 +159,14 @@ impl Flare {
         TestInbox(self)
     }
 
+    pub fn suppressions(&self) -> Suppressions<'_> {
+        Suppressions(self)
+    }
+
+    pub fn workflows(&self) -> Workflows<'_> {
+        Workflows(self)
+    }
+
     pub fn request(&self, method: Method, path: impl Into<String>) -> Request<'_> {
         Request {
             client: &self.inner,
@@ -166,6 +177,7 @@ impl Flare {
             body: None,
             idempotency_key: None,
             timeout: Some(self.inner.timeout),
+            retries: self.inner.retries,
         }
     }
 
@@ -192,9 +204,10 @@ pub struct Request<'a> {
     path: String,
     query: Vec<(String, String)>,
     headers: Vec<(&'static str, String)>,
-    body: Option<Vec<u8>>,
+    body: Option<(&'static str, Bytes)>,
     idempotency_key: Option<String>,
     timeout: Option<Duration>,
+    retries: u32,
 }
 
 impl Request<'_> {
@@ -216,9 +229,14 @@ impl Request<'_> {
         self
     }
 
-    pub fn json(mut self, body: &impl Serialize) -> Result<Self> {
-        self.body = Some(serde_json::to_vec(body).map_err(Error::Decode)?);
-        Ok(self)
+    pub fn json(self, body: &impl Serialize) -> Result<Self> {
+        let body = serde_json::to_vec(body).map_err(Error::Decode)?;
+        Ok(self.body("application/json", body))
+    }
+
+    pub fn body(mut self, content_type: &'static str, body: impl Into<Bytes>) -> Self {
+        self.body = Some((content_type, body.into()));
+        self
     }
 
     pub fn idempotency_key(mut self, key: Option<String>) -> Self {
@@ -229,6 +247,15 @@ impl Request<'_> {
     pub fn timeout(mut self, timeout: Option<Duration>) -> Self {
         self.timeout = timeout;
         self
+    }
+
+    pub fn retries(mut self, retries: u32) -> Self {
+        self.retries = retries;
+        self
+    }
+
+    pub async fn text(self) -> Result<String> {
+        self.response().await?.text().await.map_err(Error::Network)
     }
 
     pub async fn send<T: DeserializeOwned>(self) -> Result<T> {
@@ -270,9 +297,9 @@ impl Request<'_> {
         if let Some(key) = &self.idempotency_key {
             request = request.header("idempotency-key", key);
         }
-        if let Some(body) = &self.body {
+        if let Some((content_type, body)) = &self.body {
             request = request
-                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_TYPE, *content_type)
                 .body(body.clone());
         }
         request.send().await
@@ -287,7 +314,7 @@ impl Request<'_> {
             }
             Err(error) => error.is_connect() || repeatable,
         };
-        if !retry || attempt >= self.client.retries {
+        if !retry || attempt >= self.retries {
             return None;
         }
         let advised = outcome.as_ref().ok().and_then(|response| {

@@ -7,8 +7,11 @@ use std::time::Duration;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub fn router() -> Router<App> {
+pub fn router(service: &'static str) -> Router<App> {
+    let health = move || async move { Json(json!({"status": "ok", "service": service})) };
     Router::new()
+        .route("/health", get(health))
+        .route("/ready", get(short_ready))
         .route("/livez", get(|| async { Json(json!({"status": "ok"})) }))
         .route("/readyz", get(ready))
 }
@@ -38,6 +41,11 @@ async fn check(work: impl Future<Output = anyhow::Result<String>>) -> (bool, Str
         }
         Err(_) => (false, "timed out".into()),
     }
+}
+
+async fn short_ready(state: State<App>) -> (StatusCode, Json<Value>) {
+    let (status, Json(body)) = ready(state).await;
+    (status, Json(json!({"status": body["status"]})))
 }
 
 async fn ready(State(app): State<App>) -> (StatusCode, Json<Value>) {

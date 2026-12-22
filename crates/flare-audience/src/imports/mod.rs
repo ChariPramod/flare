@@ -1,15 +1,19 @@
 mod process;
+pub mod rows;
+pub mod store;
+pub mod table;
 mod upload;
+mod workbook;
 
 pub use process::run;
 
-use crate::{input, properties::Kind};
+use crate::{audit, input, properties::Kind};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
     http::header,
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use flare_core::{ApiError, App, Id, Listing, Params, Principal, Result, db::Tx, page::PageQuery};
@@ -19,7 +23,7 @@ use sqlx::QueryBuilder;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const STATUSES: &[&str] = &["queued", "in_progress", "completed", "failed"];
+const STATUSES: &[&str] = &["queued", "in_progress", "completed", "failed", "canceled"];
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -31,26 +35,39 @@ pub fn router() -> Router<App> {
         )
         .route("/contacts/imports/{id}", get(retrieve))
         .route("/contacts/imports/{id}/errors", get(errors))
+        .route("/contacts/imports/{id}/cancel", post(cancel))
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Plan {
+    pub delimiter: u8,
+    pub columns: Vec<Column>,
+    pub skip_existing: bool,
+    pub segments: Vec<Uuid>,
+    pub topics: BTreeMap<Uuid, bool>,
+    #[serde(default)]
+    pub width: Option<usize>,
+    #[serde(default)]
+    pub exact: bool,
+    #[serde(default)]
+    pub actor: Option<String>,
+}
+
+impl Plan {
+    fn maps(&self, target: &Target) -> bool {
+        self.columns.iter().any(|column| column.target == *target)
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Plan {
-    delimiter: u8,
-    columns: Vec<Column>,
-    skip_existing: bool,
-    segments: Vec<Uuid>,
-    topics: BTreeMap<Uuid, bool>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct Column {
-    index: usize,
-    target: Target,
+pub struct Column {
+    pub index: usize,
+    pub target: Target,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Target {
+pub enum Target {
     Email,
     FirstName,
     LastName,
@@ -141,6 +158,46 @@ async fn find(tx: &mut Tx, id: Uuid) -> Result<Import> {
 async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     find(&mut tx, id).await.map(|import| Json(import.json()))
+}
+
+async fn cancel(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    sqlx::query("select id from contact_imports where id = $1 for update")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let import = find(&mut tx, id).await?;
+    match import.status.as_str() {
+        "canceled" => return Ok(Json(import.json())),
+        "queued" | "in_progress" => {}
+        status => {
+            return Err(ApiError::conflict(
+                "validation_error",
+                format!("This import is already {status}."),
+            ));
+        }
+    }
+    sqlx::query(
+        "update contact_imports set status = 'canceled', completed_at = now() where id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("delete from contact_import_parts where import_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    audit::record(
+        &mut tx,
+        &principal,
+        "contact_import.canceled",
+        id,
+        json!({}),
+    )
+    .await?;
+    let import = find(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(Json(import.json()))
 }
 
 fn inert(cell: &str) -> String {

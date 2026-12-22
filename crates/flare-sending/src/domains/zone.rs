@@ -1,9 +1,9 @@
 use super::{
-    model,
+    model::{self, Domain},
     records::{self, Kind, Purpose, Record, Status},
     verification,
 };
-use axum::{Json, extract::State};
+use axum::{Json, extract::State, http::header, response::IntoResponse};
 use flare_core::{App, Id, Principal, Result, dns::Dns};
 use serde_json::{Value, json};
 
@@ -143,18 +143,60 @@ fn line(record: &Record) -> Option<String> {
     Some(format!("{}. 3600 IN {data}", record.name))
 }
 
+struct Export {
+    zone: Zone,
+    records: Vec<Record>,
+}
+
+impl Export {
+    async fn read(app: &App, domain: &Domain) -> Self {
+        let (zone, examined) = tokio::join!(
+            locate(app.dns.as_ref(), &domain.name),
+            verification::examine(app, domain)
+        );
+        Self {
+            zone,
+            records: examined.records,
+        }
+    }
+
+    fn file(&self) -> String {
+        let lines: Vec<String> = self.records.iter().filter_map(line).collect();
+        format!("{}\n", lines.join("\n"))
+    }
+}
+
+pub async fn file(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+) -> Result<impl IntoResponse> {
+    let domain = model::get(&app, principal.tenant, id).await?;
+    let export = Export::read(&app, &domain).await;
+    let content = format!(
+        "$ORIGIN {}.\n$TTL 3600\n{}",
+        export.zone.name,
+        export.file()
+    );
+    let headers = [
+        (header::CONTENT_TYPE, "text/dns; charset=utf-8".to_owned()),
+        (
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}.zone\"", domain.name),
+        ),
+    ];
+    Ok((headers, content))
+}
+
 pub async fn export(
     State(app): State<App>,
     principal: Principal,
     Id(id): Id,
 ) -> Result<Json<Value>> {
     let domain = model::get(&app, principal.tenant, id).await?;
-    let (zone, examined) = tokio::join!(
-        locate(app.dns.as_ref(), &domain.name),
-        verification::examine(&app, &domain)
-    );
-    let file: Vec<String> = examined.records.iter().filter_map(line).collect();
-    let records: Vec<Value> = examined
+    let export = Export::read(&app, &domain).await;
+    let zone = &export.zone;
+    let records: Vec<Value> = export
         .records
         .iter()
         .map(|record| {
@@ -168,8 +210,8 @@ pub async fn export(
         "domain_id": domain.id,
         "domain": domain.name,
         "zone": zone.name,
-        "provider": provider(&zone),
-        "zone_file": format!("{}\n", file.join("\n")),
+        "provider": provider(zone),
+        "zone_file": export.file(),
         "records": records,
     })))
 }

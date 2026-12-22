@@ -28,3 +28,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 flare-core = { workspace = true, features = ["testing"] }
+rsa.workspace = true
+sha2.workspace = true
+tower.workspace = true

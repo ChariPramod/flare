@@ -4,6 +4,7 @@ mod dmarc;
 mod health;
 mod model;
 mod records;
+mod reports;
 mod rotate;
 mod verification;
 mod zone;
@@ -20,13 +21,14 @@ use flare_core::{
     dkim_keys::DkimPair, outbox, page::PageQuery,
 };
 use flare_mail::address::domain_name;
-use model::{COLUMNS, Domain};
+use model::COLUMNS;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{QueryBuilder, types::Json as Jsonb};
 use uuid::Uuid;
 
-pub use verification::check_due;
+pub use model::{Domain, load};
+pub use verification::{check_due, owned_elsewhere};
 
 const ALL: i64 = 1000;
 const DEFAULT_REGION: &str = "us-east-1";
@@ -40,6 +42,9 @@ pub fn router() -> Router<App> {
         .route("/domains/{id}/claim", get(claim::retrieve))
         .route("/domains/{id}/claim/verify", post(claim::verify))
         .route("/domains/{id}/dns", get(zone::export))
+        .route("/domains/{id}/zone-file", get(zone::file))
+        .route("/domains/{id}/dmarc", get(reports::show))
+        .route("/domains/{id}/dmarc/reports", post(reports::upload))
         .route("/domains/{id}/health", get(health::health))
         .route("/domains/{id}/dkim/rotate", post(rotate::rotate))
         .route("/domains/{id}/forge", post(forge))
@@ -48,49 +53,49 @@ pub fn router() -> Router<App> {
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Switch {
+pub enum Switch {
     Enabled,
     Disabled,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Tls {
+pub enum Tls {
     Opportunistic,
     Enforced,
 }
 
 #[derive(Default, Deserialize)]
-struct Capabilities {
-    sending: Option<Switch>,
-    receiving: Option<Switch>,
+pub struct Capabilities {
+    pub sending: Option<Switch>,
+    pub receiving: Option<Switch>,
 }
 
 #[derive(Deserialize)]
-struct Settings {
+pub struct Settings {
     #[serde(alias = "openTracking")]
-    open_tracking: Option<bool>,
+    pub open_tracking: Option<bool>,
     #[serde(alias = "clickTracking")]
-    click_tracking: Option<bool>,
+    pub click_tracking: Option<bool>,
     #[serde(alias = "trackingSubdomain")]
-    tracking_subdomain: Option<String>,
+    pub tracking_subdomain: Option<String>,
     #[serde(alias = "customReturnPath")]
-    custom_return_path: Option<String>,
-    tls: Option<Tls>,
+    pub custom_return_path: Option<String>,
+    pub tls: Option<Tls>,
     #[serde(default)]
-    capabilities: Capabilities,
+    pub capabilities: Capabilities,
 }
 
 #[derive(Deserialize)]
-struct Create {
-    name: String,
-    region: Option<String>,
+pub struct Create {
+    pub name: String,
+    pub region: Option<String>,
     #[serde(flatten)]
-    settings: Settings,
+    pub settings: Settings,
 }
 
-struct New {
-    name: String,
+pub struct New {
+    pub name: String,
     region: String,
     keys: Keys,
     settings: Settings,
@@ -146,7 +151,7 @@ fn check_name(value: &str) -> Result<String> {
 }
 
 impl Settings {
-    fn apply(self, domain: &mut Domain, default_return_path: &str) -> Result<()> {
+    pub fn apply(self, domain: &mut Domain, default_return_path: &str) -> Result<()> {
         if let Some(value) = self.custom_return_path {
             domain.return_path = Some(label("custom_return_path", &value)?);
         }
@@ -183,7 +188,7 @@ impl Settings {
     }
 }
 
-async fn prepare(app: &App, principal: &Principal, input: Create) -> Result<New> {
+pub async fn prepare(app: &App, principal: &Principal, input: Create) -> Result<New> {
     let name = check_name(&input.name)?;
     let region = input.region.unwrap_or_else(|| DEFAULT_REGION.into());
     let valid_region = (1..=64).contains(&region.len())
@@ -203,7 +208,12 @@ async fn prepare(app: &App, principal: &Principal, input: Create) -> Result<New>
     })
 }
 
-async fn insert(app: &App, tx: &mut Tx, principal: &Principal, new: New) -> Result<Option<Domain>> {
+pub async fn insert(
+    app: &App,
+    tx: &mut Tx,
+    principal: &Principal,
+    new: New,
+) -> Result<Option<Domain>> {
     let tenant = principal.tenant;
     let mut query = QueryBuilder::new(
         "insert into domains(org_id, environment_id, name, region, dkim_selector, dkim_public, dkim_private_cipher) values (",
@@ -244,7 +254,7 @@ async fn insert(app: &App, tx: &mut Tx, principal: &Principal, new: New) -> Resu
     Ok(Some(domain))
 }
 
-async fn save(app: &App, tx: &mut Tx, domain: &Domain) -> Result<Domain> {
+pub async fn save(app: &App, tx: &mut Tx, domain: &Domain) -> Result<Domain> {
     let mut query = QueryBuilder::new("update domains set sending = ");
     query
         .push_bind(domain.sending)
@@ -269,7 +279,7 @@ async fn save(app: &App, tx: &mut Tx, domain: &Domain) -> Result<Domain> {
     Ok(query.build_query_as().fetch_one(&mut **tx).await?)
 }
 
-fn registered(name: &str) -> ApiError {
+pub fn registered(name: &str) -> ApiError {
     ApiError::forbidden(
         "validation_error",
         format!("The `{name}` domain has been registered already."),

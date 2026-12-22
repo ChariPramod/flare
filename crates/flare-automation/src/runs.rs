@@ -13,7 +13,8 @@ use axum::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use flare_core::{
-    ApiError, App, Id, Listing, Page, Params, Principal, Result, db::Tx, page::PageQuery,
+    ApiError, App, Id, Listing, Page, Params, Principal, Result, db::Tx, input::pattern,
+    page::PageQuery,
 };
 use flare_delivery::policy::lock_policy;
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,10 @@ use uuid::Uuid;
 
 const RETRY_DAYS: i64 = 30;
 const SELECT: &str = "select automation_runs.id, automation_runs.status, automation_runs.status_reason,
-    automation_runs.created_at, automation_runs.finished_at from automation_runs where automation_runs.automation_id = ";
+    automation_runs.created_at, automation_runs.finished_at, automation_runs.contact_id, contacts.email,
+    automation_runs.current_step, automation_runs.next_step_at, automation_runs.error
+    from automation_runs join contacts on contacts.id = automation_runs.contact_id
+    where automation_runs.automation_id = ";
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -70,6 +74,23 @@ struct Row {
     status_reason: Option<String>,
     created_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
+    contact_id: Uuid,
+    email: String,
+    current_step: Option<String>,
+    next_step_at: DateTime<Utc>,
+    error: Option<String>,
+}
+
+impl Row {
+    fn is_active(&self) -> bool {
+        matches!(self.status.as_str(), "queued" | "waiting")
+    }
+}
+
+#[derive(Serialize)]
+struct Contact {
+    id: Uuid,
+    email: String,
 }
 
 #[derive(Serialize)]
@@ -81,12 +102,17 @@ struct Summary {
     started_at: DateTime<Utc>,
     completed_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+    contact: Contact,
+    current_step: Option<String>,
+    next_step_at: Option<DateTime<Utc>>,
+    error: Option<String>,
 }
 
 impl From<Row> for Summary {
     fn from(row: Row) -> Self {
         let explained = matches!(row.status.as_str(), "failed" | "skipped");
         Self {
+            next_step_at: row.is_active().then_some(row.next_step_at),
             id: row.id,
             status: public_status(&row.status).to_owned(),
             status_reason: row
@@ -95,6 +121,12 @@ impl From<Row> for Summary {
             started_at: row.created_at,
             completed_at: row.finished_at,
             created_at: row.created_at,
+            contact: Contact {
+                id: row.contact_id,
+                email: row.email,
+            },
+            current_step: row.current_step,
+            error: row.error,
         }
     }
 }
@@ -102,6 +134,7 @@ impl From<Row> for Summary {
 #[derive(Deserialize)]
 struct Filter {
     status: Option<String>,
+    q: Option<String>,
     limit: Option<i64>,
     after: Option<Uuid>,
     before: Option<Uuid>,
@@ -126,6 +159,11 @@ async fn list(
             .push_bind(stored_statuses(status)?)
             .push(")");
     }
+    if let Some(text) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        query
+            .push(" and contacts.email ilike ")
+            .push_bind(pattern(text));
+    }
     page.push(&mut query, "automation_runs");
     let mut tx = app.tenant(principal.tenant).await?;
     store::find(&mut tx, id).await?;
@@ -136,18 +174,13 @@ async fn list(
 
 #[derive(sqlx::FromRow)]
 struct Detail {
-    contact_id: Uuid,
-    email: String,
     event_id: Uuid,
     event_name: String,
     payload: Value,
     definition: Value,
     graph: Option<Value>,
     revision: i32,
-    current_step: Option<String>,
-    error: Option<String>,
     retry_of: Option<Uuid>,
-    next_step_at: DateTime<Utc>,
     #[sqlx(flatten)]
     row: Row,
 }
@@ -213,17 +246,11 @@ async fn retrieve(
     let steps = describe_steps(&graph, &run, rows);
     let mut body = json!({
         "object": "automation_run",
-        "contact": {"id": run.contact_id, "email": run.email},
         "event": {"id": run.event_id, "name": run.event_name, "payload": run.payload},
         "revision": run.revision,
         "retry_of": run.retry_of,
-        "error": run.error,
         "steps": steps,
     });
-    let active = matches!(run.row.status.as_str(), "queued" | "waiting");
-    if active {
-        body["next_step_at"] = json!(run.next_step_at);
-    }
     let summary = serde_json::to_value(Summary::from(run.row))?;
     if let (Some(body), Value::Object(summary)) = (body.as_object_mut(), summary) {
         body.extend(summary);
@@ -236,14 +263,17 @@ fn describe_steps(graph: &Graph, run: &Detail, rows: Vec<StepRow>) -> Vec<Value>
         .into_iter()
         .map(|row| (row.step_id.clone(), row))
         .collect();
-    let active = matches!(run.row.status.as_str(), "queued" | "waiting");
-    let current = run.current_step.as_deref().filter(|_| active);
+    let active = run.row.is_active();
+    let current = run.row.current_step.as_deref().filter(|_| active);
     let ahead = current.map(|key| graph.reachable(key)).unwrap_or_default();
     graph
         .in_order()
         .into_iter()
         .map(|step| {
             let mut body = json!({"key": step.key, "type": step.action.kind()});
+            if let Some(name) = &step.name {
+                body["name"] = json!(name);
+            }
             let detail = match rows.remove(&step.key) {
                 _ if matches!(step.action, Action::Trigger(_)) => json!({
                     "status": "completed", "started_at": run.row.created_at, "completed_at": run.row.created_at,

@@ -1,10 +1,11 @@
 use crate::{
     client::Flare,
     error::Result,
-    page::{Created, Deleted, List, Page},
-    path,
+    page::{Created, Deleted, ExportFormat, List, Page},
+    path::segment,
     segments::Segment,
 };
+use reqwest::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -109,6 +110,16 @@ pub struct Contact {
     pub created_at: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContactActivity {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub created_at: String,
+    #[serde(flatten)]
+    pub details: Map<String, Value>,
+}
+
 pub struct Contacts<'a>(pub(crate) &'a Flare);
 
 impl Contacts<'_> {
@@ -117,7 +128,7 @@ impl Contacts<'_> {
     }
 
     pub async fn get(&self, id_or_email: &str) -> Result<Contact> {
-        self.0.get(path(id_or_email)).send().await
+        self.0.get(path(id_or_email)?).send().await
     }
 
     pub async fn list(&self, list: List) -> Result<Page<Contact>> {
@@ -125,16 +136,34 @@ impl Contacts<'_> {
     }
 
     pub async fn update(&self, id_or_email: &str, update: ContactUpdate) -> Result<Created> {
-        self.0.patch(path(id_or_email)).json(&update)?.send().await
+        self.0.patch(path(id_or_email)?).json(&update)?.send().await
     }
 
     pub async fn delete(&self, id_or_email: &str) -> Result<Deleted> {
-        self.0.delete(path(id_or_email)).send().await
+        self.0.delete(path(id_or_email)?).send().await
+    }
+
+    pub async fn activity(&self, id_or_email: &str, list: List) -> Result<Page<ContactActivity>> {
+        self.0
+            .get(format!("{}/activity", path(id_or_email)?))
+            .query(&list)?
+            .send()
+            .await
+    }
+
+    pub async fn export(&self, format: ExportFormat, filter: &impl Serialize) -> Result<Response> {
+        self.0
+            .get("/contacts/export")
+            .query(&format.parameter())?
+            .query(filter)?
+            .timeout(None)
+            .response()
+            .await
     }
 
     pub async fn segments(&self, id_or_email: &str, list: List) -> Result<Page<Segment>> {
         self.0
-            .get(format!("{}/segments", path(id_or_email)))
+            .get(format!("{}/segments", path(id_or_email)?))
             .query(&list)?
             .send()
             .await
@@ -142,7 +171,7 @@ impl Contacts<'_> {
 
     pub async fn add_to_segment(&self, id_or_email: &str, segment_id: &str) -> Result<Created> {
         self.0
-            .post(membership(id_or_email, segment_id))
+            .post(membership(id_or_email, segment_id)?)
             .send()
             .await
     }
@@ -153,20 +182,20 @@ impl Contacts<'_> {
         segment_id: &str,
     ) -> Result<Deleted> {
         self.0
-            .delete(membership(id_or_email, segment_id))
+            .delete(membership(id_or_email, segment_id)?)
             .send()
             .await
     }
 }
 
-fn path(id_or_email: &str) -> String {
-    format!("/contacts/{}", path::segment(id_or_email))
+fn path(id_or_email: &str) -> Result<String> {
+    Ok(format!("/contacts/{}", segment(id_or_email)?))
 }
 
-fn membership(id_or_email: &str, segment_id: &str) -> String {
-    format!(
+fn membership(id_or_email: &str, segment_id: &str) -> Result<String> {
+    Ok(format!(
         "{}/segments/{}",
-        path(id_or_email),
-        path::segment(segment_id)
-    )
+        path(id_or_email)?,
+        segment(segment_id)?
+    ))
 }

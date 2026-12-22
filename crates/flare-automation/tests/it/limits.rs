@@ -350,8 +350,8 @@ async fn an_import_does_not_hold_up_the_events_of_other_organizations() {
     for statement in [
         "insert into contacts(org_id, environment_id, email)
          select $1, $2, 'user' || n || '@example.org' from generate_series(1, 1200) n",
-        "insert into event_outbox(org_id, environment_id, type, data, created_at)
-         select org_id, environment_id, 'contact.created', jsonb_build_object('id', id), now() - interval '1 hour'
+        "insert into event_outbox(org_id, environment_id, type, data, created_at, actor)
+         select org_id, environment_id, 'contact.created', jsonb_build_object('id', id), now() - interval '1 hour', 'system'
          from contacts where org_id = $1 and environment_id = $2",
         "insert into automation_events(org_id, environment_id, contact_id, name, external_id, created_at)
          select org_id, environment_id, id, 'imported', id::text, now() - interval '1 hour'
@@ -366,8 +366,8 @@ async fn an_import_does_not_hold_up_the_events_of_other_organizations() {
     }
     sqlx::query(
         "with contact as (insert into contacts(org_id, environment_id, email) values ($1, $2, 'bob@example.org') returning id)
-         insert into event_outbox(org_id, environment_id, type, data)
-         select $1, $2, 'contact.created', jsonb_build_object('id', id) from contact",
+         insert into event_outbox(org_id, environment_id, type, data, actor)
+         select $1, $2, 'contact.created', jsonb_build_object('id', id), 'system' from contact",
     )
     .bind(neighbour.tenant.org_id)
     .bind(neighbour.tenant.environment_id)

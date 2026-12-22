@@ -17,7 +17,7 @@ async fn unknown_paths_and_methods_answer_in_json() {
         json!({"statusCode": 404, "name": "not_found", "message": "The requested endpoint does not exist."})
     );
     assert_eq!(
-        http.get(server.url("/v1/emails"))
+        http.get(server.url("/v1/elsewhere"))
             .send()
             .await
             .unwrap()
@@ -166,8 +166,12 @@ async fn a_worker_serves_only_its_own_monitoring() {
     };
     assert_eq!(status("/livez", "").await, 200);
     assert_eq!(status("/readyz", "").await, 200);
-    assert_eq!(status("/metrics", TOKEN).await, 200);
-    assert_eq!(status("/metrics", "wrong").await, 401);
+    assert_eq!(status("/health", "").await, 200);
+    assert_eq!(status("/ready", "").await, 200);
+    for path in ["/internal/metrics", "/metrics"] {
+        assert_eq!(status(path, TOKEN).await, 200);
+        assert_eq!(status(path, "wrong").await, 404);
+    }
     assert_eq!(status("/emails", &worker.test.key).await, 404);
     worker.stop().await;
 }

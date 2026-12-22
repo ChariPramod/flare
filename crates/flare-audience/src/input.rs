@@ -1,7 +1,11 @@
 use flare_core::{ApiError, Page, Result, page::PageQuery};
 use flare_mail::address::Mailbox;
+use regex::Regex;
 use serde::{Deserialize, Deserializer};
+use std::sync::LazyLock;
 use uuid::Uuid;
+
+pub use flare_core::input::{included, pattern};
 
 pub fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -9,6 +13,14 @@ where
     T: Deserialize<'de>,
 {
     Option::deserialize(deserializer).map(Some)
+}
+
+pub fn given<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 pub fn page(mut query: PageQuery, default_limit: i64) -> Result<Page> {
@@ -41,23 +53,29 @@ pub fn required_text(field: &str, value: &str, max: usize) -> Result<String> {
     Ok(value)
 }
 
+fn invalid_email() -> ApiError {
+    ApiError::validation("The `email` must be a valid address such as `ada@example.com`.")
+}
+
 pub fn email(value: &str) -> Result<String> {
     match Mailbox::parse(value) {
         Ok(mailbox) if mailbox.name.is_none() && mailbox.address.len() <= 320 => {
             Ok(mailbox.address)
         }
-        _ => Err(ApiError::validation(
-            "The `email` must be a valid address such as `ada@example.com`.",
-        )),
+        _ => Err(invalid_email()),
     }
 }
 
-pub fn pattern(value: &str) -> String {
-    let escaped = value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    format!("%{escaped}%")
+pub fn strict_email(value: &str) -> Result<String> {
+    static SHAPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^[a-z0-9_'+\-.]*[a-z0-9_+\-]@([a-z0-9][a-z0-9\-]*\.)+[a-z]{2,}$")
+            .expect("the pattern is valid")
+    });
+    if SHAPE.is_match(value) {
+        email(value)
+    } else {
+        Err(invalid_email())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -2,17 +2,18 @@ mod accept;
 mod agent;
 mod authentication;
 mod compose;
+mod draft_files;
 mod drafts;
 mod events;
 mod files;
 mod forward;
-mod idempotency;
 mod inboxes;
 mod input;
 mod labels;
 mod limits;
 mod message;
 mod outgoing;
+mod people;
 mod process;
 pub mod receive;
 mod received;
@@ -20,11 +21,15 @@ mod reply_text;
 mod resolver;
 mod retry;
 mod routing;
+mod rule_test;
 mod rules;
+mod search;
 mod simulate;
+mod snippets;
 mod thread_emails;
 mod threading;
 mod threads;
+mod v1;
 mod workers;
 
 use axum::{
@@ -38,6 +43,7 @@ pub fn router() -> Router<App> {
     Router::new()
         .merge(receiving())
         .nest("/inboxes", inbox_routes())
+        .merge(v1::router())
 }
 
 fn receiving() -> Router<App> {
@@ -52,6 +58,7 @@ fn receiving() -> Router<App> {
             "/emails/receiving/rules/{id}",
             get(rules::get).patch(rules::update).delete(rules::remove),
         )
+        .route("/emails/receiving/rules/{id}/test", post(rule_test::test))
         .route("/emails/receiving/{id}", get(received::get))
         .route(
             "/emails/receiving/{id}/reply",
@@ -121,10 +128,20 @@ fn inbox_routes() -> Router<App> {
                 .delete(drafts::remove),
         )
         .route("/{inbox}/drafts/{draft}/send", post(drafts::send))
+        .route(
+            "/{inbox}/drafts/{draft}/attachments",
+            post(draft_files::add),
+        )
+        .route(
+            "/{inbox}/drafts/{draft}/attachments/{attachment}",
+            get(draft_files::get).delete(draft_files::remove),
+        )
 }
 
 pub fn public_router() -> Router<App> {
-    Router::new().route("/inbound/files/{token}", get(files::download))
+    Router::new()
+        .route("/inbound/files/{token}", get(files::download))
+        .merge(v1::public_router())
 }
 
 pub fn jobs(_app: &App) -> Vec<Job> {
@@ -133,5 +150,6 @@ pub fn jobs(_app: &App) -> Vec<Job> {
         forward::job(),
         Job::new("inbox.outgoing", Duration::from_secs(1), outgoing::run),
         threads::purge_job(),
+        snippets::job(),
     ]
 }

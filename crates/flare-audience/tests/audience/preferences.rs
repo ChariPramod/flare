@@ -198,7 +198,7 @@ async fn links_from_the_typescript_engine_work_and_false_ones_do_not() {
         )
         .await
         .0,
-        404
+        401
     );
     assert!(!unsubscribed(&app).await);
     let token = sign(&app.app.config.jwt_secret);
@@ -217,7 +217,7 @@ async fn links_from_the_typescript_engine_work_and_false_ones_do_not() {
         )
         .await
         .0,
-        422
+        400
     );
     assert_eq!(
         visit(
@@ -229,7 +229,7 @@ async fn links_from_the_typescript_engine_work_and_false_ones_do_not() {
         )
         .await
         .0,
-        200
+        201
     );
     assert!(unsubscribed(&app).await);
     let noted: i64 =
@@ -251,4 +251,44 @@ async fn links_from_the_typescript_engine_work_and_false_ones_do_not() {
         200
     );
     assert!(!unsubscribed(&app).await);
+}
+
+#[tokio::test]
+async fn leaving_through_a_campaign_shows_the_campaign_in_the_activity() {
+    let app = Audience::new().await;
+    let (broadcast, path) = received(&app).await;
+    visit(&app, "POST", &path, FORM, "List-Unsubscribe=One-Click").await;
+    let change = |unsubscribed: bool| {
+        let body = Some(json!({"unsubscribed": unsubscribed}));
+        app.request("PATCH", "/contacts/ada@example.org", body, 200)
+    };
+    change(false).await;
+    change(true).await;
+    let found = app
+        .get("/contacts/ada@example.org/activity?limit=100")
+        .await;
+    let left: Vec<&Value> = found["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["type"] == "contact.unsubscribed")
+        .collect();
+    assert_eq!(left.len(), 2, "{found}");
+    assert!(left[0].get("broadcast").is_none());
+    assert_eq!(left[1]["broadcast"]["id"], json!(broadcast));
+    assert!(left[1]["broadcast"]["name"].is_string());
+}
+
+#[tokio::test]
+async fn an_unsubscribe_names_the_contact() {
+    let app = Audience::new().await;
+    let (_, path) = received(&app).await;
+    visit(&app, "POST", &path, FORM, "List-Unsubscribe=One-Click").await;
+    let ada = app.get("/contacts/ada@example.org").await;
+    let actor: String =
+        sqlx::query_scalar("select actor from event_outbox where type = 'contact.updated'")
+            .fetch_one(&app.app.db)
+            .await
+            .unwrap();
+    assert_eq!(actor, format!("contact:{}", ada["id"].as_str().unwrap()));
 }

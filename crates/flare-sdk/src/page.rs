@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct List {
@@ -47,4 +48,20 @@ pub struct Created {
 pub struct Deleted {
     #[serde(default)]
     pub deleted: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportFormat {
+    #[default]
+    Csv,
+    Jsonl,
+}
+
+impl ExportFormat {
+    pub(crate) fn parameter(self) -> Value {
+        json!({"format": match self {
+            Self::Csv => "csv",
+            Self::Jsonl => "jsonl",
+        }})
+    }
 }

@@ -1,8 +1,10 @@
 use crate::{
     events::{self, Source},
     inboxes::{self, Inbox},
-    input::{Period, Segments, like, list as values, period},
+    input::{Period, Segments, like, list as values, nullable, period},
     labels,
+    people::{self, Assigned, Member},
+    search::Words,
 };
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
@@ -18,8 +20,6 @@ use std::{collections::BTreeSet, time::Duration};
 use uuid::Uuid;
 
 const FOLDERS: [&str; 5] = ["inbox", "archive", "spam", "sent", "trash"];
-const MAX_QUERY: usize = 256;
-const MAX_WORDS: usize = 32;
 const MAX_LABELS: usize = 50;
 const PURGE_BATCH: i64 = 100;
 
@@ -31,6 +31,11 @@ const EMAIL_FOLDER: &str =
 pub struct Thread {
     pub id: Uuid,
     subject: Option<String>,
+    snippet: Option<String>,
+    #[serde(skip_serializing)]
+    assignee_id: Option<Uuid>,
+    #[sqlx(skip)]
+    assignee: Option<Member>,
     from: Option<String>,
     to: Vec<String>,
     cc: Vec<String>,
@@ -51,6 +56,7 @@ pub struct Query {
     folders: Option<String>,
     labels: Option<String>,
     read: Option<bool>,
+    assignee: Option<String>,
     limit: Option<i64>,
     after: Option<Uuid>,
     before: Option<Uuid>,
@@ -68,14 +74,15 @@ struct Filter {
     folders: Vec<String>,
     labels: BTreeSet<Uuid>,
     read: Option<bool>,
+    assigned: Option<Assigned>,
+    has_attachment: Option<bool>,
     email: Option<EmailFilter>,
 }
 
 #[derive(Default, PartialEq)]
 struct EmailFilter {
-    query: Option<String>,
+    query: Option<Words>,
     people: Vec<(&'static str, Vec<String>)>,
-    has_attachment: Option<bool>,
     period: Period,
 }
 
@@ -86,6 +93,8 @@ impl Filter {
             folders: parse_folders(query.folders.as_deref(), !labels.is_empty())?,
             labels,
             read: query.read,
+            assigned: None,
+            has_attachment: None,
             email: None,
         })
     }
@@ -107,15 +116,15 @@ impl Filter {
             query: query
                 .query
                 .as_deref()
-                .map(search_text)
+                .map(Words::parse)
                 .transpose()?
                 .flatten(),
             people,
-            has_attachment: query.has_attachment,
             period: period(query.start_date.as_deref(), query.end_date.as_deref())?,
         };
         Ok(Self {
             email: Some(email),
+            has_attachment: query.has_attachment,
             ..Self::read(query)?
         })
     }
@@ -157,23 +166,6 @@ fn parse_labels(value: Option<&str>) -> Result<BTreeSet<Uuid>> {
     Ok(labels)
 }
 
-fn search_text(value: &str) -> Result<Option<String>> {
-    let words: Vec<&str> = value.split_whitespace().collect();
-    if value.chars().count() > MAX_QUERY || words.len() > MAX_WORDS {
-        return Err(ApiError::validation(
-            "The `query` can have at most 256 characters and 32 words.",
-        ));
-    }
-    let words: Vec<String> = words
-        .into_iter()
-        .map(|word| match word {
-            word if word.eq_ignore_ascii_case("or") => format!("\"{word}\""),
-            word => word.replace('\0', ""),
-        })
-        .collect();
-    Ok((!words.is_empty()).then(|| words.join(" ")))
-}
-
 fn push_folders(query: &mut QueryBuilder<Postgres>, folders: &[String]) {
     query.push(" and (inbox_threads.folder = any(");
     query.push_bind(folders.to_vec());
@@ -192,9 +184,8 @@ fn push_email_filter(query: &mut QueryBuilder<Postgres>, filter: &EmailFilter, f
         query.push(" and ").push(EMAIL_FOLDER).push(" = any(");
         query.push_bind(folders.to_vec()).push(")");
     }
-    if let Some(text) = &filter.query {
-        query.push(" and m.search @@ websearch_to_tsquery('simple', ");
-        query.push_bind(text.clone()).push(")");
+    if let Some(words) = &filter.query {
+        words.push_match(query);
     }
     for (column, patterns) in &filter.people {
         query
@@ -202,11 +193,6 @@ fn push_email_filter(query: &mut QueryBuilder<Postgres>, filter: &EmailFilter, f
             .push(*column);
         query.push(") as person where person ilike any(");
         query.push_bind(patterns.clone()).push("))");
-    }
-    if let Some(has_attachment) = filter.has_attachment {
-        query
-            .push(" and m.has_attachment = ")
-            .push_bind(has_attachment);
     }
     if let Some(from) = filter.period.from {
         query.push(" and m.received_at >= ").push_bind(from);
@@ -234,6 +220,24 @@ fn push_thread_filter(query: &mut QueryBuilder<Postgres>, inbox_id: Uuid, filter
         );
         query.push_bind(read);
     }
+    match &filter.assigned {
+        Some(Assigned::To(member)) => {
+            query
+                .push(" and inbox_threads.assignee_id = ")
+                .push_bind(*member);
+        }
+        Some(Assigned::Nobody(team)) => {
+            query.push(" and (inbox_threads.assignee_id = any(");
+            query.push_bind(team.clone()).push(")) is not true");
+        }
+        None => {}
+    }
+    if let Some(has_attachment) = filter.has_attachment {
+        query.push(
+            " and exists(select 1 from inbox_emails h where h.thread_id = inbox_threads.id and h.has_attachment) = ",
+        );
+        query.push_bind(has_attachment);
+    }
 }
 
 async fn page_of(
@@ -246,10 +250,10 @@ async fn page_of(
     let mut query = QueryBuilder::new(
         "select inbox_threads.id, inbox_threads.subject, inbox_threads.folder,
             inbox_threads.last_activity_at as received_at,
+            inbox_threads.assignee_id, latest.snippet,
             e.sender as from, coalesce(e.to_addresses, '{}') as to, coalesce(e.cc_addresses, '{}') as cc,
-            coalesce(e.bcc_addresses, '{}') as bcc, coalesce(e.has_attachment, false) as has_attachment,
-            (select count(*) from inbox_emails c where c.thread_id = inbox_threads.id) as email_count,
-            not exists(select 1 from inbox_emails u where u.thread_id = inbox_threads.id and not u.read) as read,
+            coalesce(e.bcc_addresses, '{}') as bcc, coalesce(emails.has_attachment, false) as has_attachment,
+            emails.email_count, coalesce(emails.read, true) as read,
             exists(select 1 from inbox_drafts d where d.thread_id = inbox_threads.id and d.email_id is null) as has_draft,
             (select coalesce(jsonb_agg(jsonb_build_object('id', l.id, 'name', l.name, 'color', l.color)
                 order by l.created_at, l.id), '[]') from inbox_thread_labels a
@@ -261,7 +265,13 @@ async fn page_of(
     });
     query.push(
         " from inbox_threads left join lateral (select * from inbox_emails e
-            where e.thread_id = inbox_threads.id order by e.received_at desc, e.id desc limit 1) e on true",
+            where e.thread_id = inbox_threads.id and not e.forwarded
+            order by e.received_at desc, e.id desc limit 1) e on true
+         left join lateral (select nullif(s.snippet, '') as snippet from inbox_emails s
+            where s.thread_id = inbox_threads.id order by s.received_at desc, s.id desc limit 1) latest on true
+         left join lateral (select count(*) as email_count, bool_and(c.read) as read,
+                bool_or(c.has_attachment) as has_attachment
+            from inbox_emails c where c.thread_id = inbox_threads.id) emails on true",
     );
     if let Some(email) = &filter.email {
         query.push(
@@ -269,9 +279,11 @@ async fn page_of(
         );
         push_email_filter(&mut query, email, &filter.folders);
         query.push(" order by ");
-        if let Some(text) = &email.query {
-            query.push("ts_rank(m.search, websearch_to_tsquery('simple', ");
-            query.push_bind(text.clone()).push(")) desc, ");
+        if let Some(words) = &email.query {
+            words.push_rank(&mut query);
+        }
+        if filter.has_attachment == Some(true) {
+            query.push("m.has_attachment desc, ");
         }
         query.push("m.received_at desc, m.id desc limit 1) matched on true");
     }
@@ -302,6 +314,8 @@ async fn push_cursor(
                 folders: filter.folders.clone(),
                 labels: BTreeSet::new(),
                 read: None,
+                assigned: None,
+                has_attachment: None,
                 email: None,
             },
         );
@@ -339,13 +353,26 @@ async fn respond(
     app: &App,
     principal: &Principal,
     inbox: &str,
-    filter: Filter,
-    page: Page,
+    mut filter: Filter,
+    query: &Query,
 ) -> Result<Json<Listing<Thread>>> {
+    let page = page(query)?;
+    if let Some(assignee) = &query.assignee {
+        filter.assigned = Some(people::assigned(app, principal.tenant.org_id, assignee).await?);
+    }
     let mut tx = app.tenant(principal.tenant).await?;
     let inbox = inboxes::find(&mut tx, principal, inbox).await?;
-    let listing = page_of(&mut tx, &inbox, &filter, page).await?;
+    let mut listing = page_of(&mut tx, &inbox, &filter, page).await?;
     tx.commit().await?;
+    let assignees: Vec<Uuid> = listing
+        .data
+        .iter()
+        .filter_map(|thread| thread.assignee_id)
+        .collect();
+    let members = people::members(app, principal.tenant.org_id, &assignees).await?;
+    for thread in &mut listing.data {
+        thread.assignee = thread.assignee_id.and_then(|id| members.get(&id)).cloned();
+    }
     Ok(Json(listing))
 }
 
@@ -356,7 +383,7 @@ pub async fn list(
     Params(query): Params<Query>,
 ) -> Result<Json<Listing<Thread>>> {
     let filter = Filter::read(&query)?;
-    respond(&app, &principal, &inbox, filter, page(&query)?).await
+    respond(&app, &principal, &inbox, filter, &query).await
 }
 
 pub async fn search(
@@ -366,7 +393,7 @@ pub async fn search(
     Params(query): Params<Query>,
 ) -> Result<Json<Listing<Thread>>> {
     let filter = Filter::search(&query)?;
-    respond(&app, &principal, &inbox, filter, page(&query)?).await
+    respond(&app, &principal, &inbox, filter, &query).await
 }
 
 pub async fn lock(tx: &mut Tx, inbox_id: Uuid, id: Uuid) -> Result<String> {
@@ -402,6 +429,33 @@ pub async fn summary(tx: &mut Tx, id: Uuid) -> sqlx::Result<Option<Value>> {
     })))
 }
 
+pub async fn detail(app: &App, tx: &mut Tx, tenant: Tenant, id: Uuid) -> Result<Option<Value>> {
+    let Some(mut view) = summary(tx, id).await? else {
+        return Ok(None);
+    };
+    let assignee: Option<Uuid> =
+        sqlx::query_scalar("select assignee_id from inbox_threads where id = $1")
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
+    let ids: Vec<Uuid> = assignee.into_iter().collect();
+    let member = people::members(app, tenant.org_id, &ids).await?;
+    view["assignee"] = json!(member.into_values().next());
+    Ok(Some(view))
+}
+
+pub async fn touch(tx: &mut Tx, principal: &Principal, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "update inbox_threads set claim_touched = true
+         where id = $1 and claim_id is not null and claimed_by <> $2 and not claim_touched",
+    )
+    .bind(id)
+    .bind(principal.actor_id().to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn get(
     State(app): State<App>,
     principal: Principal,
@@ -417,7 +471,7 @@ pub async fn get(
     .fetch_one(&mut *tx)
     .await?;
     let summary = if known {
-        summary(&mut tx, id).await?
+        detail(&app, &mut tx, principal.tenant, id).await?
     } else {
         None
     };
@@ -431,6 +485,8 @@ pub struct Update {
     read: Option<bool>,
     #[serde(default)]
     folder: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    assignee: Option<Option<String>>,
 }
 
 pub async fn update(
@@ -439,8 +495,10 @@ pub async fn update(
     Segments((inbox, id)): Segments<(String, Uuid)>,
     Body(body): Body<Update>,
 ) -> Result<Json<Value>> {
-    if body.read.is_none() && body.folder.is_none() {
-        return Err(ApiError::validation("Provide `read` or `folder`."));
+    if body.read.is_none() && body.folder.is_none() && body.assignee.is_none() {
+        return Err(ApiError::validation(
+            "Provide `read`, `folder` or `assignee`.",
+        ));
     }
     if let Some(folder) = body.folder.as_deref()
         && (folder == "sent" || !FOLDERS.contains(&folder))
@@ -459,9 +517,10 @@ pub async fn update(
             .execute(&mut *tx)
             .await?;
     }
+    let source = Source::of(&principal);
+    let mut changed = false;
     if let Some(wanted) = &body.folder {
-        let source = Source::of(&principal);
-        move_to(
+        changed |= move_to(
             &mut tx,
             principal.tenant,
             source,
@@ -472,13 +531,72 @@ pub async fn update(
         )
         .await?;
     }
-    let summary = summary(&mut tx, id).await?;
+    if let Some(wanted) = &body.assignee {
+        let member = match wanted {
+            Some(email) => Some(people::member(&app, principal.tenant.org_id, email).await?),
+            None => None,
+        };
+        changed |= assign(
+            &app,
+            &mut tx,
+            &principal,
+            source,
+            inbox.id,
+            id,
+            member.as_ref(),
+        )
+        .await?;
+    }
+    if changed {
+        touch(&mut tx, &principal, id).await?;
+    }
+    let summary = detail(&app, &mut tx, principal.tenant, id).await?;
     tx.commit().await?;
     app.events_ready.notify_waiters();
     summary.map(Json).ok_or_else(unknown_thread)
 }
 
-async fn move_to(
+pub async fn assign(
+    app: &App,
+    tx: &mut Tx,
+    principal: &Principal,
+    source: Source,
+    inbox_id: Uuid,
+    id: Uuid,
+    to: Option<&Member>,
+) -> Result<bool> {
+    let before: Option<Uuid> =
+        sqlx::query_scalar("select assignee_id from inbox_threads where id = $1")
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
+    let after = to.map(|member| member.id);
+    if before == after {
+        return Ok(false);
+    }
+    sqlx::query("update inbox_threads set assignee_id = $2 where id = $1")
+        .bind(id)
+        .bind(after)
+        .execute(&mut **tx)
+        .await?;
+    let actor = principal.actor_id();
+    let known: Vec<Uuid> = before.into_iter().chain([actor]).collect();
+    let known = people::members(app, principal.tenant.org_id, &known).await?;
+    let email = |id: Uuid| known.get(&id).map(|member| member.email.as_str());
+    let mut change = json!({"previous_assignee_email": before.and_then(email)});
+    let kind = match to {
+        Some(member) => {
+            change["assignee_email"] = member.email.as_str().into();
+            change["assigned_by_email"] = email(actor).into();
+            "inbox.thread.assigned"
+        }
+        None => "inbox.thread.unassigned",
+    };
+    events::thread(tx, principal.tenant, kind, source, inbox_id, id, change).await?;
+    Ok(true)
+}
+
+pub async fn move_to(
     tx: &mut Tx,
     tenant: Tenant,
     source: Source,
@@ -527,6 +645,9 @@ pub async fn remove(
         "trash",
     )
     .await?;
+    if moved {
+        touch(&mut tx, &principal, id).await?;
+    }
     tx.commit().await?;
     app.events_ready.notify_waiters();
     Ok(Json(

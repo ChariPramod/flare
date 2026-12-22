@@ -21,6 +21,18 @@ pub fn documented(description: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+fn contract() -> Value {
+    serde_json::from_str(include_str!("../../../../docs/api/openapi.json")).unwrap()
+}
+
+fn unnamed(route: &str) -> String {
+    route
+        .split('/')
+        .map(|part| if part.starts_with('{') { "{}" } else { part })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn served(router: &Router) -> BTreeSet<String> {
     let shown = format!("{router:?}");
     let (routes, _) = shown.split_once("fallback_router").unwrap();
@@ -50,6 +62,18 @@ async fn the_description_lists_exactly_the_routes_of_the_server() {
     let test = TestApp::new().await;
     let served = served(&router(test.app.clone(), CancellationToken::new()).unwrap());
     let documented = documented(&description());
+    let (dashboard, served): (BTreeSet<_>, BTreeSet<_>) = served
+        .into_iter()
+        .partition(|route| route.contains(" /v1/") && !documented.contains(route));
+    let contract: BTreeSet<_> = self::documented(&contract())
+        .iter()
+        .map(|route| unnamed(route))
+        .collect();
+    let extra: Vec<_> = dashboard
+        .iter()
+        .filter(|route| !contract.contains(&unnamed(route)))
+        .collect();
+    assert!(extra.is_empty(), "not in docs/api/openapi.json: {extra:?}");
     assert!(served.contains("POST /emails"));
     let missing: Vec<_> = served.difference(&documented).collect();
     let unknown: Vec<_> = documented.difference(&served).collect();

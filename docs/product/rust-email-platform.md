@@ -128,17 +128,34 @@ Only one engine does email work at a time. Each one holds the work for 30 second
 | Setting                                         | Meaning                                                                                                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FLARE_UPSTREAM_URL`                            | The existing Flare API. Without it, the server answers alone.                                                                                                                     |
+| `FLARE_NOTIFY_ENGINE`                           | `native` (the default): Flare runs workflows itself, without Novu. `novu`: the server forwards workflows to the existing API.                                                     |
 | `FLARE_STORAGE_DIR`                             | Keeps files in a directory instead of S3.                                                                                                                                         |
 | `MAIL_DEFAULT_DELIVERY_MODE`                    | `live`, `capture` or `redirect` for environments without their own setting.                                                                                                       |
 | `MAIL_DISPATCH_CONCURRENCY`                     | Emails sent at the same time.                                                                                                                                                     |
 | `API_RATE_MAX`                                  | The highest rate a team can give one of its own API keys.                                                                                                                         |
 | `SUBMISSION_SMTP_PORT`, `INBOUND_SMTP_PORT`     | Turn on the SMTP servers for sending and receiving.                                                                                                                               |
 | `INBOUND_DAILY_MESSAGES`, `INBOUND_DAILY_BYTES` | Received mail per organization and day. Above it, the server asks senders to try again later.                                                                                     |
+| `IMAGE_MAX_COUNT`, `IMAGE_MAX_TOTAL_BYTES`      | Images for emails that one organization can keep: 1,000 and 1 GiB unless you change them.                                                                                         |
 | `SMTP_TLS_CERT`, `SMTP_TLS_KEY`                 | Certificate for both SMTP servers.                                                                                                                                                |
 | `MAIL_HELO_NAME`, `MAIL_RECEIVING_HOST`         | The name this server gives itself, and the MX host that domains should point to.                                                                                                  |
 | `MAIL_SPF_INCLUDE`, `MAIL_RETURN_PATH_TARGET`   | What the DNS records of new domains should say.                                                                                                                                   |
 | `WORKER_PORT`                                   | Health and metrics of a server that runs only the jobs.                                                                                                                           |
 | `SHUTDOWN_TIMEOUT_MS`                           | How long a stopping server waits for answers about mail it has already handed over. A mail server may take five minutes, so keep 330000; give your process manager a little more. |
+
+## Workflows without Novu
+
+`flare-server` runs workflows itself: triggers, delays, digests, throttles, conditions, topics, preferences, the in-app inbox, and messages by email, SMS (Twilio, Plivo), push (Apple) and chat (Slack, Discord). The `/v1` calls stay the same. Three things are new for developers:
+
+- `GET /workflows/{id}/runs` lists what happened to each person, with every step, its output and the reason it was skipped or failed. A run can be cancelled or retried.
+- `POST /workflows/{id}/simulate` shows what a run would do for one person and one payload, and sends nothing.
+- `/inbox/*` serves the in-app inbox of your product. Your server gets a token with `GET /v1/subscribers/{id}/inbox-token`; the browser sends it as `Authorization: Bearer TOKEN` and can listen to `/inbox/stream` for new notifications.
+
+When you move from Novu, note that:
+
+- Runs that Novu had already started finish there. Let them end before you switch it off.
+- A variable that the payload does not contain fails the step, with the name of the variable. Write `{{ payload.name|default('there') }}` where it can be missing.
+- Phone numbers come from the subscriber's `phone`; device tokens and chat addresses from `data.<provider>`, for example `data.apns.deviceTokens`.
+- SMS, push and chat are sent at most once. When the provider's answer is lost, the run says so and waits for you to retry it.
 
 ## Limits to know
 

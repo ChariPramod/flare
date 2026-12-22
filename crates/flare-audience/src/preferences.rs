@@ -1,5 +1,5 @@
 use crate::{
-    contacts,
+    contacts, input,
     token::{Identity, PREVIEW},
     topics,
 };
@@ -13,7 +13,14 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
-use flare_core::{ApiError, App, Body, Result, db::Tx, extract::parse_json};
+use flare_core::{
+    ApiError, App, Result,
+    cause::caused_by,
+    consent::{self, Source},
+    db::Tx,
+    extract::parse_json,
+    opt_outs, v1,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,6 +32,7 @@ use std::{
 use uuid::Uuid;
 
 const MAX_BODY: usize = 64 * 1024;
+pub const MAX_TOPICS: usize = 100;
 const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;color:#1c1c1e;background:#f5f5f7;margin:0;padding:2rem 1rem}main{max-width:32rem;margin:0 auto;background:#fff;border-radius:12px;padding:2rem}h1{font-size:1.4rem;margin-top:0}h2{font-size:1.1rem;margin-top:2rem}fieldset{border:0;padding:0;margin:0}label{display:block;padding:.6rem 0}input{width:1.1rem;height:1.1rem;vertical-align:-.15rem;margin-right:.5rem}small{display:block;color:#55555c;padding-left:1.7rem}button{font:inherit;font-weight:600;color:#fff;background:#1c1c1e;border:0;border-radius:8px;padding:.7rem 1.2rem;margin-top:.5rem;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #2f6fed;outline-offset:2px}[role=status]{background:#e7f5ec;border-radius:8px;padding:.7rem 1rem}@media(prefers-color-scheme:dark){body{color:#f2f2f4;background:#111113}main{background:#1c1c1f}small{color:#b0b0b8}button{color:#111113;background:#f2f2f4}[role=status]{background:#173a26}}";
 
 static POLICY: LazyLock<String> = LazyLock::new(|| {
@@ -43,8 +51,13 @@ pub fn router() -> Router<App> {
 }
 
 fn identify(app: &App, token: &str) -> Result<Identity> {
-    Identity::read(token, &app.config.jwt_secret, Utc::now())
-        .ok_or_else(|| ApiError::not_found("Preference link"))
+    Identity::read(token, &app.config.jwt_secret, Utc::now()).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_preference_link",
+            "The preference link is not valid or has expired.",
+        )
+    })
 }
 
 #[derive(sqlx::FromRow)]
@@ -84,20 +97,30 @@ async fn visible_topics(tx: &mut Tx, contact: Uuid) -> Result<Vec<Topic>> {
 }
 
 #[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Change {
+    #[serde(default, deserialize_with = "input::given")]
     unsubscribed: Option<bool>,
     #[serde(default)]
     topics: BTreeMap<Uuid, bool>,
 }
 
 async fn apply(app: &App, identity: &Identity, change: Change) -> Result<()> {
+    let cause = format!("contact:{}", identity.contact_id);
+    caused_by(cause, save(app, identity, change)).await
+}
+
+async fn save(app: &App, identity: &Identity, change: Change) -> Result<()> {
     let tenant = identity.tenant();
     let mut tx = app.tenant(tenant).await?;
+    consent::given_by(&mut tx, Source::Recipient).await?;
     let reader = reader(&mut tx, identity).await?;
+    if reader.deleted && change.unsubscribed != Some(true) {
+        return Err(ApiError::not_found("Contact"));
+    }
     let mut left = false;
     if let Some(unsubscribed) = change.unsubscribed
         && unsubscribed != reader.unsubscribed
-        && (unsubscribed || !reader.deleted)
     {
         sqlx::query("update contacts set unsubscribed = $2, updated_at = now() where id = $1")
             .bind(identity.contact_id)
@@ -106,6 +129,9 @@ async fn apply(app: &App, identity: &Identity, change: Change) -> Result<()> {
             .await?;
         if !reader.deleted {
             contacts::emit(&mut tx, tenant, "contact.updated", &[identity.contact_id]).await?;
+        }
+        if !unsubscribed {
+            opt_outs::forget(app, &mut tx, tenant, &reader.email).await?;
         }
         left = unsubscribed;
     }
@@ -116,7 +142,7 @@ async fn apply(app: &App, identity: &Identity, change: Change) -> Result<()> {
             let topic = current
                 .iter()
                 .find(|topic| topic.id == id)
-                .ok_or_else(|| ApiError::not_found("Topic"))?;
+                .ok_or_else(|| ApiError::validation("Audience topic not found"))?;
             if topic.enabled != enabled {
                 choices.insert(id, enabled);
                 left |= !enabled;
@@ -188,9 +214,16 @@ async fn read(State(app): State<App>, Path(token): Path<String>) -> Result<Json<
 async fn change(
     State(app): State<App>,
     Path(token): Path<String>,
-    Body(body): Body<Change>,
+    body: Result<v1::Body<Change>>,
 ) -> Result<Json<Value>> {
-    apply(&app, &identify(&app, &token)?, body).await?;
+    let identity = identify(&app, &token)?;
+    let v1::Body(change) = body?;
+    if change.topics.len() > MAX_TOPICS {
+        return Err(v1::bad_request(ApiError::validation(format!(
+            "Change at most {MAX_TOPICS} topics at a time."
+        ))));
+    }
+    apply(&app, &identity, change).await?;
     Ok(Json(json!({"success": true})))
 }
 
@@ -206,14 +239,14 @@ async fn one_click(
     Path(token): Path<String>,
     headers: HeaderMap,
     body: Bytes,
-) -> Result<Json<Value>> {
+) -> Result<(StatusCode, Json<Value>)> {
     if !is_one_click(&headers, &body) {
-        return Err(ApiError::validation(
+        return Err(v1::bad_request(ApiError::validation(
             "Send `List-Unsubscribe=One-Click` to unsubscribe.",
-        ));
+        )));
     }
     apply(&app, &identify(&app, &token)?, unsubscribe_all()).await?;
-    Ok(Json(json!({"success": true})))
+    Ok((StatusCode::CREATED, Json(json!({"success": true}))))
 }
 
 fn content_type(headers: &HeaderMap) -> &str {

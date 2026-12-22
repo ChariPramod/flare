@@ -95,6 +95,14 @@ impl Server {
     }
 
     pub async fn run(self, stop: CancellationToken) -> Result<()> {
+        tracing::info!(
+            http = self.http_address().map(tracing::field::display),
+            submission_smtp = self.submission_address().map(tracing::field::display),
+            receiving_smtp = self.inbound_address().map(tracing::field::display),
+            api = self.api,
+            worker = self.worker,
+            "flare-server is running"
+        );
         let Self {
             app,
             api,
@@ -240,6 +248,9 @@ pub fn background_jobs(app: &App) -> Vec<Job> {
         flare_observe::jobs(app),
         flare_automation::jobs(app),
         flare_inbox::jobs(app),
+        flare_identity::jobs(app),
+        flare_operator::jobs(app),
+        flare_notify::jobs(app),
     ]
     .concat()
 }

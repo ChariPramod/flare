@@ -7,6 +7,7 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use flare_core::{
     App, Tenant,
+    consent::Source,
     db::{Tx, advisory_lock},
 };
 use flare_mail::address::Mailbox;
@@ -95,7 +96,8 @@ async fn copy_batch(app: &App, tenant: Tenant) -> anyhow::Result<u64> {
             .await?;
     for row in rows.iter().filter(|row| row.can_trigger()) {
         let wanted = triggers.contains(&row.kind);
-        let Some((contact_id, caused_by)) = subject_of(&mut tx, tenant, row, wanted).await? else {
+        let Some((contact_id, caused_by)) = subject_of(app, &mut tx, tenant, row, wanted).await?
+        else {
             continue;
         };
         sqlx::query(
@@ -122,13 +124,14 @@ async fn copy_batch(app: &App, tenant: Tenant) -> anyhow::Result<u64> {
 }
 
 async fn subject_of(
+    app: &App,
     tx: &mut Tx,
     tenant: Tenant,
     row: &OutboxRow,
     wanted: bool,
 ) -> anyhow::Result<Option<(Uuid, Option<Uuid>)>> {
     if row.kind == "email.received" {
-        return Ok(sender_of(tx, tenant, row, wanted)
+        return Ok(sender_of(app, tx, tenant, row, wanted)
             .await?
             .map(|id| (id, None)));
     }
@@ -157,6 +160,7 @@ async fn subject_of(
 }
 
 async fn sender_of(
+    app: &App,
     tx: &mut Tx,
     tenant: Tenant,
     row: &OutboxRow,
@@ -178,7 +182,9 @@ async fn sender_of(
     }
     let email = sender.address.to_lowercase();
     if wanted {
-        return Ok(Some(contacts::find_or_create(tx, tenant, &email).await?));
+        return Ok(Some(
+            contacts::find_or_create(app, tx, tenant, &email, Source::Automation).await?,
+        ));
     }
     Ok(contacts::load_by_email(tx, &email)
         .await?

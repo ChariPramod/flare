@@ -10,7 +10,7 @@ use std::io::{IsTerminal, stdin};
 pub async fn run(url: Option<String>, output: Output) -> Result<()> {
     let path = config::path()?;
     let saved = Saved::load(&path)?;
-    let base_url = config::api_url(url, &saved);
+    let base_url = config::api_url(url, &saved)?;
     let api_key = read_key()?;
     let flare = Flare::builder(&api_key).base_url(&base_url).build()?;
     match flare.domains().list(List::new().limit(1)).await {

@@ -1,4 +1,4 @@
-use crate::properties::{Definitions, Kind};
+use crate::properties::{Definitions, Kind, is_key, is_scalar};
 use flare_core::{ApiError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,9 +7,10 @@ use sqlx::{Postgres, QueryBuilder};
 const MAX_RULES: usize = 20;
 const COLUMNS: &[&str] = &["email", "first_name", "last_name", "unsubscribed"];
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Mode {
+    #[default]
     All,
     Any,
 }
@@ -40,15 +41,45 @@ pub struct Filter {
     rules: Vec<Rule>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    #[serde(default)]
+    mode: Mode,
+    rules: Vec<Rule>,
+}
+
+impl From<Definition> for Filter {
+    fn from(definition: Definition) -> Self {
+        Self {
+            mode: definition.mode,
+            rules: definition.rules,
+        }
+    }
+}
+
 impl Filter {
-    pub fn validate(&self, definitions: &Definitions) -> Result<()> {
-        if self.rules.is_empty() || self.rules.len() > MAX_RULES {
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+
+    pub fn check_shape(&self) -> Result<()> {
+        if self.rules.len() > MAX_RULES {
             return Err(ApiError::validation(format!(
-                "A segment filter needs between 1 and {MAX_RULES} rules."
+                "A segment filter can have at most {MAX_RULES} rules."
             )));
         }
+        self.each(Rule::check_shape)
+    }
+
+    pub fn validate(&self, definitions: &Definitions) -> Result<()> {
+        self.check_shape()?;
+        self.each(|rule| rule.validate(definitions))
+    }
+
+    fn each(&self, check: impl Fn(&Rule) -> std::result::Result<(), String>) -> Result<()> {
         for (index, rule) in self.rules.iter().enumerate() {
-            rule.validate(definitions).map_err(|message| {
+            check(rule).map_err(|message| {
                 ApiError::validation(format!("Invalid `filter.rules[{index}]`: {message}"))
             })?;
         }
@@ -75,38 +106,52 @@ impl Filter {
 }
 
 impl Rule {
+    fn check_shape(&self) -> std::result::Result<(), String> {
+        let known = match self.field.strip_prefix("properties.") {
+            Some(name) => is_key(name),
+            None => COLUMNS.contains(&self.field.as_str()),
+        };
+        if !known {
+            return Err(format!(
+                "`{:.100}` is not a field. Use email, first_name, last_name, unsubscribed or properties.<key>.",
+                self.field
+            ));
+        }
+        match (self.op, &self.value) {
+            (Operator::Exists, _) => Ok(()),
+            (_, None) => Err("this operator needs a `value`.".into()),
+            (Operator::Gt | Operator::Lt, Some(value)) if !value.is_number() => {
+                Err("`gt` and `lt` compare a number property with a number.".into())
+            }
+            (Operator::Contains, Some(value)) if !value.is_string() => {
+                Err("`contains` needs a text `value`.".into())
+            }
+            (_, Some(value)) => is_scalar(value)
+                .then_some(())
+                .ok_or_else(|| "the `value` must be a text, a number, true or false.".into()),
+        }
+    }
+
     fn validate(&self, definitions: &Definitions) -> std::result::Result<(), String> {
         let kind = match self.field.strip_prefix("properties.") {
             Some(name) => definitions
                 .get(name)
                 .ok_or_else(|| format!("the contact property `{name}` does not exist."))?,
             None if self.field == "unsubscribed" => Kind::Boolean,
-            None if COLUMNS.contains(&self.field.as_str()) => Kind::String,
-            None => {
-                return Err(format!(
-                    "`{}` is not a field. Use email, first_name, last_name, unsubscribed or properties.<key>.",
-                    self.field
-                ));
-            }
+            None => Kind::String,
         };
         match (self.op, &self.value) {
             (Operator::Exists, _) => Ok(()),
             (_, None | Some(Value::Null)) => Err("this operator needs a `value`.".into()),
-            (Operator::Gt | Operator::Lt, Some(value)) => {
-                if value.is_number() && kind == Kind::Number {
-                    Ok(())
-                } else {
-                    Err("`gt` and `lt` compare a number property with a number.".into())
-                }
+            (Operator::Gt | Operator::Lt, _) if kind != Kind::Number => {
+                Err("`gt` and `lt` compare a number property with a number.".into())
             }
-            (Operator::Contains, Some(value)) => {
-                if value.as_str().is_some_and(|text| !text.is_empty()) {
-                    Ok(())
-                } else {
-                    Err("`contains` needs a text `value`.".into())
-                }
+            (Operator::Gt | Operator::Lt, _) => Ok(()),
+            (Operator::Contains, Some(value)) if value == "" => {
+                Err("`contains` needs a text `value`.".into())
             }
-            (Operator::Eq | Operator::Neq, Some(value)) => kind.check(value).map(|_| ()),
+            (Operator::Contains, _) => Ok(()),
+            (Operator::Eq | Operator::Neq, Some(value)) => kind.check(value),
         }
     }
 

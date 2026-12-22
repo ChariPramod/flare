@@ -13,6 +13,7 @@ pub struct ApiError {
     pub name: &'static str,
     pub message: String,
     pub hint: Option<String>,
+    pub code: Option<&'static str>,
     pub retry_after: Option<u64>,
     pub source: Option<anyhow::Error>,
 }
@@ -24,6 +25,7 @@ impl ApiError {
             name,
             message: message.into(),
             hint: None,
+            code: None,
             retry_after: None,
             source: None,
         }
@@ -81,6 +83,11 @@ impl ApiError {
 
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
         self
     }
 
@@ -152,6 +159,9 @@ impl IntoResponse for ApiError {
             "name": self.name,
             "message": self.message,
         });
+        if let Some(code) = self.code {
+            body["code"] = code.into();
+        }
         if let Some(hint) = self.hint {
             body["hint"] = hint.into();
         }

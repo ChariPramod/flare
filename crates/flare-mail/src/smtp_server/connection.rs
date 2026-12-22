@@ -341,7 +341,8 @@ impl<H: Handler> Connection<H> {
             self.mistake(501, "5.5.2", "The credentials could not be read.");
             return Ok(Next::Continue);
         };
-        self.session.account = match self.handler.sign_in(&user, &password).await {
+        let peer = self.session.peer.ip();
+        self.session.account = match self.handler.sign_in(&user, &password, peer).await {
             Ok(account) => account,
             Err(reply) => {
                 self.refuse(&reply);

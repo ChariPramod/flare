@@ -2,7 +2,7 @@ use super::{Paging, list, post};
 use crate::output::{Output, listing, text};
 use anyhow::{Result, ensure};
 use clap::Subcommand;
-use flare_sdk::Flare;
+use flare_sdk::{Flare, segment};
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -39,7 +39,7 @@ pub async fn run(flare: &Flare, output: Output, command: Webhooks) -> Result<()>
     };
     let test = post(
         flare,
-        format!("/webhooks/{id}/test"),
+        format!("/webhooks/{}/test", segment(&id)?),
         &json!({"type": event}),
     )
     .await?;

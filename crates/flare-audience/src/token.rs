@@ -24,12 +24,17 @@ pub struct Identity {
 }
 
 impl Identity {
-    pub fn new(tenant: Tenant, contact_id: Uuid, broadcast_id: Uuid, now: DateTime<Utc>) -> Self {
+    pub fn new(
+        tenant: Tenant,
+        contact_id: Uuid,
+        broadcast_id: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Self {
         Self {
             org_id: tenant.org_id,
             environment_id: tenant.environment_id,
             contact_id,
-            broadcast_id: Some(broadcast_id),
+            broadcast_id,
             exp: (now + Duration::days(LIFETIME_DAYS)).timestamp(),
         }
     }
@@ -79,7 +84,7 @@ mod tests {
             environment_id: Uuid::new_v4(),
         };
         let now = Utc::now();
-        let identity = Identity::new(tenant, Uuid::new_v4(), Uuid::new_v4(), now);
+        let identity = Identity::new(tenant, Uuid::new_v4(), Some(Uuid::new_v4()), now);
         let token = identity.sign("secret").unwrap();
         assert_eq!(Identity::read(&token, "secret", now), Some(identity));
         assert_eq!(Identity::read(&token, "other", now), None);

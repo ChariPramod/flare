@@ -3,6 +3,7 @@ use crate::{
     contacts::Contact,
     error::Result,
     page::{Created, Deleted, List, Page},
+    path::segment,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -98,28 +99,34 @@ impl Segments<'_> {
     }
 
     pub async fn get(&self, id: &str) -> Result<Segment> {
-        self.0.get(format!("/segments/{id}")).send().await
+        self.0
+            .get(format!("/segments/{}", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn list(&self, list: List) -> Result<Page<Segment>> {
         self.0.get("/segments").query(&list)?.send().await
     }
 
-    pub async fn update(&self, id: &str, segment: SegmentDraft) -> Result<Created> {
+    pub async fn update(&self, id: &str, draft: SegmentDraft) -> Result<Created> {
         self.0
-            .patch(format!("/segments/{id}"))
-            .json(&segment)?
+            .patch(format!("/segments/{}", segment(id)?))
+            .json(&draft)?
             .send()
             .await
     }
 
     pub async fn delete(&self, id: &str) -> Result<Deleted> {
-        self.0.delete(format!("/segments/{id}")).send().await
+        self.0
+            .delete(format!("/segments/{}", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn contacts(&self, id: &str, list: List) -> Result<Page<Contact>> {
         self.0
-            .get(format!("/segments/{id}/contacts"))
+            .get(format!("/segments/{}/contacts", segment(id)?))
             .query(&list)?
             .send()
             .await

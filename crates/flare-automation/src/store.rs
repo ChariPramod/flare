@@ -37,6 +37,14 @@ pub struct Automation {
 }
 
 impl Automation {
+    pub fn definition(&self) -> &Value {
+        &self.definition
+    }
+
+    pub fn has_graph(&self) -> bool {
+        self.graph.is_some()
+    }
+
     pub fn graph(&self) -> Result<Graph> {
         read_graph(self.graph.as_ref(), &self.definition)
     }

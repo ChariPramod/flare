@@ -194,12 +194,7 @@ async fn trigger(
     metric: Metric,
     value: f64,
 ) -> sqlx::Result<()> {
-    let message = format!(
-        "{} is {}, at or above the limit of {}.",
-        metric.label(),
-        metric.show(value),
-        metric.show(rule.threshold)
-    );
+    let message = metric.breach(value, rule.threshold);
     let mut details = describe(rule, metric, Some(value));
     let (id, created_at): (Uuid, DateTime<Utc>) = sqlx::query_as(
         "insert into operation_alerts(org_id, environment_id, kind, resource_id, rule_id, message,
@@ -264,12 +259,18 @@ struct Notice {
     emails: Option<Vec<String>>,
     sender: Option<String>,
     production: bool,
+    webhook: bool,
 }
 
 async fn notify(app: &App) -> anyhow::Result<u64> {
     let notices: Vec<Notice> = sqlx::query_as(
         "select a.id, a.org_id, a.environment_id, a.message, a.resolved_at is not null as resolved,
-            coalesce(a.resolved_at, a.created_at) < now() - interval '1 day' as stale, r.name, r.emails,
+            coalesce(a.resolved_at, a.created_at) < now() - interval '1 day' as stale, 
+            coalesce(r.name, (select w.name from webhook_endpoints w where w.id = a.resource_id)) as name,
+            case when a.kind = 'webhook.disabled' then array(select u.email from memberships m
+                join users u on u.id = m.user_id where m.org_id = a.org_id and m.role = 'owner'
+                order by u.created_at limit 10) else r.emails end as emails,
+            a.kind = 'webhook.disabled' as webhook,
             (select d.name from domains d where d.org_id = a.org_id and d.environment_id = a.environment_id
                 and d.status = 'verified' and d.sending and d.deleted_at is null
                 order by d.created_at limit 1) as sender,
@@ -316,10 +317,15 @@ async fn email(app: &App, notice: &Notice) -> anyhow::Result<()> {
         .context("alert emails need a verified sending domain")?;
     let name = notice.name.as_deref().unwrap_or("Alert");
     let (state, subject) = match notice.resolved {
+        _ if notice.webhook => ("paused", format!("Webhook paused: {name}")),
         true => ("resolved", format!("Resolved: {name}")),
         false => ("triggered", format!("Alert: {name}")),
     };
     let text = match notice.resolved {
+        _ if notice.webhook => format!(
+            "{}\n\nOpen {} and choose the webhook to resume it.",
+            notice.message, app.config.web_origin
+        ),
         true => format!(
             "The alert \"{name}\" is resolved.\n\nIt started with: {}",
             notice.message
@@ -348,6 +354,7 @@ async fn email(app: &App, notice: &Notice) -> anyhow::Result<()> {
         sending_only: false,
         domain_id: None,
         can_manage_keys: false,
+        allow_publish: false,
         production: notice.production,
     };
     let submission = Submission {

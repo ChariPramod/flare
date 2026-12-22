@@ -65,7 +65,12 @@ pub struct Inbox {
 impl Handler for Inbox {
     type Account = String;
 
-    async fn sign_in(&self, user: &str, password: &str) -> Result<Option<String>, Reply> {
+    async fn sign_in(
+        &self,
+        user: &str,
+        password: &str,
+        _: IpAddr,
+    ) -> Result<Option<String>, Reply> {
         if password == "away" {
             return Err(Reply {
                 code: 454,

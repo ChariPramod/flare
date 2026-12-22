@@ -47,6 +47,36 @@ impl Fixture {
             .await
     }
 
+    pub async fn call_with_role(
+        &self,
+        role: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> TestResponse {
+        sqlx::query("update memberships set role = $1 where user_id = $2")
+            .bind(role)
+            .bind(self.test.user_id)
+            .execute(&self.test.app.db)
+            .await
+            .unwrap();
+        let headers = [
+            (
+                "authorization",
+                format!("Bearer {}", self.test.session_token()),
+            ),
+            ("x-org-id", self.test.org_id.to_string()),
+            ("x-environment-id", self.test.development.to_string()),
+        ];
+        let headers = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        self.test
+            .call_with(&self.router, method, path, body, &headers)
+            .await
+    }
+
     pub async fn get(&self, path: &str) -> Value {
         self.call("GET", path, None).await.expect(200)
     }

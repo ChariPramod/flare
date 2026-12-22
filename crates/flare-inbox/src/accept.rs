@@ -163,7 +163,7 @@ async fn insert(
     Ok(inserted.rows_affected())
 }
 
-async fn has_room(app: &App, tx: &mut Tx, tenant: Tenant, size: usize) -> sqlx::Result<bool> {
+pub async fn has_room(app: &App, tx: &mut Tx, tenant: Tenant, size: usize) -> sqlx::Result<bool> {
     let limits = Limits::load(&app.config);
     sqlx::query_scalar(
         "select not exists(select 1 from inbound_usage where org_id = $1
@@ -177,7 +177,7 @@ async fn has_room(app: &App, tx: &mut Tx, tenant: Tenant, size: usize) -> sqlx::
     .await
 }
 
-async fn count(
+pub async fn count(
     app: &App,
     tx: &mut Tx,
     tenant: Tenant,

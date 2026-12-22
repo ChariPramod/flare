@@ -1,22 +1,30 @@
 use crate::{
-    audit, contacts,
+    audit,
     filter::Filter,
     input,
     properties::Definitions,
+    search::{self, BLOCKED_REASON, Include, Search},
     shared::{Resource, retire},
 };
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    routing::{get, post},
+};
 use chrono::{DateTime, Utc};
 use flare_core::{
     ApiError, App, Body, Id, Listing, Params, Principal, Result, db::Tx, error::violates,
     page::PageQuery,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{Postgres, QueryBuilder, types::Json as Stored};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 const DEFAULT_LIMIT: i64 = 100;
+pub const MAX_NAME: usize = 120;
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -25,6 +33,7 @@ pub fn router() -> Router<App> {
             "/segments/{id}",
             get(retrieve_segment).patch(update).delete(remove_segment),
         )
+        .route("/segments/preview", post(preview))
         .route("/segments/{id}/contacts", get(list_contacts))
         .route("/audiences", get(list_audiences).post(create_audience))
         .route(
@@ -79,14 +88,22 @@ pub async fn find(tx: &mut Tx, id: Uuid) -> Result<Segment> {
 }
 
 pub async fn lookup(tx: &mut Tx, id: Uuid) -> Result<Option<Segment>> {
-    Ok(sqlx::query_as(
-        "select id, name, created_at, null::jsonb as filter from contact_lists where id = $1
+    Ok(lookup_all(tx, &[id]).await?.remove(&id))
+}
+
+pub async fn lookup_all(tx: &mut Tx, ids: &[Uuid]) -> Result<HashMap<Uuid, Segment>> {
+    let segments: Vec<Segment> = sqlx::query_as(
+        "select id, name, created_at, null::jsonb as filter from contact_lists where id = any($1)
          union all
-         select id, name, created_at, definition from audience_segments where id = $1",
+         select id, name, created_at, definition from audience_segments where id = any($1)",
     )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?)
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(segments
+        .into_iter()
+        .map(|segment| (segment.id, segment))
+        .collect())
 }
 
 pub async fn require_static(tx: &mut Tx, ids: &[Uuid]) -> Result<()> {
@@ -108,6 +125,29 @@ pub async fn require_static(tx: &mut Tx, ids: &[Uuid]) -> Result<()> {
     Ok(())
 }
 
+pub async fn join(tx: &mut Tx, contacts: &[Uuid], segments: &[Uuid]) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "insert into contact_list_members(org_id, environment_id, list_id, contact_id)
+         select c.org_id, c.environment_id, segment, c.id
+         from contacts c cross join unnest($2::uuid[]) as segment
+         where c.id = any($1) and c.deleted_at is null on conflict do nothing returning contact_id",
+    )
+    .bind(contacts)
+    .bind(segments)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+pub async fn leave(tx: &mut Tx, segment: Uuid, contacts: &[Uuid]) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "delete from contact_list_members where list_id = $1 and contact_id = any($2) returning contact_id",
+    )
+    .bind(segment)
+    .bind(contacts)
+    .fetch_all(&mut **tx)
+    .await
+}
+
 fn duplicate(error: sqlx::Error) -> ApiError {
     if violates(&error, "contact_lists_org_id_environment_id_name_key") {
         ApiError::conflict(
@@ -126,7 +166,7 @@ struct Create {
     filter: Option<Map<String, Value>>,
 }
 
-async fn parse_filter(tx: &mut Tx, filter: Map<String, Value>) -> Result<Value> {
+async fn parse_filter(tx: &mut Tx, filter: Map<String, Value>) -> Result<Filter> {
     let filter: Filter = flare_core::extract::parse_value(Value::Object(filter)).map_err(|mut error| {
         error.message = format!(
             "{} A filter looks like {{\"mode\":\"all\",\"rules\":[{{\"field\":\"properties.plan\",\"op\":\"eq\",\"value\":\"pro\"}}]}}.",
@@ -134,26 +174,32 @@ async fn parse_filter(tx: &mut Tx, filter: Map<String, Value>) -> Result<Value> 
         );
         error
     })?;
+    if filter.is_empty() {
+        return Err(ApiError::validation(
+            "A segment filter needs between 1 and 20 rules.",
+        ));
+    }
     filter.validate(&Definitions::load(tx).await?)?;
-    Ok(serde_json::to_value(filter)?)
+    Ok(filter)
 }
 
-async fn create(app: &App, principal: &Principal, body: Create) -> Result<(Uuid, String)> {
-    let name = input::required_text("name", &body.name, 120)?;
-    let mut tx = app.tenant(principal.tenant).await?;
-    let dynamic = body.filter.is_some();
-    let id: Uuid = match body.filter {
+pub async fn insert(
+    tx: &mut Tx,
+    principal: &Principal,
+    name: &str,
+    filter: Option<&Filter>,
+) -> Result<Uuid> {
+    let id: Uuid = match filter {
         Some(filter) => {
-            let filter = parse_filter(&mut tx, filter).await?;
             sqlx::query_scalar(
                 "insert into audience_segments(org_id, environment_id, name, definition)
                  values ($1, $2, $3, $4) returning id",
             )
             .bind(principal.tenant.org_id)
             .bind(principal.tenant.environment_id)
-            .bind(&name)
-            .bind(filter)
-            .fetch_one(&mut *tx)
+            .bind(name)
+            .bind(Stored(filter))
+            .fetch_one(&mut **tx)
             .await?
         }
         None => sqlx::query_scalar(
@@ -161,19 +207,58 @@ async fn create(app: &App, principal: &Principal, body: Create) -> Result<(Uuid,
         )
         .bind(principal.tenant.org_id)
         .bind(principal.tenant.environment_id)
-        .bind(&name)
-        .fetch_one(&mut *tx)
+        .bind(name)
+        .fetch_one(&mut **tx)
         .await
         .map_err(duplicate)?,
     };
     audit::record(
-        &mut tx,
+        tx,
         principal,
         "segment.created",
         id,
-        json!({"name": name, "dynamic": dynamic}),
+        json!({"name": name, "dynamic": filter.is_some()}),
     )
     .await?;
+    Ok(id)
+}
+
+pub async fn rename(tx: &mut Tx, id: Uuid, name: &str) -> Result<()> {
+    sqlx::query("update contact_lists set name = $2, updated_at = now() where id = $1")
+        .bind(id)
+        .bind(name)
+        .execute(&mut **tx)
+        .await
+        .map_err(duplicate)?;
+    Ok(())
+}
+
+pub async fn redefine(
+    tx: &mut Tx,
+    id: Uuid,
+    name: Option<&str>,
+    filter: Option<&Filter>,
+) -> Result<()> {
+    sqlx::query(
+        "update audience_segments set name = coalesce($2, name), definition = coalesce($3, definition),
+            updated_at = now() where id = $1",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(filter.map(Stored))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn create(app: &App, principal: &Principal, body: Create) -> Result<(Uuid, String)> {
+    let name = input::required_text("name", &body.name, MAX_NAME)?;
+    let mut tx = app.tenant(principal.tenant).await?;
+    let filter = match body.filter {
+        Some(filter) => Some(parse_filter(&mut tx, filter).await?),
+        None => None,
+    };
+    let id = insert(&mut tx, principal, &name, filter.as_ref()).await?;
     tx.commit().await?;
     Ok((id, name))
 }
@@ -202,9 +287,38 @@ async fn create_audience(
     ))
 }
 
-async fn list(app: &App, principal: &Principal, query: PageQuery) -> Result<Listing<Value>> {
+async fn count(tx: &mut Tx, segments: &[Segment]) -> Result<HashMap<Uuid, i64>> {
+    let (by_hand, filtered): (Vec<&Segment>, Vec<&Segment>) =
+        segments.iter().partition(|segment| segment.is_static());
+    let ids: Vec<Uuid> = by_hand.iter().map(|segment| segment.id).collect();
+    let mut counts: HashMap<Uuid, i64> = sqlx::query_as(
+        "select m.list_id, count(*) from contact_list_members m
+         join contacts c on c.id = m.contact_id and c.deleted_at is null
+         where m.list_id = any($1) group by m.list_id",
+    )
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    if filtered.is_empty() {
+        return Ok(counts);
+    }
+    let mut query = QueryBuilder::new("select array[");
+    for (index, segment) in filtered.iter().enumerate() {
+        query.push(if index == 0 { "" } else { ", " });
+        query.push("count(*) filter (where ");
+        segment.push(&mut query)?;
+        query.push(")");
+    }
+    query.push("] from contacts where contacts.deleted_at is null");
+    let found: Vec<i64> = query.build_query_scalar().fetch_one(&mut **tx).await?;
+    counts.extend(filtered.iter().map(|segment| segment.id).zip(found));
+    Ok(counts)
+}
+
+async fn list(tx: &mut Tx, query: PageQuery) -> Result<Listing<Segment>> {
     let page = input::page(query, DEFAULT_LIMIT)?;
-    let mut tx = app.tenant(principal.tenant).await?;
     let mut query = QueryBuilder::new(
         "with segments as (
             select id, name, created_at, null::jsonb as filter from contact_lists
@@ -213,8 +327,8 @@ async fn list(app: &App, principal: &Principal, query: PageQuery) -> Result<List
          select id, name, created_at, filter from segments where true",
     );
     page.push(&mut query, "segments");
-    let rows: Vec<Segment> = query.build_query_as().fetch_all(&mut *tx).await?;
-    Ok(page.finish(rows).map(|segment| segment.summary()))
+    let rows = query.build_query_as().fetch_all(&mut **tx).await?;
+    Ok(page.finish(rows))
 }
 
 async fn list_segments(
@@ -222,7 +336,14 @@ async fn list_segments(
     principal: Principal,
     Params(query): Params<PageQuery>,
 ) -> Result<Json<Listing<Value>>> {
-    list(&app, &principal, query).await.map(Json)
+    let mut tx = app.tenant(principal.tenant).await?;
+    let segments = list(&mut tx, query).await?;
+    let counts = count(&mut tx, &segments.data).await?;
+    Ok(Json(segments.map(|segment| {
+        let mut value = segment.summary();
+        value["contact_count"] = counts.get(&segment.id).copied().unwrap_or_default().into();
+        value
+    })))
 }
 
 async fn list_audiences(
@@ -230,7 +351,9 @@ async fn list_audiences(
     principal: Principal,
     Params(query): Params<PageQuery>,
 ) -> Result<Json<Listing<Value>>> {
-    list(&app, &principal, query).await.map(Json)
+    let mut tx = app.tenant(principal.tenant).await?;
+    let audiences = list(&mut tx, query).await?;
+    Ok(Json(audiences.map(|audience| audience.summary())))
 }
 
 async fn retrieve(app: &App, principal: &Principal, id: Uuid, object: &str) -> Result<Value> {
@@ -272,7 +395,7 @@ async fn update(
     }
     let name = body
         .name
-        .map(|name| input::required_text("name", &name, 120))
+        .map(|name| input::required_text("name", &name, MAX_NAME))
         .transpose()?;
     let mut tx = app.tenant(principal.tenant).await?;
     let segment = find(&mut tx, id).await?;
@@ -282,31 +405,68 @@ async fn update(
                 "This segment holds contacts added by hand. Create a new segment to use a filter.",
             ));
         }
-        sqlx::query(
-            "update contact_lists set name = coalesce($2, name), updated_at = now() where id = $1",
-        )
-        .bind(id)
-        .bind(name)
-        .execute(&mut *tx)
-        .await
-        .map_err(duplicate)?;
+        if let Some(name) = &name {
+            rename(&mut tx, id, name).await?;
+        }
     } else {
         let filter = match body.filter {
             Some(filter) => Some(parse_filter(&mut tx, filter).await?),
             None => None,
         };
-        sqlx::query(
-            "update audience_segments set name = coalesce($2, name), definition = coalesce($3, definition),
-                updated_at = now() where id = $1",
-        )
-        .bind(id)
-        .bind(name)
-        .bind(filter)
-        .execute(&mut *tx)
-        .await?;
+        redefine(&mut tx, id, name.as_deref(), filter.as_ref()).await?;
     }
     tx.commit().await?;
     Ok(Json(json!({"object": "segment", "id": id})))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Sample {
+    id: Uuid,
+    email: String,
+}
+
+#[derive(Serialize)]
+pub struct Matches {
+    pub total: i64,
+    pub subscribed: i64,
+    pub sample: Vec<Sample>,
+}
+
+pub async fn matches(tx: &mut Tx, filter: &Filter) -> Result<Matches> {
+    let mut query =
+        QueryBuilder::new("select count(*), count(*) filter (where not contacts.unsubscribed and ");
+    query.push(BLOCKED_REASON);
+    query.push(" is null) from contacts where contacts.deleted_at is null and ");
+    filter.push(&mut query);
+    let (total, subscribed) = query.build_query_as().fetch_one(&mut **tx).await?;
+    let mut query =
+        QueryBuilder::new("select id, email from contacts where contacts.deleted_at is null and ");
+    filter.push(&mut query);
+    query.push(" order by created_at desc, id desc limit 5");
+    Ok(Matches {
+        total,
+        subscribed,
+        sample: query.build_query_as().fetch_all(&mut **tx).await?,
+    })
+}
+
+#[derive(Deserialize)]
+struct Unsaved {
+    filter: Map<String, Value>,
+}
+
+async fn preview(
+    State(app): State<App>,
+    principal: Principal,
+    Body(body): Body<Unsaved>,
+) -> Result<Json<Value>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    let filter = parse_filter(&mut tx, body.filter).await?;
+    let found = matches(&mut tx, &filter).await?;
+    Ok(Json(json!({
+        "object": "segment_preview", "contact_count": found.total,
+        "subscribed_count": found.subscribed, "sample": found.sample,
+    })))
 }
 
 async fn remove(app: &App, principal: &Principal, id: Uuid, object: &str) -> Result<Value> {
@@ -344,8 +504,15 @@ async fn list_contacts(
     Id(id): Id,
     Params(query): Params<PageQuery>,
 ) -> Result<Json<Listing<Value>>> {
-    let search = contacts::Search::in_segment(id);
-    contacts::search(&app, &principal, query, DEFAULT_LIMIT, search)
-        .await
-        .map(Json)
+    let search = Search::in_segment(id);
+    search::run(
+        &app,
+        &principal,
+        query,
+        DEFAULT_LIMIT,
+        search,
+        Include::default(),
+    )
+    .await
+    .map(|found| Json(found.listing))
 }

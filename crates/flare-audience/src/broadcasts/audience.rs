@@ -1,5 +1,5 @@
-use super::model::Broadcast;
-use crate::segments;
+use super::model::{Broadcast, When};
+use crate::segments::{self, Segment};
 use flare_core::{Result, Tenant, db::Tx};
 use sqlx::{Postgres, QueryBuilder};
 use std::collections::HashMap;
@@ -27,17 +27,67 @@ pub async fn push(
     query: &mut QueryBuilder<Postgres>,
     broadcast: &Broadcast,
 ) -> Result<()> {
-    match broadcast.audience() {
-        Some(id) => match segments::lookup(tx, id).await? {
-            Some(segment) => segment.push(query)?,
-            None => {
-                query.push("false");
-            }
-        },
-        None => {
+    let segment = match broadcast.audience() {
+        Some(id) => segments::lookup(tx, id).await?,
+        None => None,
+    };
+    push_segment(query, broadcast.audience(), segment.as_ref())?;
+    push_follow_up(query, broadcast.follow_up_of, broadcast.follow_up_when);
+    Ok(())
+}
+
+pub fn push_segment(
+    query: &mut QueryBuilder<Postgres>,
+    wanted: Option<Uuid>,
+    segment: Option<&Segment>,
+) -> Result<()> {
+    match (wanted, segment) {
+        (_, Some(segment)) => segment.push(query)?,
+        (Some(_), None) => {
+            query.push("false");
+        }
+        (None, None) => {
             query.push("true");
         }
     }
+    Ok(())
+}
+
+pub fn push_follow_up(
+    query: &mut QueryBuilder<Postgres>,
+    original: Option<Uuid>,
+    when: Option<When>,
+) {
+    let (Some(original), Some(when)) = (original, when) else {
+        return;
+    };
+    query.push(
+        " and exists (select 1 from broadcast_recipients f join message_recipients m on m.org_id = f.org_id
+            and m.environment_id = f.environment_id and m.message_id = f.message_id
+            where f.org_id = contacts.org_id and f.environment_id = contacts.environment_id
+                and f.contact_id = contacts.id and mail_delivered(m.sent_at, m.delivered_at, m.bounced_at)
+                and m.complained_at is null and f.unsubscribed_at is null and m.clicked_at is null",
+    );
+    if when == When::NotOpened {
+        query.push(" and m.opened_at is null");
+    }
+    query.push(" and f.broadcast_id = ");
+    query.push_bind(original);
+    query.push(")");
+}
+
+pub async fn drop_answered(tx: &mut Tx, broadcast: &Broadcast) -> Result<()> {
+    if broadcast.follow_up_of.is_none() {
+        return Ok(());
+    }
+    let mut query = QueryBuilder::new("delete from broadcast_recipients r where r.broadcast_id = ");
+    query.push_bind(broadcast.id);
+    query.push(
+        " and r.status = 'pending' and not exists (select 1 from contacts where contacts.id = r.contact_id",
+    );
+    push_follow_up(&mut query, broadcast.follow_up_of, broadcast.follow_up_when);
+    query.push(")");
+    query.build().execute(&mut **tx).await?;
     Ok(())
 }
 
