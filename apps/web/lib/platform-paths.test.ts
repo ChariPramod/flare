@@ -45,6 +45,11 @@ it('maps the people of workflows and the integrations to the Rust API', () => {
   );
   expect(platformPath(['platform', 'integrations', 'abc', 'test'])).toBe('/integrations/abc/test');
 });
+it('maps the team inboxes to the Rust API', () => {
+  expect(platformPath(['platform', 'inboxes', 'abc', 'threads', 'search'])).toBe(
+    '/inboxes/abc/threads/search',
+  );
+});
 it('maps the content sections to the Rust API', () => {
   expect(platformPath(['platform', 'templates', 'abc', 'versions', '1', 'diff', '2'])).toBe(
     '/templates/abc/versions/1/diff/2',
@@ -56,6 +61,12 @@ it('maps the content sections to the Rust API', () => {
     '/translations/welcome/fr_FR',
   );
   expect(platformPath(['platform', 'images', 'abc'])).toBe('/images/abc');
+});
+it('maps the staff sections to the Rust API', () => {
+  expect(platformPath(['platform', 'operator', 'organizations'])).toBe('/operator/organizations');
+  expect(platformPath(['platform', 'operator', 'mail-routes', 'abc', '2', 'organizations'])).toBe(
+    '/operator/mail-routes/abc/2/organizations',
+  );
 });
 it('keeps service endpoints and unknown sections out of the dashboard', () => {
   for (const path of [

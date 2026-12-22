@@ -124,7 +124,6 @@ export function OperatorPolicy({
           )
         }
       />
-      <CredentialForm org={org} revision={policy.revision} outcome={outcome} />
       <RestoreForm org={org} revision={policy.revision} outcome={outcome} />
       <OperatorEvidencePanel org={org} domains={domains} />
     </>
@@ -367,88 +366,6 @@ function RouteField({
         ))}
       </Select>
     </Field>
-  );
-}
-
-function CredentialForm({
-  org,
-  revision,
-  outcome,
-}: {
-  org: string;
-  revision: number;
-  outcome: Outcome;
-}) {
-  const [id, setId] = useState('');
-  const [traffic, setTraffic] = useState(none);
-  const [critical, setCritical] = useState(false);
-  const reason = useReason();
-  const update = useAction(
-    `operator/organizations/${org}/credentials/${encodeURIComponent(id.trim())}`,
-    'PATCH',
-    false,
-    { successMessage: 'API key permissions saved' },
-  );
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (reason.missing()) return;
-    update.mutate(
-      {
-        expected_revision: revision,
-        reason: reason.value,
-        traffic_class: traffic === none ? null : traffic,
-        critical_sending: critical,
-      },
-      {
-        ...outcome,
-        onSuccess: () => {
-          outcome.onSuccess();
-          reason.change('');
-        },
-      },
-    );
-  };
-  return (
-    <FormCard aria-label="Credential sending permissions" onSubmit={submit}>
-      <FormSection
-        title="API key sending permissions"
-        description="Bind one of this client’s API keys to a kind of mail. Critical sending is only for approved Pareto keys."
-      >
-        <FieldRow>
-          <Field
-            label="API key ID"
-            help="The ID, not the key itself. Never ask a client for a key."
-          >
-            <Input
-              mono
-              autoComplete="off"
-              spellCheck={false}
-              value={id}
-              onChange={(event) => setId(event.target.value)}
-            />
-          </Field>
-          <Field label="Credential traffic class">
-            <Select value={traffic} onValueChange={setTraffic}>
-              <SelectItem value={none}>Use organization default</SelectItem>
-              <SelectItem value="transactional">Transactional</SelectItem>
-              <SelectItem value="marketing">Marketing</SelectItem>
-            </Select>
-          </Field>
-        </FieldRow>
-        <Checkbox
-          label="Allow critical transactional sending"
-          checked={critical}
-          onCheckedChange={(checked) => setCritical(checked === true)}
-        />
-        <ReasonField label="Credential change reason" reason={reason} />
-        <ProblemBanner title="The key was not changed" error={update.error} />
-      </FormSection>
-      <FormFooter>
-        <Button type="submit" variant="outline" disabled={!id.trim()} loading={update.isPending}>
-          Update credential permissions
-        </Button>
-      </FormFooter>
-    </FormCard>
   );
 }
 

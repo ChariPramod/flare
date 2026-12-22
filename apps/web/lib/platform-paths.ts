@@ -11,6 +11,7 @@ const sections = new Set([
   'health',
   'images',
   'inbox',
+  'inboxes',
   'integrations',
   'invitations',
   'layouts',

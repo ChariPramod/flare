@@ -1,5 +1,6 @@
 'use client';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { isMissing } from '../lib/api';
 import { Button } from './ds/button';
 import { useDelayed } from './ds/delayed';
@@ -8,7 +9,53 @@ import { PageBody } from './ds/page-layout';
 import { Skeleton } from './ds/skeleton';
 import { pageCountOf, sortRows, type SortValue, type TableSort } from './ds/table-logic';
 import { words } from './save-dock';
+import { ServerPages } from './sending-list';
 import styles from './content-parts.module.css';
+
+export function useReload(section: string) {
+  const client = useQueryClient();
+  return useCallback(
+    (refetchType: 'active' | 'none' = 'active') =>
+      client.invalidateQueries({
+        refetchType,
+        predicate: ({ queryKey: [kind, path] }) =>
+          kind === 'api' &&
+          String(path)
+            .replace(/^platform\//, '')
+            .startsWith(section),
+      }),
+    [client, section],
+  );
+}
+
+export function CursorPages({
+  noun,
+  after,
+  last,
+  hasMore,
+  onTurn,
+}: {
+  noun: string;
+  after: string;
+  last?: string;
+  hasMore: boolean;
+  onTurn: (after: string) => void;
+}) {
+  if (!after && !hasMore) return null;
+  return (
+    <ServerPages
+      label={`Pages of ${noun}`}
+      previous={`First page of ${noun}`}
+      next={`Next page of ${noun}`}
+      previousText="First page"
+      nextText="Next page"
+      onPrevious={after ? () => onTurn('') : undefined}
+      onNext={hasMore && last ? () => onTurn(last) : undefined}
+    >
+      {after ? `More ${noun}` : `First ${noun}`}
+    </ServerPages>
+  );
+}
 
 export function useRows<Row>(
   rows: Row[],
