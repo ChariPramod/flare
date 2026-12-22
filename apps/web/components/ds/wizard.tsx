@@ -30,6 +30,7 @@ export type WizardProps = Omit<ComponentProps<'section'>, 'children'> & {
   done: ReactNode;
   placement?: 'top' | 'left';
   defaultStep?: number;
+  defaultShowErrors?: boolean;
   headingLevel?: 2 | 3 | 4;
   note?: ReactNode;
   onCancel?: () => void;
@@ -41,6 +42,7 @@ export function Wizard({
   done,
   placement = 'top',
   defaultStep = 0,
+  defaultShowErrors = false,
   headingLevel = 2,
   note,
   onCancel,
@@ -48,7 +50,7 @@ export function Wizard({
   ...rest
 }: WizardProps) {
   const [current, setCurrent] = useState(defaultStep);
-  const [attempt, setAttempt] = useState(0);
+  const [attempt, setAttempt] = useState(defaultShowErrors ? 1 : 0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const root = useRef<HTMLElement>(null);

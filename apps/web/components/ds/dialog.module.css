@@ -69,6 +69,12 @@
   color: var(--color-muted);
   text-wrap: pretty;
 }
+.headerActions {
+  display: flex;
+  flex: none;
+  gap: var(--spacing-1);
+  margin-top: -4px;
+}
 .header > .close {
   flex: none;
   margin: -4px -8px 0 0;

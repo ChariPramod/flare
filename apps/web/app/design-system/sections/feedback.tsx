@@ -19,7 +19,7 @@ import {
 } from '../../../components/ds/skeleton';
 import { Spinner } from '../../../components/ds/spinner';
 import { TextLink } from '../../../components/ds/text-link';
-import { ToastCard, Toaster, toast } from '../../../components/ds/toast';
+import { ToastCard, toast } from '../../../components/ds/toast';
 import { Specimen, State } from '../specimen';
 import styles from './feedback.module.css';
 
@@ -613,7 +613,6 @@ export default function Feedback() {
           </div>
         </div>
       </Specimen>
-      <Toaster />
     </>
   );
 }

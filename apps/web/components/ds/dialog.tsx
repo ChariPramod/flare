@@ -41,11 +41,15 @@ export function DialogHeader({
   title,
   description,
   close = true,
+  closeDisabled = false,
   closeVariant = 'ghost',
+  actions,
 }: {
   title: ReactNode;
   description?: ReactNode;
+  actions?: ReactNode;
   close?: boolean;
+  closeDisabled?: boolean;
   closeVariant?: ButtonVariant;
 }) {
   return (
@@ -56,9 +60,16 @@ export function DialogHeader({
           <Radix.Description className={styles.description}>{description}</Radix.Description>
         )}
       </div>
+      {actions && <div className={styles.headerActions}>{actions}</div>}
       {close && (
         <Radix.Close asChild>
-          <IconButton label="Close" size="sm" variant={closeVariant} className={styles.close}>
+          <IconButton
+            label="Close"
+            size="sm"
+            variant={closeVariant}
+            disabled={closeDisabled}
+            className={styles.close}
+          >
             <X size={16} aria-hidden="true" />
           </IconButton>
         </Radix.Close>
@@ -81,6 +92,7 @@ export type ConfirmFaceProps = {
   title: ReactNode;
   description: ReactNode;
   confirmLabel: string;
+  confirmVariant?: ButtonVariant;
   cancelLabel?: string;
   icon?: ReactNode;
   error?: string;
@@ -94,6 +106,7 @@ export function ConfirmFace({
   title,
   description,
   confirmLabel,
+  confirmVariant = 'danger',
   cancelLabel = 'Cancel',
   icon = <Trash2 size={18} aria-hidden="true" />,
   error,
@@ -127,7 +140,7 @@ export function ConfirmFace({
         {hold ? (
           <HoldButton {...hold} label={confirmLabel} onConfirm={() => onConfirm?.()} />
         ) : (
-          <Button variant="danger" loading={loading} onClick={() => void onConfirm?.()}>
+          <Button variant={confirmVariant} loading={loading} onClick={() => void onConfirm?.()}>
             {confirmLabel}
           </Button>
         )}
@@ -140,10 +153,12 @@ export function ConfirmDialog({
   open,
   onOpenChange,
   onConfirm,
+  onCloseAutoFocus,
   ...face
 }: Omit<ConfirmFaceProps, 'error' | 'loading' | 'onConfirm' | 'cancelRef'> & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   onConfirm: () => void | Promise<void>;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
@@ -177,6 +192,7 @@ export function ConfirmDialog({
       <DialogContent
         role="alertdialog"
         onInteractOutside={(event) => event.preventDefault()}
+        onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus();

@@ -26,7 +26,7 @@ import { CopyButton } from '../../../components/ds/copy-button';
 import { HoldButton } from '../../../components/ds/hold-button';
 import { Magnetic } from '../../../components/ds/motion';
 import { SplitButton, type SplitOption } from '../../../components/ds/split-button';
-import { Tooltip, TooltipProvider } from '../../../components/ds/tooltip';
+import { Tooltip } from '../../../components/ds/tooltip';
 import { Specimen, State } from '../specimen';
 import styles from './actions.module.css';
 
@@ -122,7 +122,7 @@ function SplitExample({ variant }: { variant?: ButtonVariant }) {
 
 export default function Actions() {
   return (
-    <TooltipProvider>
+    <>
       <Specimen
         title="Variants"
         description="One main button per view. The others step back."
@@ -506,6 +506,6 @@ export default function Actions() {
           </div>
         </div>
       </Specimen>
-    </TooltipProvider>
+    </>
   );
 }

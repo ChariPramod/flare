@@ -327,9 +327,26 @@ export default function Charts() {
             labels={days}
             titles={dayTitles}
             series={[
-              { key: 'delivered', name: 'Delivered', values: data.delivered },
-              { key: 'bounced', name: 'Bounced', color: 'amber', values: data.bounced },
-              { key: 'failed', name: 'Failed', color: 'red', values: data.failed },
+              {
+                key: 'delivered',
+                name: 'Delivered',
+                values: data.delivered,
+                total: formatNumber(data.sumOf(data.delivered)),
+              },
+              {
+                key: 'bounced',
+                name: 'Bounced',
+                color: 'amber',
+                values: data.bounced,
+                total: formatNumber(data.sumOf(data.bounced)),
+              },
+              {
+                key: 'failed',
+                name: 'Failed',
+                color: 'red',
+                values: data.failed,
+                total: formatNumber(data.sumOf(data.failed)),
+              },
             ]}
           />
         </Card>
@@ -488,6 +505,20 @@ export default function Charts() {
               />
             </Card>
           </div>
+          <Card>
+            <HeatGrid
+              size="lg"
+              name="Busiest hours"
+              summary="The large size fills a wide card."
+              unit="Sent"
+              corner="Day"
+              rows={data.weekdays}
+              columns={data.hours}
+              ticks={[0, 6, 12, 18, 23].map((column) => ({ column, text: data.hours[column]! }))}
+              title={data.weekTitle}
+              values={data.week}
+            />
+          </Card>
           <Card>
             <HeatGrid
               name="Forty weeks of sending"

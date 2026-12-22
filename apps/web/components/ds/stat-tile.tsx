@@ -28,10 +28,12 @@ export type StatTileProps = {
 export function ChangeChip({
   change,
   goodWhen = 'up',
+  unit = '%',
   className = '',
 }: {
   change: number;
   goodWhen?: 'up' | 'down';
+  unit?: string;
   className?: string;
 }) {
   const size = Math.abs(change);
@@ -45,7 +47,8 @@ export function ChangeChip({
       className={className}
     >
       <span className="visually-hidden">{flat ? 'No change' : up ? 'Up' : 'Down'} </span>
-      {formatNumber(size, size < 100 ? 1 : 0)}%
+      {formatNumber(size, size < 100 ? 1 : 0)}
+      {unit}
     </Badge>
   );
 }

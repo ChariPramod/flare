@@ -104,14 +104,24 @@ export function tooltipPlace(
   return { left: Math.round(clamp(left, low, Math.max(low, high - size))), side: next };
 }
 
-export function heatCell(width: number, columns: number, cell: number, gap: number) {
-  const fits = Math.floor((width + gap) / columns);
+export function heatCell(width: number, columns: number, cell: number, gap: number, fill = false) {
+  const pitch = (width + gap) / columns;
+  const fits = Math.floor(pitch);
+  if (fill && fits > cell + gap) return { cell: fits - gap, gap: pitch - fits + gap };
   if (fits >= cell + gap) return { cell, gap };
-  return fits >= 8 ? { cell: fits - 2, gap: 2 } : { cell, gap };
+  const room = fits >= 16 ? gap : 2;
+  return fits >= 8 ? { cell: fits - room, gap: room } : { cell, gap };
 }
 
-export function heatLevel(value: number, max: number) {
-  return max > 0 ? clamp(Math.round((value / max) * 4), 0, 4) : 0;
+export function heatSteps(values: number[]) {
+  const busy = values.filter((value) => value > 0).sort((a, b) => a - b);
+  const at = (share: number) => busy[Math.floor((busy.length - 1) * share)] ?? 0;
+  return [at(0.25), at(0.5), at(0.75), at(1)];
+}
+
+export function heatLevel(value: number, steps: number[]) {
+  if (value <= 0) return 0;
+  return value >= steps[3]! ? 4 : 1 + steps.slice(0, 3).filter((step) => value > step).length;
 }
 
 export function funnelPath(heights: number[], width: number, middle: number, extra = 0): string {

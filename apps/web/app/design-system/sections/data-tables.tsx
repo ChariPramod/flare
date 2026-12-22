@@ -230,6 +230,40 @@ function Waiting() {
   );
 }
 
+function Arriving() {
+  const [count, setCount] = useState(2);
+  const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
+  const rows = contacts.slice(contacts.length - count);
+  return (
+    <div className={styles.rising}>
+      <Contacts rows={rows} columns={wideColumns} arrived={arrived} />
+      <div className={styles.controls}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={count === contacts.length}
+          onClick={() => {
+            setArrived(new Set([contacts[contacts.length - count - 1]!.id]));
+            setCount(count + 1);
+          }}
+        >
+          Next row arrives
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setArrived(new Set());
+            setCount(2);
+          }}
+        >
+          Start again
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function RisingBar() {
   const [count, setCount] = useState(3);
   return (
@@ -343,6 +377,15 @@ export function DataTables() {
         replay
       >
         <Waiting />
+      </Specimen>
+      <Specimen
+        title="Rows that arrive"
+        description="A row that came with the last refresh is tinted once, then rests."
+        motion="tint 1200ms ease-in-out"
+        layout="block"
+        replay
+      >
+        <Arriving />
       </Specimen>
       <Specimen
         title="Empty table"

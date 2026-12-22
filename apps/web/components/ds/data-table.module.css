@@ -215,6 +215,14 @@
 .row[data-opens] {
   cursor: pointer;
 }
+.row[data-live='arrived'] .cell {
+  animation: arrive calc(1200ms * var(--motion-scale)) var(--ease-in-out);
+}
+@keyframes arrive {
+  from {
+    background-color: var(--color-sage-soft);
+  }
+}
 .row[data-selected] {
   --row-fill: var(--color-selected);
 }
@@ -479,16 +487,18 @@ tbody[data-shown] .row:has(.shape) {
   }
 }
 @container (max-width: 640px) {
-  .table {
-    --first: 168px;
-  }
   .scroller {
-    scroll-padding-inline-start: calc(var(--check) + 168px);
+    --first: 220px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .refresh::before {
     width: 100%;
     opacity: 0.4;
+  }
+}
+@container (max-width: 440px) {
+  .scroller {
+    --first: 168px;
   }
 }

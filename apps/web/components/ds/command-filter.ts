@@ -7,6 +7,7 @@ export type CommandEntry = {
   keywords?: string;
   icon?: ReactNode;
   shortcut?: string;
+  note?: string;
   blocked?: string;
 };
 export type CommandGroup = { heading: string; items: CommandEntry[] };

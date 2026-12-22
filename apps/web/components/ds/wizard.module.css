@@ -214,8 +214,18 @@
   .problem {
     padding-inline: var(--spacing-4);
   }
+  .content [data-slot='field-row'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .footer {
+    flex-wrap: wrap;
+    justify-content: space-between;
     padding-inline: var(--spacing-4);
+  }
+  .note {
+    order: -1;
+    flex-basis: 100%;
+    justify-content: flex-start;
   }
   .item.item {
     grid-template-columns: minmax(0, 1fr) auto;

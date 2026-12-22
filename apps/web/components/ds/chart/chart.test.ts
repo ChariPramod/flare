@@ -17,6 +17,7 @@ import {
   funnelPath,
   heatCell,
   heatLevel,
+  heatSteps,
   labelStep,
   niceTicks,
   resample,
@@ -87,10 +88,12 @@ describe('scales', () => {
     expect(spread(1, 100)).toEqual([50]);
   });
   it('steps heat from empty to full', () => {
-    expect([0, 12, 13, 40, 87, 88, 100].map((value) => heatLevel(value, 100))).toEqual([
-      0, 0, 1, 2, 3, 4, 4,
+    const steps = heatSteps([0, 0, 2, 4, 6, 8, 155]);
+    expect([0, 2, 4, 6, 8, 155].map((value) => heatLevel(value, steps))).toEqual([
+      0, 1, 1, 2, 3, 4,
     ]);
-    expect(heatLevel(3, 0)).toBe(0);
+    expect(heatLevel(232, heatSteps([0, 232]))).toBe(4);
+    expect(heatLevel(0, heatSteps([]))).toBe(0);
   });
 
   it('shrinks the squares before it drops a column', () => {
@@ -98,6 +101,7 @@ describe('scales', () => {
     expect(heatCell(248, 24, 12, 3)).toEqual({ cell: 8, gap: 2 });
     expect(heatCell(248, 40, 12, 3)).toEqual({ cell: 12, gap: 3 });
     expect(heatCell(190, 24, 6, 2)).toEqual({ cell: 6, gap: 2 });
+    expect(heatCell(256, 24, 6, 2, true)).toEqual({ cell: 8, gap: 2.75 });
   });
 });
 

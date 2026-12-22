@@ -82,6 +82,16 @@
   line-height: var(--leading-stat);
   letter-spacing: var(--tracking-stat);
 }
+.pickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-4);
+  margin-left: auto;
+}
+.pickers .legend {
+  margin: 0;
+}
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -119,6 +129,13 @@
   background: var(--series);
   box-shadow: inset 0 0 0 1.5px var(--series);
   transition: background-color var(--duration-2) var(--ease-soft);
+}
+.legendItem b {
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0;
 }
 .legendItem[aria-pressed='false'] {
   color: var(--color-muted);

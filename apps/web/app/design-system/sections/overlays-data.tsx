@@ -24,7 +24,13 @@ export const commands: CommandGroup[] = [
   {
     heading: 'Pages',
     items: [
-      { id: 'home', title: 'Home', hint: 'Your next steps', icon: <House /> },
+      {
+        id: 'home',
+        title: 'Home',
+        hint: 'Your next steps',
+        note: 'Current',
+        icon: <House />,
+      },
       {
         id: 'campaigns',
         title: 'Campaigns',
