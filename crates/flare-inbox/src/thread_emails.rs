@@ -11,6 +11,7 @@ use flare_core::{
     db::Tx,
     page::{Cursor, PageQuery},
 };
+use flare_delivery::events::public_event;
 use futures::{StreamExt, TryStreamExt, stream};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -50,6 +51,7 @@ pub struct File {
 pub struct Source {
     pub content: Body,
     pub files: Vec<File>,
+    pub last_event: Option<String>,
 }
 
 pub enum Body {
@@ -107,13 +109,18 @@ pub async fn source(tx: &mut Tx, email: &Email) -> sqlx::Result<Source> {
                     size: Some(i64::from(file.size)),
                 })
                 .collect(),
+            last_event: None,
         });
     }
-    let request: Option<Value> = sqlx::query_scalar("select request from messages where id = $1")
-        .bind(email.id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let request = request.unwrap_or_default();
+    let sent: Option<(Value, String, Option<String>)> =
+        sqlx::query_as("select request, status, last_event from messages where id = $1")
+            .bind(email.id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let last_event = sent
+        .as_ref()
+        .map(|(_, status, last_event)| public_event(status, last_event.as_deref()).to_owned());
+    let request = sent.map(|(request, ..)| request).unwrap_or_default();
     let text = |field: &str| request[field].as_str().unwrap_or_default().to_owned();
     Ok(Source {
         content: Body::Sent(Content {
@@ -132,6 +139,7 @@ pub async fn source(tx: &mut Tx, email: &Email) -> sqlx::Result<Source> {
                 size: file["size"].as_i64(),
             })
             .collect(),
+        last_event,
     })
 }
 
@@ -149,6 +157,8 @@ pub async fn content(app: &App, body: Body) -> Result<Content> {
 pub async fn full(app: &App, email: Email, source: Source) -> Result<Value> {
     let content = content(app, source.content).await?;
     let mut view = email.view(&source.files);
+    view["email_id"] = json!(source.last_event.as_ref().map(|_| email.id));
+    view["last_event"] = source.last_event.into();
     view["html"] = content.html().into();
     view["text"] = content.text().into();
     view["reply_text"] = content.reply_text().into();

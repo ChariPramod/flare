@@ -497,3 +497,14 @@ pub(crate) async fn emit_all(
     .await?;
     Ok(())
 }
+
+pub fn public_event<'a>(status: &'a str, last_event: Option<&'a str>) -> &'a str {
+    match status {
+        "canceled" | "failed" | "suppressed" | "bounced" | "complained" => status,
+        "held" => "queued",
+        _ => match last_event.unwrap_or(status) {
+            "held" => "queued",
+            event => event,
+        },
+    }
+}

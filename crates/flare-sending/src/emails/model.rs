@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use flare_core::{ApiError, Principal, Result, db::Tx};
+use flare_delivery::events::public_event;
 use flare_mail::address::domain_of;
 use serde::Serialize;
 use serde_json::Value;
@@ -65,17 +66,6 @@ fn optional(request: &Value, field: &str) -> Option<Vec<String>> {
 
 pub fn message_id(id: Uuid, envelope_from: &str) -> String {
     format!("<{id}@{}>", domain_of(envelope_from))
-}
-
-pub fn public_event<'a>(status: &'a str, last_event: Option<&'a str>) -> &'a str {
-    match status {
-        "canceled" | "failed" | "suppressed" | "bounced" | "complained" => status,
-        "held" => "queued",
-        _ => match last_event.unwrap_or(status) {
-            "held" => "queued",
-            event => event,
-        },
-    }
 }
 
 impl From<Row> for Summary {

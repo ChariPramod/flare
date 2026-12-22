@@ -11,11 +11,16 @@ pub async fn purge(app: &App, ids: &[Uuid]) -> Result<u64> {
     let mut tx = app.db.begin().await?;
     let purged: Vec<(Option<String>, Vec<String>)> = sqlx::query_as(
         "with doomed as (
-            select id, mime_key, array(select file->>'key' from jsonb_array_elements(
+            select id, org_id, environment_id, envelope_from, mime_key, array(select file->>'key' from jsonb_array_elements(
                 case jsonb_typeof(request->'attachments') when 'array' then request->'attachments' else '[]' end
              ) as file where file ? 'key') as files
             from messages where id = any($1) and content_purged_at is null and delivery_finished_at is not null
             for update skip locked
+         ), emptied as (
+            update inbox_emails e set snippet = '' from doomed d
+            join inboxes i on i.org_id = d.org_id and i.environment_id = d.environment_id
+                and i.email_address = d.envelope_from
+            where e.inbox_id = i.id and e.id = d.id
          )
          update messages m set mime_key = null, content_purged_at = now(),
             request = m.request || '{\"html\": null, \"text\": null, \"attachments\": []}'

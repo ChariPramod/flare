@@ -1,5 +1,7 @@
 mod abuse;
 mod agent;
+mod assistant;
+mod conversations;
 mod dmarc;
 mod drafts;
 mod isolation;

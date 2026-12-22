@@ -2,6 +2,7 @@ mod accept;
 mod agent;
 mod authentication;
 mod compose;
+mod draft_files;
 mod drafts;
 mod events;
 mod files;
@@ -12,6 +13,7 @@ mod labels;
 mod limits;
 mod message;
 mod outgoing;
+mod people;
 mod process;
 pub mod receive;
 mod received;
@@ -21,7 +23,9 @@ mod retry;
 mod routing;
 mod rule_test;
 mod rules;
+mod search;
 mod simulate;
+mod snippets;
 mod thread_emails;
 mod threading;
 mod threads;
@@ -124,6 +128,14 @@ fn inbox_routes() -> Router<App> {
                 .delete(drafts::remove),
         )
         .route("/{inbox}/drafts/{draft}/send", post(drafts::send))
+        .route(
+            "/{inbox}/drafts/{draft}/attachments",
+            post(draft_files::add),
+        )
+        .route(
+            "/{inbox}/drafts/{draft}/attachments/{attachment}",
+            get(draft_files::get).delete(draft_files::remove),
+        )
 }
 
 pub fn public_router() -> Router<App> {
@@ -138,5 +150,6 @@ pub fn jobs(_app: &App) -> Vec<Job> {
         forward::job(),
         Job::new("inbox.outgoing", Duration::from_secs(1), outgoing::run),
         threads::purge_job(),
+        snippets::job(),
     ]
 }

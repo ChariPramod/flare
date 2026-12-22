@@ -1,6 +1,6 @@
 use crate::{
     events::{self, Source},
-    outgoing,
+    outgoing, reply_text,
     thread_emails::Email,
 };
 use chrono::{DateTime, Utc};
@@ -113,7 +113,7 @@ pub async fn file(
         Placement::Matching => find_thread(tx, tenant, inbox_id, &email).await?,
     };
     let existing = match found {
-        Some(id) if revive(tx, tenant, inbox_id, id, &email).await? => Some(id),
+        Some(id) if revive(tx, tenant, inbox_id, id, source, &email).await? => Some(id),
         _ => None,
     };
     let thread_id = match existing {
@@ -235,18 +235,21 @@ async fn revive(
     tenant: Tenant,
     inbox_id: Uuid,
     thread_id: Uuid,
+    source: Source,
     email: &NewEmail,
 ) -> sqlx::Result<bool> {
     let inbound = email.direction == Direction::Inbound;
     let folder: Option<String> = sqlx::query_scalar(
         "update inbox_threads set last_activity_at = greatest(last_activity_at, $2),
             claim_id = case when $3 then null else claim_id end,
-            claimed_until = case when $3 then null else claimed_until end
+            claimed_until = case when $3 then null else claimed_until end,
+            claim_touched = claim_touched or $4
          where id = $1 returning folder",
     )
     .bind(thread_id)
     .bind(email.at)
     .bind(inbound)
+    .bind(!inbound && source == Source::System)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(folder) = folder else {
@@ -287,10 +290,10 @@ async fn insert(
     sqlx::query_as(
         "insert into inbox_emails(inbox_id, id, org_id, environment_id, thread_id, direction, sender,
             to_addresses, cc_addresses, bcc_addresses, reply_to_addresses, participants, subject,
-            message_id, has_attachment, read, received_at, search)
+            message_id, has_attachment, read, received_at, snippet, search)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-            setweight(to_tsvector('simple', $18), 'A') || setweight(to_tsvector('simple', $19), 'B')
-                || to_tsvector('simple', $20))
+            $18, setweight(to_tsvector('simple', $19), 'A') || setweight(to_tsvector('simple', $20), 'B')
+                || to_tsvector('simple', $21))
          returning inbox_id, id, thread_id, direction, sender, to_addresses, cc_addresses, bcc_addresses,
             reply_to_addresses, subject, message_id, read, received_at",
     )
@@ -311,6 +314,7 @@ async fn insert(
     .bind(!email.filenames.is_empty())
     .bind(email.direction == Direction::Outbound)
     .bind(email.at)
+    .bind(reply_text::snippet(Some(&email.text), None))
     .bind(searchable(&[email.subject.as_deref().unwrap_or_default()]))
     .bind(searchable(&[people, filenames].concat()))
     .bind(searchable(&[&email.text]))
