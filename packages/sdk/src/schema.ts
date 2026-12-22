@@ -7966,9 +7966,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
+                    "application/json": ({
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                    } & {
                         [key: string]: unknown;
-                    }[];
+                    })[];
                 };
             };
             /** @description Request failed */
@@ -8124,6 +8140,21 @@ export interface operations {
                     /** @enum {string|null} */
                     winner_metric?: "open" | "click" | null;
                     decide_after_seconds?: number | null;
+                    /**
+                     * @description Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.
+                     * @example {
+                     *       "source": "newsletter",
+                     *       "medium": "email",
+                     *       "campaign": "spring"
+                     *     }
+                     */
+                    utm?: {
+                        source?: string;
+                        medium?: string;
+                        campaign?: string;
+                        term?: string;
+                        content?: string;
+                    } | null;
                 };
             };
         };
@@ -8140,6 +8171,22 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -8274,6 +8321,22 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -8433,6 +8496,21 @@ export interface operations {
                     decide_after_seconds?: number | null;
                     /** Format: date-time */
                     updated_at?: string;
+                    /**
+                     * @description Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.
+                     * @example {
+                     *       "source": "newsletter",
+                     *       "medium": "email",
+                     *       "campaign": "spring"
+                     *     }
+                     */
+                    utm?: {
+                        source?: string;
+                        medium?: string;
+                        campaign?: string;
+                        term?: string;
+                        content?: string;
+                    } | null;
                 };
             };
         };
@@ -8449,6 +8527,22 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -9060,8 +9154,19 @@ export interface operations {
         };
         requestBody: {
             content: {
+                /**
+                 * @example {
+                 *       "scheduled_at": "2027-03-01T09:00:00Z",
+                 *       "allow_blocked": true
+                 *     }
+                 */
                 "application/json": {
                     scheduled_at?: string;
+                    /**
+                     * @description Schedule it even when the checks block it. A 409 `campaign_not_ready` lists them.
+                     * @default false
+                     */
+                    allow_blocked?: boolean;
                 };
             };
         };
@@ -9122,14 +9227,44 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Request failed */
+            /** @description The campaign is not ready: `checks` says what blocks it. Or its status does not allow scheduling. */
             409: {
                 headers: {
                     "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    /**
+                     * @example {
+                     *       "statusCode": 409,
+                     *       "name": "campaign_not_ready",
+                     *       "message": "This broadcast is not ready to send. Nobody would receive this broadcast.",
+                     *       "hint": "Fix the `checks`, or send `allow_blocked: true` to send it anyway.",
+                     *       "checks": [
+                     *         {
+                     *           "id": "empty_audience",
+                     *           "severity": "high",
+                     *           "title": "Nobody would receive this broadcast.",
+                     *           "detail": "Nobody would receive this broadcast.",
+                     *           "fix": "Add contacts to the segment or choose another one."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        statusCode: number;
+                        /** @enum {string} */
+                        name: "campaign_not_ready";
+                        message: string;
+                        hint: string;
+                        checks: {
+                            id: string;
+                            severity: string;
+                            title: string;
+                            detail: string;
+                            fix: string;
+                        }[];
+                    } | components["schemas"]["Error"];
                 };
             };
             /** @description Request failed */
@@ -10142,6 +10277,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        user?: {
+                            /** @description May open the staff console. It does not say that the person is signed in to it. */
+                            staff: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    } & {
                         [key: string]: unknown;
                     };
                 };
