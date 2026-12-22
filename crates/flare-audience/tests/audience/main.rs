@@ -1,6 +1,7 @@
 mod activity;
 mod batch;
 mod broadcasts;
+mod campaign_list;
 mod campaigns;
 mod contacts;
 mod content;

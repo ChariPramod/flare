@@ -1,7 +1,10 @@
+mod campaign;
 pub mod inspect;
 mod list;
 mod trial;
 mod usage;
+
+pub use campaign::remove_unused;
 
 use crate::{audit, authors::Authors, input};
 use anyhow::Context;
@@ -29,6 +32,13 @@ use sqlx::{QueryBuilder, types::Json as Stored};
 use std::collections::{BTreeSet, HashSet};
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
+
+macro_rules! hidden {
+    () => {
+        "'^campaign-[0-9a-f-]{36}$'"
+    };
+}
+pub(crate) use hidden;
 
 const MAX_VARIABLES: usize = 50;
 const MAX_NOTE: usize = 200;
@@ -237,10 +247,13 @@ struct Template {
     published_at: Option<DateTime<Utc>>,
 }
 
-const TEMPLATES: &str = "select id, name, identifier, former_identifier, archived, current_version, draft, created_at, updated_at,
+const TEMPLATES: &str = concat!(
+    "select id, name, identifier, former_identifier, archived, current_version, draft, created_at, updated_at,
         (select v.created_at from template_versions v
             where v.template_id = email_templates.id and v.version = email_templates.current_version) as published_at
-     from email_templates where identifier !~ '^campaign-[0-9a-f-]{36}$'";
+     from email_templates where identifier !~ ",
+    hidden!()
+);
 
 impl Template {
     fn alias(&self) -> Option<&str> {

@@ -380,7 +380,7 @@ async fn create(
         }),
     )
     .await?;
-    let created = load(&mut tx, id).await?;
+    let created = load(&mut tx, id, Shown::Active).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(issued(&created, &token)?)))
 }
@@ -392,9 +392,12 @@ fn issued(key: &ApiKey, token: &str) -> Result<Value> {
     Ok(body)
 }
 
-async fn load(tx: &mut Tx, id: Uuid) -> Result<ApiKey> {
+async fn load(tx: &mut Tx, id: Uuid, shown: Shown) -> Result<ApiKey> {
     let mut query = QueryBuilder::new(SELECT);
-    query.push("revoked_at is null and id = ").push_bind(id);
+    query
+        .push(shown.condition())
+        .push(" and id = ")
+        .push_bind(id);
     query
         .build_query_as()
         .fetch_optional(&mut **tx)
@@ -426,7 +429,7 @@ async fn list(
 async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     principal.require_key_management()?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let key = load(&mut tx, id).await?;
+    let key = load(&mut tx, id, Shown::All).await?;
     tx.commit().await?;
     let mut body = serde_json::to_value(key)?;
     body["object"] = "api_key".into();
@@ -482,7 +485,7 @@ async fn update(
                 then 'restricted:' || replace(token_hash, 'restricted:', '')
                 else replace(token_hash, 'restricted:', '')
             end
-         where id = $1 and revoked_at is null",
+         where id = $1 and revoked_at is null and (expires_at is null or expires_at > now())",
     )
     .bind(id)
     .bind(&name)
@@ -512,12 +515,14 @@ async fn update(
 async fn revoke(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
     principal.require_key_management()?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let revoked =
-        sqlx::query("update api_keys set revoked_at = now() where id = $1 and revoked_at is null")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
+    let revoked = sqlx::query(
+        "update api_keys set revoked_at = now()
+         where id = $1 and revoked_at is null and (expires_at is null or expires_at > now())",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     if revoked == 0 {
         return Err(ApiError::not_found("API key"));
     }
@@ -553,7 +558,7 @@ async fn rotate(
             })?,
     };
     let mut tx = app.tenant(principal.tenant).await?;
-    let current = load(&mut tx, id).await?;
+    let current = load(&mut tx, id, Shown::Active).await?;
     let (replaced, bound, publishes): (bool, bool, bool) = sqlx::query_as(
         "select replaced_by is not null, mail_traffic_class is not null or critical_sending, allow_publish
          from api_keys where id = $1 for update",
@@ -619,7 +624,7 @@ async fn rotate(
         json!({"replaced_by": new_id}),
     )
     .await?;
-    let created = load(&mut tx, new_id).await?;
+    let created = load(&mut tx, new_id, Shown::Active).await?;
     tx.commit().await?;
     let mut body = issued(&created, &key.token)?;
     body["previous"] = json!({"id": id, "expires_at": previous_expires_at});
@@ -717,7 +722,7 @@ async fn create_v1(
     let (id, token) = insert(&mut tx, &principal, &new).await?;
     let detail = json!({"allow_publish": new.allow_publish});
     audit::record(&mut tx, &principal, "api_key.created", id, detail).await?;
-    let created = load(&mut tx, id).await?;
+    let created = load(&mut tx, id, Shown::Active).await?;
     tx.commit().await?;
     let body = json!({
         "id": id,

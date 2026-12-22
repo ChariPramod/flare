@@ -198,7 +198,13 @@ async fn rotation_overlaps_and_then_the_old_key_expires() {
         .await
         .expect(200);
     api.run_job("revoke-expired-keys").await;
-    api.call_as_session("GET", &path(&key), None)
+    let ended = api
+        .call_as_session("GET", &path(&key), None)
+        .await
+        .expect(200);
+    assert_eq!(ended["status"], "expired");
+    assert_eq!(ended["replaced_by"], rotated["id"]);
+    api.call_as_session("POST", &rotate, Some(json!({})))
         .await
         .expect(404);
     api.call_as_session(
@@ -702,4 +708,73 @@ async fn old_keys_say_whether_they_were_revoked_or_expired() {
         .await
         .expect(200);
     assert_eq!(foreign["data"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_ended_key_can_be_read_but_not_changed() {
+    let api = Api::new().await;
+    for name in ["Revoked", "Lapsed"] {
+        created(&api, json!({"name": name})).await;
+    }
+    let listed = api.call_as_session("GET", CREATE, None).await.expect(200);
+    let (revoked, lapsed) = (path(row(&listed, "Revoked")), path(row(&listed, "Lapsed")));
+    api.call_as_session("DELETE", &revoked, None)
+        .await
+        .expect(200);
+    api.execute("update api_keys set expires_at = '2026-01-03T00:00:00Z' where name = 'Lapsed'")
+        .await;
+    api.execute(
+        "insert into request_logs(id, org_id, environment_id, key_id, method, path, status, latency_ms, request_body, response_body)
+         select gen_random_uuid(), org_id, environment_id, id, 'POST', '/emails', 403, 1, '{}', '{\"message\": \"Not allowed.\"}'
+         from api_keys where name in ('Revoked', 'Lapsed')",
+    )
+    .await;
+    let all = api
+        .call_as_session("GET", "/api-keys?status=all", None)
+        .await
+        .expect(200);
+    for (name, path, status) in [
+        ("Revoked", &revoked, "revoked"),
+        ("Lapsed", &lapsed, "expired"),
+    ] {
+        let mut found = api.call_as_session("GET", path, None).await.expect(200);
+        assert_eq!(found["status"], status);
+        assert!(found["revoked_at"].is_string());
+        assert_eq!(found["object"], "api_key");
+        found.as_object_mut().unwrap().remove("object");
+        assert_eq!(&found, row(&all, name));
+        let used = format!("{path}/usage");
+        let usage = api.call_as_session("GET", &used, None).await.expect(200);
+        assert_eq!(
+            (
+                &usage["name"],
+                &usage["requests"],
+                &usage["last_error"]["message"]
+            ),
+            (&json!(name), &json!(1), &json!("Not allowed."))
+        );
+        let rotate = format!("{path}/rotate");
+        for (method, path, body) in [
+            ("PATCH", path, Some(json!({"name": "Back"}))),
+            ("POST", &rotate, Some(json!({}))),
+            ("DELETE", path, None),
+        ] {
+            api.call_as_session(method, path, body).await.expect(404);
+        }
+    }
+    let viewer = api.as_role("viewer").await;
+    api.call_in(&viewer, "GET", &revoked, None, &[])
+        .await
+        .expect(403);
+    let stranger = api.stranger().await;
+    api.execute("update api_keys set can_manage_keys = true where revoked_at is null and permission = 'full_access'")
+        .await;
+    for path in [&revoked, &format!("{lapsed}/usage")] {
+        api.call_as(&stranger.key, "GET", path, None)
+            .await
+            .expect(404);
+    }
+    api.call_as_session("GET", "/api-keys/mine", None)
+        .await
+        .expect(422);
 }

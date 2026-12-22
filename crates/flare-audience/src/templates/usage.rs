@@ -76,8 +76,8 @@ pub struct Uses {
 }
 
 impl Uses {
-    async fn load(tx: &mut Tx, template: &Template) -> Result<Self> {
-        let wanted = json!({"id": template.id, "alias": template.identifier});
+    pub async fn load(tx: &mut Tx, id: Uuid, identifier: &str) -> Result<Self> {
+        let wanted = json!({"id": id, "alias": identifier});
         let mut found = Vec::with_capacity(3);
         for query in [CAMPAIGNS, AUTOMATIONS, WORKFLOWS] {
             found.push(
@@ -96,8 +96,12 @@ impl Uses {
         })
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.campaigns.is_empty() && self.automations.is_empty() && self.workflows.is_empty()
+    }
+
     pub async fn require_none_active(tx: &mut Tx, template: &Template) -> Result<()> {
-        let uses = Self::load(tx, template).await?;
+        let uses = Self::load(tx, template.id, &template.identifier).await?;
         let mut names: Vec<String> = [
             ("campaign", uses.campaigns),
             ("automation", uses.automations),
@@ -138,7 +142,7 @@ pub async fn usage(
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     let template = find(&mut tx, &template).await?;
-    let uses = Uses::load(&mut tx, &template).await?;
+    let uses = Uses::load(&mut tx, template.id, &template.identifier).await?;
     let results = last_month(&mut tx, template.id).await?;
     tx.commit().await?;
     Ok(Json(json!({

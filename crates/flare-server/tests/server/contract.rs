@@ -650,6 +650,8 @@ async fn keys_suppressions_and_settings(api: &mut Api) {
     api.get("/api-keys/{id}", &[&id(&rotated)]).await;
     api.call("DELETE /api-keys/{id}", &[&id(&rotated)], Value::Null)
         .await;
+    api.get("/api-keys/{id}", &[&id(&rotated)]).await;
+    api.get("/api-keys/{id}/usage", &[&id(&rotated)]).await;
     api.get("/api-keys?status=revoked", &[]).await;
     api.get("/api-keys?status=all&limit=50", &[]).await;
 
@@ -1033,6 +1035,13 @@ async fn broadcasts(api: &mut Api) {
     api.get("/broadcasts/{id}/clicked-links?limit=5", &[&broadcast])
         .await;
     api.get("/broadcasts?include=results", &[]).await;
+    api.get(
+        "/broadcasts?status=sent,failed&include=results,total,statuses&sort=open_rate&order=asc",
+        &[],
+    )
+    .await;
+    api.get("/broadcasts?segment_id=all&sort=date&include=statuses", &[])
+        .await;
     api.get("/contacts/{contact}/activity", &["ann@example.org"])
         .await;
     api.get("/broadcasts/{id}/statistics", &[&broadcast]).await;
@@ -1119,7 +1128,7 @@ async fn automations(api: &mut Api, template: &str) {
     let happened =
         json!({"event": "user.created", "email": "ann@example.org", "payload": {"plan": "pro"}});
     api.call("POST /events/send", &[], happened).await;
-    let runs = "/automations/{id}/runs?status=running";
+    let runs = "/automations/{id}/runs?status=running&q=ann";
     let runs = api
         .until(runs, &[&automation], |body| body["data"] != json!([]))
         .await;

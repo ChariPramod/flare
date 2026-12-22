@@ -877,3 +877,104 @@ async fn a_blocked_campaign_is_only_scheduled_on_purpose() {
     let found = app.get(&format!("/v1/broadcasts/{gone}")).await;
     assert_eq!(found["status"], "draft");
 }
+
+#[tokio::test]
+async fn a_deleted_draft_takes_its_hidden_template_with_it() {
+    let app = Audience::new().await;
+    let left = async || {
+        let templates = count(&app, "email_templates").await;
+        (templates, count(&app, "template_versions").await)
+    };
+    let remove = async |id: Uuid, status: u16| {
+        app.request("DELETE", &format!("/broadcasts/{id}"), None, status)
+            .await
+    };
+    let news = app.segment("News").await;
+    app.people(news, 1).await;
+    let saved = app
+        .request(
+            "POST",
+            "/v1/templates",
+            Some(json!({"name": "Saved", "identifier": "saved", "content": content()})),
+            201,
+        )
+        .await;
+    let uses = |template: &Value| json!({"name": "Uses", "sender": "News <news@example.com>", "template_id": template, "template_version": 1});
+
+    let own = campaign(&app, json!({"list_id": news})).await;
+    let root = app.broadcast(news, json!({})).await;
+    let edit = json!({"html": "<p>Again</p>"});
+    app.request("PATCH", &format!("/broadcasts/{root}"), Some(edit), 200)
+        .await;
+    assert_eq!(left().await, (3, 4));
+    for path in ["/v1/templates", "/templates"] {
+        let listed = app.get(path).await;
+        let rows = listed.get("data").unwrap_or(&listed).as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{path}");
+        assert_eq!(rows[0]["id"], saved["id"]);
+    }
+    assert_eq!(app.get("/templates?archived=true").await["data"], json!([]));
+
+    let foreign = app.outsider().await;
+    let path = format!("/broadcasts/{own}");
+    assert_eq!(app.status_with(&foreign, "DELETE", &path, None).await, 404);
+    let viewer = app.viewer().await;
+    assert_eq!(app.status_with(&viewer, "DELETE", &path, None).await, 403);
+    assert_eq!(left().await, (3, 4));
+    remove(root, 200).await;
+    assert_eq!(left().await, (2, 2));
+
+    let hidden = app.get(&format!("/v1{path}")).await["template_id"].clone();
+    let copy = app
+        .request("POST", "/v1/broadcasts", Some(uses(&hidden)), 201)
+        .await;
+    remove(own, 200).await;
+    assert_eq!(left().await, (2, 2));
+    let shown = app
+        .get(&format!("/v1/templates/{}", hidden.as_str().unwrap()))
+        .await;
+    assert_eq!(shown["subject"], "Hello {{first_name}}");
+    remove(id(&copy), 200).await;
+    assert_eq!(left().await, (1, 1));
+
+    let plain = app
+        .request("POST", "/v1/broadcasts", Some(uses(&saved["id"])), 201)
+        .await;
+    remove(id(&plain), 200).await;
+    assert_eq!(left().await, (1, 1));
+
+    let automated = campaign(&app, json!({"list_id": news})).await;
+    sqlx::query(
+        "insert into automations(org_id, environment_id, identifier, name, definition)
+         select org_id, environment_id, 'welcome', 'Welcome', jsonb_build_object('steps', jsonb_build_array(
+            jsonb_build_object('id', 'mail', 'type', 'send_email', 'template_id', template_id, 'template_version', 1)))
+         from broadcasts where id = $1",
+    )
+    .bind(automated)
+    .execute(&app.app.db)
+    .await
+    .unwrap();
+    remove(automated, 200).await;
+    assert_eq!(left().await, (2, 2));
+
+    let sent = app.broadcast(news, json!({})).await;
+    app.post(&format!("/broadcasts/{sent}/send"), json!({}))
+        .await;
+    app.drain().await;
+    remove(sent, 422).await;
+    assert!(app.get(&format!("/broadcasts/{sent}")).await["html"].is_string());
+    assert_eq!(left().await, (3, 3));
+}
+
+#[tokio::test]
+async fn published_versions_cannot_be_deleted_even_by_mistake() {
+    let app = Audience::new().await;
+    let saved = json!({"name": "Saved", "identifier": "saved", "content": content()});
+    app.request("POST", "/v1/templates", Some(saved), 201).await;
+    let mut tx = app.app.tenant(app.tenant()).await.unwrap();
+    let deleted = sqlx::query("delete from template_versions")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(deleted.rows_affected(), 0);
+}

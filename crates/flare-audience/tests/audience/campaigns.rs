@@ -137,6 +137,38 @@ async fn a_follow_up_reaches_only_those_who_did_not_open() {
 }
 
 #[tokio::test]
+async fn the_dashboard_reads_what_a_campaign_follows() {
+    let app = Audience::new().await;
+    let (_, first) = sent_to(&app, 2, json!({"name": "First"})).await;
+    let made = app
+        .post(
+            &format!("/broadcasts/{first}/follow-up"),
+            json!({"when": "not_clicked"}),
+        )
+        .await;
+    let (path, first_path) = (
+        format!("/v1/broadcasts/{}", id(&made)),
+        format!("/v1/broadcasts/{first}"),
+    );
+    let expected = json!({"broadcast_id": first, "when": "not_clicked"});
+    let found = app.get(&path).await;
+    assert_eq!(found["follow_up"], expected);
+    let root = app.get(&path.replace("/v1", "")).await;
+    assert_eq!(root["follow_up"], expected);
+    let original = app.get(&first_path).await;
+    assert_eq!(original.get("follow_up"), Some(&Value::Null));
+    assert!(found.get("follow_up_of").is_none() && found.get("follow_up_when").is_none());
+    let listed = app.get("/v1/broadcasts").await;
+    assert_eq!(listed[0]["follow_up"], expected);
+    assert_eq!(listed[1]["follow_up"], Value::Null);
+    let edit = json!({"name": "Again", "sender": "News <news@example.com>",
+        "template_id": original["template_id"], "template_version": 1, "follow_up": null});
+    app.request("PATCH", &path, Some(edit), 400).await;
+    let stranger = app.outsider().await;
+    assert_eq!(app.status_with(&stranger, "GET", &path, None).await, 404);
+}
+
+#[tokio::test]
 async fn a_follow_up_scheduled_through_v1_drops_people_who_opened_meanwhile() {
     let app = Audience::new().await;
     let (_, first) = sent_to(&app, 3, json!({})).await;
