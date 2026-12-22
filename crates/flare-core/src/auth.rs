@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    client,
+    cause, client,
     crypto::sha256_hex,
     error::{ApiError, Result},
     limiter::Decision,
@@ -245,6 +245,9 @@ fn needs(permission: &str, wanted: &str) -> String {
 #[derive(Clone, Debug)]
 pub struct Sender(pub Principal);
 
+#[derive(Clone, Copy, Debug)]
+pub struct Staff(pub Uuid);
+
 fn is_v1(path: &str) -> bool {
     path.starts_with("/v1/")
 }
@@ -345,10 +348,22 @@ struct KeyRow {
     allowed_ips: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct Claims {
-    sub: Uuid,
-    jti: Uuid,
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Claims {
+    pub sub: Uuid,
+    pub jti: Uuid,
+}
+
+pub fn session_claims(app: &App, token: &str) -> Result<Option<Claims>> {
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.set_issuer(&["flare"]);
+    validation.set_audience(&["flare-dashboard"]);
+    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+    let key =
+        DecodingKey::from_secret(app.config.jwt_secret.as_bytes()).map_err(ApiError::internal)?;
+    Ok(jsonwebtoken::decode::<Claims>(token, &key, &validation)
+        .ok()
+        .map(|decoded| decoded.claims))
 }
 
 pub struct Authenticated {
@@ -552,15 +567,7 @@ async fn authenticate_session(
     headers: &HeaderMap,
     address: Option<IpAddr>,
 ) -> Result<Authenticated> {
-    let mut validation = Validation::new(Algorithm::HS256);
-    validation.set_issuer(&["flare"]);
-    validation.set_audience(&["flare-dashboard"]);
-    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-    let key =
-        DecodingKey::from_secret(app.config.jwt_secret.as_bytes()).map_err(ApiError::internal)?;
-    let claims = jsonwebtoken::decode::<Claims>(token, &key, &validation)
-        .map_err(|_| invalid_session())?
-        .claims;
+    let claims = session_claims(app, token)?.ok_or_else(invalid_session)?;
     let identity = SessionIdentity {
         user_id: claims.sub,
         session_id: claims.jti,
@@ -653,7 +660,7 @@ pub async fn middleware(State(app): State<App>, request: Request, next: Next) ->
     request.extensions_mut().insert(principal.clone());
     request.extensions_mut().insert(decision);
     let mut response = if decision.allowed {
-        next.run(request).await
+        cause::caused_by(cause::of(&principal), next.run(request)).await
     } else {
         let rate_limit = authenticated.rate_limit;
         ApiError::too_many(

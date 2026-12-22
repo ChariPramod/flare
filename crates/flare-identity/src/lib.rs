@@ -5,7 +5,7 @@ mod audit;
 mod audit_logs;
 mod environments;
 pub mod forwarding;
-mod input;
+pub mod input;
 mod invitations;
 pub mod invites;
 pub mod limits;

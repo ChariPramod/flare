@@ -10,7 +10,10 @@ const MAX_DEPTH: usize = 10;
 
 static EMBEDDED: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     [
-        (r"(/preferences/)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "${1}[REDACTED]"),
+        (
+            r"(/preferences/)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+            "${1}[REDACTED]",
+        ),
         (r#"(?i)((?:https?|wss?)://)[^/\s"'<>@]+@"#, "${1}REDACTED@"),
         (
             r"-----BEGIN[^-]*PRIVATE KEY-----[\s\S]*?-----END[^-]*PRIVATE KEY-----",

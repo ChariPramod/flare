@@ -1,4 +1,4 @@
-use crate::app::App;
+use crate::{app::App, counters::JOB_RUNS};
 use futures::{FutureExt, future::BoxFuture};
 use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{sync::Notify, task::JoinSet};
@@ -47,13 +47,17 @@ impl Job {
     }
 
     async fn start(&self, app: &App, stop: CancellationToken) -> anyhow::Result<u64> {
-        match AssertUnwindSafe((self.run)(app.clone(), stop))
+        let result = AssertUnwindSafe((self.run)(app.clone(), stop))
             .catch_unwind()
             .await
-        {
-            Ok(result) => result,
-            Err(_) => Err(anyhow::anyhow!("job panicked")),
-        }
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("job panicked")));
+        let outcome = if result.is_ok() {
+            "completed"
+        } else {
+            "failed"
+        };
+        JOB_RUNS.add(self.name, outcome);
+        result
     }
 
     async fn pause(&self, length: Duration) {
