@@ -99,8 +99,17 @@ test('the tour scrolls the page and never the frame around it', async ({ page, r
   await start(page, request);
   await page.goto(`/domains/${platformIds.domain}?tour=1`);
   await expect(card(page)).toBeVisible();
-  for (let step = 0; step < 4; step++) {
-    await expect(page.locator('[data-slot="tour-ring"]')).toBeInViewport();
+  const steps = [
+    { part: 'records', shown: true },
+    { part: 'actions', shown: true },
+    { part: 'health', shown: true },
+    { part: 'dmarc', shown: false },
+    { part: 'settings', shown: true },
+  ];
+  for (const [index, { part, shown }] of steps.entries()) {
+    await expect(card(page)).toContainText(`${index + 1} of 5`);
+    if (shown) await expect(page.locator(`[data-tour~="domains-${part}"]`)).toBeInViewport();
+    await expect(page.locator('[data-slot="tour-ring"]')).toHaveCount(shown ? 1 : 0);
     expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
     await page.keyboard.press('ArrowRight');
   }
