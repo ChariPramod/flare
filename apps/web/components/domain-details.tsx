@@ -1,9 +1,23 @@
 'use client';
-import Link from 'next/link';
-import { CircleCheck, CircleHelp, CircleX, KeyRound, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CircleCheck, CircleHelp, CircleX, KeyRound, RotateCw, TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
 import { date, useAction, useApi } from '../lib/api';
-import { Badge, Button, ConfirmButton, CopyButton, Empty, ErrorBox, Loading, WithCode } from './ui';
-import styles from './platform.module.css';
+import { Badge, StatusPill, type Tone } from './ds/badge';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { Card } from './ds/card';
+import { CopyButton } from './ds/copy-button';
+import { DataTable, type TableColumn } from './ds/data-table';
+import { ConfirmDialog } from './ds/dialog';
+import { EmptyState } from './ds/empty-state';
+import { KeyValue, KeyValueList } from './ds/key-value-list';
+import { formatNumber } from './ds/motion';
+import { PageSection } from './ds/page-layout';
+import { ProgressRing } from './ds/progress-ring';
+import { SkeletonCard } from './ds/skeleton';
+import { TextLink } from './ds/text-link';
+import { ProblemBanner, WithCode, words } from './sending-parts';
+import styles from './sending.module.css';
 
 type DnsRecord = {
   record: string;
@@ -46,19 +60,36 @@ type Health = {
     complaint_rate: number;
   };
 };
-
-const recordStatus: Record<string, [string, string]> = {
-  not_started: ['Not checked', 'neutral'],
-  pending: ['Pending', 'pending'],
-  verified: ['Verified', 'verified'],
-  failed: ['Failed', 'failed'],
-  temporary_failure: ['Could not check', 'pending'],
+export type RecordRow = {
+  id: string;
+  type: string;
+  purpose: string;
+  name: string;
+  value: string;
+  status: { label: string; tone: Tone };
+  marks?: string[];
+  priority?: number;
+  problem?: string | null;
+  found?: string[];
+  copyName: string;
+  copyValue: string;
 };
+
+export const recordStatus: Record<string, { label: string; tone: Tone }> = {
+  not_started: { label: 'Not checked', tone: 'neutral' },
+  pending: { label: 'Pending', tone: 'amber' },
+  verified: { label: 'Verified', tone: 'sage' },
+  failed: { label: 'Failed', tone: 'red' },
+  temporary_failure: { label: 'Could not check', tone: 'amber' },
+};
+export const statusOf = (status: string) =>
+  recordStatus[status] ?? { label: words(status), tone: 'neutral' as const };
+
 const outcomes = {
-  pass: ['passes', CircleCheck, styles.good],
-  warn: ['needs attention', TriangleAlert, undefined],
-  fail: ['fails', CircleX, styles.bad],
-  unknown: ['could not be checked', CircleHelp, undefined],
+  pass: ['passes', CircleCheck, 'sage'],
+  warn: ['needs attention', TriangleAlert, 'amber'],
+  fail: ['fails', CircleX, 'red'],
+  unknown: ['could not be checked', CircleHelp, 'neutral'],
 } as const;
 const checkNames = {
   spf: 'SPF',
@@ -68,137 +99,193 @@ const checkNames = {
   return_path: 'Return path',
 };
 const severities = {
-  high: ['Fix now', 'failed'],
-  medium: ['Fix soon', 'pending'],
+  high: ['Fix now', 'red'],
+  medium: ['Fix soon', 'amber'],
   low: ['Improve', 'neutral'],
 } as const;
 const reputations = {
-  healthy: ['Healthy', 'verified'],
-  warning: ['Watch', 'pending'],
-  critical: ['Act', 'failed'],
+  healthy: ['Healthy', 'sage'],
+  warning: ['Watch', 'amber'],
+  critical: ['Act', 'red'],
   not_enough_data: ['Not enough email yet', 'neutral'],
 } as const;
+const domainTones: Record<string, Tone> = {
+  verified: 'sage',
+  pending: 'amber',
+  partially_verified: 'amber',
+  temporary_failure: 'amber',
+  partially_failed: 'red',
+  failed: 'red',
+};
 const percent = (rate: number) =>
   `${(rate * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
 
 export function DomainStatus({ status }: { status: string }) {
-  const tone = { partially_verified: 'pending', partially_failed: 'failed' }[status] ?? status;
-  return <Badge tone={tone}>{status.replaceAll('_', ' ')}</Badge>;
+  return <StatusPill tone={domainTones[status] ?? 'neutral'}>{words(status)}</StatusPill>;
+}
+
+function Copyable({ value, label, note }: { value: string; label: string; note?: string }) {
+  return (
+    <span className={styles.copyable}>
+      <span>
+        <code title={value}>{value}</code>
+        {note && <small>{note}</small>}
+      </span>
+      <CopyButton value={value} label={label} size="xs" />
+    </span>
+  );
+}
+
+const recordColumns: TableColumn<RecordRow>[] = [
+  {
+    id: 'type',
+    header: 'Record',
+    cell: (record) => (
+      <span className={styles.record}>
+        <Badge>{record.type}</Badge>
+        <span>
+          {record.purpose}
+          {record.marks?.map((mark) => (
+            <small key={mark}>{mark}</small>
+          ))}
+        </span>
+      </span>
+    ),
+  },
+  {
+    id: 'name',
+    header: 'Name',
+    width: 270,
+    cell: (record) => <Copyable value={record.name} label={record.copyName} />,
+  },
+  {
+    id: 'value',
+    header: 'Value',
+    width: 330,
+    cell: (record) => (
+      <Copyable
+        value={record.value}
+        label={record.copyValue}
+        note={record.priority === undefined ? undefined : `Priority ${record.priority}`}
+      />
+    ),
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    kind: 'pill',
+    width: 150,
+    cell: (record) => <StatusPill tone={record.status.tone}>{record.status.label}</StatusPill>,
+  },
+];
+
+export function RecordTable({ records }: { records: RecordRow[] }) {
+  const problems = records.filter(({ problem, found }) => problem || found?.length);
+  return (
+    <>
+      <DataTable
+        label="DNS records to publish"
+        columns={recordColumns}
+        rows={records}
+        rowId={({ id }) => id}
+        noun="records"
+        lines={2}
+      />
+      {problems.length > 0 && (
+        <ul aria-label="Records to fix" className={styles.problems}>
+          {problems.map((record) => (
+            <li key={record.id}>
+              <p>
+                <strong>
+                  {record.purpose} {record.type}
+                </strong>{' '}
+                {record.problem && <WithCode text={record.problem} />}
+              </p>
+              {record.found && record.found.length > 0 && (
+                <p>
+                  Found:{' '}
+                  {record.found.map((value) => (
+                    <code className={styles.code} key={value}>
+                      {value}
+                    </code>
+                  ))}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }
 
 export function DomainRecords({ domain, writable }: { domain: DomainDetails; writable: boolean }) {
+  const [rotating, setRotating] = useState(false);
   const rotate = useAction(`platform/domains/${domain.id}/dkim/rotate`, 'POST', false, {
     successMessage: 'New DKIM key created',
   });
   const rotation = domain.dkim_rotation;
+  const records = [...domain.records, ...(domain.dmarc ? [domain.dmarc] : [])].map(
+    (record): RecordRow => ({
+      id: `${record.type}/${record.host}`,
+      type: record.type,
+      purpose: record.record,
+      name: record.name,
+      value: record.value,
+      status: statusOf(record.status),
+      priority: record.priority,
+      problem: record.problem,
+      found: record.found,
+      marks: [
+        ...(record.record === 'DMARC' ? ['Recommended'] : []),
+        ...(rotation && record.host.startsWith(`${rotation.selector}.`) ? ['New key'] : []),
+      ],
+      copyName: `Copy name of ${record.record} ${record.type} record`,
+      copyValue: `Copy value of ${record.record} ${record.type} record`,
+    }),
+  );
   return (
-    <section className="panel" aria-label="DNS records">
-      <div className={`panel-heading ${styles.heading}`}>
-        <div>
-          <h2>DNS records</h2>
-          <p>
-            Keep these records in place.{' '}
-            {domain.checked_at ? `Last checked ${date(domain.checked_at)}.` : 'Not checked yet.'}{' '}
-            DNS changes can take a few hours to appear.
-          </p>
-        </div>
-        <ConfirmButton
-          className="compact"
-          disabled={!writable || rotate.isPending || Boolean(rotation)}
-          title="Create a new DKIM key?"
-          description="Flare adds a new DKIM record for you to publish. The current key keeps signing your email until the new record is visible, then Flare switches by itself."
-          onConfirm={() => rotate.mutateAsync({})}
-        >
-          <KeyRound size={14} aria-hidden="true" />
-          Rotate DKIM key
-        </ConfirmButton>
-      </div>
+    <PageSection
+      title="DNS records"
+      description={`Keep these records in place. ${
+        domain.checked_at ? `Last checked ${date(domain.checked_at)}.` : 'Not checked yet.'
+      } DNS changes can take a few hours to appear.`}
+      action={
+        writable && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={Boolean(rotation)}
+            loading={rotate.isPending}
+            leading={<KeyRound size={16} aria-hidden="true" />}
+            onClick={() => setRotating(true)}
+          >
+            Rotate DKIM key
+          </Button>
+        )
+      }
+    >
       {rotation && (
-        <div className={`info-banner ${styles.rotation}`}>
-          <div>
-            <strong>A new DKIM key is waiting for its DNS record</strong>
-            <p>
-              Publish the record marked “New key” below. Keep the record of{' '}
-              <code>{rotation.current_selector}</code> until Flare has switched to{' '}
-              <code>{rotation.selector}</code>.
-            </p>
-          </div>
-        </div>
+        <Banner tone="amber" title="A new DKIM key is waiting for its DNS record">
+          Publish the record marked “New key” below. Keep the record of{' '}
+          <code className={styles.code}>{rotation.current_selector}</code> until Flare has switched
+          to <code className={styles.code}>{rotation.selector}</code>.
+        </Banner>
       )}
-      <div className={`table-scroll ${styles.table}`}>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Type</th>
-              <th scope="col">Name</th>
-              <th scope="col">Value</th>
-              <th scope="col">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...domain.records, ...(domain.dmarc ? [domain.dmarc] : [])].map((record) => {
-              const [label, tone] = recordStatus[record.status] ?? [record.status, 'neutral'];
-              return (
-                <tr key={`${record.type}/${record.host}`}>
-                  <td className={styles.type}>
-                    <Badge tone="neutral">{record.type}</Badge>
-                    <small className="muted block">{record.record}</small>
-                    {record.record === 'DMARC' && (
-                      <small className="muted block">Recommended</small>
-                    )}
-                    {rotation && record.host.startsWith(`${rotation.selector}.`) && (
-                      <small className="strong block">New key</small>
-                    )}
-                  </td>
-                  <td className={styles.host}>
-                    <div className={styles.copyable}>
-                      <div>
-                        <code>{record.name}</code>
-                        <small>{record.host}</small>
-                      </div>
-                      <CopyButton
-                        value={record.name}
-                        label={`Copy name of ${record.record} ${record.type} record`}
-                      />
-                    </div>
-                  </td>
-                  <td className={styles.host}>
-                    <div className={styles.copyable}>
-                      <div>
-                        <code className={styles.value}>{record.value}</code>
-                        {record.priority !== undefined && <small>Priority {record.priority}</small>}
-                      </div>
-                      <CopyButton
-                        value={record.value}
-                        label={`Copy value of ${record.record} ${record.type} record`}
-                      />
-                    </div>
-                  </td>
-                  <td className={styles.status}>
-                    <Badge tone={tone}>{label}</Badge>
-                    {record.problem && (
-                      <p className={styles.note}>
-                        <WithCode text={record.problem} />
-                      </p>
-                    )}
-                    {record.found && record.found.length > 0 && (
-                      <p className={styles.note}>
-                        Found:{' '}
-                        {record.found.map((value) => (
-                          <code className={styles.value} key={value}>
-                            {value}
-                          </code>
-                        ))}
-                      </p>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <RecordTable records={records} />
+      <ConfirmDialog
+        open={rotating}
+        onOpenChange={setRotating}
+        icon={<KeyRound size={18} aria-hidden="true" />}
+        title="Create a new DKIM key?"
+        description="Flare adds a new DKIM record for you to publish. The current key keeps signing your email until the new record is visible, then Flare switches by itself."
+        confirmLabel="Create new key"
+        cancelLabel="Keep it"
+        onConfirm={async () => {
+          await rotate.mutateAsync({});
+        }}
+      />
+    </PageSection>
   );
 }
 
@@ -206,94 +293,107 @@ export function DomainHealth({ id }: { id: string }) {
   const query = useApi<Health>(`platform/domains/${id}/health`);
   const health = query.data;
   return (
-    <section className="panel" aria-label="Domain health">
-      <div className={`panel-heading ${styles.heading}`}>
-        <div>
-          <h2>Health</h2>
-          <p>What mailbox providers find when they check this domain.</p>
-        </div>
+    <PageSection
+      title="Health"
+      aria-label="Domain health"
+      aria-labelledby={undefined}
+      description="What mailbox providers find when they check this domain."
+      action={
         <Button
-          className="compact"
-          disabled={query.isFetching}
+          size="sm"
+          variant="outline"
+          loading={query.isFetching}
+          leading={<RotateCw size={16} aria-hidden="true" />}
           onClick={() => void query.refetch()}
         >
-          <RefreshCw size={14} aria-hidden="true" />
-          {query.isFetching ? 'Checking…' : 'Check again'}
+          Check again
         </Button>
-      </div>
-      <ErrorBox error={query.error} />
-      {query.isPending && <Loading />}
+      }
+    >
+      <ProblemBanner title="The health check failed" error={query.error} />
+      {query.isPending && <SkeletonCard lines={4} />}
       {health && (
-        <div className={styles.pair}>
-          <div>
-            <p>
-              <strong className={styles.score}>{health.score}</strong> out of 100
-            </p>
-            <ul className={styles.checks} aria-label="Checks">
+        <Card className={styles.health}>
+          <div className={styles.healthFacts}>
+            <div className={styles.score}>
+              <ProgressRing
+                size="lg"
+                label="Health score"
+                value={health.score}
+                tone={health.score >= 80 ? 'sage' : health.score >= 50 ? 'amber' : 'red'}
+              />
+              <p>
+                <strong>{health.score}</strong> out of 100
+              </p>
+            </div>
+            <ul aria-label="Checks" className={styles.checks}>
               {Object.entries(checkNames).map(([key, name]) => {
-                const [meaning, Icon, className] =
+                const [meaning, Icon, tone] =
                   outcomes[health.checks[key as keyof typeof checkNames]];
                 return (
-                  <li key={key}>
-                    <Icon size={16} className={className} aria-hidden="true" />
-                    {name} {meaning}
+                  <li key={key} data-tone={tone}>
+                    <Icon size={16} aria-hidden="true" />
+                    <span>
+                      {name} {meaning}
+                    </span>
                   </li>
                 );
               })}
             </ul>
-            <div className={styles.row}>
-              <h3>Last 30 days</h3>
-              <Badge tone={reputations[health.reputation.status][1]}>
-                {reputations[health.reputation.status][0]}
-              </Badge>
+            <div className={styles.reputation}>
+              <div className={styles.between}>
+                <h3>Last 30 days</h3>
+                <Badge tone={reputations[health.reputation.status][1]}>
+                  {reputations[health.reputation.status][0]}
+                </Badge>
+              </div>
+              <KeyValueList>
+                <KeyValue label="Sent" mono>
+                  {formatNumber(health.reputation.sent)}
+                </KeyValue>
+                <KeyValue label="Delivered" mono>
+                  {formatNumber(health.reputation.delivered)}
+                </KeyValue>
+                <KeyValue label="Bounced" mono>
+                  {formatNumber(health.reputation.bounced)} (
+                  {percent(health.reputation.bounce_rate)})
+                </KeyValue>
+                <KeyValue label="Marked as spam" mono>
+                  {formatNumber(health.reputation.complained)} (
+                  {percent(health.reputation.complaint_rate)})
+                </KeyValue>
+              </KeyValueList>
+              <TextLink arrow href={`/monitoring?domain_id=${id}`}>
+                See this domain in Monitoring
+              </TextLink>
             </div>
-            <dl className={styles.facts}>
-              {[
-                ['Sent', health.reputation.sent.toLocaleString()],
-                ['Delivered', health.reputation.delivered.toLocaleString()],
-                [
-                  'Bounced',
-                  `${health.reputation.bounced.toLocaleString()} (${percent(health.reputation.bounce_rate)})`,
-                ],
-                [
-                  'Marked as spam',
-                  `${health.reputation.complained.toLocaleString()} (${percent(health.reputation.complaint_rate)})`,
-                ],
-              ].map(([name, value]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-            <Link className={`small ${styles.link}`} href={`/monitoring?domain_id=${id}`}>
-              See this domain in Monitoring
-            </Link>
           </div>
           {health.findings.length ? (
-            <ul className={styles.list} aria-label="Findings">
+            <ul aria-label="Findings" className={styles.findings}>
               {health.findings.map((finding) => (
                 <li key={finding.id}>
-                  <div className={styles.row}>
-                    <strong className="strong">{finding.title}</strong>
+                  <div className={styles.between}>
+                    <h3>{finding.title}</h3>
                     <Badge tone={severities[finding.severity][1]}>
                       {severities[finding.severity][0]}
                     </Badge>
                   </div>
-                  <p className={styles.note}>
+                  <p>
                     <WithCode text={finding.detail} />
                   </p>
-                  <p className={styles.fix}>
-                    <strong className="strong">What to do:</strong> <WithCode text={finding.fix} />
+                  <p>
+                    <strong>What to do:</strong> <WithCode text={finding.fix} />
                   </p>
                 </li>
               ))}
             </ul>
           ) : (
-            <Empty title="Nothing to fix">Every check on this domain passed.</Empty>
+            <EmptyState size="compact" icon={<CircleCheck />} title="Nothing to fix">
+              Every check on this domain passed.
+            </EmptyState>
           )}
-        </div>
+        </Card>
       )}
-    </section>
+    </PageSection>
   );
 }

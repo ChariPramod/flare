@@ -1,6 +1,5 @@
 'use client';
-import Link from 'next/link';
-import { Circle, CircleCheck, CircleX, Server, TriangleAlert } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { duration } from '../lib/api';
 import {
   exchangeResult,
@@ -10,9 +9,14 @@ import {
   timelineItems,
   type SmtpExchange,
   type TimelineEntry,
+  type TimelineItem,
 } from '../lib/email-timeline';
-import { WithCode } from './ui';
-import styles from './platform.module.css';
+import { EventTimeline, TimelineEvent, type TimelineEventProps } from './ds/event-timeline';
+import { SectionCard } from './ds/page-layout';
+import { TextLink } from './ds/text-link';
+import { useArrivals } from './sending-list';
+import { WithCode } from './sending-parts';
+import styles from './sending.module.css';
 
 const bad = [
   'email.bounced',
@@ -22,25 +26,61 @@ const bad = [
   'webhook.failed',
 ];
 const good = ['email.delivered', 'email.opened', 'email.clicked', 'webhook.delivered'];
+const itemName = (item: TimelineItem) =>
+  'steps' in item
+    ? `smtp/${item.at}/${item.server}`
+    : `${item.type}/${item.at}/${item.recipient ?? ''}`;
 
-function Mark({ entry }: { entry: TimelineEntry }) {
+function toneOf(entry: TimelineEntry): TimelineEventProps['tone'] {
   const status = entry.type === 'attempt.finished' ? entry.data?.status : undefined;
-  if (good.includes(entry.type) || status === 'accepted')
-    return <CircleCheck size={16} className={styles.good} aria-hidden="true" />;
-  if (bad.includes(entry.type) || status === 'permanent_failure')
-    return <CircleX size={16} className={styles.bad} aria-hidden="true" />;
+  if (good.includes(entry.type) || status === 'accepted') return 'sage';
+  if (bad.includes(entry.type) || status === 'permanent_failure') return 'red';
   if (status || entry.type === 'email.delivery_delayed' || entry.type === 'email.held')
-    return <TriangleAlert size={16} aria-hidden="true" />;
-  return <Circle size={12} aria-hidden="true" />;
+    return 'amber';
+  return 'faint';
 }
 
-function Exchange({ exchange }: { exchange: SmtpExchange }) {
-  const { ok, title } = exchangeResult(exchange);
+function Conversation({ exchange }: { exchange: SmtpExchange }) {
+  return (
+    <details className={styles.talk}>
+      <summary>
+        <ChevronRight size={14} aria-hidden="true" />
+        Show the conversation with the server
+      </summary>
+      <div tabIndex={0} role="region" aria-label="Conversation with the server">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">Code</th>
+              <th scope="col">Reply</th>
+              <th scope="col" data-number="">
+                Time
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {exchange.steps.map((step, index) => (
+              <tr key={index} data-refused={isRefused(step) || undefined}>
+                <td>{stepName(step.step)}</td>
+                <td>{step.code ?? '—'}</td>
+                <td>{step.reply ?? '—'}</td>
+                <td data-number="">{step.ms === null ? '—' : duration(step.ms)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+function ExchangeDetail({ exchange }: { exchange: SmtpExchange }) {
+  const { ok } = exchangeResult(exchange);
   const refused = exchange.steps.find(isRefused) ?? exchange.steps.at(-1);
   return (
     <>
-      <strong className="strong">{title}</strong>
-      <p className={styles.note}>
+      <p>
         {[
           exchange.ip,
           exchange.tls ? `Encrypted with ${exchange.tls}` : 'Not encrypted',
@@ -50,42 +90,16 @@ function Exchange({ exchange }: { exchange: SmtpExchange }) {
           .join(' · ')}
       </p>
       {!ok && refused?.reply && (
-        <p className={styles.note}>
-          {stepName(refused.step)}: <code>{refused.reply}</code>
+        <p>
+          {stepName(refused.step)}: <code className={styles.code}>{refused.reply}</code>
         </p>
       )}
-      <details>
-        <summary>Show the conversation with the server</summary>
-        <div className={`table-scroll ${styles.table}`}>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Step</th>
-                <th scope="col">Code</th>
-                <th scope="col">Reply</th>
-                <th scope="col" className={styles.number}>
-                  Time
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {exchange.steps.map((step, index) => (
-                <tr key={index}>
-                  <td>{stepName(step.step)}</td>
-                  <td className={isRefused(step) ? styles.bad : undefined}>{step.code ?? '—'}</td>
-                  <td className={styles.break}>{step.reply ?? '—'}</td>
-                  <td className={styles.number}>{step.ms === null ? '—' : duration(step.ms)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
+      <Conversation exchange={exchange} />
     </>
   );
 }
 
-function Entry({ entry }: { entry: TimelineEntry }) {
+function EntryDetail({ entry }: { entry: TimelineEntry }) {
   const help = explain(entry);
   const { error, automated } = (entry.data ?? {}) as {
     error?: string | null;
@@ -93,24 +107,15 @@ function Entry({ entry }: { entry: TimelineEntry }) {
   };
   return (
     <>
-      <strong className="strong">
-        <WithCode text={entry.summary} />
-      </strong>
-      {entry.recipient && <p className={styles.note}>{entry.recipient}</p>}
-      {error && !entry.summary.includes(error) && <p className={styles.note}>{error}</p>}
-      {automated && (
-        <p className={styles.note}>Probably a mail app or a security scanner, not the recipient.</p>
-      )}
+      {entry.recipient && <p>{entry.recipient}</p>}
+      {error && !entry.summary.includes(error) && <p>{error}</p>}
+      {automated && <p>Probably a mail app or a security scanner, not the recipient.</p>}
       {help && (
         <div className={styles.help}>
           <p>{help.meaning}</p>
           <p>
-            <strong className="strong">What to do:</strong> {help.next}{' '}
-            {help.href && (
-              <Link className={styles.link} href={help.href}>
-                {help.link}
-              </Link>
-            )}
+            <strong>What to do:</strong> {help.next}{' '}
+            {help.href && <TextLink href={help.href}>{help.link}</TextLink>}
           </p>
         </div>
       )}
@@ -118,43 +123,49 @@ function Entry({ entry }: { entry: TimelineEntry }) {
   );
 }
 
+const day = (at: string) =>
+  new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const clock = (at: string) =>
+  new Date(at).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
 export function EmailTimeline({ entries }: { entries: TimelineEntry[] }) {
   const items = timelineItems(entries);
-  const day = (at: string) =>
-    new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const arrived = useArrivals(entries, itemName);
   return (
-    <section className={`panel ${styles.wide}`} aria-labelledby="email-timeline">
-      <div className={`panel-heading ${styles.heading}`}>
-        <div>
-          <h2 id="email-timeline">Timeline</h2>
-          <p>Every step of this email, from your request to the recipient’s mailbox.</p>
-        </div>
-      </div>
-      <ol className={styles.timeline}>
+    <SectionCard
+      title="Timeline"
+      description="Every step of this email, from your request to the recipient’s mailbox."
+      role="region"
+      aria-label="Timeline"
+    >
+      <EventTimeline className={styles.timeline}>
         {items.map((item, index) => {
           const previous = items[index - 1];
           const offset = Date.parse(item.at) - Date.parse(items[0]!.at);
+          const newDay = !previous || day(previous.at) !== day(item.at);
+          const exchange = 'steps' in item;
           return (
-            <li key={index}>
-              <time dateTime={item.at}>
-                {(!previous || day(previous.at) !== day(item.at)) && <small>{day(item.at)}</small>}
-                {new Date(item.at).toLocaleTimeString(undefined, {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                })}
-                {offset > 0 && <small>after {duration(offset)}</small>}
-              </time>
-              <span className={styles.mark}>
-                {'steps' in item ? <Server size={16} aria-hidden="true" /> : <Mark entry={item} />}
-              </span>
-              <div className={styles.entry}>
-                {'steps' in item ? <Exchange exchange={item} /> : <Entry entry={item} />}
-              </div>
-            </li>
+            <TimelineEvent
+              key={index}
+              name={exchange ? exchangeResult(item).title : <WithCode text={item.summary} />}
+              tone={exchange ? (exchangeResult(item).ok ? 'sage' : 'red') : toneOf(item)}
+              arrived={arrived.has(itemName(item))}
+              time={newDay ? `${day(item.at)}, ${clock(item.at)}` : clock(item.at)}
+              dateTime={item.at}
+              exactTime={
+                offset > 0
+                  ? `${day(item.at)}, ${clock(item.at)}, ${duration(offset)} after the start`
+                  : undefined
+              }
+              detail={exchange ? <ExchangeDetail exchange={item} /> : <EntryDetail entry={item} />}
+            />
           );
         })}
-      </ol>
-    </section>
+      </EventTimeline>
+    </SectionCard>
   );
 }
