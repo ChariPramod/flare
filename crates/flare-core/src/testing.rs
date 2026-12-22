@@ -391,7 +391,9 @@ impl TestApp {
 impl Drop for TestApp {
     fn drop(&mut self) {
         let database = self.database.clone();
-        let _ = std::thread::spawn(move || {
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let _done = done;
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -404,7 +406,7 @@ impl Drop for TestApp {
                         .await;
                 }
             });
-        })
-        .join();
+        });
+        let _ = finished.recv_timeout(std::time::Duration::from_secs(2));
     }
 }
