@@ -168,6 +168,11 @@ describe('activity', () => {
       8,
     );
     expect(gone[0]!.items[0]).toMatchObject({ detail: 'News', href: undefined });
+    const saved = [entry('8', 'template.campaign_version_created', 't', at(22, 9), 'News')];
+    expect(recentActivity(saved, [], now, 8)[0]!.items[0]).toMatchObject({
+      text: 'Campaign email saved',
+      href: undefined,
+    });
     expect(recentActivity(audit, mail, now, 1).flatMap(({ items }) => items)).toHaveLength(1);
   });
 });
