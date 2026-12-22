@@ -241,9 +241,14 @@ test('the events view tells who or what did each thing', async ({ page, request 
   await page.getByRole('radio', { name: 'Events' }).click();
   const events = page.getByRole('table', { name: 'Events' });
   await expect(events.locator('tbody tr')).toHaveCount(5);
-  for (const by of ['Flare', 'Ana Tester', 'API key Production key', 'Automation Welcome series'])
+  for (const by of [
+    'Flare',
+    'Ana Tester',
+    'API key Production key',
+    'Automation Welcome series',
+    'The contact',
+  ])
     await expect(events.getByText(by, { exact: true })).toBeVisible();
-  await expect(events.getByText('Not recorded')).toBeVisible();
   await events.getByRole('button', { name: /^Email delivery delayed/ }).click();
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByRole('link', { name: 'Automation Welcome series' })).toHaveAttribute(

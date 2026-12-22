@@ -61,9 +61,17 @@ const details: Record<string, { description: string; keywords: string }> = {
     description: 'Create and version reusable email content',
     keywords: 'html drafts editor design',
   },
+  images: {
+    description: 'Upload and reuse logos and photos',
+    keywords: 'pictures logo photo upload media library assets',
+  },
   inbound: {
     description: 'Read incoming messages and attachments',
     keywords: 'inbound receive mime forwarding',
+  },
+  inboxes: {
+    description: 'Answer support@ and other shared addresses as a team',
+    keywords: 'conversations threads replies support helpdesk drafts assistant agent',
   },
   suppressions: {
     description: 'Review addresses blocked from sending',

@@ -222,7 +222,15 @@ test('tests an integration, shows the refusal and replaces one credential', asyn
   await expect(test).toContainText('This sends one real message');
   await test.getByRole('button', { name: 'Send the test', exact: true }).click();
   await expect(test).toContainText('Enter the phone number.');
-  await test.getByLabel('Phone number').fill('+2250102030405');
+  const number = test.getByLabel('Phone number');
+  await number.fill('0102');
+  await test.getByRole('button', { name: 'Send the test', exact: true }).click();
+  await expect(test).toContainText('the country code and the number, without spaces');
+  await expect(number).toHaveAttribute('aria-invalid', 'true');
+  await expect(number).toBeFocused();
+  await expect(test).not.toContainText('The test was not accepted');
+  await number.fill('+2250102030405');
+  await expect(number).not.toHaveAttribute('aria-invalid', 'true');
   await test.getByRole('button', { name: 'Send the test', exact: true }).click();
   await expect(test.getByRole('alert')).toContainText('Twilio says: Authenticate');
   await expect(test).toContainText('Twilio answered with status 401 in 182 ms');
@@ -232,6 +240,11 @@ test('tests an integration, shows the refusal and replaces one credential', asyn
     name: 'Change the credentials of Twilio',
     exact: true,
   });
+  await expect(change.getByText('Has a value')).toHaveCount(3);
+  await expect(change.getByRole('textbox')).toHaveCount(0);
+  await change.getByRole('button', { name: 'Replace the auth token' }).click();
+  await change.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(change).toContainText('Enter the new auth token, or keep the saved one.');
   await change.getByLabel('Auth token', { exact: true }).fill('good-token');
   const sent = page.waitForRequest((request) => request.method() === 'PATCH');
   await change.getByRole('button', { name: 'Save changes', exact: true }).click();
@@ -245,6 +258,115 @@ test('tests an integration, shows the refusal and replaces one credential', asyn
   await test.getByLabel('Phone number').fill('+2250102030405');
   await test.getByRole('button', { name: 'Send the test', exact: true }).click();
   await expect(test).toContainText('Twilio accepted the message');
+});
+
+test('an optional credential can be removed and a missing one is not asked for', async ({
+  page,
+}) => {
+  await login(page);
+  const made = await page.request.post('/api/integrations', {
+    headers,
+    data: {
+      identifier: 'slack',
+      name: 'Slack',
+      provider: 'slack',
+      channel: 'chat',
+      credentials: { webhookUrl: 'https://hooks.example.test/services/one' },
+      primary: false,
+    },
+  });
+  expect(made.status()).toBe(201);
+  await page.goto('/integrations');
+  const change = page.getByRole('dialog', { name: 'Change Slack', exact: true });
+  const open = async () => {
+    await page.getByRole('button', { name: 'More for Slack' }).click();
+    await page.getByRole('menuitem', { name: 'Change' }).click();
+    await change.getByRole('button', { name: /^Credentials/ }).click();
+  };
+  await open();
+  await change.getByRole('button', { name: 'Remove the webhook address' }).click();
+  await expect(change).toContainText('Removed when you save');
+  const sent = page.waitForRequest((request) => request.method() === 'PATCH');
+  await change.getByRole('button', { name: 'Save changes', exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({ credentials: { webhookUrl: null } });
+  await expect(change).toBeHidden();
+  await open();
+  await expect(change.getByText('Optional')).toBeVisible();
+  await change.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(change).toBeHidden();
+});
+
+test('topics are searched on the server and narrow the subscribers', async ({ page }) => {
+  await login(page);
+  await seed(page, ['ada', 'felix'], ['releases', 'incidents']);
+  await page.request.post('/api/platform/topics/incidents/subscribers/batch', {
+    headers,
+    data: { subscribers: [{ subscriber_id: 'ada', action: 'add' }] },
+  });
+  await page.goto('/topics');
+  const rows = page.getByRole('table', { name: 'Topics' }).locator('tbody tr');
+  await expect(rows).toHaveCount(2);
+  await page.getByRole('searchbox', { name: 'Search topics' }).fill('incid');
+  await expect(rows).toHaveCount(1);
+  await expect(page).toHaveURL(/q=incid/);
+  await page.getByRole('searchbox', { name: 'Search topics' }).fill('nothing');
+  await expect(page.getByText('No topic matches')).toBeVisible();
+  await page.goto('/topics/incident');
+  await expect(page.getByText('There is no topic with this key')).toBeVisible();
+  await page.goto('/subscribers');
+  const topic = page.getByRole('combobox', { name: 'Topic', exact: true });
+  await topic.fill('incid');
+  await page.getByRole('option', { name: 'incidents' }).click();
+  await expect(page).toHaveURL(/topic=incidents/);
+  const people = page.getByRole('table', { name: 'Subscribers' }).locator('tbody tr');
+  await expect(people).toHaveCount(1);
+  await expect(people.first()).toContainText('ada');
+  await page.reload();
+  await expect(topic).toHaveValue('incidents');
+  await topic.click();
+  await page.getByRole('option', { name: 'Topic: any' }).click();
+  await expect(page).not.toHaveURL(/topic=/);
+});
+
+test('the runs of an automation say where people wait and find an address', async ({ page }) => {
+  await login(page);
+  const made = await page.request.post('/api/automations', {
+    headers,
+    data: {
+      name: 'Welcome',
+      identifier: 'welcome',
+      enabled: true,
+      definition: {
+        trigger: 'signed_up',
+        entry: 'pause',
+        steps: [{ id: 'pause', name: 'Give them a moment', type: 'wait', seconds: 60, next: null }],
+      },
+    },
+  });
+  expect(made.ok()).toBe(true);
+  const { id } = await made.json();
+  await page.request.patch(`/api/automations/${id}`, { headers, data: { enabled: true } });
+  await page.request.post('/api/automation-events', {
+    headers,
+    data: { name: 'signed_up', contact_id: 'one', payload: {} },
+  });
+  await page.goto(`/automations/${id}?tab=runs`);
+  const rows = page.getByRole('table', { name: 'Runs of this automation' }).locator('tbody tr');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(/Give them a moment, until /);
+  await page.getByRole('searchbox', { name: 'Find an address' }).fill('nobody');
+  await expect(page.getByText('No run matches')).toBeVisible();
+  await page.getByRole('button', { name: 'Show all runs' }).click();
+  await expect(rows).toHaveCount(1);
+});
+
+test('the activity says when a contact did it', async ({ page, request }) => {
+  await request.post(`${fixtureUrl}/fixtures/platform`, { data: {} });
+  await login(page);
+  await page.goto('/activity?view=events');
+  const events = page.getByRole('table', { name: 'Events' });
+  await expect(events.getByText('The contact', { exact: true })).toBeVisible();
+  await expect(events.getByText('Flare', { exact: true })).toBeVisible();
 });
 
 test.describe('on a phone', () => {

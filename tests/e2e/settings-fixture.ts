@@ -231,8 +231,9 @@ function apiKeys(path: string, method: string, body: Row, query: URLSearchParams
   }
   if (!path.startsWith('/api-keys/')) return;
   const [, , one, action] = path.split('/');
-  const key = keys.find((row) => row.id === one && statusOf(row) === 'active');
-  if (!key) return missing('API key');
+  const key = keys.find((row) => row.id === one);
+  const reading = method === 'GET';
+  if (!key || (!reading && statusOf(key) !== 'active')) return missing('API key');
   if (action === 'usage')
     return {
       body: {

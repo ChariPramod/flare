@@ -322,21 +322,65 @@ function campaignsApi(
     row.error = null;
   };
   if (!id) {
+    const sort = params.get('sort') ?? 'created_at';
+    const counted = ['recipients', 'delivery_rate', 'open_rate', 'click_rate'].includes(sort);
+    if (counted && [...broadcasts.values()].some((row) => row.too_many))
+      return failure(
+        503,
+        'sort_unavailable',
+        'Counting the results of every broadcast takes too long right now.',
+        {
+          hint: 'Sort by `created_at`, `name` or `date`, or narrow the list with `status`, `segment_id`, `created_after` or `q`.',
+        },
+      );
     const words = (params.get('q') ?? '').toLowerCase();
+    const segment = params.get('segment_id');
+    const author = params.get('created_by');
+    const rows = [...broadcasts.values()].reverse().map((row) => {
+      const results = resultsOf(row);
+      const shown = line(row);
+      const failed =
+        shown.status === 'sent' && Boolean(results?.failed) && !results?.queued ? ['failed'] : [];
+      const date = row.started_at ?? row.scheduled_at ?? row.updated_at ?? '';
+      return { ...shown, results, date, states: [String(shown.status), ...failed] };
+    });
+    const fits = rows.filter(
+      (row) =>
+        `${row.name} ${row.subject ?? ''}`.toLowerCase().includes(words) &&
+        (!segment || (segment === 'all' ? !row.segment_id : row.segment_id === segment)) &&
+        (!author || row.created_by.id === author),
+    );
+    const wanted = params.get('status')?.split(',');
+    const found = fits.filter(({ states }) => !wanted || states.some((at) => wanted.includes(at)));
+    const valueOf = (row: (typeof rows)[number]) =>
+      counted
+        ? row.results?.[sort as 'recipients']
+        : sort === 'created_at'
+          ? undefined
+          : (row[sort as 'name' | 'date'] as string);
+    const turn = params.get('order') === 'asc' ? 1 : -1;
+    const sorted = found.toSorted((one, other) => {
+      const [left, right] = [valueOf(one), valueOf(other)];
+      if (left === right) return 0;
+      if (left == null || right == null) return left == null ? 1 : -1;
+      return left < right ? -turn : turn;
+    });
+    const include = params.get('include')?.split(',') ?? [];
+    const names = ['draft', 'scheduled', 'queued', 'waiting', 'sent', 'canceled', 'failed'];
     return page(
-      [...broadcasts.values()]
-        .reverse()
-        .map((row) => ({
-          ...line(row),
-          ...(params.get('include') === 'results' && { results: resultsOf(row) }),
-        }))
-        .filter(
-          (row) =>
-            `${row.name} ${row.subject ?? ''}`.toLowerCase().includes(words) &&
-            (!params.get('status') || row.status === params.get('status')) &&
-            (!params.get('created_by') || row.created_by.id === params.get('created_by')),
-        ),
+      sorted.map(({ results, states: _, date: __, ...row }) => ({
+        ...row,
+        ...(include.includes('results') && { results }),
+      })),
       params,
+      {
+        ...(include.includes('total') && { total: found.length }),
+        ...(include.includes('statuses') && {
+          statuses: Object.fromEntries(
+            names.map((name) => [name, fits.filter(({ states }) => states.includes(name)).length]),
+          ),
+        }),
+      },
     );
   }
   if (id === 'bulk') {
@@ -445,6 +489,16 @@ export function audienceFixture(
 ): AudienceAnswer | undefined {
   const [, section, ...parts] = path.startsWith('/') ? path.split('/') : [];
   if (section === 'contacts') return contactsApi(parts, method, body, params, stores);
+  if (section === 'segments' && !parts.length)
+    return page(
+      [...stores.lists.values()].map(({ id, name, members }) => ({
+        object: 'segment',
+        id,
+        name,
+        contact_count: members.size,
+      })),
+      params,
+    );
   if (section === 'broadcasts') return campaignsApi(parts, method, body, params, stores);
   return undefined;
 }

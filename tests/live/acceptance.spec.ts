@@ -139,7 +139,6 @@ test('live layout editing and selected publication reaches verified completion',
   await page.getByLabel('Layout name', { exact: true }).fill(name);
   await page.getByLabel('Layout identifier', { exact: true }).fill(identifier);
   await page.getByRole('button', { name: 'Create wrapper', exact: true }).click();
-  await page.getByRole('link', { name, exact: true }).click();
   await page
     .getByLabel('Layout HTML')
     .fill('<main>{{{body}}}</main><footer>Acceptance footer</footer>');

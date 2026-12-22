@@ -172,6 +172,12 @@ test('ended keys say how they ended and lead to the key that replaced them', asy
   await expect(page.getByRole('row').filter({ hasText: 'Autumn import' })).toContainText('Expired');
   const rotated = page.getByRole('row').filter({ hasText: 'Old shop server' });
   await expect(rotated).toContainText('Revoked');
+  await rotated.click();
+  const panel = page.getByRole('dialog', { name: 'Old shop server', exact: true });
+  await expect(panel.getByRole('region', { name: 'Usage' })).toContainText('3 failed');
+  await expect(panel.getByRole('link', { name: '422 on POST /v1/emails' })).toBeVisible();
+  for (const name of ['Revoke', 'Edit', 'Rotate']) await expect(button(page, name)).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
   await rotated.getByRole('link', { name: /^fl_shopserv/ }).click();
   await expect(page.getByRole('heading', { name: 'Shop server', exact: true })).toBeVisible();
 });

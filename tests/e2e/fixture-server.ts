@@ -11,9 +11,26 @@ import { parseContactFile } from '../../packages/platform/src/contact-import.js'
 import { testerId } from './workspace-view.js';
 import { automationSchema } from '../../packages/shared/src/automations.js';
 import { workflowSchema } from '../../packages/shared/src/workflows.js';
+import { audienceFixture, notReady, resetAudienceFixture } from './audience-fixture.js';
+import {
+  contentFixture,
+  fixtureImage,
+  resetContentFixture,
+  setImageFailures,
+} from './content-fixture.js';
+import { operationsFixture, resetOperationsFixture } from './operations-fixture.js';
+import {
+  changeOperatorKey,
+  operatorFixture,
+  resetOperatorFixture,
+  setOperatorBehavior,
+} from './operator-fixture.js';
 import { platformFixture, platformIds } from './platform-fixture.js';
 import { editorFixture } from './editor-fixture.js';
 import { fixturePort, fixtureUrl, webUrl } from './origins.js';
+import { resetSendingFixture, sendingFixture } from './sending-fixture.js';
+import { inboxesFixture, resetInboxesFixture } from './inboxes-fixture.js';
+import { resetSettingsFixture, settingsFixture } from './settings-fixture.js';
 import { inboxFixture, resetWorkflowFixture, workflowFixture } from './workflow-fixture.js';
 const org = '00000000-0000-4000-8000-000000000001',
   dev = '00000000-0000-4000-8000-000000000002',
@@ -189,10 +206,10 @@ const automations = new Map<string, Record<string, unknown>>(),
   automationRuns = new Map<string, Record<string, unknown>>();
 let deadLetterRedriven = false;
 const publications = new Map<string, Record<string, unknown>>();
-const layouts = new Map<string, Record<string, unknown>>(),
-  dictionaries = new Map<string, Record<string, string>>();
+const layouts = new Map<string, Record<string, unknown>>();
 const logId = '00000000-0000-4000-8000-000000000099';
 resetWorkflowFixture();
+resetSettingsFixture(user);
 const server = createServer(async (req, res) => {
   if (await inboxFixture(req, res)) return;
   if (req.headers.origin === webUrl) {
@@ -215,6 +232,11 @@ const server = createServer(async (req, res) => {
       path = url.pathname.replace(/^\/v1\//, ''),
       method = req.method;
     if (path === '/health') return reply({ status: 'ok' });
+    const picture = fixtureImage(path);
+    if (picture) {
+      res.writeHead(200, { 'Content-Type': 'image/png' }).end(picture);
+      return;
+    }
     if (path === '/reset') {
       operatorAllowed = false;
       operatorRevoked = false;
@@ -225,6 +247,7 @@ const server = createServer(async (req, res) => {
       operatorAudit.length = 0;
       operatorClients.length = 0;
       operatorRoutes.clear();
+      resetOperatorFixture();
       operatorEvidence = null;
       operatorEvidenceRevoked = null;
       Object.assign(operatorPolicy, {
@@ -245,11 +268,14 @@ const server = createServer(async (req, res) => {
       });
       user.mfa_enabled = false;
       mfaRecovery.clear();
+      resetSettingsFixture(user);
+      resetInboxesFixture();
+      resetAudienceFixture();
+      resetContentFixture();
       workflows.clear();
       layouts.clear();
       publications.clear();
       deadLetterRedriven = false;
-      dictionaries.clear();
       domains.clear();
       emails.clear();
       inboundMessages.clear();
@@ -262,6 +288,8 @@ const server = createServer(async (req, res) => {
       transferEvents.length = 0;
       expireNextTransfer = false;
       forwardingRules.clear();
+      resetSendingFixture();
+      resetOperationsFixture();
       Object.assign(emailCapabilities, {
         attachment_max_bytes: 10 * 1024 * 1024,
         attachment_max_count: 50,
@@ -284,7 +312,71 @@ const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     const text = Buffer.concat(chunks).toString('utf8');
-    const body = text ? JSON.parse(text) : {};
+    const teamInbox = /^\/(inboxes|domains|fixtures\/inboxes)(\/|$)/.test(path)
+      ? inboxesFixture(
+          path,
+          method!,
+          text.startsWith('{') ? JSON.parse(text) : {},
+          url.searchParams,
+          req.headers['idempotency-key']?.toString(),
+          fixtureRole === 'viewer',
+        )
+      : undefined;
+    if (teamInbox) return reply(teamInbox.body, teamInbox.status);
+    const sending =
+      platform &&
+      !(path === '/webhooks' && endpoints.size) &&
+      sendingFixture({
+        method: method!,
+        path,
+        text,
+        params: url.searchParams,
+        viewer: fixtureRole === 'viewer',
+        emails,
+      });
+    if (sending?.type) {
+      res.writeHead(200, { 'Content-Type': sending.type }).end(sending.body);
+      return;
+    }
+    if (sending) return reply(sending.body, sending.status);
+    const multipart = req.headers['content-type']?.startsWith('multipart/form-data');
+    const body = text && !multipart ? JSON.parse(text) : {};
+    const settings = settingsFixture(path, method!, body, url.searchParams, user, mfaRecovery);
+    if (settings?.csv) {
+      res.writeHead(200, { 'Content-Type': 'text/csv' }).end(settings.body);
+      return;
+    }
+    if (settings) return reply(settings.body, settings.status);
+    const operations = operationsFixture({
+      method: method!,
+      path,
+      body,
+      viewer: fixtureRole === 'viewer',
+      endpoints,
+      deliveries,
+    });
+    if (operations) return reply(operations.body, operations.status);
+    const audienceAnswer = audienceFixture(path, method!, body, url.searchParams, {
+      contacts,
+      broadcasts,
+      templates,
+      lists: contactLists,
+      user,
+      statusOf: contactStatus,
+      inSegment: (contact, id) => {
+        const segment = audienceItems.get('audience-segments')!.get(id);
+        return Boolean(segment && inSegment(contact, segment.definition));
+      },
+    });
+    if (audienceAnswer?.csv) {
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8' }).end(audienceAnswer.body);
+      return;
+    }
+    if (audienceAnswer) return reply(audienceAnswer.body, audienceAnswer.status);
+    if (path === '/fixtures/images' && method === 'POST') {
+      setImageFailures(body.failures);
+      return reply({ failures: body.failures });
+    }
     if (path === '/fixtures/transfer-events') return reply(transferEvents);
     if (path === '/fixtures/transfer-behavior' && method === 'POST') {
       expireNextTransfer = Boolean(body.expire_next);
@@ -344,11 +436,13 @@ const server = createServer(async (req, res) => {
         const id = randomUUID();
         forwardingRules.set(id, {
           id,
-          domain_id: '00000000-0000-4000-8000-000000000087',
           recipient: `forward-${String(ordinal).padStart(2, '0')}@example.test`,
-          sender: 'forwarding@example.test',
-          destinations: ['team@example.test'],
+          forward: { from: 'forwarding@example.test', to: ['team@example.test'] },
+          webhook_id: null,
+          inbox_id: null,
           enabled: true,
+          created_at: new Date().toISOString(),
+          object: 'receiving_rule',
         });
       }
       return reply({ messages: inboundMessages.size, rules: forwardingRules.size });
@@ -540,21 +634,24 @@ const server = createServer(async (req, res) => {
         Object.assign(operatorPolicy, body.policy, { revision: operatorPolicy.revision + 1 });
       for (const name of body.clients ?? [])
         operatorClients.push({ id: randomUUID(), name, owner_email: 'owner@client.test' });
-      if (body.disabled_binding) {
+      if (body.behavior) setOperatorBehavior(body.behavior);
+      if (body.disabled_binding || body.active_route) {
         const id = randomUUID();
-        operatorPolicy.state = 'approved';
-        operatorPolicy.route_bindings = { transactional: { id, revision: 1 } };
+        if (body.disabled_binding) {
+          operatorPolicy.state = 'approved';
+          operatorPolicy.route_bindings = { transactional: { id, revision: 1 } };
+        }
         operatorRoutes.set(`${id}/1`, {
           id,
           revision: 1,
-          name: 'Previously approved route',
+          name: body.active_route ?? 'Previously approved route',
           traffic_class: 'transactional',
           trust_tier: 'customer',
           critical: false,
           transport_instances: ['fixture-postal'],
           physical_ips: ['8.8.8.8'],
           verified_at: new Date().toISOString(),
-          disabled_at: new Date().toISOString(),
+          disabled_at: body.active_route ? null : new Date().toISOString(),
           created_at: new Date().toISOString(),
         });
       }
@@ -666,7 +763,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.headers.authorization !== `Bearer ${token}`)
       return reply({ message: 'Session expired' }, 401);
-    if (path.startsWith('operator/')) {
+    if (path.startsWith('operator/') || path.startsWith('/operator/')) {
       if (operatorRevoked) return reply({ message: 'Session is no longer valid' }, 401);
       if (!operatorAllowed) return reply({ message: 'Platform operator access is required' }, 403);
       if (path === 'operator/session')
@@ -687,6 +784,17 @@ const server = createServer(async (req, res) => {
       }
       if (operatorUntil <= Date.now())
         return reply({ message: 'Recent operator MFA verification is required' }, 403);
+      if (path.startsWith('/')) {
+        const answer = operatorFixture(path, method!, url.searchParams, {
+          all: [
+            operatorSummary(org, operatorPolicy.name),
+            ...operatorClients.map((client) => operatorSummary(client.id, client.name)),
+          ],
+          owner: org,
+          routes: operatorRoutes,
+        });
+        return reply(answer.body, answer.status);
+      }
       const evidencePath = `operator/organizations/${org}/domains/${operatorEvidenceDomain}/evidence`;
       if (path === evidencePath || path === `${evidencePath}/fixture-postal/revoke`) {
         if (method === 'POST') {
@@ -921,11 +1029,26 @@ const server = createServer(async (req, res) => {
             { message: 'Sending policy revision changed; refresh before retrying' },
             409,
           );
+        if (
+          path.includes('/credentials/') &&
+          !changeOperatorKey(path.split('/').at(-1)!, {
+            traffic_class: body.traffic_class,
+            critical_sending: body.critical_sending,
+          })
+        )
+          return reply({ message: 'Active credential not found' }, 404);
         operatorPolicy.revision++;
         recordOperator(
           path.includes('credentials') ? 'credential.updated' : 'suppression.restored',
           {
             reason: body.reason,
+            ...(path.includes('credentials')
+              ? {
+                  traffic_class: body.traffic_class,
+                  critical_sending: body.critical_sending,
+                  before: { mail_traffic_class: null, critical_sending: false },
+                }
+              : { email: body.email }),
           },
         );
         return reply({ success: true });
@@ -987,15 +1110,9 @@ const server = createServer(async (req, res) => {
       mfaRecovery.clear();
       return reply({ disabled: true });
     }
-    if (path === 'api-keys')
-      return reply(
-        method === 'POST'
-          ? { id: randomUUID(), ...body, token: 'fl_browser_contract_key_only' }
-          : [],
-      );
     if (path === 'auth/me')
       return reply({
-        user,
+        user: { ...user, staff: operatorAllowed },
         organizations,
         principal: {
           orgId: org,
@@ -1004,45 +1121,17 @@ const server = createServer(async (req, res) => {
           production,
         },
       });
-    if (path === 'layouts') {
-      if (method === 'GET') return reply([...layouts.values()]);
-      const row = {
-        ...body,
-        id: randomUUID(),
-        current_version: 1,
-        versions: [{ version: 1, html: body.html, translations: body.translations }],
-      };
-      layouts.set(body.identifier, row);
-      return reply(row);
-    }
-    if (path.startsWith('layouts/')) {
-      const id = path.split('/')[1]!,
-        row = layouts.get(id);
-      if (!row) return reply({ message: 'Layout not found' }, 404);
-      if (method === 'PUT') {
-        const version = Number(row.current_version) + 1;
-        Object.assign(row, body, {
-          current_version: version,
-          versions: [
-            { version, html: body.html, translations: body.translations },
-            ...(row.versions as unknown[]),
-          ],
-        });
-      }
-      return reply(row);
-    }
-    if (path.startsWith('translations/')) {
-      const [, workflow, locale] = path.split('/');
-      if (method === 'PUT') {
-        dictionaries.set(`${workflow}/${locale}`, body);
-        return reply({ locale, version: 1, entries: body });
-      }
-      return reply(
-        [...dictionaries]
-          .filter(([key]) => key.startsWith(`${workflow}/`))
-          .map(([key, entries]) => ({ locale: key.split('/')[1], current_version: 1, entries })),
-      );
-    }
+    const content = contentFixture(path, method!, body, text, url.searchParams, {
+      templates,
+      layouts,
+      workflows,
+      broadcasts,
+      user,
+      viewer: fixtureRole === 'viewer',
+      production,
+      key: req.headers['idempotency-key'],
+    });
+    if (content) return reply(content.body, content.status);
     if (path === 'content/preview')
       return reply({
         definition: body.workflow,
@@ -1087,45 +1176,6 @@ const server = createServer(async (req, res) => {
         forwards: [],
         error: null,
       };
-      if (path === 'layouts') {
-        if (method === 'GET') return reply([...layouts.values()]);
-        const row = {
-          ...body,
-          id: randomUUID(),
-          current_version: 1,
-          versions: [{ version: 1, html: body.html, translations: body.translations }],
-        };
-        layouts.set(body.identifier, row);
-        return reply(row);
-      }
-      if (path.startsWith('layouts/')) {
-        const id = path.split('/')[1]!,
-          row = layouts.get(id);
-        if (!row) return reply({ message: 'Layout not found' }, 404);
-        if (method === 'PUT') {
-          const version = Number(row.current_version) + 1;
-          Object.assign(row, body, {
-            current_version: version,
-            versions: [
-              { version, html: body.html, translations: body.translations },
-              ...(row.versions as unknown[]),
-            ],
-          });
-        }
-        return reply(row);
-      }
-      if (path.startsWith('translations/')) {
-        const [, workflow, locale] = path.split('/');
-        if (method === 'PUT') {
-          dictionaries.set(`${workflow}/${locale}`, body);
-          return reply({ locale, version: 1, entries: body });
-        }
-        return reply(
-          [...dictionaries]
-            .filter(([key]) => key.startsWith(`${workflow}/`))
-            .map(([key, entries]) => ({ locale: key.split('/')[1], current_version: 1, entries })),
-        );
-      }
       if (path === 'content/preview')
         return reply({
           definition: body.workflow,
@@ -1174,7 +1224,8 @@ const server = createServer(async (req, res) => {
       }
       return reply(inboundMessages.get(path.split('/')[1]!) ?? inbound);
     }
-    if (path === 'forwarding-rules') return reply([...forwardingRules.values()]);
+    if (path === '/emails/receiving/rules')
+      return reply({ object: 'list', has_more: false, data: [...forwardingRules.values()] });
     if (path === 'auth/logout') return reply({ success: true });
     if (path === 'environments')
       return reply(
@@ -1183,7 +1234,16 @@ const server = createServer(async (req, res) => {
           bridge_url: null,
         })),
       );
-    const edited = editorFixture(method!, path, body, workflows, automations, automationRuns, runs);
+    const edited = editorFixture(
+      method!,
+      path,
+      body,
+      workflows,
+      automations,
+      automationRuns,
+      runs,
+      url.searchParams,
+    );
     if (edited) return reply(...edited);
     const people = workflowFixture(method!, path, url.searchParams, body, [
       ...runs.values(),
@@ -1790,8 +1850,8 @@ const server = createServer(async (req, res) => {
         } else Object.assign(row, body);
       }
       if (action === 'schedule') {
-        if (!eligible.length)
-          return reply({ message: 'No eligible contacts in this audience' }, 422);
+        const refused = !body.allow_blocked && notReady(row, eligible.length > 0);
+        if (refused) return reply(refused.body, refused.status);
         row.status = 'scheduled';
         row.scheduled_at = body.scheduled_at ?? new Date().toISOString();
       }
@@ -1868,50 +1928,12 @@ const server = createServer(async (req, res) => {
       return reply(row);
     }
     if (path === 'operation-alerts') return reply([]);
-    if (path === 'webhooks' && method === 'POST') {
-      const row = { id: randomUUID(), ...body, disabled_reason: null };
-      endpoints.set(row.id, row);
-      return reply({ ...row, secret: webhookSecret() }, 201);
-    }
     if (path === 'webhooks') return reply([...endpoints.values()]);
     if (path.startsWith('webhooks/')) {
       const [, id, action] = path.split('/'),
         row = endpoints.get(id!);
       if (!row) return reply({ message: 'Not found' }, 404);
-      if (method === 'PATCH') Object.assign(row, body);
       if (action === 'rotate') return reply({ secret: webhookSecret() });
-      if (action === 'test') {
-        const event = randomUUID(),
-          delivery = randomUUID(),
-          created_at = new Date().toISOString();
-        deliveries.set(delivery, {
-          id: delivery,
-          endpoint_id: id,
-          endpoint_name: row.name,
-          event_id: event,
-          type: 'webhook.test',
-          status: 'delivered',
-          attempts: 1,
-          replays: 0,
-          created_at,
-          payload: JSON.stringify({
-            id: event,
-            type: 'webhook.test',
-            data: { message: 'Browser fixture delivery' },
-          }),
-          history: [
-            {
-              ordinal: 1,
-              url: row.url,
-              status_code: 204,
-              response_excerpt: '',
-              latency_ms: 12,
-              started_at: created_at,
-            },
-          ],
-        });
-        return reply({ id: event });
-      }
       return reply(row);
     }
     if (path === 'webhook-deliveries') return reply({ data: [...deliveries.values()] });

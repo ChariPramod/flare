@@ -347,12 +347,13 @@ test('audience preferences, template preview/version and scheduled broadcast can
   await page
     .getByRole('textbox', { name: 'HTML', exact: true })
     .fill('<h1>Hello {{first_name}}</h1><a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Preferences</a>');
-  await page.getByRole('button', { name: 'Preview draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Save and preview', exact: true }).click();
   await expect(
     page.frameLocator('iframe[title="Email preview"]').getByRole('heading', { name: 'Hello Alex' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Save new version', exact: true }).click();
-  await expect(page.getByText('Version 2 · monthly-news', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByText('Version 1 · monthly-news', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/template-editor.png', fullPage: true });
   expect(
     (
@@ -373,7 +374,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByRole('radio', { name: 'Use saved template', exact: true }).click();
   await page.getByLabel('Email template').fill('Monthly');
-  await page.getByRole('option', { name: 'Monthly news · v2' }).click();
+  await page.getByRole('option', { name: 'Monthly news · v1' }).click();
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'October news' })).toBeVisible();
   const delivery = page.getByRole('region', { name: 'Delivery', exact: true });
@@ -490,7 +491,7 @@ test('layout versions and translation dictionary import/export', async ({ page }
   await page.getByLabel('Layout name', { exact: true }).fill('Company wrapper');
   await page.getByLabel('Layout identifier', { exact: true }).fill('company-wrapper');
   await page.getByRole('button', { name: 'Create wrapper', exact: true }).click();
-  await page.getByRole('link', { name: 'Company wrapper', exact: true }).click();
+  await expect(page).toHaveURL(/\/layouts\/company-wrapper$/);
   await page
     .getByLabel('Layout HTML')
     .fill('<header>Company</header><main>{{{body}}}</main><footer>Thank you</footer>');
@@ -513,21 +514,22 @@ test('layout versions and translation dictionary import/export', async ({ page }
   await openPage(page, 'Notifications', 'Translations');
   await page.getByRole('combobox', { name: 'Translation workflow' }).click();
   await page.getByRole('option', { name: 'Localized welcome', exact: true }).click();
-  await page
-    .getByRole('textbox', { name: 'Dictionary JSON', exact: true })
-    .fill('{"greeting":"Hello"}');
-  await page.getByRole('button', { name: 'Save dictionary version', exact: true }).click();
-  await expect(page.getByText(/Version 1 · Reference entries/)).toBeVisible();
-  await page.getByLabel('Locale', { exact: true }).fill('fr_FR');
-  await page.getByRole('button', { name: 'Load locale', exact: true }).click();
-  await page.getByLabel('Import JSON', { exact: true }).setInputFiles({
+  await page.getByLabel('New key', { exact: true }).fill('greeting');
+  await page.getByRole('button', { name: 'Add key', exact: true }).click();
+  await page.getByLabel('greeting in American English', { exact: true }).fill('Hello');
+  await page.getByRole('button', { name: 'Save American English', exact: true }).click();
+  await expect(page.getByText(/^Version 1\. Use a text/)).toBeVisible();
+  await page.getByRole('button', { name: 'Add a language', exact: true }).click();
+  await page.getByLabel('Language', { exact: true }).fill('fr_FR');
+  await page.getByRole('button', { name: 'Add language', exact: true }).click();
+  const french = page.getByLabel('greeting in French (France)', { exact: true });
+  await expect(french).toBeVisible();
+  await page.locator('input[type="file"][aria-label="Import JSON"]').setInputFiles({
     name: 'fr_FR.json',
     mimeType: 'application/json',
     buffer: Buffer.from('{"greeting":"Bonjour"}'),
   });
-  await expect(page.getByRole('textbox', { name: 'Dictionary JSON', exact: true })).toHaveValue(
-    /Bonjour/,
-  );
+  await expect(french).toHaveValue('Bonjour');
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export JSON', exact: true }).click();
   expect((await downloaded).suggestedFilename()).toBe('localized-welcome.fr_FR.json');
@@ -581,7 +583,7 @@ test('lets an owner explicitly delegate publication when creating a full-access 
   await page.getByRole('option', { name: 'Full access', exact: true }).click();
   await page.getByRole('checkbox', { name: /Allow publication/ }).check();
   const request = page.waitForRequest(
-    (r) => r.url().endsWith('/api/api-keys') && r.method() === 'POST',
+    (r) => r.url().endsWith('/api/platform/api-keys') && r.method() === 'POST',
   );
   await page.getByRole('button', { name: 'Create key', exact: true }).click();
   expect((await request).postDataJSON()).toMatchObject({

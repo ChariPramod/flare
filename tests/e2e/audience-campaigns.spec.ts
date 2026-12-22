@@ -167,16 +167,72 @@ test('the campaign list turns pages, filters on the server and shows the results
   await page.getByRole('button', { name: 'Next page of campaigns' }).click();
   await expect(rows).toHaveCount(3);
   await expect(rows.last()).toContainText('Letter 1');
-  await page.getByRole('radio', { name: 'Sent', exact: true }).click();
+  await page.getByRole('radio', { name: /^Sent/ }).click();
   await expect(rows).toHaveCount(1);
   await expect(page).toHaveURL(/\?status=sent$/);
-  await page.getByRole('radio', { name: 'Cancelled', exact: true }).click();
+  await page.getByRole('radio', { name: /^Cancelled/ }).click();
   await expect(page.getByRole('button', { name: 'Show every campaign' })).toBeVisible();
   await page.getByRole('button', { name: 'Show every campaign' }).click();
   await page.getByRole('combobox', { name: 'Written by' }).click();
   await page.getByRole('option').nth(1).click();
   await expect(page).toHaveURL(/author=/);
   await expect(rows).toHaveCount(25);
+});
+
+test('the campaign list counts, sorts and filters by audience on the server', async ({ page }) => {
+  await login(page);
+  const { id: list } = await post(page, 'contact-lists', { name: 'Newsletter' });
+  const sent = async (name: string, results: object, list_id?: string) => {
+    const id = await campaign(page, name, { results, list_id });
+    await page.request.patch(`/api/platform/broadcasts/${id}`, {
+      headers,
+      data: { status: 'sent' },
+    });
+    return id;
+  };
+  await sent('Quiet letter', { recipients: 10, sent: 10, delivered: 10, opened: 1 }, list);
+  await sent('Loved letter', { recipients: 10, sent: 10, delivered: 10, opened: 9 });
+  const broken = await sent('Broken letter', { recipients: 10, failed: 10 });
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (/\/api\/(platform\/)?broadcasts(\?|$)/.test(request.url())) asked.push(request.url());
+  });
+  await page.goto('/broadcasts');
+  const main = page.getByRole('main');
+  const table = page.getByRole('table', { name: 'Campaigns', exact: true });
+  const rows = table.locator('tbody tr');
+  await expect(rows).toHaveCount(3);
+  expect(asked.every((url) => url.includes('limit='))).toBe(true);
+  await expect(page.getByRole('radio', { name: /^Sent/ })).toContainText('3');
+  await expect(page.getByRole('radio', { name: /^All/ })).toContainText('3');
+  await page.getByRole('radio', { name: /^Failed/ }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Broken letter');
+  await expect(rows.first()).toContainText('Failed');
+  await page.getByRole('radio', { name: /^All/ }).click();
+
+  await table.getByRole('button', { name: /Opened/ }).click();
+  await expect(page).toHaveURL(/sort=opened/);
+  await expect(rows.first()).toContainText('Loved letter');
+  await page.getByRole('combobox', { name: 'Audience' }).click();
+  await page.getByRole('option', { name: /^Newsletter/ }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Quiet letter');
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('combobox', { name: 'Audience' }).click();
+  await page.getByRole('option', { name: 'Any audience' }).click();
+  await expect(rows).toHaveCount(3);
+
+  await page.request.patch(`/api/platform/broadcasts/${broken}`, {
+    headers,
+    data: { too_many: true },
+  });
+  await page.reload();
+  await expect(main).toContainText('Sorted by date for now');
+  await expect(main).toContainText('takes too long right now');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText('Broken letter');
 });
 
 test('the contact list shows blocked people and custom fields from one answer', async ({

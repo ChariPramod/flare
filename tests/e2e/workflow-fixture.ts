@@ -338,7 +338,7 @@ function runsOf(trigger: Trigger) {
 
 const catalog = {
   channels: {
-    chat: [{ id: 'slack', name: 'Slack', credentials: [] }],
+    chat: [{ id: 'slack', name: 'Slack', credentials: [], optional: ['webhookUrl'] }],
     email: [{ id: 'smtp', name: 'Flare SMTP relay' }],
     in_app: [{ id: 'flare', name: 'Flare Inbox', credentials: [] }],
     push: [
@@ -346,14 +346,22 @@ const catalog = {
         id: 'apns',
         name: 'Apple Push',
         credentials: ['privateKey', 'keyId', 'teamId', 'bundleId'],
+        optional: ['sandbox'],
       },
     ],
-    sms: [{ id: 'twilio', name: 'Twilio', credentials: ['accountSid', 'token', 'from'] }],
+    sms: [
+      {
+        id: 'twilio',
+        name: 'Twilio',
+        credentials: ['accountSid', 'token', 'from'],
+        optional: [],
+      },
+    ],
   },
 };
 
-const refuse = (text: string, status = 422): Reply => [
-  { statusCode: status, name: 'validation_error', message: text },
+const refuse = (text: string, status = 422, hint?: string): Reply => [
+  { statusCode: status, name: 'validation_error', message: text, ...(hint && { hint }) },
   status,
 ];
 const missing = (text: string): Reply => [
@@ -432,7 +440,7 @@ const integrationView = ({ is_primary, conditions, credentials, ...row }: Row) =
   credentials: Object.keys(credentials as Row),
 });
 
-function trialOf(row: Row): Reply {
+function trialOf(row: Row, to: string): Reply {
   const about = {
     object: 'integration_test',
     integration_id: row.id,
@@ -444,6 +452,12 @@ function trialOf(row: Row): Reply {
     error: null,
   };
   if (row.channel === 'in_app') return refuse('The in-app inbox has no provider to test.');
+  if (row.channel === 'sms' && !/^\+[1-9]\d{6,14}$/.test(to))
+    return refuse(
+      'The `to` must be a phone number in the international format (E.164) for an SMS integration.',
+      422,
+      'Use `+`, the country code and the number, without spaces, such as `+2250102030405`.',
+    );
   if (row.channel === 'email') return [{ ...about, status: 'queued', email_id: randomUUID() }];
   if ((row.credentials as Row).token === 'good-token')
     return [
@@ -545,6 +559,24 @@ function rootFixture(
       },
     ];
   }
+  if (section === 'workflow-topics' && !id) {
+    const word = (query.get('search') ?? '').toLowerCase();
+    const found = [...state.topics.values()]
+      .reverse()
+      .filter(({ key, name }) => `${key} ${String(name)}`.toLowerCase().includes(word));
+    const start = found.findIndex((row) => row.id === query.get('after')) + 1;
+    const end = start + Number(query.get('limit') ?? 20);
+    return [
+      {
+        object: 'list',
+        has_more: found.length > end,
+        data: found
+          .slice(start, end)
+          .map(({ members, ...row }) => ({ ...row, subscribers: members.size })),
+        ...(query.get('include') === 'total' && { total: found.length }),
+      },
+    ];
+  }
   if (section === 'workflow-topics' && id) {
     const topic = state.topics.get(id);
     if (!topic) return missing('Topic not found');
@@ -559,7 +591,7 @@ function rootFixture(
   if (section === 'integrations' && id) {
     const row = state.integrations.get(id);
     if (!row) return missing('Integration not found');
-    if (part === 'test') return trialOf(row);
+    if (part === 'test') return trialOf(row, String(body.to));
     const { credentials, condition, primary, ...fields } = body;
     if ((primary ?? row.is_primary) && !(fields.active ?? row.active))
       return refuse('An integration that is not active can not be primary.');
@@ -641,14 +673,6 @@ export function workflowFixture(
         });
         return [{ key: body.key, name: body.name }, 201];
       }
-      return [
-        {
-          data: [...state.topics.values()].map(({ members, ...row }) => ({
-            ...row,
-            subscribers: [...members.values()].flat().length,
-          })),
-        },
-      ];
     }
     return [{ message: 'Not found' }, 404];
   }
@@ -669,7 +693,14 @@ export function workflowFixture(
       return [made, 201];
     }
     if (!id)
-      return [{ data: [...state.integrations.values()].map(({ credentials: _, ...row }) => row) }];
+      return [
+        {
+          data: [...state.integrations.values()].map(({ credentials, ...row }) => ({
+            ...row,
+            credentials: Object.keys(credentials as Row),
+          })),
+        },
+      ];
     const row = state.integrations.get(id);
     if (!row) return [{ message: 'Integration not found' }, 404];
     if (method === 'DELETE') state.integrations.delete(id);
