@@ -102,10 +102,10 @@ function SmallAccordion() {
 }
 
 const importSteps = [
-  { label: 'Upload' },
-  { label: 'Match columns' },
-  { label: 'Review' },
-  { label: 'Done' },
+  { label: 'Upload', description: 'contacts.csv' },
+  { label: 'Match columns', description: 'Email, name and city' },
+  { label: 'Review', description: 'Nothing is added before this' },
+  { label: 'Done', description: 'Beta testers' },
 ];
 const importText = [
   ['Upload a file', 'contacts.csv has 412 rows and 3 columns.'],
@@ -245,8 +245,8 @@ export function ChoiceCardSpecimen() {
   return (
     <Specimen
       title="Choice card"
-      description="A choice that needs a few words. The chosen card turns over to the opposite colour."
-      motion="colour only, 150ms ease-soft · nothing moves"
+      description="A choice that needs a few words. The chosen card turns over to the opposite colour, and its mark says it is chosen."
+      motion="colour 150ms ease-soft · dot 0.6 to 1 in 150ms ease-out"
       layout="block"
     >
       <BothThemes>

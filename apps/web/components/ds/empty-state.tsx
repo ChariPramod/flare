@@ -12,6 +12,7 @@ export type EmptyStateProps = Omit<ComponentProps<'div'>, 'title'> & {
   kind?: keyof typeof kinds;
   size?: 'md' | 'compact';
   icon?: ReactNode;
+  picture?: ReactNode;
   title?: ReactNode;
   action?: ReactNode;
   secondary?: ReactNode;
@@ -22,6 +23,7 @@ export function EmptyState({
   kind = 'first',
   size = 'md',
   icon,
+  picture,
   title,
   action,
   secondary,
@@ -42,9 +44,15 @@ export function EmptyState({
       data-size={size}
       className={`${styles.root} ${className}`}
     >
-      <span data-slot="empty-state-icon" className={styles.icon} aria-hidden="true">
-        {icon ?? <Icon />}
-      </span>
+      {picture ? (
+        <span data-slot="empty-state-picture" className={styles.picture} aria-hidden="true">
+          {picture}
+        </span>
+      ) : (
+        <span data-slot="empty-state-icon" className={styles.icon} aria-hidden="true">
+          {icon ?? <Icon />}
+        </span>
+      )}
       {heading && (
         <Heading data-slot="empty-state-title" className={styles.title}>
           {heading}

@@ -50,7 +50,8 @@ export function Command({
   const [query, setQuery] = useState(defaultQuery);
   const [active, setActive] = useState(0);
   const found = filterCommands(groups, query);
-  const entries = found.flatMap(({ items }) => items);
+  const all = found.flatMap(({ items }) => items);
+  const entries = all.filter(({ blocked }) => !blocked);
   const chosen = entries[active];
   const rowId = (entry: CommandEntry) => `${id}-${entry.id}`;
   const move = (step: 1 | -1) => {
@@ -121,12 +122,15 @@ export function Command({
                 id={rowId(entry)}
                 role="option"
                 aria-selected={entry === chosen}
+                aria-disabled={entry.blocked ? true : undefined}
+                data-disabled={entry.blocked ? '' : undefined}
                 data-highlighted={entry === chosen || undefined}
                 className={styles.row}
                 onPointerMove={(event) => {
-                  if (moved(event) && entry !== chosen) setActive(entries.indexOf(entry));
+                  if (!entry.blocked && moved(event) && entry !== chosen)
+                    setActive(entries.indexOf(entry));
                 }}
-                onClick={() => onSelect(entry)}
+                onClick={() => !entry.blocked && onSelect(entry)}
               >
                 {entry.icon && (
                   <span className={popup.icon} aria-hidden="true">
@@ -136,14 +140,15 @@ export function Command({
                 <Title text={entry.title} query={query} />
                 {entry.hint && <span className={styles.hint}>{entry.hint}</span>}
                 <span className={styles.end}>
-                  {entry.shortcut && <Kbd variant="plain">{entry.shortcut}</Kbd>}
+                  {entry.blocked && <span className={styles.reason}>{entry.blocked}</span>}
+                  {entry.shortcut && !entry.blocked && <Kbd variant="plain">{entry.shortcut}</Kbd>}
                   {entry === chosen && <CornerDownLeft size={16} aria-hidden="true" />}
                 </span>
               </div>
             ))}
           </div>
         ))}
-        {!entries.length && (
+        {!all.length && (
           <div role="presentation" className={styles.empty}>
             <SearchX size={16} aria-hidden="true" />
             No results for “{query.trim()}”
@@ -151,17 +156,17 @@ export function Command({
         )}
       </div>
       <span role="status" className="visually-hidden">
-        {query && (entries.length ? `${entries.length} results` : `No results for ${query}`)}
+        {query && (all.length ? `${all.length} results` : `No results for ${query}`)}
       </span>
       <div className={styles.footer} aria-hidden="true">
         <span>
-          <Kbd>↑↓</Kbd> move
+          <Kbd keys={['↑', '↓']} variant="boxed" /> Move
         </span>
         <span>
-          <Kbd>↵</Kbd> open
+          <Kbd variant="boxed">↵</Kbd> Open
         </span>
         <span className={styles.count}>
-          {entries.length} {entries.length === 1 ? 'result' : 'results'}
+          {all.length} {all.length === 1 ? 'result' : 'results'}
         </span>
       </div>
     </div>

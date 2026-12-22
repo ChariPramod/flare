@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import type { ComponentProps, CSSProperties } from 'react';
 import type { Tone } from './badge';
 import { AnimatedNumber, formatNumber } from './motion';
@@ -34,6 +35,8 @@ export function Progress({
   const current = Math.min(Math.max(value ?? 0, 0), max);
   const share = max > 0 ? current / max : 0;
   const percent = Math.round(share * 100);
+  const quota = tone === 'quota';
+  const finished = known && !quota && share === 1;
   const bar = (
     <div
       role="progressbar"
@@ -71,14 +74,19 @@ export function Progress({
       {labelled && (
         <div data-slot="progress-label" className={styles.label} aria-hidden="true">
           <span>{label}</span>
+          {!known && <span className={styles.value}>no estimate</span>}
           {known && (
-            <span className={styles.value}>
+            <span className={styles.value} data-finished={finished || undefined}>
+              {finished && <Check size={14} strokeWidth={2} className={styles.check} />}
               {unit === 'percent' ? (
                 <AnimatedNumber value={percent} unit="%" motion="change" />
               ) : (
                 <>
                   <AnimatedNumber value={current} motion="change" />
-                  <span className={styles.max}> / {formatNumber(max)}</span>
+                  <span className={styles.max}>
+                    {quota ? ' / ' : ' of '}
+                    {formatNumber(max)}
+                  </span>
                 </>
               )}
             </span>

@@ -1,4 +1,8 @@
 .circle {
+  --choice-rest: light-dark(
+    var(--color-line-strong),
+    color-mix(in srgb, var(--color-faint) 75%, transparent)
+  );
   position: relative;
   display: inline-grid;
   width: 16px;
@@ -9,7 +13,7 @@
   border-radius: var(--radius-full);
   background: var(--color-well);
   box-shadow:
-    inset 0 0 0 1px var(--choice-line, var(--color-line-strong)),
+    inset 0 0 0 1px var(--choice-line, var(--choice-rest)),
     var(--shadow-well);
   transition: box-shadow var(--duration-2) var(--ease-soft);
 }
@@ -61,7 +65,7 @@
   }
   .circle[data-state='unchecked']:hover:not(:disabled) {
     box-shadow:
-      inset 0 0 0 1px var(--choice-line, var(--color-faint)),
+      inset 0 0 0 1px var(--choice-line, var(--color-ink-soft)),
       var(--shadow-well);
   }
 }
@@ -72,6 +76,6 @@
 }
 .circle:focus-visible[data-state='unchecked'] {
   box-shadow:
-    inset 0 0 0 1px var(--choice-line, var(--color-faint)),
+    inset 0 0 0 1px var(--choice-line, var(--color-ink-soft)),
     var(--shadow-focus);
 }

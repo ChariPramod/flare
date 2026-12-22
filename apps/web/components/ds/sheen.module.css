@@ -7,19 +7,16 @@
   --sheen-color: var(--color-primary);
   --sheen-text: var(--color-on-primary);
   --sheen-lift: 90%;
-  --sheen-light: light-dark(rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.75));
-  --sheen-shade: light-dark(rgb(0 0 0 / 0), rgb(0 0 0 / 0.07));
-  --sheen-edge: color-mix(in oklab, var(--sheen-color) 82%, black);
+  --sheen-light: light-dark(rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.3));
+  --sheen-edge: color-mix(in srgb, var(--sheen-color) 84%, black);
   color: var(--sheen-text);
-  background:
-    linear-gradient(to bottom, rgb(0 0 0 / 0) 30%, var(--sheen-shade)),
-    linear-gradient(
-      to bottom,
-      color-mix(in oklab, var(--sheen-color) var(--sheen-lift), white),
-      var(--sheen-color)
-    );
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--sheen-color) var(--sheen-lift), white),
+    var(--sheen-color)
+  );
   box-shadow:
     inset 0 0 0 1px var(--sheen-edge),
     inset 0 0 1px 1px var(--sheen-light),
-    0 1.5px 2px light-dark(rgb(26 21 18 / 0.14), rgb(0 0 0 / 0.5));
+    0 1.5px 2px light-dark(rgb(26 21 18 / 0.12), rgb(0 0 0 / 0.4));
 }

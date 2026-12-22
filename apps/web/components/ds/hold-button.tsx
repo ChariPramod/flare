@@ -31,7 +31,7 @@ export type HoldButtonProps = Omit<
   doneLabel: string;
   failedLabel?: string;
   holdingLabel?: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   onConfirm: () => unknown;
   state?: ActionState;
   progress?: number;
@@ -119,7 +119,7 @@ export function HoldButton({
   const faces: [ActionState | 'holding', string, ReactNode][] = [
     ['idle', label, icon],
     ['holding', holdingLabel, icon],
-    ['busy', busyLabel, state === 'busy' && <Spinner size={16} label={null} />],
+    ['busy', '', state === 'busy' && <Spinner size={16} label={null} />],
     ['done', doneLabel, <DrawnCheck key="check" drawn={state === 'done'} />],
     ['failed', failedLabel, <RotateCcw key="retry" size={16} />],
   ];
@@ -132,7 +132,7 @@ export function HoldButton({
         disabled={disabled}
         data-state={state}
         data-block={block || undefined}
-        data-leading=""
+        data-leading={icon ? '' : undefined}
         aria-busy={state === 'busy' || undefined}
         aria-disabled={locked || undefined}
         aria-describedby={hint}
@@ -158,7 +158,7 @@ export function HoldButton({
         Press and hold, or press Enter, to confirm.
       </span>
       <span role="status" className="visually-hidden">
-        {faces.find(([name]) => name === state && name !== 'idle')?.[1]}
+        {{ idle: '', busy: busyLabel, done: doneLabel, failed: failedLabel }[state]}
       </span>
     </>
   );

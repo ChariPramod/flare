@@ -8,6 +8,7 @@ import {
   LayoutTemplate,
   Plus,
   Send,
+  UserPlus,
   Users,
   Workflow,
 } from 'lucide-react';
@@ -57,6 +58,12 @@ export const commands: CommandGroup[] = [
       { id: 'new-segment', title: 'New segment', icon: <Filter /> },
       { id: 'import', title: 'Import contacts', icon: <Download /> },
       { id: 'key', title: 'Create API key', icon: <KeyRound /> },
+      {
+        id: 'invite',
+        title: 'Invite a teammate',
+        icon: <UserPlus />,
+        blocked: 'Admins only',
+      },
     ],
   },
 ];

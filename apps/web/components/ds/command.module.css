@@ -79,7 +79,7 @@
   translate: -50% -50%;
 }
 .list {
-  height: var(--command-list, min(364px, 50dvh));
+  max-height: var(--command-list, min(364px, 50dvh));
   padding: var(--spacing-2);
   overflow: hidden auto;
   overscroll-behavior: contain;
@@ -111,7 +111,16 @@
 .title mark {
   background: none;
   color: var(--color-ink);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
+}
+.row.row[data-disabled] {
+  cursor: not-allowed;
+}
+.row[data-disabled] :is(.title, .title mark, .hint, .end) {
+  color: inherit;
+}
+.reason {
+  font-size: var(--text-sm);
 }
 .hint {
   flex: 1;
@@ -131,7 +140,7 @@
   color: var(--color-ink);
 }
 .end > svg {
-  color: var(--color-muted);
+  color: var(--color-ink-soft);
 }
 .empty {
   display: flex;

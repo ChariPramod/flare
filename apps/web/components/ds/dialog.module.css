@@ -46,7 +46,7 @@
   flex: none;
   align-items: flex-start;
   gap: var(--spacing-3);
-  padding: var(--spacing-6) var(--spacing-6) var(--spacing-4);
+  padding: var(--inset, var(--spacing-6)) var(--inset, var(--spacing-6)) var(--spacing-4);
 }
 .header:last-child {
   padding-bottom: var(--spacing-6);
@@ -74,14 +74,14 @@
   margin: -4px -8px 0 0;
 }
 .body {
-  padding: var(--spacing-1) var(--spacing-6) var(--spacing-4);
+  padding: var(--spacing-1) var(--inset, var(--spacing-6)) var(--spacing-4);
 }
 .footer {
   display: flex;
   flex: none;
   justify-content: flex-end;
   gap: var(--spacing-2);
-  padding: var(--spacing-4) var(--spacing-6) var(--spacing-6);
+  padding: var(--spacing-4) var(--inset, var(--spacing-6)) var(--inset, var(--spacing-6));
 }
 .confirm {
   display: flex;
@@ -110,7 +110,7 @@
   .footer {
     flex-direction: column-reverse;
   }
-  .footer > * {
+  .footer > :not(:global(.visually-hidden)) {
     width: 100%;
   }
   .footer > button {

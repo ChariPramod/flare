@@ -19,8 +19,8 @@ export function Card({
   ...rest
 }: CardProps) {
   const shared = {
-    ...rest,
     'data-slot': 'card',
+    ...rest,
     'data-tone': selected ? 'inverse' : tone,
     'data-interactive': href !== undefined || selected !== undefined || undefined,
     className: `${styles.card} ${className}`,

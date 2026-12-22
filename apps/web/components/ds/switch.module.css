@@ -1,5 +1,6 @@
 .track {
   --thumb: 16px;
+  --shade: light-dark(rgb(26 21 18 / 0.1), rgb(0 0 0 / 0.35));
   --travel: 14px;
   --stretch: 2px;
   --slide: calc(180ms * var(--motion-scale));
@@ -12,7 +13,12 @@
   border: 0;
   border-radius: var(--radius-full);
   background: var(--color-line-strong);
-  transition: background-color var(--duration-2) var(--ease-soft);
+  box-shadow:
+    inset 0 1px 2px var(--shade),
+    0 0 0 0 transparent;
+  transition:
+    background-color var(--duration-2) var(--ease-soft),
+    box-shadow var(--duration-2) var(--ease-soft);
 }
 .track[data-size='sm'] {
   --thumb: 12px;
@@ -22,6 +28,14 @@
 }
 .track[data-state='checked'] {
   background: var(--color-primary);
+}
+.track[data-state='checked'] {
+  --shade: transparent;
+}
+.track[data-invalid] {
+  box-shadow:
+    inset 0 1px 2px var(--shade),
+    0 0 0 1.5px var(--color-red);
 }
 .track::after {
   position: absolute;
@@ -64,7 +78,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .track[data-state='unchecked']:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--color-faint) 45%, var(--color-line-strong));
+    background: var(--color-faint);
   }
   .track[data-state='checked']:hover:not(:disabled) {
     background: color-mix(in srgb, var(--color-surface) 12%, var(--color-primary));
@@ -73,4 +87,5 @@
 .track:focus-visible {
   outline: 2px solid transparent;
   box-shadow: var(--shadow-focus);
+  transition: background-color var(--duration-2) var(--ease-soft);
 }

@@ -14,27 +14,36 @@ import { SlidingHighlight, formatNumber } from './motion';
 import styles from './tabs.module.css';
 import { useChosen } from './use-chosen';
 
-const Context = createContext({ chosen: '', group: '', choose: (_value: string) => {} });
+export type TabsVariant = 'line' | 'pill';
+
+const Context = createContext({
+  chosen: '',
+  group: '',
+  variant: 'line' as TabsVariant,
+  choose: (_value: string) => {},
+});
 
 export function Tabs({
   value,
   defaultValue = '',
   onValueChange,
+  variant = 'line',
   className = '',
   children,
   ...rest
-}: Omit<ComponentProps<typeof Primitive.Root>, 'asChild'>) {
+}: Omit<ComponentProps<typeof Primitive.Root>, 'asChild'> & { variant?: TabsVariant }) {
   const [chosen, choose] = useChosen(value, defaultValue, onValueChange);
   const group = useId();
   return (
     <Primitive.Root
       data-slot="tabs"
+      data-variant={variant}
       {...rest}
       value={chosen}
       onValueChange={choose}
       className={`${styles.root} ${className}`}
     >
-      <Context value={{ chosen, group, choose }}>{children}</Context>
+      <Context value={{ chosen, group, variant, choose }}>{children}</Context>
     </Primitive.Root>
   );
 }
@@ -45,7 +54,7 @@ export function TabsList({
   children,
   ...rest
 }: Omit<ComponentProps<typeof Primitive.List>, 'asChild' | 'ref'> & { label: string }) {
-  const { chosen } = useContext(Context);
+  const { chosen, variant } = useContext(Context);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = list.current!;
@@ -61,6 +70,7 @@ export function TabsList({
   return (
     <Primitive.List
       data-slot="tabs-list"
+      data-variant={variant}
       aria-label={label}
       {...rest}
       ref={list}
@@ -94,7 +104,7 @@ export function Tab({
   icon?: ReactNode;
   count?: number;
 }) {
-  const { chosen, group, choose } = useContext(Context);
+  const { chosen, group, variant, choose } = useContext(Context);
   return (
     <Primitive.Trigger
       data-slot="tab"
@@ -106,8 +116,8 @@ export function Tab({
       value={value}
       asChild
     >
-      <TabButton className={`${styles.tab} ${className}`}>
-        {value === chosen && <SlidingHighlight group={group} className={styles.underline} />}
+      <TabButton data-variant={variant} className={`${styles.tab} ${className}`}>
+        {value === chosen && <SlidingHighlight group={group} className={styles[variant]} />}
         <span className={styles.label}>
           {icon && <span className={styles.icon}>{icon}</span>}
           <span className={styles.words}>

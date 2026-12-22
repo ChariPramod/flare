@@ -11,13 +11,6 @@
 .picture :is(i, b) {
   font-style: normal;
 }
-:global([data-slot='empty-state'][data-slot] > [data-slot='empty-state-icon']):has(> .picture) {
-  width: auto;
-  height: auto;
-  border-radius: 0;
-  background: none;
-  color: inherit;
-}
 .picture [data-fades] {
   mask-image: linear-gradient(to bottom, black 30%, transparent);
 }

@@ -63,6 +63,10 @@
   }
 }
 .row {
+  --row-off: light-dark(
+    color-mix(in srgb, var(--color-faint) 55%, var(--color-muted)),
+    color-mix(in srgb, var(--color-faint) 75%, var(--color-muted))
+  );
   position: relative;
   display: flex;
   align-items: center;
@@ -82,7 +86,7 @@
 }
 .row[data-highlighted],
 .row[data-state='open'] {
-  background: var(--color-subtle);
+  background: light-dark(var(--color-subtle), var(--color-selected));
 }
 :global(:root[data-input='keyboard']) .row[data-highlighted] {
   background: var(--color-selected);
@@ -94,7 +98,7 @@
   background: var(--color-red-soft);
 }
 .row[data-disabled] {
-  color: var(--color-faint);
+  color: var(--row-off);
   cursor: not-allowed;
 }
 .icon {
@@ -113,8 +117,9 @@
   color: inherit;
 }
 .row[data-disabled] > .icon,
-.row[data-disabled] > .end {
-  color: var(--color-faint);
+.row[data-disabled] > .end,
+.row[data-disabled] .detail {
+  color: var(--row-off);
 }
 .detail {
   display: block;
@@ -138,9 +143,6 @@
   min-width: 16px;
   margin-inline-start: var(--spacing-4);
   color: var(--color-ink);
-}
-.row[data-disabled] > .end {
-  opacity: 0.6;
 }
 .label {
   display: flex;

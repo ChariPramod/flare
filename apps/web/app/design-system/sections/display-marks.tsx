@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Clock, FlaskConical, TriangleAlert } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Clock, FlaskConical, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Avatar, AvatarStack } from '../../../components/ds/avatar';
 import { Badge, StatusPill, type Tone } from '../../../components/ds/badge';
@@ -108,6 +108,15 @@ export function DisplayMarks() {
             <Badge tone="red" icon={<TriangleAlert />}>
               3 bounced
             </Badge>
+          </div>
+          <div className={styles.row}>
+            <Badge tone="sage" icon={<ArrowUp />}>
+              4.1%
+            </Badge>
+            <Badge tone="red" icon={<ArrowDown />}>
+              0.8%
+            </Badge>
+            <Badge>0.0%</Badge>
           </div>
         </Themes>
       </Specimen>

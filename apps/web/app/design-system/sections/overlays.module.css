@@ -60,6 +60,9 @@
   display: grid;
   gap: var(--spacing-4);
 }
+.fields[data-tight] {
+  gap: 0;
+}
 .end {
   display: flex;
   justify-content: flex-end;

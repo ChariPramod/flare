@@ -2,8 +2,10 @@
 
 import * as Radix from '@radix-ui/react-dialog';
 import { Trash2, X } from 'lucide-react';
-import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Button, IconButton } from './button';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Button, IconButton, type ButtonVariant } from './button';
+import { HoldButton } from './hold-button';
+import { slowFactor, useSlowMotion } from './motion';
 import { useReturnFocus } from './overlay-focus';
 import { ScrollBody } from './scroll-body';
 import styles from './dialog.module.css';
@@ -39,10 +41,12 @@ export function DialogHeader({
   title,
   description,
   close = true,
+  closeVariant = 'ghost',
 }: {
   title: ReactNode;
   description?: ReactNode;
   close?: boolean;
+  closeVariant?: ButtonVariant;
 }) {
   return (
     <header data-slot="dialog-header" className={styles.header}>
@@ -54,7 +58,7 @@ export function DialogHeader({
       </div>
       {close && (
         <Radix.Close asChild>
-          <IconButton label="Close" size="sm" className={styles.close}>
+          <IconButton label="Close" size="sm" variant={closeVariant} className={styles.close}>
             <X size={16} aria-hidden="true" />
           </IconButton>
         </Radix.Close>
@@ -71,6 +75,8 @@ export function DialogFooter({ className = '', ...rest }: ComponentProps<'footer
   return <footer {...rest} data-slot="dialog-footer" className={`${styles.footer} ${className}`} />;
 }
 
+const removedHold = 900;
+
 export type ConfirmFaceProps = {
   title: ReactNode;
   description: ReactNode;
@@ -79,7 +85,8 @@ export type ConfirmFaceProps = {
   icon?: ReactNode;
   error?: string;
   loading?: boolean;
-  onConfirm?: () => void;
+  hold?: { busyLabel: string; doneLabel: string };
+  onConfirm?: () => void | Promise<void>;
   cancelRef?: ComponentProps<'button'>['ref'];
 };
 
@@ -91,6 +98,7 @@ export function ConfirmFace({
   icon = <Trash2 size={18} aria-hidden="true" />,
   error,
   loading,
+  hold,
   onConfirm,
   cancelRef,
 }: ConfirmFaceProps) {
@@ -116,9 +124,13 @@ export function ConfirmFace({
             {cancelLabel}
           </Button>
         </Radix.Close>
-        <Button variant="danger" loading={loading} onClick={onConfirm}>
-          {confirmLabel}
-        </Button>
+        {hold ? (
+          <HoldButton {...hold} label={confirmLabel} onConfirm={() => onConfirm?.()} />
+        ) : (
+          <Button variant="danger" loading={loading} onClick={() => void onConfirm?.()}>
+            {confirmLabel}
+          </Button>
+        )}
       </DialogFooter>
     </>
   );
@@ -137,8 +149,12 @@ export function ConfirmDialog({
   const cancel = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const factor = useSlowMotion() ? slowFactor : 1;
+  useEffect(() => () => clearTimeout(leaving.current), []);
   const change = (next: boolean) => {
     if (loading) return;
+    clearTimeout(leaving.current);
     setError('');
     onOpenChange(next);
   };
@@ -147,9 +163,11 @@ export function ConfirmDialog({
     setError('');
     try {
       await onConfirm();
-      onOpenChange(false);
+      if (face.hold) leaving.current = setTimeout(() => onOpenChange(false), removedHold * factor);
+      else onOpenChange(false);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'That did not work. Try again.');
+      if (face.hold) throw problem;
     } finally {
       setLoading(false);
     }

@@ -9,17 +9,24 @@ import styles from './progress-ring.module.css';
 export type ProgressRingProps = Omit<ComponentProps<'span'>, 'children'> & {
   value: number;
   label: string;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  caption?: ReactNode;
   tone?: 'sage' | 'amber' | 'red' | 'ink';
 };
 
-const shapes = { sm: { box: 18, stroke: 2 }, md: { box: 36, stroke: 3 } } as const;
+const shapes = {
+  sm: { box: 18, stroke: 2, check: 0 },
+  md: { box: 36, stroke: 3, check: 16 },
+  lg: { box: 64, stroke: 4, check: 24 },
+  xl: { box: 112, stroke: 6, check: 32 },
+} as const;
 
 export function ProgressRing({
   value,
   label,
   size = 'md',
   tone = 'sage',
+  caption,
   className = '',
   ...rest
 }: ProgressRingProps) {
@@ -34,7 +41,7 @@ export function ProgressRing({
     observer.observe(ref.current!);
     return () => observer.disconnect();
   }, []);
-  const { box, stroke } = shapes[size];
+  const { box, stroke, check } = shapes[size];
   const amount = Math.min(100, Math.max(0, value));
   const circle = { cx: box / 2, cy: box / 2, r: (box - stroke) / 2, strokeWidth: stroke };
   return (
@@ -62,15 +69,16 @@ export function ProgressRing({
           strokeDashoffset={seen ? 100 - amount : 100}
         />
       </svg>
-      {size === 'md' && (
+      {size !== 'sm' && (
         <span aria-hidden="true" data-slot="progress-ring-value" className={styles.number}>
           {amount === 100 ? (
-            <Check size={16} strokeWidth={2} />
+            <Check size={check} strokeWidth={2} className={styles.check} />
           ) : seen ? (
             <AnimatedNumber value={Math.round(amount)} unit="%" />
           ) : (
             '0%'
           )}
+          {size === 'xl' && caption && <span className={styles.caption}>{caption}</span>}
         </span>
       )}
     </span>

@@ -48,7 +48,7 @@ export function Stepper({
                 <IconSwap
                   active={state === 'complete'}
                   icon={<span className={styles.number}>{index + 1}</span>}
-                  activeIcon={<Check size={14} />}
+                  activeIcon={<Check size={12} />}
                 />
               </span>
               <span className={styles.text}>

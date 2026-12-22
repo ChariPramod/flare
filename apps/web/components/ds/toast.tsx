@@ -55,6 +55,7 @@ export type {
 const swipeDistance = 80;
 const swipeSpeed = 500;
 const leastLeft = 1000;
+const arriving: number = durations[5];
 
 const icons = { success: CircleCheck, error: CircleAlert, info: Info };
 
@@ -193,6 +194,10 @@ function ToastItem({
   const side = useRef(0);
   const x = useMotionValue(0);
   const [height, setHeight] = useState<number>();
+  const [spread, setSpread] = useState({ expanded, index, length: arriving });
+  if (spread.expanded !== expanded || spread.index !== index) {
+    setSpread({ expanded, index, length: spread.index === index ? durations[4] : arriving });
+  }
   const factor = useSlowMotion() ? slowFactor : 1;
   const reduced = useReducedMotion();
   const { soft } = useSprings();
@@ -225,7 +230,7 @@ function ToastItem({
       initial={{ opacity: 0, y: reduced ? 0 : rise }}
       animate={{
         ...place,
-        transition: { duration: seconds(durations[reduced ? 2 : 5]), ease: easePanel },
+        transition: { duration: seconds(reduced ? durations[2] : spread.length), ease: easePanel },
       }}
       variants={{
         gone: () => {
@@ -308,9 +313,30 @@ export function Toaster() {
         hold({ hovered: false });
       }
     };
+    const inToast = (target: EventTarget | null) =>
+      target instanceof Node && Boolean(list.current?.contains(target));
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !inToast(event.target)) return;
+      const item = (event.target as Element).closest<HTMLElement>('[data-toast]');
+      if (!item) return;
+      event.stopPropagation();
+      toast.dismiss(item.dataset.toast);
+    };
+    const keepApart = (event: Event) => {
+      const { relatedTarget = null } = event as FocusEvent;
+      if (inToast(event.target) || (event.type === 'focusout' && inToast(relatedTarget))) {
+        event.stopPropagation();
+      }
+    };
+    const { body } = document;
+    const apart = ['pointerdown', 'focusin', 'focusout'];
+    for (const type of apart) body.addEventListener(type, keepApart);
+    window.addEventListener('keydown', escape, true);
     document.addEventListener('keydown', jump);
     document.addEventListener('pointerdown', tapElsewhere);
     return () => {
+      for (const type of apart) body.removeEventListener(type, keepApart);
+      window.removeEventListener('keydown', escape, true);
       document.removeEventListener('keydown', jump);
       document.removeEventListener('pointerdown', tapElsewhere);
     };
@@ -335,6 +361,7 @@ export function Toaster() {
     <>
       <section
         aria-label="Notifications"
+        aria-live="off"
         aria-keyshortcuts="Alt+T"
         data-slot="toaster"
         data-state={expanded ? 'expanded' : 'stacked'}
@@ -361,12 +388,6 @@ export function Toaster() {
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) hold({ focused: false });
           }}
-          onKeyDown={(event) => {
-            const item = (event.target as HTMLElement).closest<HTMLElement>('[data-toast]');
-            if (event.key !== 'Escape' || !item) return;
-            event.stopPropagation();
-            toast.dismiss(item.dataset.toast);
-          }}
         >
           <AnimatePresence>
             {toasts.map((record, index) => (
@@ -384,10 +405,10 @@ export function Toaster() {
           </AnimatePresence>
         </ol>
       </section>
-      <div role="status" aria-atomic="false" className="visually-hidden">
+      <div role="status" aria-live="polite" aria-atomic="false" className="visually-hidden">
         <Announcements toasts={toasts.filter(({ kind }) => kind !== 'error')} />
       </div>
-      <div role="alert" aria-atomic="false" className="visually-hidden">
+      <div role="alert" aria-live="assertive" aria-atomic="false" className="visually-hidden">
         <Announcements toasts={toasts.filter(({ kind }) => kind === 'error')} />
       </div>
     </>,

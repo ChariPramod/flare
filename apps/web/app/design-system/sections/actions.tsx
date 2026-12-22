@@ -2,6 +2,7 @@
 
 import {
   ArrowRight,
+  Bell,
   CalendarClock,
   Ellipsis,
   Eye,
@@ -74,6 +75,22 @@ const fail = async () => {
   await wait(1400);
   throw new Error('failed');
 };
+
+function BellExample() {
+  const [count, setCount] = useState(3);
+  return (
+    <State label="Count, press it">
+      <IconButton
+        label="Notifications"
+        variant="outline"
+        count={count}
+        onClick={() => setCount(count === 0 ? 3 : count - 1)}
+      >
+        <Bell />
+      </IconButton>
+    </State>
+  );
+}
 
 function LoadingExample() {
   const [loading, setLoading] = useState(false);
@@ -259,6 +276,17 @@ export default function Actions() {
             </div>
           </State>
         ))}
+        <State label="Dot">
+          <div className={styles.row}>
+            <IconButton label="Notifications, some are new" variant="outline" dot>
+              <Bell />
+            </IconButton>
+            <IconButton label="Notifications, some are new" dot>
+              <Bell />
+            </IconButton>
+          </div>
+        </State>
+        <BellExample />
         {states.slice(1).map((state) => (
           <State key={state} label={state[0]!.toUpperCase() + state.slice(1)} force={forced[state]}>
             <div className={styles.row}>
@@ -300,6 +328,16 @@ export default function Actions() {
             onAction={fail}
           />
         </State>
+        <State label="Without an icon">
+          <ActionButton
+            variant="primary"
+            label="Save"
+            busyLabel="Saving"
+            doneLabel="Saved"
+            failedLabel="Not saved"
+            onAction={succeed}
+          />
+        </State>
         {(['busy', 'done', 'failed'] as const).map((state) => (
           <State key={state} label={state[0]!.toUpperCase() + state.slice(1)}>
             <ActionButton
@@ -323,7 +361,6 @@ export default function Actions() {
       >
         <State label="Press and hold">
           <HoldButton
-            icon={<Trash2 size={16} />}
             label="Hold to revoke"
             busyLabel="Revoking"
             doneLabel="Revoked"
@@ -343,7 +380,6 @@ export default function Actions() {
         <State label="Half way">
           <HoldButton
             progress={0.5}
-            icon={<Trash2 size={16} />}
             label="Hold to revoke"
             busyLabel="Revoking"
             doneLabel="Revoked"
@@ -355,7 +391,6 @@ export default function Actions() {
             <HoldButton
               progress={1}
               state={state}
-              icon={<Trash2 size={16} />}
               label="Hold to revoke"
               busyLabel="Revoking"
               doneLabel="Revoked"

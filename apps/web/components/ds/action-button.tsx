@@ -36,7 +36,7 @@ export type ActionButtonProps = Omit<
   busyLabel: string;
   doneLabel: string;
   failedLabel: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   onAction: () => unknown;
   state?: ActionState;
 };
@@ -65,14 +65,16 @@ export function ActionButton({
         ref={ref}
         data-state={state}
         data-block={block || undefined}
-        data-leading=""
+        data-leading={icon || state !== 'idle' ? '' : undefined}
         aria-busy={state === 'busy' || undefined}
         aria-disabled={state === 'busy' || undefined}
         className={`${styles.root} ${className}`}
         onClick={action.run}
       >
         <span className={styles.content}>
-          <StatusIcon state={state} icon={icon} />
+          <span className={styles.icon} data-empty={(!icon && state === 'idle') || undefined}>
+            <StatusIcon state={state} icon={icon} />
+          </span>
           <LabelSwap text={text} />
         </span>
       </ButtonBase>

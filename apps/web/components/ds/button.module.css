@@ -1,7 +1,7 @@
 .root {
   --height: 36px;
   --pad: 14px;
-  --pad-icon: 11px;
+  --pad-icon: 12px;
   --icon: 16px;
   position: relative;
   display: inline-flex;
@@ -12,7 +12,7 @@
   height: var(--height);
   margin: 0;
   padding: 0 var(--pad);
-  gap: var(--gap, var(--spacing-1-5));
+  gap: var(--gap, var(--spacing-2));
   border: 0;
   border-radius: var(--radius-full);
   font-family: var(--font-sans), Arial, sans-serif;
@@ -37,30 +37,29 @@
 }
 .root[data-size='xs'] {
   --height: 28px;
-  --pad: 10px;
-  --pad-icon: 8px;
+  --pad: 11px;
+  --pad-icon: 9px;
   --icon: 14px;
-  --gap: var(--spacing-1);
+  --gap: var(--spacing-1-5);
   font-size: var(--text-sm);
   line-height: var(--leading-small);
 }
 .root[data-size='sm'] {
   --height: 32px;
   --pad: 12px;
-  --pad-icon: 9px;
+  --pad-icon: 10px;
+  --gap: var(--spacing-1-5);
 }
 .root[data-size='lg'] {
   --height: 40px;
-  --pad: 16px;
-  --pad-icon: 13px;
-  --gap: var(--spacing-2);
+  --pad: 18px;
+  --pad-icon: 16px;
 }
 .root[data-size='xl'] {
   --height: 44px;
   --pad: 20px;
-  --pad-icon: 16px;
+  --pad-icon: 18px;
   --icon: 18px;
-  --gap: var(--spacing-2);
   font-size: var(--text-md);
   line-height: var(--leading-subheading);
 }
@@ -74,7 +73,7 @@
   flex: none;
   width: var(--icon);
   height: var(--icon);
-  stroke-width: 1.75;
+  stroke-width: 1.6;
 }
 .solid {
   composes: sheen from './sheen.module.css';
@@ -95,8 +94,6 @@
 }
 .root[data-variant='danger'] {
   --sheen-text: var(--color-on-red);
-  --sheen-lift: 94%;
-  --sheen-light: light-dark(rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.28));
   --rest: var(--color-red-strong);
   --over: color-mix(in oklab, var(--color-red-strong) 90%, light-dark(black, white));
   --down: color-mix(in oklab, var(--color-red-strong) 82%, light-dark(black, white));
@@ -124,7 +121,7 @@
   --text: var(--color-muted);
   --text-over: var(--color-ink);
   --fill-down: color-mix(in oklab, var(--color-ink) 6%, transparent);
-  border: 1px dashed color-mix(in oklab, var(--color-muted) 55%, transparent);
+  border: 1px dashed var(--color-line-strong);
   padding-inline: calc(var(--pad) - 1px);
 }
 .root[data-variant='danger-outline'] {
@@ -213,6 +210,40 @@
 .square[data-size='xl'] {
   --icon: 20px;
   border-radius: var(--radius-lg);
+}
+.mark {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+.mark[data-kind='dot'] {
+  top: calc(50% - var(--icon) / 2 - 2px);
+  left: calc(50% + var(--icon) / 2 - 6px);
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-amber);
+}
+.square[data-mark='dot'] .content svg {
+  mask: radial-gradient(circle at calc(100% - 2px) 2px, transparent 5.5px, black 6px);
+}
+.mark[data-kind='count'] {
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-inverse);
+  box-shadow: 0 0 0 2px var(--color-panel);
+  color: var(--color-on-inverse);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  letter-spacing: 0;
 }
 .content {
   position: relative;

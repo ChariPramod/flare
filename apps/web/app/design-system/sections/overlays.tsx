@@ -15,7 +15,7 @@ import {
   Send,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, IconButton } from '../../../components/ds/button';
 import { Command, CommandDialog, type CommandEntry } from '../../../components/ds/command';
 import command from '../../../components/ds/command.module.css';
@@ -23,6 +23,7 @@ import {
   ConfirmDialog,
   ConfirmFace,
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogFooter,
@@ -55,6 +56,9 @@ import {
   PopoverTrigger,
 } from '../../../components/ds/popover';
 import popover from '../../../components/ds/popover.module.css';
+import { Select, SelectItem } from '../../../components/ds/select';
+import { Field } from '../../../components/ds/text-field';
+import { Toaster, toast } from '../../../components/ds/toast';
 import { Tooltip, TooltipProvider } from '../../../components/ds/tooltip';
 import tooltip from '../../../components/ds/tooltip.module.css';
 import { Kbd } from '../../../components/ds/kbd';
@@ -258,6 +262,7 @@ function SendDialog() {
       <DialogHeader
         title="Send Holiday hours now?"
         description="It goes to 8,240 people on Newsletter. Once it starts, it can’t be called back."
+        close={false}
       />
       <DialogFooter>
         <DialogClose asChild>
@@ -312,7 +317,8 @@ const removal = {
   title: 'Remove mail.northwind.example?',
   description:
     'Email from this address stops at once. To bring it back you verify its DNS records again.',
-  confirmLabel: 'Remove domain',
+  confirmLabel: 'Hold to remove',
+  hold: { busyLabel: 'Removing', doneLabel: 'Removed' },
   cancelLabel: 'Keep it',
 };
 
@@ -322,7 +328,7 @@ function Confirms() {
     <Specimen
       title="Confirm dialog"
       description="Before something is lost. The safe button has the focus, and a click outside does nothing."
-      motion="as the dialog · the red button waits while the work runs"
+      motion="as the dialog · hold 1.5s, let go and it drains in 200ms · removed: 900ms, then it closes"
       layout="block"
     >
       <Button variant="danger-outline" onClick={() => setOpen(true)}>
@@ -432,9 +438,6 @@ function Drawers() {
   );
 }
 
-const paletteStill = (query: string) =>
-  ({ width: '100%', '--command-list': query ? '132px' : undefined }) as CSSProperties;
-
 function Palette() {
   const [open, setOpen] = useState(false);
   const [last, setLast] = useState('');
@@ -468,12 +471,73 @@ function Palette() {
       </div>
       <CommandDialog open={open} onOpenChange={setOpen} groups={commands} onSelect={choose} />
       <Themes dimmed>
-        {['', 'new', 'fernhill'].map((query) => (
-          <div key={query} className={command.surface} style={paletteStill(query)}>
+        {['', 'new', 'invite', 'fernhill'].map((query) => (
+          <div key={query} className={command.surface} style={{ width: '100%' }}>
             <Command groups={commands} onSelect={() => undefined} defaultQuery={query} />
           </div>
         ))}
       </Themes>
+    </Specimen>
+  );
+}
+
+function Layers() {
+  return (
+    <Specimen
+      title="On top of each other"
+      description="A popover, a list and a toast over an open dialog. Escape closes the top one first. A toast never closes what is under it."
+      layout="block"
+    >
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button variant="outline">Schedule</Button>
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader
+            title="Schedule Holiday hours"
+            description="It goes to 8,240 people on Newsletter."
+          />
+          <DialogBody>
+            <Field label="Time zone">
+              <Select defaultValue="own">
+                <SelectItem value="own">Their own time</SelectItem>
+                <SelectItem value="lisbon">Lisbon</SelectItem>
+                <SelectItem value="new-york">New York</SelectItem>
+              </Select>
+            </Field>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" leading={<Filter />}>
+                  Who gets it
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent title="Who gets it" description="Leave some people out.">
+                <FilterForm
+                  close={
+                    <PopoverClose asChild>
+                      <Button variant="primary">Apply</Button>
+                    </PopoverClose>
+                  }
+                />
+              </PopoverContent>
+            </Popover>
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() =>
+                toast('Draft saved', { action: { label: 'Undo', onClick: () => undefined } })
+              }
+            >
+              Save draft
+            </Button>
+            <DialogClose asChild>
+              <Button variant="primary">Schedule</Button>
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Toaster />
     </Specimen>
   );
 }
@@ -550,6 +614,7 @@ export default function Overlays() {
       <FormDialogs />
       <Drawers />
       <Palette />
+      <Layers />
       <InUse />
     </TooltipProvider>
   );

@@ -14,6 +14,7 @@ export function useChoiceNames({ label, description }: ChoiceText) {
 export function ChoiceRow({
   label,
   description,
+  error,
   names,
   side = 'start',
   size,
@@ -21,6 +22,7 @@ export function ChoiceRow({
   className = '',
   children,
 }: ChoiceText & {
+  error?: ReactNode;
   names: ReturnType<typeof useChoiceNames>;
   side?: 'start' | 'end';
   size?: string;
@@ -41,13 +43,15 @@ export function ChoiceRow({
         <span id={names['aria-labelledby']} data-slot="choice-label" className={styles.label}>
           {label}
         </span>
-        {description !== undefined && (
+        {(description !== undefined || error) && (
           <span
             id={names['aria-describedby']}
             data-slot="choice-description"
+            data-invalid={Boolean(error) || undefined}
+            aria-live={side === 'end' ? 'polite' : undefined}
             className={styles.description}
           >
-            {description}
+            {error || description}
           </span>
         )}
       </span>

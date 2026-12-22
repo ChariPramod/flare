@@ -127,7 +127,7 @@ export function DangerStill() {
 export function FilterForm({ close }: { close?: ReactNode }) {
   return (
     <>
-      <div className={styles.fields}>
+      <div className={styles.fields} data-tight="">
         <Checkbox label="Only A/B tests" defaultChecked />
         <Checkbox label="Sent by me" />
       </div>

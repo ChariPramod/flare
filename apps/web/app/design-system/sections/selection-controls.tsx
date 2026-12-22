@@ -185,6 +185,9 @@ export function RadioSpecimen() {
         <State label="Invalid">
           <StateRadio invalid />
         </State>
+        <State label="Invalid, on">
+          <StateRadio on invalid />
+        </State>
         <State label="Disabled">
           <StateRadio disabled />
         </State>
@@ -212,6 +215,19 @@ export function RadioSpecimen() {
         </div>
       </BothThemes>
     </Specimen>
+  );
+}
+
+function OwnDomainSwitch() {
+  const [on, setOn] = useState(true);
+  return (
+    <Switch
+      checked={on}
+      onCheckedChange={setOn}
+      label="Send from your own domain"
+      description="Off until a domain is verified."
+      error={on && 'Verify news.northwind.example first.'}
+    />
   );
 }
 
@@ -248,6 +264,12 @@ export function SwitchSpecimen() {
         <State label="Disabled, on">
           <Switch aria-label="Disabled, on" disabled defaultChecked />
         </State>
+        <State label="Invalid">
+          <Switch aria-label="Invalid" invalid />
+        </State>
+        <State label="Invalid, on">
+          <Switch aria-label="Invalid, on" invalid defaultChecked />
+        </State>
         <State label="Small">
           <Switch aria-label="Small" size="sm" />
         </State>
@@ -259,6 +281,7 @@ export function SwitchSpecimen() {
         <div className={styles.settings}>
           <Switch defaultChecked label="Track opens" description="See who opened each campaign." />
           <Switch label="Track clicks" description="Links go through your own domain." />
+          <OwnDomainSwitch />
           <Switch disabled label="Dedicated address" description="Part of the Scale plan." />
         </div>
       </BothThemes>
@@ -411,16 +434,63 @@ function CampaignTabs() {
   );
 }
 
+const people = {
+  everyone: [
+    ['Leo Brandt', 'opened 10:04'],
+    ['Ines Duarte', 'clicked 10:12'],
+    ['Tom Whitaker', 'delivered 10:00'],
+  ],
+  opened: [
+    ['Leo Brandt', 'opened 10:04'],
+    ['Ines Duarte', 'opened 10:09'],
+  ],
+  clicked: [['Ines Duarte', 'clicked 10:12']],
+} as const;
+
+function PeopleTabs() {
+  return (
+    <Tabs defaultValue="everyone" variant="pill">
+      <TabsList label="People">
+        <Tab value="everyone" count={128}>
+          Everyone
+        </Tab>
+        <Tab value="opened" count={74}>
+          Opened
+        </Tab>
+        <Tab value="clicked" count={19}>
+          Clicked
+        </Tab>
+        <Tab value="replied" disabled>
+          Replied
+        </Tab>
+      </TabsList>
+      {Object.entries(people).map(([value, rows]) => (
+        <TabPanel key={value} value={value} className={styles.people}>
+          {rows.map(([name, event]) => (
+            <p key={name}>
+              {name}
+              <span>{event}</span>
+            </p>
+          ))}
+        </TabPanel>
+      ))}
+    </Tabs>
+  );
+}
+
 export function TabsSpecimen() {
   return (
     <Specimen
       title="Tabs"
-      description="The parts of one page. The line slides to the tab you choose and the new content fades in."
-      motion="line: spring slide 300ms · panel fades 150ms ease-soft · from the keyboard: at once"
+      description="Underlined tabs are for a page, pill tabs for inside a panel or a card. The mark slides to the tab you choose and the new content fades in."
+      motion="line and pill: spring slide 300ms · panel fades 150ms ease-soft · from the keyboard: at once"
       layout="block"
     >
       <BothThemes>
         <CampaignTabs />
+        <div className={styles.sheet}>
+          <PeopleTabs />
+        </div>
       </BothThemes>
       <States>
         <State label="With icons">
@@ -450,6 +520,24 @@ export function TabsSpecimen() {
             <TabsList label="Focus">
               <Tab value="one" data-force="focus-visible">
                 Overview
+              </Tab>
+            </TabsList>
+          </Tabs>
+        </State>
+        <State label="Pill, hover" force="hover">
+          <Tabs variant="pill">
+            <TabsList label="Pill, hover">
+              <Tab value="one" count={74}>
+                Opened
+              </Tab>
+            </TabsList>
+          </Tabs>
+        </State>
+        <State label="Pill, focus">
+          <Tabs defaultValue="one" variant="pill">
+            <TabsList label="Pill, focus">
+              <Tab value="one" count={2} data-force="focus-visible">
+                Bounced
               </Tab>
             </TabsList>
           </Tabs>

@@ -51,6 +51,10 @@
   line-height: var(--leading-small);
   letter-spacing: var(--tracking-small);
   text-wrap: pretty;
+  transition: color var(--duration-2) var(--ease-soft);
+}
+.description[data-invalid] {
+  color: var(--color-red-ink);
 }
 .group {
   display: flex;

@@ -67,7 +67,9 @@ export function Drawer({
 
 export const DrawerTrigger = Radix.Trigger;
 export const DrawerClose = Radix.Close;
-export const DrawerHeader = DialogHeader;
+export function DrawerHeader(props: ComponentProps<typeof DialogHeader>) {
+  return <DialogHeader closeVariant="secondary" {...props} />;
+}
 export const DrawerFooter = DialogFooter;
 
 export function DrawerBody(props: ComponentProps<typeof DialogBody>) {

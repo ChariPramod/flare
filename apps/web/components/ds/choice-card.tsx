@@ -3,8 +3,7 @@
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox';
 import * as RadioPrimitive from '@radix-ui/react-radio-group';
 import { Check } from 'lucide-react';
-import { createContext, useContext, useId, type ComponentProps, type ReactNode } from 'react';
-import { Badge } from './badge';
+import { useId, type ComponentProps, type ReactNode } from 'react';
 import styles from './choice-card.module.css';
 import { useChosen } from './use-chosen';
 
@@ -16,39 +15,38 @@ type Face = {
   value?: ReactNode;
 };
 
-const Context = createContext('');
-
 function CardFace({
   id,
-  chosen,
-  mark,
+  kind,
   title,
   description,
   icon,
   badge,
   value,
-}: Face & { id: string; chosen: boolean; mark?: boolean }) {
+}: Face & { id: string; kind: 'radio' | 'check' }) {
+  const mark = (
+    <span className={styles.mark} data-kind={kind} aria-hidden="true">
+      {kind === 'check' && <Check size={12} />}
+    </span>
+  );
   return (
     <>
-      {(icon || badge !== undefined || mark) && (
+      {icon && (
         <span className={styles.top}>
-          {icon && <span className={styles.icon}>{icon}</span>}
-          {badge !== undefined && (
-            <span id={`${id}-badge`} className={styles.badge}>
-              <Badge tone={chosen ? 'sage' : 'neutral'} variant={chosen ? 'solid' : 'soft'}>
-                {badge}
-              </Badge>
-            </span>
-          )}
-          {mark && (
-            <span className={styles.mark}>
-              <Check size={12} aria-hidden="true" />
-            </span>
-          )}
+          <span className={styles.icon}>{icon}</span>
+          {mark}
         </span>
       )}
-      <span id={`${id}-title`} className={styles.title}>
-        {title}
+      <span className={styles.heading}>
+        <span id={`${id}-title`} className={styles.title}>
+          {title}
+        </span>
+        {badge !== undefined && (
+          <span id={`${id}-badge`} data-slot="choice-card-badge" className={styles.badge}>
+            {badge}
+          </span>
+        )}
+        {!icon && mark}
       </span>
       {value !== undefined && (
         <span id={`${id}-detail`} className={styles.value}>
@@ -96,7 +94,7 @@ export function ChoiceCards({
       onValueChange={choose}
       className={`${styles.cards} ${className}`}
     >
-      <Context value={chosen}>{children}</Context>
+      {children}
     </RadioPrimitive.Root>
   );
 }
@@ -113,7 +111,6 @@ export function ChoiceCard({
 }: Omit<ComponentProps<typeof RadioPrimitive.Item>, 'asChild' | 'children' | 'title'> &
   Omit<Face, 'value'> & { detail?: ReactNode }) {
   const id = useId();
-  const chosen = useContext(Context) === value;
   return (
     <RadioPrimitive.Item
       data-slot="choice-card"
@@ -124,7 +121,7 @@ export function ChoiceCard({
     >
       <CardFace
         id={id}
-        chosen={chosen}
+        kind="radio"
         title={title}
         description={description}
         icon={icon}
@@ -169,8 +166,7 @@ export function ChoiceCardCheckbox({
     >
       <CardFace
         id={id}
-        chosen={chosen}
-        mark
+        kind="check"
         title={title}
         description={description}
         icon={icon}

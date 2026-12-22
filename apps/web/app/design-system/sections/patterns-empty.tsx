@@ -96,7 +96,7 @@ export function EmptySpecimens() {
                 <EmptyState
                   kind={picture === 'search' ? 'no-results' : 'first'}
                   role={undefined}
-                  icon={<EmptyPicture name={picture} />}
+                  picture={<EmptyPicture name={picture} />}
                   title={title}
                   action={action}
                   secondary={secondary}

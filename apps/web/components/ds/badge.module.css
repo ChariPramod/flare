@@ -1,5 +1,5 @@
 .badge {
-  --tone: var(--color-muted);
+  --tone: var(--color-faint);
   --tone-soft: var(--color-subtle);
   --tone-line: var(--color-line);
   --tone-ink: var(--color-ink-soft);
@@ -102,7 +102,7 @@
 }
 @keyframes live {
   from {
-    opacity: 0.7;
+    opacity: 0.5;
     transform: scale(1);
   }
   80%,

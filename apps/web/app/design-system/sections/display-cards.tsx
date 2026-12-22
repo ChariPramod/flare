@@ -274,6 +274,11 @@ export function DisplayCards() {
             <ProgressRing size="sm" value={60} label="Import" tone="amber" />
             <ProgressRing size="sm" value={80} label="Import" />
           </div>
+          <div className={`${styles.row} ${styles.wide}`}>
+            <ProgressRing size="xl" value={64} label="Daily limit" caption="of 5,000" />
+            <ProgressRing size="lg" value={75} label="Setup" />
+            <ProgressRing size="lg" value={100} label="Setup" />
+          </div>
           <RingProgressCard
             href="#progress-ring"
             value={75}

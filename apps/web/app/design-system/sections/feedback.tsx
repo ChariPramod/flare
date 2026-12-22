@@ -18,6 +18,7 @@ import {
   SkeletonTile,
 } from '../../../components/ds/skeleton';
 import { Spinner } from '../../../components/ds/spinner';
+import { TextLink } from '../../../components/ds/text-link';
 import { ToastCard, Toaster, toast } from '../../../components/ds/toast';
 import { Specimen, State } from '../specimen';
 import styles from './feedback.module.css';
@@ -432,7 +433,7 @@ export default function Feedback() {
         description="For a short wait in a small place. It takes the colour of the text around it."
         motion="eight spokes · 800ms linear · opacity 1 to 0.15 · keeps turning under reduced motion"
       >
-        {[14, 16, 20].map((size) => (
+        {[16, 20, 24].map((size) => (
           <State key={size} label={`${size}`}>
             <Spinner size={size} label={`Loading, size ${size}`} />
           </State>
@@ -470,7 +471,7 @@ export default function Feedback() {
             <Progress label="Default" value={64} unit="percent" labelled />
             <Progress label="Small" size="sm" value={64} unit="percent" labelled />
             <Progress label="Not started" value={0} unit="percent" labelled />
-            <Progress label="Finished" value={100} unit="percent" labelled />
+            <Progress label="Import finished" value={8240} max={8240} labelled />
             <Progress label="Preparing" labelled />
             <Progress label="Preparing, small" size="sm" labelled />
           </div>
@@ -512,8 +513,16 @@ export default function Feedback() {
       >
         <div className={styles.column}>
           <ToneBanners dismissible />
-          <Banner tone="blue" role="group">
-            One line, without a title.
+          <Banner
+            tone="blue"
+            role="group"
+            action={
+              <TextLink href="#banner" variant="inherit">
+                Change time
+              </TextLink>
+            }
+          >
+            Webinar invitation goes out on Monday at 09:00.
           </Banner>
         </div>
       </Specimen>
@@ -531,7 +540,7 @@ export default function Feedback() {
       <Specimen
         title="Toast"
         description="Says what just happened. Hover the stack to spread it, swipe to dismiss, press Alt T to reach it from the keyboard."
-        motion="in 300ms ease-panel · out 150ms ease-soft · behind: scale 0.95 and 0.9"
+        motion="in 300ms ease-panel · out 150ms ease-soft · behind: scale 0.95 and 0.9 · opens in 260ms"
         layout="block"
       >
         <ToastButtons />

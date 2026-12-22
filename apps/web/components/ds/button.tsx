@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { Kbd } from './kbd';
+import { AnimatedNumber } from './motion';
 import { Spinner } from './spinner';
 import { useDelayed } from './delayed';
 import styles from './button.module.css';
@@ -139,10 +140,14 @@ export function Button({
 
 export type IconButtonProps = Omit<ButtonProps, 'leading' | 'trailing' | 'block'> & {
   label: string;
+  dot?: boolean;
+  count?: number;
 };
 
 export function IconButton({
   label,
+  dot = false,
+  count = 0,
   shortcut,
   variant = 'ghost',
   className = '',
@@ -155,10 +160,18 @@ export function IconButton({
       aria-keyshortcuts={shortcut}
       {...rest}
       variant={variant}
-      aria-label={label}
+      aria-label={count > 0 ? `${label}, ${count}` : label}
+      data-mark={count > 0 ? 'count' : dot ? 'dot' : undefined}
       className={`${styles.square} ${className}`}
     >
       <span className={styles.content}>{children}</span>
+      {count > 0 ? (
+        <span className={styles.mark} data-kind="count" aria-hidden="true">
+          {count > 99 ? '99+' : <AnimatedNumber value={count} motion="change" />}
+        </span>
+      ) : (
+        dot && <span className={styles.mark} data-kind="dot" aria-hidden="true" />
+      )}
     </ButtonBase>
   );
 }

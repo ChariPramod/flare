@@ -62,7 +62,7 @@
   fill: color-mix(in srgb, var(--color-ink) 10%, transparent);
 }
 .spark {
-  fill: color-mix(in srgb, var(--color-ink) 60%, transparent);
+  fill: color-mix(in srgb, var(--color-ink) 50%, transparent);
 }
 .chip {
   position: absolute;
@@ -123,7 +123,7 @@
   border-radius: inherit;
   background: none;
   box-shadow: none;
-  mask-image: linear-gradient(to right, transparent 20%, black 70%);
+  mask-image: linear-gradient(to right, transparent 172px, black 244px);
 }
 .root[data-compact] .picture::after {
   content: none;
@@ -138,12 +138,12 @@
   padding: 0 8px;
 }
 .root[data-compact] .close.close {
-  top: 6px;
-  right: 6px;
+  top: var(--spacing-2);
+  right: var(--spacing-2);
 }
 .root[data-compact] .content {
   position: relative;
-  max-width: 208px;
+  max-width: 184px;
   padding: 36px 0 0 var(--spacing-3);
   pointer-events: none;
 }

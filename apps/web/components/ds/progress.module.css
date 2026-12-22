@@ -47,6 +47,19 @@
 .max {
   color: var(--color-muted);
 }
+.root:not([data-quota]) .value {
+  color: var(--color-muted);
+  transition: color var(--duration-2) var(--ease-soft);
+}
+.root:not([data-quota]) .value[data-finished],
+.value[data-finished] .max {
+  color: var(--color-sage-ink);
+}
+.check {
+  display: inline-block;
+  margin-inline-end: 6px;
+  vertical-align: -2px;
+}
 .root:not([data-quota]) .label > :first-child {
   color: var(--color-ink);
   font-weight: var(--font-weight-medium);

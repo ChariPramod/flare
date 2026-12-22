@@ -42,6 +42,9 @@
   .card[data-interactive]:hover:not(:focus-visible) {
     box-shadow: var(--shadow-raised-hover);
   }
+  .card[data-interactive]:hover .action > svg {
+    color: var(--color-ink);
+  }
   .card[aria-pressed='false']:hover {
     background: var(--color-subtle);
   }
@@ -82,6 +85,10 @@
   align-items: center;
   gap: var(--spacing-2);
   min-height: 20px;
+}
+.action > svg {
+  color: var(--color-muted);
+  transition: color var(--duration-2) var(--ease-soft);
 }
 .action:has(button) {
   margin-block: -4px;

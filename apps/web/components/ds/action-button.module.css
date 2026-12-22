@@ -20,6 +20,9 @@
   opacity: 0;
   transition: opacity var(--duration-2) var(--ease-soft);
 }
+.root.root.root:is([data-state='done'], [data-state='failed']):not(:focus-visible) {
+  box-shadow: none;
+}
 .root.root.root:is([data-state='done'], [data-state='failed']) {
   --sheen-color: color-mix(in oklab, var(--result) 30%, var(--color-surface));
   color: var(--result-ink);
@@ -35,8 +38,13 @@
   display: flex;
   align-items: center;
   gap: inherit;
-  transition: opacity var(--duration-2) var(--ease-soft);
 }
-.root[data-state='busy'] .content {
-  opacity: 0.85;
+.icon {
+  display: grid;
+  flex: none;
+}
+.icon[data-empty] {
+  position: absolute;
+  inset-inline-end: 100%;
+  margin-inline-end: var(--gap, var(--spacing-2));
 }

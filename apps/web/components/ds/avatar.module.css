@@ -43,13 +43,13 @@
   background: var(--avatar-soft);
   color: var(--avatar-ink);
   font-family: var(--font-sans), sans-serif;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: var(--font-weight-medium);
   line-height: 1;
   letter-spacing: 0;
   user-select: none;
 }
-.face::after {
+.face:has(img)::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -62,14 +62,16 @@
   height: 100%;
   object-fit: cover;
 }
-.avatar[data-size='sm'] .face,
-.more .face {
+.avatar[data-size='sm'] .face {
   font-family: var(--font-mono), monospace;
   font-size: var(--text-2xs);
   letter-spacing: -0.04em;
 }
 .avatar[data-size='lg'] .face {
-  font-size: var(--text-base);
+  font-size: var(--text-md);
+}
+.more:not([data-size='sm']) .face {
+  font-size: var(--text-xs);
 }
 .avatar .status {
   position: absolute;
@@ -100,6 +102,12 @@
 .stack[data-size='sm'] .avatar + .avatar {
   margin-left: -6px;
 }
+.stack[data-size='md'] .face {
+  font-size: var(--text-xs);
+}
 .stack .avatar:not(:last-child) .face {
+  padding-right: 9px;
+}
+.stack[data-size='sm'] .avatar:not(:last-child) .face {
   padding-right: 7px;
 }
