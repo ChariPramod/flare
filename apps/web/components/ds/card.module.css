@@ -1,0 +1,130 @@
+.card {
+  --ground: var(--color-surface);
+  --card-padding: var(--spacing-4);
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: var(--card-padding);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--ground);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  text-align: left;
+}
+.card[data-interactive] {
+  transition:
+    background-color var(--duration-2) var(--ease-soft),
+    box-shadow var(--duration-2) var(--ease-soft);
+}
+.card[data-interactive]:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  transition: none;
+}
+.card[data-tone='inverse'] {
+  --ground: var(--color-inverse);
+  --color-surface: var(--color-inverse);
+  --color-ink: var(--color-on-inverse);
+  --color-ink-soft: color-mix(in srgb, var(--color-on-inverse) 84%, var(--color-inverse));
+  --color-muted: color-mix(in srgb, var(--color-on-inverse) 68%, var(--color-inverse));
+  --color-faint: color-mix(in srgb, var(--color-on-inverse) 45%, var(--color-inverse));
+  --color-subtle: color-mix(in srgb, var(--color-on-inverse) 8%, var(--color-inverse));
+  --color-selected: color-mix(in srgb, var(--color-on-inverse) 14%, var(--color-inverse));
+  --color-line: color-mix(in srgb, var(--color-on-inverse) 14%, var(--color-inverse));
+  --color-line-strong: color-mix(in srgb, var(--color-on-inverse) 24%, var(--color-inverse));
+  --color-primary: var(--color-on-inverse);
+  --color-on-primary: var(--color-inverse);
+}
+@media (hover: hover) and (pointer: fine) {
+  .card[data-interactive]:hover:not(:focus-visible) {
+    box-shadow: var(--shadow-raised-hover);
+  }
+  .card[aria-pressed='false']:hover {
+    background: var(--color-subtle);
+  }
+}
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.header:not(:last-child) {
+  margin-bottom: var(--spacing-3);
+}
+.heading {
+  flex: 1;
+  min-width: 0;
+}
+.heading h3 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-subheading);
+  letter-spacing: var(--tracking-subheading);
+  overflow-wrap: anywhere;
+}
+.heading p {
+  margin: var(--spacing-0-5) 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: 0;
+  text-wrap: pretty;
+}
+.action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-height: 20px;
+}
+.action:has(button) {
+  margin-block: -4px;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  margin: var(--card-padding) calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding));
+  padding: var(--spacing-3) var(--card-padding);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.tray {
+  --ground: var(--color-well);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--spacing-1);
+  border-radius: calc(var(--radius-lg) + var(--spacing-1));
+  background: var(--ground);
+  box-shadow: var(--shadow-well);
+}
+.trayHeader,
+.trayHeader:not(:last-child) {
+  margin: 0;
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-3);
+}
+.trayCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--tray-min, 220px)), 1fr));
+  gap: var(--spacing-1);
+}
+.trayFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}

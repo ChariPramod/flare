@@ -1,0 +1,32 @@
+.count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+  letter-spacing: var(--tracking-mono);
+  font-variant-numeric: tabular-nums;
+}
+.count[data-variant='soft'],
+.count[data-variant='attention'] {
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  line-height: var(--leading-label);
+}
+.count[data-variant='soft'] {
+  background: var(--color-surface);
+  box-shadow: var(--shadow-ring);
+  color: var(--color-ink-soft);
+}
+.count[data-variant='attention'] {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-weight: var(--font-weight-medium);
+}

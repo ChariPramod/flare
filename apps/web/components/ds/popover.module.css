@@ -1,0 +1,53 @@
+.surface {
+  composes: surface from './popup.module.css';
+}
+.popover {
+  composes: popup motion from './popup.module.css';
+  width: 280px;
+}
+.surface,
+.popover {
+  --popup-padding: var(--spacing-3);
+}
+.popover[data-arrow] {
+  overflow: visible;
+}
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-3);
+}
+.words {
+  flex: 1;
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-subheading);
+  letter-spacing: var(--tracking-subheading);
+}
+.description {
+  margin: var(--spacing-0-5) 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: var(--tracking-small);
+  text-wrap: pretty;
+}
+.header > .close {
+  flex: none;
+  margin: -4px -4px 0 0;
+}
+.arrow {
+  display: block;
+  overflow: visible;
+  fill: var(--color-surface);
+}
+.arrow > path:last-child {
+  fill: none;
+  stroke: color-mix(in srgb, var(--color-ink) 12%, transparent);
+}

@@ -1,0 +1,20 @@
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-faint);
+}
+.dot[data-tone='sage'] {
+  background: var(--color-sage);
+}
+.dot[data-tone='amber'] {
+  background: var(--color-amber);
+}
+.dot[data-tone='red'] {
+  background: var(--color-red);
+}
+.dot[data-tone='blue'] {
+  background: var(--color-blue);
+}

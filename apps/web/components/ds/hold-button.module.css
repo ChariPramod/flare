@@ -1,0 +1,35 @@
+.root {
+  --hold-fill: color-mix(in oklab, currentColor 16%, transparent);
+}
+.root:is([data-variant='primary'], [data-variant='danger']) {
+  --hold-fill: color-mix(in oklab, var(--rest) 82%, light-dark(black, var(--sheen-text)));
+}
+.root[data-variant='primary'] {
+  --hold-fill: color-mix(in oklab, var(--color-primary) 74%, var(--color-on-primary));
+}
+.fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--hold-fill);
+  clip-path: inset(0 100% 0 0);
+  pointer-events: none;
+}
+.labels {
+  position: relative;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+}
+.labels > span {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: var(--gap, var(--spacing-1-5));
+  opacity: 0;
+  transition: opacity calc(90ms * var(--motion-scale)) var(--ease-soft);
+}
+.labels > span[data-shown] {
+  opacity: 1;
+  transition-duration: var(--duration-2);
+}

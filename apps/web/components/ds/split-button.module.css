@@ -1,0 +1,112 @@
+.root.root {
+  padding: 0;
+  gap: 0;
+}
+.part {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  transition: background-color var(--duration-2) var(--ease-soft);
+}
+.root .part:disabled {
+  opacity: 1;
+}
+.main {
+  gap: var(--gap, var(--spacing-1-5));
+  padding-inline: var(--pad-icon) calc(var(--pad) - var(--spacing-0-5));
+  border-start-start-radius: calc(var(--height) / 2);
+  border-end-start-radius: calc(var(--height) / 2);
+}
+.main:not([data-leading]) {
+  padding-inline-start: var(--pad);
+}
+.toggle {
+  width: calc(var(--height) - var(--spacing-0-5));
+  padding-inline-end: var(--spacing-0-5);
+  border-start-end-radius: calc(var(--height) / 2);
+  border-end-end-radius: calc(var(--height) / 2);
+}
+.toggle svg {
+  transition: rotate var(--duration-exit) var(--ease-out);
+}
+.toggle[data-state='open'] svg {
+  rotate: 180deg;
+}
+.line {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: calc(100% - 2px);
+  background: currentColor;
+  opacity: 0.2;
+}
+.root[data-variant='outline'] .line,
+.root[data-variant='secondary'] .line {
+  opacity: 0.12;
+}
+@media (hover: hover) and (pointer: fine) {
+  .part:hover:not(:disabled) {
+    background-color: color-mix(in oklab, currentColor 9%, transparent);
+  }
+}
+.part:active:not(:disabled),
+.toggle[data-state='open'] {
+  background-color: color-mix(in oklab, currentColor 15%, transparent);
+}
+.part:focus {
+  outline: none;
+}
+.part:focus-visible {
+  z-index: 1;
+  box-shadow: var(--shadow-focus);
+}
+.main:focus-visible {
+  border-start-end-radius: var(--radius-xs);
+  border-end-end-radius: var(--radius-xs);
+}
+.toggle:focus-visible {
+  border-start-start-radius: var(--radius-xs);
+  border-end-start-radius: var(--radius-xs);
+}
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.menu {
+  min-width: 248px;
+}
+.name,
+.note {
+  display: block;
+}
+.name {
+  font-weight: var(--font-weight-medium);
+}
+.note {
+  padding-bottom: var(--spacing-0-5);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-label);
+}
+@media (pointer: coarse) {
+  .part::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: max(100%, 44px);
+    transform: translateY(-50%);
+  }
+}

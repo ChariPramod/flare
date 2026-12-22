@@ -1,0 +1,110 @@
+.block {
+  position: relative;
+  display: block;
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-subtle);
+}
+.block[data-shape='text'] {
+  height: 10px;
+  border-radius: var(--radius-full);
+}
+.block[data-shape='circle'],
+.block[data-shape='pill'] {
+  border-radius: var(--radius-full);
+}
+.block::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-ink) 6%, transparent),
+    transparent
+  );
+  transform: translateX(-100%);
+  animation: sweep calc(1600ms * var(--motion-scale)) linear infinite;
+}
+@keyframes sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+.lines {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.line {
+  display: flex;
+  align-items: center;
+  height: calc(var(--text-sm) * var(--leading-small));
+}
+.stat {
+  display: flex;
+  align-items: center;
+  height: calc(var(--text-2xl) * var(--leading-stat));
+}
+.tile,
+.card {
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  padding: var(--spacing-4);
+}
+.tile {
+  display: grid;
+  gap: var(--spacing-1);
+}
+.card {
+  display: grid;
+  gap: var(--spacing-3);
+}
+.cardHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  height: 48px;
+  padding: 0 var(--spacing-4);
+}
+.row + .row {
+  box-shadow: inset 0 1px 0 var(--color-line);
+}
+.first {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.swap {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  transition: opacity var(--duration-3) var(--ease-soft);
+}
+.layer[data-shown] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .block::after {
+    content: none;
+  }
+  .layer {
+    transition-duration: var(--duration-2);
+  }
+}

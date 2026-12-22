@@ -1,0 +1,29 @@
+.surface {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: max-content;
+  max-width: 280px;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-inverse);
+  color: var(--color-on-inverse);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: var(--tracking-small);
+  text-wrap: pretty;
+}
+.tooltip {
+  composes: surface;
+  composes: motion from './popup.module.css';
+  z-index: var(--layer-tooltip);
+  transform-origin: var(--radix-popper-transform-origin);
+  user-select: none;
+}
+.tooltip[data-state] {
+  --popup-scale: 0.97;
+  --popup-out: var(--duration-1);
+}
+.tooltip[data-state='instant-open'] {
+  --popup-in: 0ms;
+}

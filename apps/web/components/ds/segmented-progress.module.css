@@ -1,0 +1,61 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 100%;
+  min-width: 0;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+.label {
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.value {
+  flex: none;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+  letter-spacing: 0;
+}
+.segments {
+  display: flex;
+  gap: 3px;
+}
+.segment {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-line);
+}
+.segment::before {
+  content: '';
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-ink);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition:
+    transform var(--duration-4) var(--ease-panel),
+    background-color var(--duration-4) var(--ease-panel);
+}
+.segment[data-state='current']::before {
+  transform: scaleX(1);
+}
+.segment[data-state='done']::before {
+  background: var(--color-sage);
+  transform: scaleX(1);
+}
