@@ -78,6 +78,7 @@ pub struct Config {
     pub smtp_tls_cert: Option<PathBuf>,
     pub smtp_tls_key: Option<PathBuf>,
     pub receiving_host: String,
+    pub region: Option<String>,
     pub spf_include: Option<String>,
     pub return_path_prefix: String,
     pub return_path_target: Option<String>,
@@ -253,6 +254,7 @@ impl Config {
             mail_sandbox: vars.flag("MAIL_SANDBOX"),
             mail_transports: vars.get("MAIL_TRANSPORTS"),
             smtp,
+            region: region(vars.get("FLARE_REGION"))?,
             receiving_host: vars
                 .get("MAIL_RECEIVING_HOST")
                 .unwrap_or_else(|| helo_name.clone()),
@@ -302,6 +304,23 @@ impl Config {
     }
 }
 
+pub fn is_region(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn region(name: Option<String>) -> Result<Option<String>> {
+    if let Some(name) = &name {
+        ensure!(
+            is_region(name),
+            "FLARE_REGION is invalid: use letters, digits and dashes, such as eu-london"
+        );
+    }
+    Ok(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +343,21 @@ mod tests {
         assert_eq!(config.default_delivery_mode, DeliveryMode::Live);
         assert_eq!(config.body_limit_bytes, 40 * 1024 * 1024);
         assert!(!config.mail_sandbox);
+    }
+
+    #[test]
+    fn the_region_is_a_name() {
+        let with = |name: &str| {
+            let mut vars = minimal();
+            vars.insert("FLARE_REGION".into(), name.into());
+            Config::from_map(vars)
+        };
+        assert_eq!(Config::from_map(minimal()).unwrap().region, None);
+        assert_eq!(
+            with("eu-london").unwrap().region.as_deref(),
+            Some("eu-london")
+        );
+        assert!(with("London, UK").is_err());
     }
 
     #[test]

@@ -17,8 +17,8 @@ use axum::{
     routing::{get, post},
 };
 use flare_core::{
-    ApiError, App, Body, Id, Listing, Page, Params, Principal, Result, Tenant, db::Tx,
-    dkim_keys::DkimPair, outbox, page::PageQuery,
+    ApiError, App, Body, Id, Listing, Page, Params, Principal, Result, Tenant, config::is_region,
+    db::Tx, dkim_keys::DkimPair, outbox, page::PageQuery,
 };
 use flare_mail::address::domain_name;
 use model::COLUMNS;
@@ -188,18 +188,24 @@ impl Settings {
     }
 }
 
-pub async fn prepare(app: &App, principal: &Principal, input: Create) -> Result<New> {
-    let name = check_name(&input.name)?;
-    let region = input.region.unwrap_or_else(|| DEFAULT_REGION.into());
-    let valid_region = (1..=64).contains(&region.len())
-        && region
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-    if !valid_region {
+fn choose_region(here: Option<&str>, asked: Option<String>) -> Result<String> {
+    let region = asked.unwrap_or_else(|| here.unwrap_or(DEFAULT_REGION).into());
+    if !is_region(&region) {
         return Err(ApiError::validation(
             "The `region` field must be a region name such as `us-east-1`.",
         ));
     }
+    match here {
+        Some(here) if here != region => Err(ApiError::validation(format!(
+            "Mail is sent from `{here}` here. Use that `region`, or leave it out."
+        ))),
+        _ => Ok(region),
+    }
+}
+
+pub async fn prepare(app: &App, principal: &Principal, input: Create) -> Result<New> {
+    let name = check_name(&input.name)?;
+    let region = choose_region(app.config.region.as_deref(), input.region)?;
     Ok(New {
         name,
         region,

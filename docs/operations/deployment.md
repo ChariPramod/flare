@@ -21,8 +21,9 @@ Before other people use it:
 1. Set `PUBLIC_API_URL`, `TRACKING_URL` and `WEB_ORIGIN` to the real HTTPS addresses, and `TRUST_PROXY` to the address of your reverse proxy. [`.env.example`](../../.env.example) explains every setting.
 2. Put a certificate for the name in `MAIL_HELO_NAME` at `ops/certs/relay.crt` and `ops/certs/relay.key`. The one from setup is for this machine only. `FLARE_UID` and `FLARE_GID` are the user that owns the key.
 3. Set `FLARE_ACCOUNT_EMAIL_FROM`, so that invitations and password resets can be sent.
-4. Say how mail leaves in `MAIL_TRANSPORTS` and [approve the organization](../product/sender-reputation.md). Until then real mail is held.
-5. Keep `.env`, `ops/certs` and, with Postal, `ops/postal/config` in your secret store. Without `FLARE_ENCRYPTION_KEY` the stored secrets cannot be read.
+4. Set `FLARE_REGION` to where this server and its data are, such as `eu-london`. Every new domain shows it, and a request for another region is refused.
+5. Say how mail leaves in `MAIL_TRANSPORTS` and [approve the organization](../product/sender-reputation.md). Until then real mail is held.
+6. Keep `.env`, `ops/certs` and, with Postal, `ops/postal/config` in your secret store. Without `FLARE_ENCRYPTION_KEY` the stored secrets cannot be read.
 
 ### What the internet may reach
 
