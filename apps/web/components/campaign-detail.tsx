@@ -99,7 +99,10 @@ function happened(campaign: Campaign, audience: string | undefined, eligible?: n
     return `Goes out ${scheduled_at ? `${momentText(scheduled_at)}` : 'soon'}${to(eligible)}${from}`;
   if (status === 'sending') return `Started ${at ? momentText(at) : 'just now'}${to(total)}${from}`;
   if (status === 'canceled') return `Cancelled. It was going${to(total)}${from}`;
-  return `Sent${at ? ` ${momentText(at)}` : ''}${to(total)}${from}`;
+  const missed = campaign.stats?.recipients
+    .filter((row) => ['skipped', 'failed', 'canceled'].includes(row.status))
+    .reduce((sum, row) => sum + row.count, 0);
+  return `Sent${at ? ` ${momentText(at)}` : ''}${to((total ?? 0) - (missed ?? 0))}${from}`;
 }
 
 function SendDialog({

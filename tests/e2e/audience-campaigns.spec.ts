@@ -349,7 +349,16 @@ test('a sent campaign compares with the average, shows devices and starts a foll
   await page.goto(`/broadcasts/${id}`);
   const results = page.getByRole('region', { name: 'Campaign results' });
   await expect(results).toContainText('Compared with your last 4 campaigns');
-  await expect(results.getByRole('group', { name: 'Opened' })).toContainText('Average 40%');
+  const opened = results.getByRole('group', { name: 'Opened' });
+  await expect(opened).toContainText('Average 40%');
+  await expect(opened).toContainText('pt');
+  await page.request.patch(`/api/platform/broadcasts/${id}`, {
+    headers,
+    data: { started_at: new Date().toISOString() },
+  });
+  await page.reload();
+  await expect(opened).toContainText('Average 40%');
+  await expect(opened).not.toContainText('pt');
   const devices = page.getByRole('region', { name: 'Opened on' });
   await expect(devices).toContainText('Phone');
   await expect(devices).toContainText('Read in Apple Mail (2), Gmail (1).');
