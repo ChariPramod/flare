@@ -1,24 +1,33 @@
 .searchTrigger {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-height: 40px;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 12px;
+  flex: none;
+  gap: var(--spacing-2);
+  width: 220px;
+  height: 36px;
+  padding: 0 var(--spacing-3) 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  box-shadow: var(--shadow-ring);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  letter-spacing: var(--tracking-body);
   white-space: nowrap;
 }
 .searchTrigger:hover {
-  background: var(--hover);
-  color: var(--text);
+  color: var(--color-ink);
+  box-shadow: 0 0 0 1px var(--color-line-strong);
+}
+.searchTrigger:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
 }
 .searchTrigger kbd {
-  font-size: 12px;
-  margin-left: 18px;
+  margin-left: auto;
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
 }
 .inputRow {
   display: flex;
@@ -168,6 +177,11 @@
   margin-left: 4px;
 }
 @media (max-width: 1200px) {
+  .searchTrigger {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+  }
   .searchTrigger span,
   .searchTrigger kbd {
     display: none;
@@ -177,8 +191,9 @@
   .searchTrigger {
     width: 44px;
     height: 44px;
-    padding: 0;
-    flex-shrink: 0;
+    background: transparent;
+    color: var(--color-ink-soft);
+    box-shadow: none;
   }
 }
 @media (max-width: 420px) {

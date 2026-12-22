@@ -1,23 +1,32 @@
 import {
   Activity,
-  BarChart3,
+  Bell,
   BellRing,
-  Box,
-  Code2,
-  FileText,
+  Boxes,
+  Cable,
+  ChartColumn,
   Gauge,
   Globe,
   House,
   Inbox,
   KeyRound,
+  Languages,
   Layers,
   LayoutDashboard,
+  LayoutTemplate,
   Mail,
+  MailOpen,
+  MailX,
+  PanelsTopLeft,
   Plug,
+  ScrollText,
   Send,
   Settings,
   ShieldBan,
+  SlidersHorizontal,
+  UserRound,
   Users,
+  UsersRound,
   Webhook,
   Workflow,
 } from 'lucide-react';
@@ -25,37 +34,38 @@ import type { LucideIcon } from 'lucide-react';
 
 export type NavigationItem = [string, string, LucideIcon];
 export type NavigationGroup = { name: string; items: NavigationItem[] };
+export type RailGroup = NavigationGroup & { label: string; Icon: LucideIcon };
 export type WorkspaceView = 'campaigns' | 'developer';
 
 const pages = {
   home: ['Home', House],
   overview: ['Overview', LayoutDashboard],
   workflows: ['Workflows', Workflow],
-  subscribers: ['Subscribers', Users],
+  subscribers: ['Subscribers', UserRound],
   topics: ['Topics', Layers],
   activity: ['Activity feed', Activity],
   integrations: ['Integrations', Plug],
-  layouts: ['Layouts', Layers],
-  translations: ['Translations', FileText],
+  layouts: ['Layouts', PanelsTopLeft],
+  translations: ['Translations', Languages],
   broadcasts: ['Campaigns', Send],
   audience: ['Contacts', Users],
-  templates: ['Templates', Code2],
+  templates: ['Templates', LayoutTemplate],
   automations: ['Automations', Workflow],
   emails: ['Emails', Mail],
   domains: ['Domains', Globe],
-  inbound: ['Received email', Mail],
+  inbound: ['Received email', MailOpen],
   suppressions: ['Suppressions', ShieldBan],
   'test-inbox': ['Test inbox', Inbox],
-  metrics: ['Metrics', BarChart3],
+  metrics: ['Metrics', ChartColumn],
   monitoring: ['Monitoring', Gauge],
   alerts: ['Alerts', BellRing],
-  logs: ['Logs', FileText],
-  'dead-letters': ['Dead letters', ShieldBan],
+  logs: ['Logs', ScrollText],
+  'dead-letters': ['Dead letters', MailX],
   webhooks: ['Webhooks', Webhook],
   'api-keys': ['API keys', KeyRound],
-  environments: ['Environments', Box],
-  bridge: ['Bridge', Code2],
-  team: ['Team', Users],
+  environments: ['Environments', Boxes],
+  bridge: ['Bridge', Cable],
+  team: ['Team', UsersRound],
   settings: ['Settings', Settings],
 } satisfies Record<string, [string, LucideIcon]>;
 type PageId = keyof typeof pages;
@@ -67,7 +77,6 @@ const views: Record<WorkspaceView, { name: string; items: PageId[] }[]> = {
       items: ['home', 'broadcasts', 'audience', 'templates', 'automations', 'metrics'],
     },
     { name: 'SENDING', items: ['domains', 'emails', 'suppressions', 'test-inbox'] },
-    { name: 'ACCOUNT', items: ['team', 'settings'] },
   ],
   developer: [
     {
@@ -92,6 +101,14 @@ const views: Record<WorkspaceView, { name: string; items: PageId[] }[]> = {
     },
   ],
 };
+const accountPages: PageId[] = ['team', 'settings'];
+const railGroups: Record<string, [string, LucideIcon]> = {
+  NOTIFICATIONS: ['Notifications', Bell],
+  CAMPAIGNS: ['Campaigns', Send],
+  EMAIL: ['Email', Mail],
+  MONITORING: ['Monitoring', Gauge],
+  CONFIGURATION: ['Configuration', SlidersHorizontal],
+};
 const campaignLabels: Partial<Record<PageId, string>> = {
   emails: 'Sent emails',
   metrics: 'Results',
@@ -106,11 +123,20 @@ export function menuGroups(view: WorkspaceView): NavigationGroup[] {
   return views[view].map(({ name, items }) => ({ name, items: items.map((id) => item(view, id)) }));
 }
 
+export function developerGroups(): RailGroup[] {
+  return menuGroups('developer').map((group) => {
+    const [label, Icon] = railGroups[group.name]!;
+    return { ...group, label, Icon };
+  });
+}
+
 export function searchGroups(view: WorkspaceView): NavigationGroup[] {
-  const shown = new Set(views[view].flatMap((group) => group.items));
+  const account = view === 'campaigns' ? accountPages : [];
+  const shown = new Set([...views[view].flatMap((group) => group.items), ...account]);
   const rest = (Object.keys(pages) as PageId[]).filter((id) => !shown.has(id));
   return [
     ...menuGroups(view),
+    ...(account.length ? [{ name: 'ACCOUNT', items: account.map((id) => item(view, id)) }] : []),
     {
       name: view === 'campaigns' ? 'DEVELOPER PAGES' : 'CAMPAIGNS VIEW',
       items: rest.map((id) => item(view, id)),
@@ -118,8 +144,10 @@ export function searchGroups(view: WorkspaceView): NavigationGroup[] {
   ];
 }
 
+export const pageId = (section: string) => (section === 'analytics' ? 'metrics' : section);
+
 export function pageTitle(view: WorkspaceView, section: string) {
-  const id = section === 'analytics' ? 'metrics' : section;
+  const id = pageId(section);
   return id in pages ? item(view, id as PageId)[1] : 'Workspace';
 }
 
@@ -136,6 +164,29 @@ export function savedView(userId: string): WorkspaceView {
 export function saveView(userId: string, view: WorkspaceView) {
   try {
     localStorage.setItem(viewKey(userId), view);
+  } catch {
+    return;
+  }
+}
+
+const groupKey = (userId: string) => `flare-group:${userId}`;
+export function savedGroup(userId: string, section: string): string {
+  const page = pageId(section);
+  const owner = views.developer.find((group) => (group.items as string[]).includes(page));
+  let saved: string[] = [];
+  try {
+    saved = localStorage.getItem(groupKey(userId))?.split(':') ?? [];
+  } catch {
+    saved = [];
+  }
+  const [savedPage, name] = saved;
+  const known = views.developer.some((group) => group.name === name);
+  if (known && name && (savedPage === page || !owner)) return name;
+  return owner?.name ?? views.developer[0]!.name;
+}
+export function saveGroup(userId: string, section: string, group: string) {
+  try {
+    localStorage.setItem(groupKey(userId), `${pageId(section)}:${group}`);
   } catch {
     return;
   }
