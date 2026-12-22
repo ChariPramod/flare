@@ -1,95 +1,70 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api, useApi } from '../../lib/api';
-import { day, FormDialog, people } from '../audience-parts';
+import { day, FormDialog } from '../audience-parts';
 import { Button } from '../ds/button';
-import { RowActions, TableNumber, TableTitle } from '../ds/data-table';
+import { TableNumber, TableTitle } from '../ds/data-table';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { PageHeader } from '../ds/page-header';
 import { PageBody } from '../ds/page-layout';
-import { Segment, Segmented } from '../ds/segmented';
-import { TagInput } from '../ds/tag-input';
 import { Field, Input } from '../ds/text-field';
-import { Textarea } from '../ds/textarea';
 import { toast } from '../ds/toast';
 import { ListTable, type ListColumn } from '../sending-list';
-import { Quiet, ReadOnly } from '../sending-parts';
-import { writeRules, type Rules } from '../workflows/condition';
-import { isComplete, OptionalCondition } from './optional-condition';
+import { ReadOnly } from '../sending-parts';
 import styles from './people.module.css';
+import { topicHref } from './person';
 import { slugOf } from './slug';
+import { TopicDetail, type Topic } from './topic-detail';
+import { usePeopleReload } from './use-people-reload';
 
-type Topic = { id: string; key: string; name: string; subscribers: number; created_at: string };
-const largestAdd = 1000;
-const idProblem = (value: string) =>
-  /^\S{1,255}$/.test(value) ? null : 'An ID has no spaces and up to 255 characters.';
+const columns: ListColumn<Topic>[] = [
+  {
+    id: 'name',
+    header: 'Topic',
+    sortable: true,
+    read: (row) => row.name,
+    cell: (row) => (
+      <TableTitle
+        title={<span title={row.name}>{row.name}</span>}
+        detail={<span className={styles.mono}>{row.key}</span>}
+      />
+    ),
+  },
+  {
+    id: 'subscribers',
+    header: 'Subscriptions',
+    kind: 'number',
+    width: 140,
+    sortable: true,
+    read: (row) => row.subscribers,
+    cell: (row) => <TableNumber value={row.subscribers} />,
+  },
+  {
+    id: 'created_at',
+    header: 'Created',
+    width: 132,
+    sortable: true,
+    firstSort: 'descending',
+    read: (row) => Date.parse(row.created_at),
+    cell: (row) => <time dateTime={row.created_at}>{day(row.created_at)}</time>,
+  },
+];
 
-export function Topics({ writable }: { writable: boolean }) {
+export function Topics({ id, writable }: { id?: string; writable: boolean }) {
+  return id ? (
+    <TopicDetail key={id} id={id} writable={writable} />
+  ) : (
+    <TopicList writable={writable} />
+  );
+}
+
+function TopicList({ writable }: { writable: boolean }) {
   const query = useApi<{ data: Topic[] }>('topics');
   const [creating, setCreating] = useState(false);
-  const [chosen, setChosen] = useState<Topic>();
-  const [managing, setManaging] = useState(false);
-  const columns: ListColumn<Topic>[] = [
-    {
-      id: 'name',
-      header: 'Topic',
-      sortable: true,
-      read: (row) => row.name,
-      cell: (row) => (
-        <TableTitle
-          title={<span title={row.name}>{row.name}</span>}
-          detail={<span className={styles.mono}>{row.key}</span>}
-        />
-      ),
-    },
-    {
-      id: 'subscribers',
-      header: 'Subscriptions',
-      kind: 'number',
-      width: 140,
-      sortable: true,
-      read: (row) => row.subscribers,
-      cell: (row) => <TableNumber value={row.subscribers} />,
-    },
-    {
-      id: 'created_at',
-      header: 'Created',
-      width: 132,
-      sortable: true,
-      firstSort: 'descending',
-      read: (row) => Date.parse(row.created_at),
-      cell: (row) => <time dateTime={row.created_at}>{day(row.created_at)}</time>,
-    },
-    ...(writable
-      ? [
-          {
-            id: 'actions',
-            header: 'Actions',
-            kind: 'actions' as const,
-            width: 148,
-            cell: (row: Topic) => (
-              <RowActions>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={`Change people in ${row.name}`}
-                  onClick={() => {
-                    setChosen(row);
-                    setManaging(true);
-                  }}
-                >
-                  Change people
-                </Button>
-              </RowActions>
-            ),
-          },
-        ]
-      : []),
-  ];
   return (
     <PageBody>
       <PageHeader
@@ -107,7 +82,8 @@ export function Topics({ writable }: { writable: boolean }) {
       />
       {!writable && (
         <ReadOnly>
-          You can see the topics. Changing them needs the editor, admin or owner role.
+          You can see the topics and who is in them. Changing them needs the editor, admin or owner
+          role.
         </ReadOnly>
       )}
       <ListTable
@@ -119,6 +95,7 @@ export function Topics({ writable }: { writable: boolean }) {
         columns={columns}
         rowId={(row) => row.id}
         rowName={(row) => row.name}
+        rowHref={(row) => topicHref(row.key)}
         firstSort={{ column: 'created_at', direction: 'descending' }}
         searchLabel="Search topics"
         searchText={(row) => `${row.name} ${row.key}`}
@@ -140,32 +117,14 @@ export function Topics({ writable }: { writable: boolean }) {
           </EmptyState>
         }
       />
-      {Boolean(query.data?.data.length) && (
-        <Quiet>
-          The same person counts once for each context they subscribed with. Flare can’t list the
-          people in a topic yet.
-        </Quiet>
-      )}
       <CreateTopic open={creating} close={() => setCreating(false)} />
-      {chosen && (
-        <TopicPeople
-          key={chosen.key}
-          topic={chosen}
-          open={managing}
-          close={() => setManaging(false)}
-        />
-      )}
     </PageBody>
   );
 }
 
-const useReload = () => {
-  const client = useQueryClient();
-  return () => client.invalidateQueries({ queryKey: ['api', 'topics'] });
-};
-
 function CreateTopic({ open, close }: { open: boolean; close: () => void }) {
-  const reload = useReload();
+  const router = useRouter();
+  const reload = usePeopleReload();
   const [name, setName] = useState('');
   const [key, setKey] = useState('');
   const [checked, setChecked] = useState(false);
@@ -191,6 +150,7 @@ function CreateTopic({ open, close }: { open: boolean; close: () => void }) {
           await api('topics', 'POST', { key, name: name.trim() });
           await reload();
           toast.success('Topic created');
+          router.push(topicHref(key));
         })();
       }}
     >
@@ -215,120 +175,6 @@ function CreateTopic({ open, close }: { open: boolean; close: () => void }) {
           onChange={(event) => setKey(event.target.value)}
         />
       </Field>
-    </FormDialog>
-  );
-}
-
-function readContext(text: string): Record<string, unknown> | null {
-  if (!text.trim()) return {};
-  try {
-    const value: unknown = JSON.parse(text);
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function TopicPeople({ topic, open, close }: { topic: Topic; open: boolean; close: () => void }) {
-  const reload = useReload();
-  const [mode, setMode] = useState<'add' | 'remove'>('add');
-  const [ids, setIds] = useState<string[]>([]);
-  const [context, setContext] = useState('');
-  const [rules, setRules] = useState<Rules | null>(null);
-  const [checked, setChecked] = useState(false);
-  const adding = mode === 'add';
-  const scope = readContext(context);
-  return (
-    <FormDialog
-      open={open}
-      onClose={() => {
-        setIds([]);
-        setContext('');
-        setRules(null);
-        setChecked(false);
-        close();
-      }}
-      title={`People in ${topic.name}`}
-      description={
-        adding
-          ? 'They get a run of their own each time a workflow is triggered for this topic.'
-          : 'They no longer get what is triggered for this topic.'
-      }
-      submitLabel={`${adding ? 'Add' : 'Take out'} ${ids.length ? people(ids.length) : 'people'}`}
-      submit={() => {
-        setChecked(true);
-        if (!ids.length || !scope || (adding && !isComplete(rules))) return;
-        return (async () => {
-          const answer = await api<{ added?: number; removed?: number }>(
-            `topics/${encodeURIComponent(topic.key)}/subscriptions`,
-            adding ? 'POST' : 'DELETE',
-            {
-              subscribers: ids,
-              context: scope,
-              ...(adding && rules && { condition: writeRules(rules) }),
-            },
-          );
-          await reload();
-          const count = (adding ? answer.added : answer.removed) ?? 0;
-          if (adding) toast.success(`${people(ids.length)} added to ${topic.name}`);
-          else if (count) toast.success(`${people(count)} taken out of ${topic.name}`);
-          else toast.info(`None of them were in ${topic.name} with this context`);
-        })();
-      }}
-    >
-      <Segmented
-        label="What to do"
-        block
-        value={mode}
-        onValueChange={(value) => setMode(value as typeof mode)}
-      >
-        <Segment value="add">Add people</Segment>
-        <Segment value="remove">Take people out</Segment>
-      </Segmented>
-      <Field
-        label="Subscriber IDs"
-        error={checked && !ids.length && 'Enter at least one ID.'}
-        help="Press Enter after each ID, or paste a list."
-      >
-        <TagInput
-          label="Subscriber IDs"
-          placeholder="user_123"
-          values={ids}
-          max={largestAdd}
-          validate={idProblem}
-          onValuesChange={setIds}
-        />
-      </Field>
-      <Field
-        label="Context"
-        optional
-        error={checked && !scope && 'Write a JSON object, for example {"project": "apollo"}.'}
-        help={
-          adding
-            ? 'Only triggers with the same context reach them.'
-            : 'Takes out the subscription with exactly this context.'
-        }
-      >
-        <Textarea
-          className={styles.rows}
-          rows={2}
-          spellCheck={false}
-          placeholder='{"project": "apollo"}'
-          value={context}
-          onChange={(event) => setContext(event.target.value)}
-        />
-      </Field>
-      {adding && (
-        <OptionalCondition
-          label="Only when a condition is true"
-          description="Checked on each trigger, for each person."
-          value={rules}
-          problem={checked && !isComplete(rules) ? 'Choose the value to check.' : undefined}
-          onChange={setRules}
-        />
-      )}
     </FormDialog>
   );
 }

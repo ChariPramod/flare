@@ -217,7 +217,15 @@ export function DataTable<Row>({
     }
     if (!onRowOpen) return content;
     return (
-      <button type="button" data-row-open="" className={styles.open} onClick={() => onRowOpen(row)}>
+      <button
+        type="button"
+        data-row-open=""
+        className={styles.open}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onRowOpen(row);
+        }}
+      >
         {content}
       </button>
     );

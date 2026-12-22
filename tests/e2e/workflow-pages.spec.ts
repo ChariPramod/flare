@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
-import { fixtureUrl } from './origins';
+import { fixtureUrl, webUrl } from './origins';
 
 test.beforeEach(async ({ request }) => {
   await request.post(`${fixtureUrl}/reset`);
@@ -70,30 +70,200 @@ test('adds one person and many people, and names the row that was refused', asyn
   await expect(page.getByRole('row').filter({ hasText: 'ada@example.test' })).toHaveCount(0);
 });
 
-test('creates a topic, adds people and takes them out', async ({ page }) => {
+const headers = { Origin: webUrl };
+async function seed(page: Page, ids: string[], topics: string[] = []) {
+  const people = await page.request.post('/api/platform/subscribers/batch', {
+    headers,
+    data: { subscribers: ids.map((id) => ({ subscriber_id: id, email: `${id}@example.test` })) },
+  });
+  expect(people.status()).toBe(200);
+  for (const key of topics) {
+    const made = await page.request.post('/api/topics', { headers, data: { key, name: key } });
+    expect(made.status()).toBe(201);
+  }
+}
+
+test('finds the people in a topic and those who turned a channel off', async ({ page }) => {
   await login(page);
+  await seed(page, ['ada', 'felix'], ['releases']);
+  await page.request.post('/api/platform/topics/releases/subscribers/batch', {
+    headers,
+    data: { subscribers: [{ subscriber_id: 'ada' }] },
+  });
+  await page.goto('/subscribers');
+  const table = page.getByRole('table', { name: 'Subscribers' });
+  await expect(table.getByRole('row').filter({ hasText: '@example.test' })).toHaveCount(3);
+  await page.getByRole('combobox', { name: 'Topic' }).click();
+  await page.getByRole('option', { name: 'releases' }).click();
+  await expect(page).toHaveURL(/topic=releases/);
+  await expect(table.getByRole('row').filter({ hasText: '@example.test' })).toHaveCount(1);
+  await expect(table).toContainText('ada@example.test');
+  await page.getByRole('combobox', { name: 'Turned off' }).click();
+  await page.getByRole('option', { name: 'Turned SMS off' }).click();
+  await expect(page.getByText('Nobody matches', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Show everyone' }).click();
+  await expect(table.getByRole('row').filter({ hasText: '@example.test' })).toHaveCount(3);
+});
+
+test('edits only what changed on a person and says what a deletion removes', async ({ page }) => {
+  await login(page);
+  await seed(page, ['ada']);
+  await page.goto('/subscribers/ada');
+  await page.getByRole('button', { name: 'Edit profile', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit profile', exact: true });
+  await dialog.getByLabel('First name').fill('Ada');
+  await dialog.getByLabel('Email address').fill('');
+  await dialog.getByLabel('Custom data').fill('{"plan": "pro"}');
+  const sent = page.waitForRequest((request) => request.method() === 'PATCH');
+  await dialog.getByRole('button', { name: 'Save profile', exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({
+    first_name: 'Ada',
+    email: null,
+    data: { plan: 'pro' },
+  });
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Ada', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete person', exact: true }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('the messages in their inbox');
+  await expect(confirm).toContainText('emails already sent');
+  await confirm.getByRole('button', { name: 'Delete person', exact: true }).click();
+  await expect(page).toHaveURL(/\/subscribers$/);
+  await expect(page.getByRole('row').filter({ hasText: 'ada' })).toHaveCount(0);
+});
+
+test('shows the runs of a person and changes their topics', async ({ page, request }) => {
+  await request.post(`${fixtureUrl}/fixtures/activity`);
+  await login(page);
+  await seed(page, [], ['releases']);
+  await page.goto('/subscribers/browser-inbox-reader');
+  const runs = page.getByRole('region', { name: 'Runs', exact: true });
+  await expect(runs.getByRole('listitem')).toHaveCount(4);
+  await runs.getByRole('combobox', { name: 'Status of the runs' }).click();
+  await page.getByRole('option', { name: 'Failed' }).click();
+  await expect(runs.getByRole('listitem')).toHaveCount(1);
+  const topics = page.getByRole('region', { name: 'Topics', exact: true });
+  await expect(topics).toContainText('They are in no topic.');
+  await topics.getByRole('combobox', { name: 'Topic to add them to' }).click();
+  await page.getByRole('option', { name: 'releases' }).click();
+  await topics.getByRole('button', { name: 'Add', exact: true }).click();
+  await topics.getByRole('button', { name: 'Take out of releases' }).click();
+  await expect(topics).toContainText('They are in no topic.');
+});
+
+test('creates a topic, adds people, names the refused one and takes people out', async ({
+  page,
+}) => {
+  await login(page);
+  await seed(page, ['ada', 'felix']);
   await page.goto('/topics');
-  await page.getByRole('button', { name: 'Create topic', exact: true }).click();
+  await page.getByRole('button', { name: 'Create topic', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Name').fill('Release notes');
   await expect(dialog.getByLabel('Key')).toHaveValue('release-notes');
   await dialog.getByRole('button', { name: 'Create topic', exact: true }).click();
-  const change = page.getByRole('button', { name: 'Change people in Release notes' });
-  const count = page
-    .getByRole('row')
-    .filter({ hasText: 'release-notes' })
-    .locator('td[data-kind="number"]');
-  await change.click();
-  await dialog.getByRole('textbox', { name: 'Subscriber IDs' }).fill('ada felix');
+  await expect(page).toHaveURL(/\/topics\/release-notes$/);
+  await page.getByRole('button', { name: 'Add people', exact: true }).first().click();
+  await dialog.getByRole('textbox', { name: 'Subscriber IDs' }).fill('ada felix nobody');
   await page.keyboard.press('Enter');
-  await dialog.getByRole('button', { name: 'Add 2 people', exact: true }).click();
-  await expect(count).toHaveText('2');
-  await change.click();
-  await dialog.getByRole('radio', { name: 'Take people out', exact: true }).click();
-  await dialog.getByRole('textbox', { name: 'Subscriber IDs' }).fill('ada');
-  await page.keyboard.press('Enter');
-  await dialog.getByRole('button', { name: 'Take out 1 person', exact: true }).click();
-  await expect(count).toHaveText('1');
+  await dialog.getByRole('button', { name: 'Add 3 people', exact: true }).click();
+  await expect(dialog.getByRole('list', { name: 'Rows that were refused' })).toContainText(
+    'There is no subscriber',
+  );
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const members = page.getByRole('table', { name: 'People in this topic' });
+  await expect(members.getByRole('row').filter({ hasText: '@example.test' })).toHaveCount(2);
+  await members.getByRole('checkbox', { name: /ada/ }).click();
+  await page.getByRole('button', { name: 'Take out', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Take out', exact: true })
+    .click();
+  await expect(members.getByRole('row').filter({ hasText: '@example.test' })).toHaveCount(1);
+  await expect(members).toContainText('felix@example.test');
+});
+
+test('renames and deletes a topic', async ({ page }) => {
+  await login(page);
+  await seed(page, [], ['releases']);
+  await page.goto('/topics');
+  await page.getByRole('row').filter({ hasText: 'releases' }).getByRole('link').first().click();
+  await page.getByRole('button', { name: 'Rename', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rename topic', exact: true });
+  await dialog.getByLabel('Name').fill('Product releases');
+  await dialog.getByRole('button', { name: 'Save name', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Product releases', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete topic', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete topic', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/topics$/);
+  await expect(page.getByText('Product releases', { exact: true })).toHaveCount(0);
+});
+
+test('tests an integration, shows the refusal and replaces one credential', async ({ page }) => {
+  await login(page);
+  const made = await page.request.post('/api/integrations', {
+    headers,
+    data: {
+      identifier: 'twilio',
+      name: 'Twilio',
+      provider: 'twilio',
+      channel: 'sms',
+      credentials: { accountSid: 'AC-fixture', token: 'bad-token', from: '+15550100' },
+      primary: true,
+    },
+  });
+  expect(made.status()).toBe(201);
+  await page.goto('/integrations');
+  await page.getByRole('button', { name: 'Send a test through Twilio' }).click();
+  const test = page.getByRole('dialog', { name: 'Test Twilio', exact: true });
+  await expect(test).toContainText('This sends one real message');
+  await test.getByRole('button', { name: 'Send the test', exact: true }).click();
+  await expect(test).toContainText('Enter the phone number.');
+  await test.getByLabel('Phone number').fill('+2250102030405');
+  await test.getByRole('button', { name: 'Send the test', exact: true }).click();
+  await expect(test.getByRole('alert')).toContainText('Twilio says: Authenticate');
+  await expect(test).toContainText('Twilio answered with status 401 in 182 ms');
+  await expect(test).toContainText('Authenticate');
+  await test.getByRole('button', { name: 'Change credentials', exact: true }).click();
+  const change = page.getByRole('dialog', {
+    name: 'Change the credentials of Twilio',
+    exact: true,
+  });
+  await change.getByLabel('Auth token', { exact: true }).fill('good-token');
+  const sent = page.waitForRequest((request) => request.method() === 'PATCH');
+  await change.getByRole('button', { name: 'Save changes', exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({ credentials: { token: 'good-token' } });
+  await expect(change).toBeHidden();
+  await expect(
+    page.getByText('Credentials it has now: Account SID, Auth token, Sender.'),
+  ).not.toHaveCount(0);
+  await page.getByRole('button', { name: 'Send a test through Twilio' }).click();
+  await expect(test.getByRole('alert')).toHaveCount(0);
+  await test.getByLabel('Phone number').fill('+2250102030405');
+  await test.getByRole('button', { name: 'Send the test', exact: true }).click();
+  await expect(test).toContainText('Twilio accepted the message');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test('the row that opened a panel gets the focus back', async ({ page }) => {
+    await login(page);
+    const made = await page.request.post('/api/contact-properties', {
+      headers,
+      data: { name: 'city', type: 'string', fallback: null },
+    });
+    expect(made.ok()).toBe(true);
+    await page.goto('/audience/properties');
+    const row = page.locator('[data-row-open]').filter({ hasText: 'city' });
+    await row.tap();
+    const panel = page.getByRole('dialog', { name: 'Edit field', exact: true });
+    await panel.getByRole('button', { name: 'Close', exact: true }).tap();
+    await expect(panel).toBeHidden();
+    await expect(row).toBeFocused();
+  });
 });
 
 test('connects providers from the catalogue, hides secrets, changes and removes them', async ({

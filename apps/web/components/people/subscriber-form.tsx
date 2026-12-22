@@ -1,8 +1,7 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api } from '../../lib/api';
+import { api, pretty } from '../../lib/api';
 import {
   batchSize,
   readSubscribers,
@@ -17,37 +16,11 @@ import { Field, Input } from '../ds/text-field';
 import { Textarea } from '../ds/textarea';
 import { toast } from '../ds/toast';
 import styles from './people.module.css';
-
-export type Profile = {
-  firstName?: string | null;
-  lastName?: string | null;
-  email?: string | null;
-  phone?: string | null;
-  avatar?: string | null;
-  locale?: string | null;
-  timezone?: string | null;
-  data?: Record<string, unknown>;
-};
-export type Subscriber = {
-  id: string;
-  subscriber_id: string;
-  profile: Profile;
-  created_at: string;
-};
-export const subscriberName = ({ subscriber_id, profile }: Subscriber) =>
-  [profile.firstName, profile.lastName].filter(Boolean).join(' ') || subscriber_id;
-export const subscriberHref = (id: string) => `/subscribers/${encodeURIComponent(id)}`;
+import { personChange, personFields, readObject, type Person, type PersonField } from './person';
+import { RefusedRows, type Refused } from './refused-rows';
+import { usePeopleReload } from './use-people-reload';
 
 const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function useReload() {
-  const client = useQueryClient();
-  return () =>
-    client.invalidateQueries({
-      predicate: ({ queryKey: [kind, path] }) =>
-        kind === 'api' && typeof path === 'string' && path.startsWith('subscribers'),
-    });
-}
 
 export function SubscriberDialog({
   open,
@@ -57,21 +30,20 @@ export function SubscriberDialog({
 }: {
   open: boolean;
   close: () => void;
-  subscriber?: Subscriber;
+  subscriber?: Person;
   done?: (id: string) => void;
 }) {
-  const reload = useReload();
-  const [problems, setProblems] = useState<{ id?: string; email?: string }>({});
-  const profile = subscriber?.profile ?? {};
+  const reload = usePeopleReload();
+  const [problems, setProblems] = useState<{ id?: string; email?: string; data?: string }>({});
   const text = (
     label: string,
-    name: keyof Omit<Profile, 'data'>,
+    name: PersonField,
     extra: React.ComponentProps<typeof Input> & { help?: string } = {},
   ) => {
     const { help, ...input } = extra;
     return (
       <Field label={label} optional help={help} error={name === 'email' && problems.email}>
-        <Input name={name} autoComplete="off" defaultValue={profile[name] ?? ''} {...input} />
+        <Input name={name} autoComplete="off" defaultValue={subscriber?.[name] ?? ''} {...input} />
       </Field>
     );
   };
@@ -86,47 +58,54 @@ export function SubscriberDialog({
       description={
         subscriber
           ? 'Workflows use the new values from their next step on.'
-          : 'Use the same stable ID your product uses. An ID you already have gets the new profile.'
+          : 'Use the same stable ID your product uses. An ID you already have gets the new values.'
       }
       submitLabel={subscriber ? 'Save profile' : 'Add subscriber'}
       submit={(form) => {
-        const values = Object.fromEntries(
-          [...form].flatMap(([name, value]) => {
-            const word = String(value).trim();
-            return word ? [[name, word]] : [];
-          }),
-        );
-        const id = subscriber?.subscriber_id ?? values.subscriberId;
+        const read = (name: string) => String(form.get(name) ?? '').trim();
+        const values = Object.fromEntries(personFields.map((name) => [name, read(name)]));
+        const id = subscriber?.subscriber_id ?? read('subscriber_id');
+        const data = subscriber ? readObject(read('data')) : {};
         const found = {
           id: id ? undefined : 'Enter an ID.',
           email:
             values.email && !looksLikeEmail.test(values.email)
               ? 'This does not look like an email address. For example: ada@example.com'
               : undefined,
+          data: data ? undefined : 'Write a JSON object, for example {"plan": "pro"}.',
         };
         setProblems(found);
-        if (found.id || found.email) return;
+        if (found.id || found.email || !data) return;
         return (async () => {
-          await api('subscribers', 'POST', {
-            ...(profile.avatar && { avatar: profile.avatar }),
-            ...(profile.data && { data: profile.data }),
-            ...values,
-            subscriberId: id,
-          });
+          if (subscriber) {
+            const change = personChange(subscriber, values, data);
+            if (!Object.keys(change).length) return;
+            await api(`platform/subscribers/${encodeURIComponent(id)}`, 'PATCH', change);
+          } else {
+            const given = Object.entries(values).filter(([, value]) => value);
+            const answer = await api<BatchAnswer>(
+              'platform/subscribers/batch',
+              'POST',
+              { subscribers: [{ subscriber_id: id, ...Object.fromEntries(given) }] },
+              crypto.randomUUID(),
+            );
+            const refused = answer.data[0]?.error;
+            if (refused) throw new Error(refused.message);
+          }
           await reload();
           toast.success(subscriber ? 'Profile saved' : 'Subscriber added');
-          done?.(id!);
+          done?.(id);
         })();
       }}
     >
       {!subscriber && (
         <Field label="Subscriber ID" error={problems.id}>
-          <Input name="subscriberId" mono autoComplete="off" placeholder="user_123" />
+          <Input name="subscriber_id" mono autoComplete="off" placeholder="user_123" />
         </Field>
       )}
       <FieldRow>
-        {text('First name', 'firstName')}
-        {text('Last name', 'lastName')}
+        {text('First name', 'first_name')}
+        {text('Last name', 'last_name')}
       </FieldRow>
       {text('Email address', 'email', {
         type: 'email',
@@ -137,6 +116,23 @@ export function SubscriberDialog({
         {text('Language', 'locale', { placeholder: 'en_US' })}
         {text('Time zone', 'timezone', { placeholder: 'Africa/Abidjan' })}
       </FieldRow>
+      {subscriber && (
+        <Field
+          label="Custom data"
+          optional
+          error={problems.data}
+          help="A JSON object. Steps read it as subscriber.data."
+        >
+          <Textarea
+            name="data"
+            className={styles.rows}
+            rows={5}
+            spellCheck={false}
+            placeholder='{"plan": "pro"}'
+            defaultValue={Object.keys(subscriber.data).length ? pretty(subscriber.data) : ''}
+          />
+        </Field>
+      )}
     </FormDialog>
   );
 }
@@ -149,10 +145,9 @@ type BatchAnswer = {
     error?: { message: string } | null;
   }[];
 };
-type Refused = { line: number; id: string; message: string };
 
 export function AddManyDialog({ open, close }: { open: boolean; close: () => void }) {
-  const reload = useReload();
+  const reload = usePeopleReload();
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [problem, setProblem] = useState('');
@@ -172,7 +167,7 @@ export function AddManyDialog({ open, close }: { open: boolean; close: () => voi
         close();
       }}
       title="Add many subscribers"
-      description="Paste rows from a spreadsheet, or choose a CSV file. The first line names the columns. An ID you already have gets the profile from its row."
+      description="Paste rows from a spreadsheet, or choose a CSV file. The first line names the columns. For an ID you already have, only the values in its row change."
       submitLabel={parsed?.rows.length ? `Add ${people(parsed.rows.length)}` : 'Add people'}
       submit={() => {
         const found = parsed ? parsed.problem : 'Paste some rows or choose a file first.';
@@ -191,7 +186,7 @@ export function AddManyDialog({ open, close }: { open: boolean; close: () => voi
             for (const row of answer.data)
               if (row.status === 'failed')
                 failed.push({
-                  line: start + row.index + 2,
+                  place: `Line ${start + row.index + 2}`,
                   id: row.subscriber_id ?? '',
                   message: row.error?.message ?? 'This row was refused.',
                 });
@@ -231,20 +226,7 @@ export function AddManyDialog({ open, close }: { open: boolean; close: () => voi
           {parsed.ignored.join(', ')}
         </Banner>
       )}
-      {refused.length > 0 && (
-        <ul aria-label="Rows that were refused" className={styles.refused}>
-          {refused.slice(0, 20).map(({ line, id, message }) => (
-            <li key={line}>
-              <strong>
-                Line {line}
-                {id && `, ${id}`}
-              </strong>
-              <span>{message}</span>
-            </li>
-          ))}
-          {refused.length > 20 && <li>And {refused.length - 20} more.</li>}
-        </ul>
-      )}
+      <RefusedRows rows={refused} />
     </FormDialog>
   );
 }

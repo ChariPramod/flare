@@ -5,61 +5,56 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { useApi } from '../../lib/api';
 import { day } from '../audience-parts';
-import { Avatar } from '../ds/avatar';
+import { Badge } from '../ds/badge';
 import { Button } from '../ds/button';
-import { TableTitle, type TableColumn } from '../ds/data-table';
+import type { TableColumn } from '../ds/data-table';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { PageHeader } from '../ds/page-header';
 import { PageBody } from '../ds/page-layout';
-import { TableSearch, TableToolbar } from '../ds/table-toolbar';
-import { readPage, useTyped, writeAddress } from '../sending-list';
+import { Select, SelectItem } from '../ds/select';
+import { writeAddress } from '../sending-list';
 import { ReadOnly } from '../sending-parts';
-import { PagedTable, pageSize } from './paged-table';
+import { kindName } from '../workflows/steps';
+import { emailColumn, nobody, PeopleTable, personColumn } from './people-table';
 import styles from './people.module.css';
+import { personHref, turnedOff, type Person } from './person';
+import { allChannels } from './preference-grid';
 import { SubscriberDetail } from './subscriber-detail';
-import {
-  AddManyDialog,
-  SubscriberDialog,
-  subscriberHref,
-  subscriberName,
-  type Subscriber,
-} from './subscriber-form';
+import { AddManyDialog, SubscriberDialog } from './subscriber-form';
 
-const quiet = <span className={styles.none}>–</span>;
-
-const columns: TableColumn<Subscriber>[] = [
+const columns: TableColumn<Person>[] = [
+  personColumn,
+  emailColumn,
+  { id: 'phone', header: 'Phone', width: 150, cell: ({ phone }) => phone || nobody },
   {
-    id: 'person',
-    header: 'Person',
-    cell: (row) => (
-      <TableTitle
-        leading={<Avatar name={subscriberName(row)} decorative />}
-        title={<span title={subscriberName(row)}>{subscriberName(row)}</span>}
-        detail={<span className={styles.mono}>{row.subscriber_id}</span>}
-      />
-    ),
-  },
-  {
-    id: 'email',
-    header: 'Email',
-    width: 260,
-    cell: ({ profile }) => profile.email || quiet,
-  },
-  { id: 'locale', header: 'Language', width: 110, cell: ({ profile }) => profile.locale || quiet },
-  {
-    id: 'timezone',
-    header: 'Time zone',
-    width: 170,
-    cell: ({ profile }) => profile.timezone || quiet,
+    id: 'turned_off',
+    header: 'Turned off',
+    width: 180,
+    cell: (row) => {
+      const channels = turnedOff(row);
+      return channels.length ? (
+        <span className={styles.badges} title={channels.map(kindName).join(', ')}>
+          {channels.slice(0, 2).map((channel) => (
+            <Badge key={channel} tone="amber">
+              {kindName(channel)}
+            </Badge>
+          ))}
+          {channels.length > 2 && <Badge>+{channels.length - 2}</Badge>}
+        </span>
+      ) : (
+        nobody
+      );
+    },
   },
   {
     id: 'created_at',
     header: 'Added',
-    width: 120,
+    width: 110,
     cell: (row) => <time dateTime={row.created_at}>{day(row.created_at)}</time>,
   },
 ];
+const any = 'any';
 
 export function Subscribers({ id, writable }: { id?: string; writable: boolean }) {
   return id ? (
@@ -69,21 +64,56 @@ export function Subscribers({ id, writable }: { id?: string; writable: boolean }
   );
 }
 
+function Filters() {
+  const params = useSearchParams();
+  const topic = params.get('topic') ?? '';
+  const off = params.get('off') ?? '';
+  const topics = useApi<{ data: { key: string; name: string }[] }>('topics');
+  const known = topics.data?.data ?? [];
+  const change = (name: string, value: string) =>
+    writeAddress('', { [name]: value === any ? '' : value, page: '', after: '', before: '' });
+  return (
+    <>
+      <Select
+        size="sm"
+        aria-label="Topic"
+        className={styles.pick}
+        value={topic || any}
+        onValueChange={(value) => change('topic', value)}
+      >
+        <SelectItem value={any}>Topic: any</SelectItem>
+        {topic && !known.some(({ key }) => key === topic) && (
+          <SelectItem value={topic}>{topic}</SelectItem>
+        )}
+        {known.map(({ key, name }) => (
+          <SelectItem key={key} value={key}>
+            {name}
+          </SelectItem>
+        ))}
+      </Select>
+      <Select
+        size="sm"
+        aria-label="Turned off"
+        className={styles.pick}
+        value={off || any}
+        onValueChange={(value) => change('off', value)}
+      >
+        <SelectItem value={any}>Opt-outs: any</SelectItem>
+        {allChannels.map((channel) => (
+          <SelectItem key={channel} value={channel}>
+            {`Turned ${kindName(channel)} off`}
+          </SelectItem>
+        ))}
+      </Select>
+    </>
+  );
+}
+
 function SubscriberList({ writable }: { writable: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
-  const search = params.get('q') ?? '';
-  const page = readPage(params.get('page') ?? '');
-  const query = useApi<{ data: Subscriber[] }>(
-    `subscribers?${new URLSearchParams({
-      limit: String(pageSize),
-      page: String(page),
-      ...(search && { q: search }),
-    })}`,
-    undefined,
-    true,
-  );
-  const [text, type] = useTyped(search, (q) => writeAddress('', { q, page: '' }));
+  const topic = params.get('topic') ?? '';
+  const off = params.get('off') ?? '';
   const [adding, setAdding] = useState(false);
   const [many, setMany] = useState(false);
   const add = {
@@ -108,37 +138,18 @@ function SubscriberList({ writable }: { writable: boolean }) {
           You can look people up. Adding or changing one needs the editor, admin or owner role.
         </ReadOnly>
       )}
-      <PagedTable
+      <PeopleTable
         label="Subscribers"
-        noun="people"
-        query={query}
-        page={page}
-        place={`${search}/${page}`}
+        path="platform/subscribers"
+        filters={{ ...(topic && { topic }), ...(off && { turned_off: off }) }}
+        controls={<Filters />}
         columns={columns}
-        rowName={subscriberName}
-        rowHref={(row) => subscriberHref(row.subscriber_id)}
-        filtered={Boolean(search)}
-        toolbar={
-          <TableToolbar
-            search={
-              <TableSearch
-                label="Search by ID or email"
-                value={text}
-                onValueChange={type}
-                loading={query.isPlaceholderData}
-              />
-            }
-          />
+        onClearFilters={() => writeAddress('', { topic: '', off: '' })}
+        nothingFound={
+          off
+            ? 'This finds people who turned the channel off for every workflow. A choice for one workflow is on their own page.'
+            : 'The search looks at the name, the ID, the email address and the phone number.'
         }
-        onClear={() => {
-          type('');
-          writeAddress('', { q: '', page: '' });
-        }}
-        nothingFound={{
-          title: `Nobody matches “${search}”`,
-          text: 'The search looks at the ID and the email address.',
-          clear: 'Show everyone',
-        }}
         empty={
           <EmptyState
             headingLevel={2}
@@ -160,7 +171,7 @@ function SubscriberList({ writable }: { writable: boolean }) {
       <SubscriberDialog
         open={adding}
         close={() => setAdding(false)}
-        done={(added) => router.push(subscriberHref(added))}
+        done={(added) => router.push(personHref(added))}
       />
       <AddManyDialog open={many} close={() => setMany(false)} />
     </PageBody>

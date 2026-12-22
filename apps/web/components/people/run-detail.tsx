@@ -23,7 +23,7 @@ import type { RunDetail as Run, RunSummary } from '../workflows/run-text';
 import styles from './people.module.css';
 import { RunList } from './run-list';
 import { summarize, waysOut, whyText } from './run-words';
-import { subscriberHref, subscriberName, type Subscriber } from './subscriber-form';
+import { personHref, personName, type Person } from './person';
 import { triggerState, type Trigger } from './triggers';
 
 const back = { label: 'Activity feed', href: '/activity' };
@@ -162,22 +162,22 @@ export function RunDetail({
 }
 
 function PersonCard({ id }: { id: string }) {
-  const query = useApi<Subscriber>(`subscribers/${encodeURIComponent(id)}`);
+  const query = useApi<Person>(`platform/subscribers/${encodeURIComponent(id)}`);
   const person = query.data;
   return (
-    <SectionCard title="Person" link={{ label: 'Open profile', href: subscriberHref(id) }}>
+    <SectionCard title="Person" link={{ label: 'Open profile', href: personHref(id) }}>
       <KeyValueList>
         <KeyValue label="Subscriber ID" mono copy={id}>
           {id}
         </KeyValue>
         {person && (
           <>
-            <KeyValue label="Name">{subscriberName(person)}</KeyValue>
+            <KeyValue label="Name">{personName(person)}</KeyValue>
             <KeyValue label="Email address">
-              {person.profile.email || <span className={styles.none}>Not set</span>}
+              {person.email || <span className={styles.none}>Not set</span>}
             </KeyValue>
             <KeyValue label="Phone number">
-              {person.profile.phone || <span className={styles.none}>Not set</span>}
+              {person.phone || <span className={styles.none}>Not set</span>}
             </KeyValue>
           </>
         )}

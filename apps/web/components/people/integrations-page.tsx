@@ -9,21 +9,21 @@ import { Badge, StatusPill } from '../ds/badge';
 import { Button, IconButton } from '../ds/button';
 import { Card } from '../ds/card';
 import { ConfirmDialog } from '../ds/dialog';
-import { Dropzone } from '../ds/dropzone';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ds/menu';
-import { NumberField } from '../ds/number-field';
 import { PageHeader } from '../ds/page-header';
 import { PageBody, PageSection } from '../ds/page-layout';
 import { SkeletonCard, SkeletonSwap } from '../ds/skeleton';
 import { Switch } from '../ds/switch';
-import { Field, Input, PasswordInput } from '../ds/text-field';
+import { Field, Input } from '../ds/text-field';
 import { toast } from '../ds/toast';
 import { ProblemBanner, ReadOnly } from '../sending-parts';
 import { isEmptyLogic, readRules, rulesText, writeRules, type Rules } from '../workflows/condition';
 import { StepIcon } from '../workflows/step-icon';
 import { kindName } from '../workflows/steps';
+import { CredentialField } from './credential-field';
+import { ChangeIntegration } from './integration-change';
 import styles from './integrations.module.css';
 import { isComplete, OptionalCondition } from './optional-condition';
 import {
@@ -32,13 +32,15 @@ import {
   credentialsOf,
   needsOf,
   type Catalog,
-  type Credential,
   type Integration,
   type Provider,
 } from './providers';
+import { SendTrial } from './send-trial';
 import { slugOf, slugProblem } from './slug';
+import { canTest } from './trial';
 
 type Offer = { channel: string; provider: Provider };
+type Task = 'connect' | 'change' | 'credentials' | 'test' | 'remove';
 
 function useReload() {
   const client = useQueryClient();
@@ -51,7 +53,7 @@ export function Integrations({ writable }: { writable: boolean }) {
   const reload = useReload();
   const [offer, setOffer] = useState<Offer>();
   const [chosen, setChosen] = useState<Integration>();
-  const [task, setTask] = useState<'connect' | 'change' | 'remove'>();
+  const [task, setTask] = useState<Task>();
   const rows = query.data?.data ?? [];
   const offers = channelOrder.flatMap((channel) =>
     (catalog.data?.channels[channel] ?? []).map((provider) => ({ channel, provider })),
@@ -59,7 +61,11 @@ export function Integrations({ writable }: { writable: boolean }) {
   const providerName = ({ channel, provider }: Integration) =>
     offers.find((item) => item.provider.id === provider)?.provider.name ??
     (channel === 'in_app' ? 'Flare Inbox' : provider);
-  const ask = (next: 'change' | 'remove', row: Integration) => {
+  const credentialsFor = ({ channel, provider }: Integration) => {
+    const known = offers.find((item) => item.provider.id === provider)?.provider;
+    return known && channel !== 'in_app' ? credentialsOf(channel, known) : [];
+  };
+  const ask = (next: Task, row: Integration) => {
     setChosen(row);
     setTask(next);
   };
@@ -192,11 +198,28 @@ export function Integrations({ writable }: { writable: boolean }) {
           taken={rows}
           open={task === 'connect'}
           close={close}
+          test={(row) => ask('test', row)}
         />
       )}
       {chosen && (
         <>
-          <Change key={chosen.id} row={chosen} open={task === 'change'} close={close} />
+          <ChangeIntegration
+            key={`change/${chosen.id}`}
+            row={rows.find(({ id }) => id === chosen.id) ?? chosen}
+            credentials={credentialsFor(chosen)}
+            open={task === 'change' || task === 'credentials'}
+            replacing={task === 'credentials'}
+            close={close}
+            reload={reload}
+          />
+          <SendTrial
+            key={`test/${chosen.id}`}
+            row={chosen}
+            provider={providerName(chosen)}
+            open={task === 'test'}
+            close={close}
+            replaceCredentials={() => ask('credentials', chosen)}
+          />
           <ConfirmDialog
             open={task === 'remove'}
             onOpenChange={(open) => !open && close()}
@@ -224,7 +247,7 @@ function Connected({
   row: Integration;
   provider: string;
   writable: boolean;
-  ask: (task: 'change' | 'remove', row: Integration) => void;
+  ask: (task: Task, row: Integration) => void;
 }) {
   const rules = isEmptyLogic(row.conditions) ? null : readRules(row.conditions);
   return (
@@ -271,48 +294,17 @@ function Connected({
         </p>
       )}
       <code className={styles.code}>{row.identifier}</code>
-    </Card>
-  );
-}
-
-function CredentialField({
-  credential,
-  value,
-  problem,
-  onChange,
-}: {
-  credential: Credential;
-  value: string;
-  problem?: string;
-  onChange: (value: string) => void;
-}) {
-  const [file, setFile] = useState<File | null>(null);
-  const { label, kind, optional, help, placeholder } = credential;
-  const shared = {
-    value,
-    placeholder,
-    onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value),
-  };
-  return (
-    <Field label={label} optional={optional} help={help} error={problem}>
-      {kind === 'secret' ? (
-        <PasswordInput autoComplete="new-password" {...shared} />
-      ) : kind === 'file' ? (
-        <Dropzone
-          file={file}
-          title="Drop the key file here"
-          extensions={['.p8', '.pem']}
-          maxBytes={20_000}
-          onFileChange={(next) => {
-            setFile(next);
-            if (next) void next.text().then(onChange, () => onChange(''));
-            else onChange('');
-          }}
-        />
-      ) : (
-        <Input autoComplete="off" spellCheck={false} {...shared} />
+      {writable && canTest(row.channel) && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`Send a test through ${row.name}`}
+          onClick={() => ask('test', row)}
+        >
+          Send a test
+        </Button>
       )}
-    </Field>
+    </Card>
   );
 }
 
@@ -321,12 +313,15 @@ function Connect({
   taken,
   open,
   close,
+  test,
 }: {
   offer: Offer;
   taken: Integration[];
   open: boolean;
   close: () => void;
+  test: (row: Integration) => void;
 }) {
+  const client = useQueryClient();
   const reload = useReload();
   const fields = credentialsOf(channel, provider);
   const lead = canLead(channel);
@@ -378,7 +373,15 @@ function Connect({
             ...(draft.rules && { conditions: writeRules(draft.rules) }),
           });
           await reload();
-          toast.success(`${draft.name.trim()} connected`);
+          const row = client
+            .getQueryData<{ data: Integration[] }>(['api', 'integrations'])
+            ?.data.find(({ identifier }) => identifier === draft.identifier);
+          toast.success(`${draft.name.trim()} connected`, {
+            action:
+              row && canTest(channel)
+                ? { label: 'Send a test', onClick: () => test(row) }
+                : undefined,
+          });
         })();
       }}
     >
@@ -434,7 +437,7 @@ function Connect({
       {channel !== 'in_app' && (
         <OptionalCondition
           label="Only when a condition is true"
-          description="Can’t change after you connect it."
+          description="Checked for each message, against the person it goes to."
           value={draft.rules}
           problem={
             draft.checked && !isComplete(draft.rules) ? 'Choose the value to check.' : undefined
@@ -442,70 +445,6 @@ function Connect({
           onChange={(rules) => change({ rules })}
         />
       )}
-    </FormDialog>
-  );
-}
-
-function Change({ row, open, close }: { row: Integration; open: boolean; close: () => void }) {
-  const reload = useReload();
-  const lead = canLead(row.channel);
-  const saved = { active: row.active, primary: row.is_primary, priority: row.priority };
-  const [draft, setDraft] = useState(saved);
-  const change = (part: Partial<typeof saved>) => setDraft((now) => ({ ...now, ...part }));
-  const [seen, setSeen] = useState(row);
-  if (row !== seen) {
-    setSeen(row);
-    setDraft(saved);
-  }
-  return (
-    <FormDialog
-      open={open}
-      onClose={() => {
-        close();
-        setDraft(saved);
-      }}
-      title={`Change ${row.name}`}
-      description="To use other credentials or another condition, connect the provider again and remove this one."
-      submitLabel="Save changes"
-      submit={async () => {
-        await api(`integrations/${row.id}`, 'PUT', {
-          ...draft,
-          primary: draft.primary && draft.active,
-        });
-        await reload();
-        toast.success(`${row.name} saved`);
-      }}
-    >
-      <Switch
-        label="Active"
-        description="An inactive integration is never used."
-        checked={draft.active}
-        onCheckedChange={(active) => change({ active })}
-      />
-      {lead && (
-        <Switch
-          label="Primary"
-          description={
-            draft.active
-              ? `Flare tries it first for ${kindName(row.channel)}.`
-              : 'Only an active integration can be primary.'
-          }
-          checked={draft.primary && draft.active}
-          disabled={!draft.active}
-          onCheckedChange={(primary) => change({ primary })}
-        />
-      )}
-      <Field
-        label="Order"
-        help="From 0 to 100. The lowest number is tried first after the primary."
-      >
-        <NumberField
-          min={0}
-          max={100}
-          value={draft.priority}
-          onValueChange={(priority) => change({ priority: priority ?? 0 })}
-        />
-      </Field>
     </FormDialog>
   );
 }

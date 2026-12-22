@@ -1,4 +1,8 @@
-export type Trigger = { name: string; to: string; payload: unknown };
+export type Trigger = {
+  name: string;
+  to: string | { type: 'Topic'; topicKey: string };
+  payload: unknown;
+};
 
 const indent = (text: string, by: number) => text.replaceAll('\n', `\n${' '.repeat(by)}`);
 const shellSafe = (text: string) => text.replaceAll("'", `'\\''`);
