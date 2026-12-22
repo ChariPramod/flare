@@ -68,6 +68,13 @@ it('maps the staff sections to the Rust API', () => {
     '/operator/mail-routes/abc/2/organizations',
   );
 });
+it('maps what the API console needs to the Rust API', () => {
+  expect(platformPath(['platform', 'openapi.json'])).toBe('/openapi.json');
+  expect(platformPath(['platform', 'contact-properties', 'abc'])).toBe('/contact-properties/abc');
+  expect(platformPath(['platform', 'audiences', 'abc', 'contacts'])).toBe(
+    '/audiences/abc/contacts',
+  );
+});
 it('keeps service endpoints and unknown sections out of the dashboard', () => {
   for (const path of [
     ['platform'],
@@ -87,4 +94,8 @@ it('recognises the same targets with a query', () => {
   expect(isPlatformTarget('/metrics?period=7d')).toBe(true);
   expect(isPlatformTarget('/health?x=/emails')).toBe(false);
   expect(isPlatformTarget('/v1/emails')).toBe(false);
+});
+it('maps the events of automations to the Rust API', () => {
+  expect(platformPath(['platform', 'events', 'send'])).toBe('/events/send');
+  expect(platformPath(['platform', 'events', 'order_paid'])).toBe('/events/order_paid');
 });

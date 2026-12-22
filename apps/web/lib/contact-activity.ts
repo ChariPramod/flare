@@ -1,4 +1,5 @@
 type Named = { id: string | null; name?: string | null };
+type Entered = Named & { run_id?: string | null; status?: string | null };
 export type ContactEvent = {
   id: string;
   type: string;
@@ -12,7 +13,7 @@ export type ContactEvent = {
   broadcast?: Named;
   segment?: Named;
   topic?: Named;
-  automation?: Named;
+  automation?: Entered;
 };
 export type EventStory = {
   tone: 'sage' | 'blue' | 'amber' | 'red' | 'faint';
@@ -21,6 +22,7 @@ export type EventStory = {
   after?: string;
   href?: string;
   detail?: string;
+  run?: { href: string; status: string };
 };
 
 const mail: Record<string, [tone: EventStory['tone'], before: string, after?: string]> = {
@@ -50,7 +52,7 @@ const others: Record<
 };
 const places = {
   segment: (id: string) => `/audience/contacts?list_id=${id}`,
-  topic: () => '/audience/topics',
+  topic: (id: string) => `/audience/contacts?topic_id=${id}`,
   automation: (id: string) => `/automations/${id}`,
 };
 
@@ -76,11 +78,15 @@ export function eventStory({ type, email, ...event }: ContactEvent): EventStory 
   const [tone, before, kind] = known;
   const item = kind && event[kind];
   if (!item) return { tone, before };
+  const entered = kind === 'automation' ? event.automation : undefined;
   return {
     tone,
     before,
     subject: item.name || 'one that was deleted',
     href: item.id && item.name ? places[kind](item.id) : undefined,
+    ...(entered?.run_id && {
+      run: { href: `/automations/runs/${entered.run_id}`, status: entered.status ?? '' },
+    }),
   };
 }
 

@@ -120,6 +120,16 @@ describe('the address of the campaign list', () => {
       order: 'asc',
     });
   });
+  it('takes the filters of a link from another page', () => {
+    const asked = (address: string) =>
+      Object.fromEntries(read(campaignQuery(read(address), byDate, 25)));
+    expect(asked('template_id=t1&topic_id=p1')).toMatchObject({
+      template_id: 't1',
+      topic_id: 'p1',
+    });
+    expect(asked('list_id=l1')).toMatchObject({ segment_id: 'l1' });
+    expect(asked('audience=s1&segment_id=s2')).toMatchObject({ segment_id: 's1' });
+  });
   it('leaves out an unknown status and sorts by date without a known column', () => {
     const address = read('status=lost&sort=constructor');
     expect(readCampaignSort(address)).toEqual(byDate);

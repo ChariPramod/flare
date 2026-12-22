@@ -1,6 +1,7 @@
 'use client';
 
 import { ArrowDown, ArrowUp } from 'lucide-react';
+import Link from 'next/link';
 import { useId, useState } from 'react';
 import { Badge } from './badge';
 import { Card } from './card';
@@ -22,6 +23,7 @@ export type StatTileProps = {
   note?: string;
   values?: number[];
   titles?: string[];
+  href?: string;
   className?: string;
 };
 
@@ -63,6 +65,7 @@ export function StatTile({
   note,
   values = [],
   titles = [],
+  href,
   className = '',
 }: StatTileProps) {
   const id = useId();
@@ -78,13 +81,14 @@ export function StatTile({
     <Card
       ref={ref}
       data-draw={draw}
+      data-opens={href !== undefined || undefined}
       role="group"
       aria-labelledby={id}
       className={`${styles.tile} ${className}`}
       style={vars({ '--card-padding': '0px' })}
     >
       <div className={styles.top}>
-        <h3 id={id}>{label}</h3>
+        <h3 id={id}>{href === undefined ? label : <Link href={href}>{label}</Link>}</h3>
         {change !== undefined && (
           <span className={styles.change} data-none={shownChange === null || undefined}>
             <ChangeChip change={shownChange ?? 0} goodWhen={goodWhen} />

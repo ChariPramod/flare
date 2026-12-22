@@ -72,7 +72,9 @@ export function useNavCounts(view: WorkspaceView): Partial<Record<string, NavCou
   ).data;
   const failures = useQuiet<Listed<unknown>>(developer ? 'dead-letters?page=1&limit=25' : undefined)
     .data?.data.length;
-  const requests = useQuiet<{ total: number }>(developer ? 'logs/summary' : undefined).data;
+  const requests = useQuiet<{ total: number }>(
+    developer ? 'logs/summary?source=key' : undefined,
+  ).data;
   const delivery = useDeliveryHealth(developer).data;
   const verdict = delivery && health[delivery.status];
   const seen = session ? inboxSeen(session.principal.environmentId) : '';
@@ -100,7 +102,9 @@ export function useNavCounts(view: WorkspaceView): Partial<Record<string, NavCou
       more: alerts?.has_more,
       variant: 'attention',
     }),
-    logs: countOf(requests?.total, 'request in 24 hours', { many: 'requests in 24 hours' }),
+    logs: countOf(requests?.total, 'request from your code in 24 hours', {
+      many: 'requests from your code in 24 hours',
+    }),
     monitoring: verdict && { label: `Delivery: ${verdict[1]}`, dot: verdict[0] },
     'dead-letters': countOf(failures, 'dead letter', { more: failures === 25, variant: 'soft' }),
   };

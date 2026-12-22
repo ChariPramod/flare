@@ -2,8 +2,10 @@ import { expect, it, vi } from 'vitest';
 import {
   addSuppressions,
   removeSuppressions,
+  suppressionHref,
   suppressionOrigin,
   suppressionReason,
+  suppressionStory,
 } from './suppressions';
 
 it('names the reasons and groups them the way the list filters', () => {
@@ -16,6 +18,20 @@ it('names the reasons and groups them the way the list filters', () => {
     'manual',
     '',
   ]);
+});
+
+it('explains every reason, also one it has never seen', () => {
+  expect(suppressionStory('hard_bounce').why).toContain('does not exist');
+  expect(suppressionStory('complaint').removing).toContain('Do it only if they asked');
+  expect(suppressionStory('complained')).toBe(suppressionStory('complaint'));
+  expect(suppressionStory('odd_bounce')).toBe(suppressionStory('unknown_bounce'));
+  expect(suppressionStory('new_reason')).toBe(suppressionStory('manual'));
+});
+
+it('links to one address, whatever is in it', () => {
+  expect(suppressionHref('ama+news@example.com')).toBe(
+    '/suppressions?address=ama%2Bnews%40example.com',
+  );
 });
 
 it('sends at most 100 addresses in a request and gathers the refusals', async () => {

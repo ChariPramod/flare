@@ -6,6 +6,7 @@ export type Waiting = { reason: WaitingReason; message: string; retry_at: string
 export type Author = { id: string; name: string | null; type: 'person' | 'api_key' };
 export type FollowUpWhen = 'not_opened' | 'not_clicked';
 type Rate = 'delivery_rate' | 'open_rate' | 'click_rate';
+type Loss = 'bounce_rate' | 'unsubscribe_rate' | 'bounced' | 'unsubscribed' | 'complained';
 export type CampaignLine = {
   id: string;
   name: string;
@@ -22,7 +23,7 @@ export type CampaignLine = {
   waiting: Waiting | null;
   created_by: Author | null;
   variants: SavedVersion[];
-  results?: (Counts & Record<Rate, number | null>) | null;
+  results?: (Counts & Record<Rate, number | null> & Partial<Record<Loss, number | null>>) | null;
 };
 type Status = 'draft' | 'scheduled' | 'queued' | 'waiting' | 'sent' | 'canceled' | 'failed';
 export type CampaignPage = {
@@ -65,10 +66,15 @@ export function campaignSortAddress(sort: TableSort) {
   const usual = sort.column === byDate.column && sort.direction === byDate.direction;
   return usual ? { sort: '', order: '' } : { sort: sort.column, order: orderOf(sort) };
 }
+export const campaignConnections = ['template_id', 'topic_id'] as const;
+export const campaignAudience = (params: URLSearchParams) =>
+  params.get('audience') || params.get('segment_id') || params.get('list_id') || '';
 export function campaignQuery(params: URLSearchParams, sort: TableSort, limit: number) {
   const asked = {
     status: campaignTabs.find(({ value }) => value === params.get('status'))?.status,
-    segment_id: params.get('audience'),
+    segment_id: campaignAudience(params),
+    template_id: params.get('template_id'),
+    topic_id: params.get('topic_id'),
     created_by: params.get('author'),
     q: params.get('q'),
     after: params.get('after'),

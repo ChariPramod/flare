@@ -9,6 +9,7 @@ import {
   firstPlace,
   matching,
   newestFirst,
+  noContactFilters,
   readFilters,
   readPlace,
   readSort,
@@ -38,17 +39,18 @@ it('puts the person’s own choice before a technical block', () => {
   expect(contactName(contact)).toBe('Ada');
 });
 it('round-trips filters through the address bar and drops unknown states', () => {
-  const filters = { q: 'a b&c', status: 'blocked', list_id: 'l1', segment_id: '' };
+  const filters = {
+    ...noContactFilters,
+    q: 'a b&c',
+    status: 'blocked',
+    list_id: 'l1',
+    topic_id: 't1',
+  };
   expect(readFilters(`?${filterQuery(filters)}`)).toEqual(filters);
-  expect(readFilters('?status=constructor')).toEqual({
-    q: '',
-    status: '',
-    list_id: '',
-    segment_id: '',
-  });
+  expect(readFilters('?status=constructor')).toEqual(noContactFilters);
 });
 it('keeps the order and the place in the address bar', () => {
-  const filters = { q: 'ada', status: '', list_id: '', segment_id: '' };
+  const filters = { ...noContactFilters, q: 'ada' };
   const sort = { column: 'opens', direction: 'ascending' as const };
   const place = { page: 3, after: 'c50', before: '' };
   const address = contactAddress(filters, sort, place);
@@ -63,7 +65,7 @@ it('starts at the first page when the address names no known place or order', ()
   expect(readSort('?sort=password&order=asc')).toEqual(newestFirst);
 });
 it('asks the server for the same people as the filters show', () => {
-  const filters = { q: ' ada ', status: 'blocked', list_id: 'l1', segment_id: '' };
+  const filters = { ...noContactFilters, q: ' ada ', status: 'blocked', list_id: 'l1' };
   expect(matching(filters)).toEqual({ search: 'ada', status: 'blocked', list_id: 'l1' });
   expect(contactQuery(filters, newestFirst, { after: '', before: 'c1' })).toBe(
     'search=ada&status=blocked&list_id=l1&sort=created_at&order=desc&before=c1',

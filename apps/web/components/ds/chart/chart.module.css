@@ -199,6 +199,9 @@
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
+.stage[data-opens] {
+  cursor: pointer;
+}
 .stage:focus-visible,
 .plot .stage:focus-visible > .marks {
   box-shadow: var(--shadow-focus);
@@ -435,6 +438,15 @@
 .tooltip p {
   color: var(--color-muted);
   white-space: nowrap;
+}
+.tooltip small {
+  color: var(--color-muted);
+  font-size: inherit;
+}
+@media (hover: none) {
+  .tooltip small {
+    display: none;
+  }
 }
 .tooltip ul {
   display: grid;

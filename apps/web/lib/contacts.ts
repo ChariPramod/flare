@@ -56,15 +56,25 @@ export const contactName = (contact: Pick<ContactRow, 'first_name' | 'last_name'
 export const people = (count: number) =>
   `${count.toLocaleString('en')} ${count === 1 ? 'person' : 'people'}`;
 
-export type ContactFilters = { q: string; status: string; list_id: string; segment_id: string };
+export const contactLinks = ['list_id', 'segment_id', 'topic_id', 'broadcast_id'] as const;
+export type ContactFilters = { q: string; status: string } & Record<
+  (typeof contactLinks)[number],
+  string
+>;
+export const noContactFilters: ContactFilters = {
+  q: '',
+  status: '',
+  list_id: '',
+  segment_id: '',
+  topic_id: '',
+  broadcast_id: '',
+};
 export function readFilters(search: string): ContactFilters {
   const params = new URLSearchParams(search);
-  return {
-    q: params.get('q') ?? '',
-    status: Object.hasOwn(statusLabels, params.get('status') ?? '') ? params.get('status')! : '',
-    list_id: params.get('list_id') ?? '',
-    segment_id: params.get('segment_id') ?? '',
-  };
+  const found = { ...noContactFilters, q: params.get('q') ?? '' };
+  if (Object.hasOwn(statusLabels, params.get('status') ?? '')) found.status = params.get('status')!;
+  for (const key of contactLinks) found[key] = params.get(key) ?? '';
+  return found;
 }
 export function filterQuery(filters: ContactFilters) {
   return new URLSearchParams(Object.entries(filters).filter(([, value]) => value)).toString();

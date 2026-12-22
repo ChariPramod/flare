@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { LogOut, Moon, Settings, ShieldCheck, Sun, UsersRound } from 'lucide-react';
+import { Compass, LogOut, Moon, Settings, ShieldCheck, Sun, UsersRound } from 'lucide-react';
 import type { Session } from '../../lib/api';
 import {
   Menu,
@@ -14,6 +14,7 @@ import {
   MenuTrigger,
 } from '../ds/menu';
 import { useTheme } from '../theme-provider';
+import { startTour } from '../tour/start';
 import styles from './account-menu.module.css';
 
 export type AccountActions = {
@@ -75,6 +76,9 @@ export function AccountMenu({
         </MenuItem>
         <MenuItem icon={<ThemeIcon strokeWidth={1.6} />} onSelect={toggleTheme}>
           {theme === 'light' ? 'Dark theme' : 'Light theme'}
+        </MenuItem>
+        <MenuItem icon={<Compass strokeWidth={1.6} />} onSelect={() => startTour()}>
+          Take the tour
         </MenuItem>
         {session.user.staff && (
           <MenuItem icon={<ShieldCheck strokeWidth={1.6} />} onSelect={() => open('/operator')}>

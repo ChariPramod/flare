@@ -15,6 +15,7 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
+import { hrefOf } from '../../../lib/connections';
 import { ActivityFeed } from '../../ds/activity-feed';
 import { Badge, StatusPill } from '../../ds/badge';
 import { Card } from '../../ds/card';
@@ -121,8 +122,8 @@ type Requests = { total: number; classes: { status_class: number; count: number 
 type Request = { id: string; path: string; status: number; created_at: string };
 
 function LatestErrors({ id }: { id?: string }) {
-  const client = useQuiet<Listed<Request>>('logs?limit=5&status_class=4', 30);
-  const server = useQuiet<Listed<Request>>('logs?limit=5&status_class=5', 30);
+  const client = useQuiet<Listed<Request>>('logs?limit=5&source=key&status_class=4', 30);
+  const server = useQuiet<Listed<Request>>('logs?limit=5&source=key&status_class=5', 30);
   const rows = [...(server.data?.data ?? []), ...(client.data?.data ?? [])]
     .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
     .slice(0, 5);
@@ -147,13 +148,13 @@ function LatestErrors({ id }: { id?: string }) {
 }
 
 export function LogsSection({ id }: SectionProps) {
-  const query = useQuiet<Requests>('logs/summary');
+  const query = useQuiet<Requests>('logs/summary?source=key');
   return (
     <>
       <QuerySection
         query={query}
-        label="Status classes"
-        empty="No requests in 24 hours"
+        label="Your code"
+        empty="No request from your code in 24 hours"
         isEmpty={({ total }) => !total}
         note={() => '24 hours'}
       >
@@ -200,6 +201,7 @@ export function KeysSection({ writable }: SectionProps) {
             {active.slice(0, 5).map((key) => (
               <Row
                 key={key.id}
+                href={hrefOf('api-key', { id: key.id })}
                 leading={
                   <span className={styles.tile}>
                     <KeyRound size={14} strokeWidth={1.6} />
@@ -266,7 +268,7 @@ function Retrying() {
   );
 }
 
-export function WebhooksSection() {
+export function WebhooksSection({ id }: SectionProps) {
   const query = useQuiet<Webhook[]>('webhooks', 30);
   return (
     <>
@@ -281,7 +283,7 @@ export function WebhooksSection() {
         {(rows) => (
           <Rows>
             {rows.slice(0, 5).map((endpoint) => (
-              <EndpointRow key={endpoint.id} endpoint={endpoint} />
+              <EndpointRow key={endpoint.id} endpoint={endpoint} id={id} />
             ))}
           </Rows>
         )}
@@ -291,18 +293,26 @@ export function WebhooksSection() {
   );
 }
 
-function EndpointRow({ endpoint }: { endpoint: Webhook }) {
+function EndpointRow({ endpoint, id }: { endpoint: Webhook; id?: string }) {
   const data = useHealth(endpoint);
   const rate = data?.success_rate;
-  const text = !endpoint.enabled ? 'off' : rate == null ? 'idle' : `${rate.toFixed(1)}%`;
+  const text = !endpoint.enabled
+    ? 'off'
+    : !data
+      ? ''
+      : rate == null
+        ? 'idle'
+        : `${rate.toFixed(1)}%`;
   return (
     <Row
+      href={hrefOf('webhook', { id: endpoint.id })}
+      selected={endpoint.id === id}
       leading={
         <ProgressRing
           size="sm"
           value={rate ?? 0}
           tone={rate == null ? 'sage' : rateTone(rate)}
-          label={`Success rate: ${text}`}
+          label={`Success rate: ${text || 'loading'}`}
         />
       }
       title={endpoint.name}

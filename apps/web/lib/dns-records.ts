@@ -23,6 +23,20 @@ export function changeText({ change, found }: Pick<DnsRecord, 'change' | 'found'
   return found?.length ? 'Correct the record' : undefined;
 }
 
+const reasons: Record<string, string> = {
+  DKIM: 'Signs every email as yours',
+  'SPF TXT': 'Says that Flare may send for you',
+  'SPF MX': 'Brings bounces back to Flare',
+  DMARC: 'Tells providers what to do with fakes',
+  Receiving: 'Brings mail for this domain to Flare',
+  Tracking: 'Puts your name in tracked links',
+};
+export const recordReason = ({ record, type }: Pick<DnsRecord, 'record' | 'type'>) =>
+  reasons[`${record} ${type}`] ?? reasons[record];
+
+export const instructionsMail = (domain: string, text: string) =>
+  `mailto:?subject=${encodeURIComponent(`DNS records for ${domain}`)}&body=${encodeURIComponent(text)}`;
+
 export function dnsInstructions(
   domain: string,
   records: DnsRecord[],

@@ -27,6 +27,26 @@ const nearlyAll = 0.98;
 export const dmarcPolicy = (record?: string) =>
   /(?:^|;)\s*p\s*=\s*(none|quarantine|reject)/i.exec(record ?? '')?.[1]?.toLowerCase();
 
+export const dmarcSteps = [
+  {
+    policy: 'none',
+    label: 'Watch',
+    description: 'p=none. Nothing is blocked, you only receive reports.',
+  },
+  {
+    policy: 'quarantine',
+    label: 'Fakes go to spam',
+    description: 'p=quarantine. Your own emails must all pass before this.',
+  },
+  {
+    policy: 'reject',
+    label: 'Fakes are refused',
+    description: 'p=reject. Nobody can pretend to be you.',
+  },
+];
+export const withPolicy = (record: string, policy: string) =>
+  record.replace(/((?:^|;)\s*p\s*=\s*)\w+/i, `$1${policy}`);
+
 export function sourceNames({ dkim_domains, spf_domains }: DmarcSource) {
   return [...new Set([...dkim_domains, ...spf_domains])];
 }
@@ -41,10 +61,13 @@ export function sourceAdvice(source: DmarcSource, domain: string) {
     : 'Nothing proves these emails. If you do not know this sender, someone else is using your domain.';
 }
 
-export function nextStep({ summary, intake, domain }: Dmarc) {
+export function nextStep(
+  { summary, intake, domain }: Dmarc,
+  record = intake?.record.value,
+): { title: string; text: string; record?: string } | undefined {
   const { messages, pass } = summary;
   if (!messages) return undefined;
-  const policy = dmarcPolicy(intake?.record.value);
+  const policy = dmarcPolicy(record);
   if (pass / messages < nearlyAll)
     return {
       title: 'Find out who fails first',
@@ -64,6 +87,7 @@ export function nextStep({ summary, intake, domain }: Dmarc) {
   return {
     title: 'You can protect the domain now',
     text: `Nearly every email passes. Change \`p=${policy ?? 'none'}\` to \`p=${stricter}\` in the DMARC record, and mailbox providers ${stricter === 'reject' ? 'refuse' : 'send to spam'} what only pretends to come from you.`,
+    record: withPolicy(record ?? 'v=DMARC1; p=none', stricter),
   };
 }
 

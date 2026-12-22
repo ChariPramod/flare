@@ -18,6 +18,7 @@ import { EmptyState } from './ds/empty-state';
 import { IconSwap } from './ds/motion';
 import { Spinner } from './ds/spinner';
 import { Tooltip } from './ds/tooltip';
+import { HelpMenu } from './help-menu';
 import {
   landingPage,
   pageTitle,
@@ -33,6 +34,7 @@ import { AccountMenu } from './side-panel/account-menu';
 import { setCollapsed, useCollapsed } from './side-panel/collapsed';
 import { SidePanel } from './side-panel/side-panel';
 import { useTheme } from './theme-provider';
+import { TourHost } from './tour/tour-host';
 import { WorkspaceSession } from './workspace-page';
 import styles from './dashboard.module.css';
 
@@ -400,6 +402,12 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
                 <Search aria-hidden="true" />
               </IconButton>
             </Tooltip>
+            <HelpMenu
+              userId={data.user.id}
+              shortcut={shortcut}
+              className={styles.action}
+              onSearch={() => setSearch(true)}
+            />
             <Tooltip label={theme === 'light' ? 'Dark theme' : 'Light theme'} side="bottom">
               <IconButton
                 label="Toggle color theme"
@@ -432,7 +440,7 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
         )}
         <div
           className={styles.content}
-          key={`${data.principal.environmentId}/${section}/${id ?? ''}`}
+          key={`${data.principal.environmentId}/${section}/${section === 'settings' ? '' : (id ?? '')}`}
         >
           <main
             id="main-content"
@@ -453,6 +461,21 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
           if (!confirmNavigation()) return;
           router.push(href);
           setSearch(false);
+        }}
+      />
+      <TourHost
+        session={data}
+        view={view}
+        section={section}
+        id={id}
+        onSwitchView={(next) => {
+          saveView(data.user.id, next);
+          setChosenView(next);
+        }}
+        onOpen={(href) => {
+          if (!confirmNavigation()) return false;
+          router.push(href);
+          return true;
         }}
       />
       <PublicationPanel open={publishing} close={() => setPublishing(false)} />
