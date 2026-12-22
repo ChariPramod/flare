@@ -116,6 +116,18 @@ async fn retries_end_after_the_last_attempt() {
 }
 
 #[tokio::test]
+async fn the_system_finds_the_relay_not_the_dns_for_customer_domains() {
+    let server = MailServer::start().await;
+    let mut named = relay("named", server.port);
+    named["host"] = json!("localhost");
+    let test = with_transports(&[named], &[]).await;
+    assert!(test.app.dns.ips("localhost").await.unwrap().is_empty());
+    let id = send(&test, &["ada@example.org"]).await;
+    dispatch(&test).await;
+    assert_eq!(status(&test.app, id).await, "sent");
+}
+
+#[tokio::test]
 async fn failover_starts_after_four_definite_refusals() {
     let server = MailServer::start().await;
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
