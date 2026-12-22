@@ -1,0 +1,110 @@
+.root {
+  container: starters / inline-size;
+  min-width: 0;
+}
+.heading {
+  margin: 0 0 var(--spacing-1-5);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
+  gap: var(--spacing-3);
+}
+.starter {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--spacing-1-5);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink);
+  text-align: start;
+  transition: box-shadow var(--duration-2) var(--ease-soft);
+}
+.starter[data-state='checked'] {
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+.starter:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
+  transition: none;
+}
+.thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 5 / 4;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  pointer-events: none;
+}
+.code {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: var(--color-muted);
+}
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-2) var(--spacing-1-5) var(--spacing-1-5);
+}
+.title {
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-body-strong);
+}
+.text {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  text-wrap: pretty;
+}
+.mark {
+  position: absolute;
+  top: var(--spacing-3);
+  right: var(--spacing-3);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity var(--duration-2) var(--ease-soft),
+    transform var(--duration-2) var(--ease-out);
+}
+.mark svg {
+  stroke-width: 2.6;
+}
+.starter[data-state='checked'] .mark {
+  opacity: 1;
+  transform: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .starter:hover:not([data-state='checked'], :focus-visible) {
+    box-shadow: var(--shadow-raised-hover);
+  }
+}
+@container starters (max-width: 459px) {
+  .starters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark {
+    transform: none;
+  }
+}

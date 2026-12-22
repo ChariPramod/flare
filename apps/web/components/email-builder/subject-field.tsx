@@ -1,8 +1,6 @@
 'use client';
-import { useRef, useState } from 'react';
-import { Field } from '../ui';
-import { FieldMenu, insertAtCursor, noRoom, useContactFields } from './field-menu';
-import styles from './email-builder.module.css';
+import { useContactFields } from './field-menu';
+import { PersonalField } from './personal-field';
 
 export function SubjectField({
   label,
@@ -15,39 +13,22 @@ export function SubjectField({
   onChange: (value: string) => void;
   readOnly?: boolean;
 }) {
-  const input = useRef<HTMLInputElement>(null);
   const { names } = useContactFields();
-  const [full, setFull] = useState(false);
   return (
-    <div className={styles.subject}>
-      <Field label={label} error={full ? noRoom(998) : undefined}>
-        <input
-          ref={input}
-          name="subject"
-          required
-          maxLength={998}
-          value={value}
-          readOnly={readOnly}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.preventDefault();
-          }}
-          onChange={(event) => {
-            setFull(false);
-            onChange(event.target.value);
-          }}
-        />
-      </Field>
-      {!readOnly && (
-        <FieldMenu
-          className="button"
-          fields={names}
-          onPick={(name) => {
-            const next = insertAtCursor(input.current!, name);
-            setFull(next === null);
-            if (next !== null) onChange(next);
-          }}
-        />
-      )}
-    </div>
+    <PersonalField
+      label={label}
+      name="subject"
+      required
+      help="Phones show about the first 40 characters."
+      maxLength={998}
+      value={value}
+      readOnly={readOnly}
+      fields={names}
+      placeholder="What this email is about"
+      onValueChange={onChange}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.preventDefault();
+      }}
+    />
   );
 }

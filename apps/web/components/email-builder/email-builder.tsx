@@ -1,19 +1,6 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Columns2,
-  Eye,
-  Heading,
-  ImageIcon,
-  Minus,
-  MousePointerClick,
-  MoveVertical,
-  PanelBottom,
-  Pencil,
-  Redo2,
-  Type,
-  Undo2,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import {
   afterBlock,
   blockNames,
@@ -35,27 +22,30 @@ import {
   type Position,
   type SavedDesign,
 } from './design';
+import { Banner } from '../ds/banner';
+import { Button } from '../ds/button';
+import { Drawer, DrawerBody, DrawerContent, DrawerHeader } from '../ds/drawer';
+import { Kbd } from '../ds/kbd';
+import { Segment, Segmented } from '../ds/segmented';
+import { BlockBar } from './block-bar';
 import { BlockList, canvasStyle, type CanvasActions } from './canvas';
 import { useContactFields } from './field-menu';
+import { palette } from './palette';
 import { emptyHistory, record, redo, undo, type History } from './history';
 import { BlockSettings, EmailSettings } from './inspector';
 import { DesignPreview } from './preview';
 import { limitProblem, shortenDesign } from './limits';
 import { designIssues, renderDesign } from './render';
-import { Button, ConfirmButton, ErrorBox } from '../ui';
+import type { TextTools } from './rich-text';
+import { TopBar } from './top-bar';
+import { useBlockDrag, type DragSource } from './use-block-drag';
+import { useGlide } from './use-glide';
+import canvasStyles from './canvas.module.css';
 import styles from './email-builder.module.css';
 
-const palette: { type: BlockType; icon: typeof Type }[] = [
-  { type: 'heading', icon: Heading },
-  { type: 'text', icon: Type },
-  { type: 'image', icon: ImageIcon },
-  { type: 'button', icon: MousePointerClick },
-  { type: 'columns', icon: Columns2 },
-  { type: 'divider', icon: Minus },
-  { type: 'spacer', icon: MoveVertical },
-  { type: 'footer', icon: PanelBottom },
-];
 const typed: BlockType[] = ['heading', 'text', 'button'];
+const threeColumns = 820;
+const phone = 600;
 
 export type RenderedEmail = { html: string; text: string; variables: Record<string, string> };
 
@@ -77,32 +67,34 @@ export default function EmailBuilder({
     const problem = limitProblem(value);
     const shorter = disabled || !problem ? null : shortenDesign(value);
     return (
-      <div className="error-box" role="alert">
-        <p>
-          {problem
-            ? `This design is too long to open here. ${problem} Nothing was changed.`
-            : 'This design cannot be opened here. It may come from a newer version. Nothing was changed.'}
-        </p>
-        {shorter && <p>You can cut the part that is too long, or keep everything as HTML.</p>}
-        {!disabled && (
-          <div className="actions">
-            {shorter && (
-              <Button
-                type="button"
-                className="primary"
-                onClick={() => onChange(shorter, renderDesign(shorter, subject))}
-              >
-                Shorten it to fit
-              </Button>
-            )}
-            {onUseHtml && (
-              <Button type="button" onClick={() => onUseHtml()}>
-                Edit as HTML
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
+      <Banner
+        tone="red"
+        action={
+          !disabled && (
+            <span className={styles.ways}>
+              {onUseHtml && (
+                <Button variant="outline" size="sm" onClick={() => onUseHtml()}>
+                  Edit as HTML
+                </Button>
+              )}
+              {shorter && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => onChange(shorter, renderDesign(shorter, subject))}
+                >
+                  Shorten it to fit
+                </Button>
+              )}
+            </span>
+          )
+        }
+      >
+        {problem
+          ? `This design is too long to open here. ${problem} Nothing was changed.`
+          : 'This design cannot be opened here. It may come from a newer version. Nothing was changed.'}
+        {shorter && ' You can cut the part that is too long, or keep everything as HTML.'}
+      </Banner>
     );
   }
   return (
@@ -135,35 +127,40 @@ function Builder({
   const { names: fields, known } = useContactFields();
   const knownFields = fields.join(' ');
   const root = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const texts = useRef(new Map<string, TextTools>());
   const history = useRef<History<SavedDesign>>(emptyHistory());
   const latest = useRef(value);
-  const [mode, setMode] = useState<'design' | 'preview'>('design');
-  const [panel, setPanel] = useState<'block' | 'email'>('email');
+  const [mode, setMode] = useState('design');
+  const [panel, setPanel] = useState('email');
   const [selected, setSelected] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ id: string; edit: boolean; at: number } | null>(null);
-  const [drag, setDrag] = useState<{ id: string } | { type: BlockType } | null>(null);
-  const [dropAt, setDropAt] = useState<Position | null>(null);
   const [message, setMessage] = useState('');
   const [refused, setRefused] = useState('');
-  const [narrow, setNarrow] = useState(false);
+  const [width, setWidth] = useState(Infinity);
+  const [sheet, setSheet] = useState({ open: false, kind: 'email' });
   const [steps, setSteps] = useState({ undo: false, redo: false });
   const issues = useMemo(
     () => designIssues(design, subject, known ? knownFields.split(' ') : undefined),
     [design, subject, known, knownFields],
   );
   const block = findBlock(design, selected);
+  const narrow = width < threeColumns;
+  const holdPlaces = useGlide(canvas, design);
 
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setNarrow(entry!.contentRect.width < 820));
+    const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
     observer.observe(root.current!);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
     if (value === latest.current) return;
+    const same = JSON.stringify(parseDesign(latest.current)) === JSON.stringify(design);
     latest.current = value;
+    if (same) return;
     history.current = emptyHistory();
     setSteps({ undo: false, redo: false });
-  }, [value]);
+  }, [value, design]);
 
   const publish = (next: SavedDesign, parsed: Design) => {
     latest.current = next;
@@ -183,6 +180,7 @@ function Builder({
     }
     setRefused('');
     history.current = record(history.current, latest.current, tag, Date.now());
+    if (!tag) holdPlaces();
     publish(next, next);
     return true;
   };
@@ -191,6 +189,7 @@ function Builder({
     if (!result || disabled) return;
     history.current = result.history;
     setRefused('');
+    holdPlaces();
     publish(result.value, parseDesign(result.value)!);
     setMessage(said);
   };
@@ -215,10 +214,23 @@ function Builder({
     const at = locate(next, id)!;
     setMessage(`Moved to position ${at.index + 1}.`);
   };
-  const clearDrag = () => {
-    setDrag(null);
-    setDropAt(null);
-  };
+  const drag = useBlockDrag({
+    canvas,
+    fits: (source, position) => {
+      const item = 'id' in source ? findBlock(design, source.id) : ({ type: source.type } as Block);
+      return (
+        Boolean(item) &&
+        !('id' in source && position.parent === source.id) &&
+        canPlace(design, item!, position)
+      );
+    },
+    drop: (source, position) => {
+      if ('id' in source) place(source.id, moveBlock(design, source.id, position));
+      else add(source.type, position);
+    },
+  });
+  const stays = (source: DragSource, position: Position) =>
+    'id' in source && moveBlock(design, source.id, position) === design;
   const actions: CanvasActions = {
     select,
     refuse: setRefused,
@@ -241,26 +253,11 @@ function Builder({
       else select(null);
       setMessage('Block deleted. Use undo to bring it back.');
     },
-    dragStart: (id) => setDrag({ id }),
-    dragOver: (position) => {
-      if (!drag) return false;
-      const item = 'id' in drag ? findBlock(design, drag.id) : ({ type: drag.type } as Block);
-      if (
-        !item ||
-        ('id' in drag && position.parent === drag.id) ||
-        !canPlace(design, item, position)
-      )
-        return false;
-      if (JSON.stringify(position) !== JSON.stringify(dropAt)) setDropAt(position);
-      return true;
-    },
-    dragEnd: clearDrag,
-    drop: () => {
-      if (drag && dropAt) {
-        if ('id' in drag) place(drag.id, moveBlock(design, drag.id, dropAt));
-        else add(drag.type, dropAt);
-      }
-      clearDrag();
+    grab: drag.grab,
+    tools: (id) => texts.current.get(id),
+    keepTools: (id, tools) => {
+      if (tools) texts.current.set(id, tools);
+      else texts.current.delete(id);
     },
   };
   const blockSettings = block && (
@@ -276,21 +273,20 @@ function Builder({
   const emailSettings = (
     <EmailSettings design={design} change={change} fields={fields} subject={subject} />
   );
-  const inlineSettings = narrow && blockSettings && (
-    <section
-      className={styles.inlineSettings}
-      aria-label={`${blockNames[block.type]} settings`}
-      onClick={(event) => event.stopPropagation()}
-      onFocus={(event) => event.stopPropagation()}
-    >
-      {blockSettings}
-    </section>
-  );
+  const { dragging } = drag;
+  const dropAt =
+    dragging && drag.dropAt && !stays(dragging.source, drag.dropAt) ? drag.dropAt : null;
+  const held =
+    dragging && ('id' in dragging.source ? findBlock(design, dragging.source.id) : dragging.source);
+  const HeldIcon = palette.find(({ type }) => type === held?.type)?.icon;
+  const blockSheet = sheet.kind === 'block' && block;
+  const footerTaken = design.blocks.some((item) => item.type === 'footer');
 
   return (
     <div
       ref={root}
-      className={`${styles.builder} ${narrow ? styles.narrow : ''}`}
+      className={styles.builder}
+      data-narrow={narrow || undefined}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement)
           event.preventDefault();
@@ -302,180 +298,187 @@ function Builder({
         else travel(undo, 'Change undone.');
       }}
     >
-      <div className={styles.top}>
-        <div className={styles.segments} role="group" aria-label="Editor view">
-          <button type="button" aria-pressed={mode === 'design'} onClick={() => setMode('design')}>
-            <Pencil size={15} aria-hidden="true" /> Design
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === 'preview'}
-            onClick={() => {
-              setFocus(null);
-              setMode('preview');
-            }}
-          >
-            <Eye size={15} aria-hidden="true" /> Preview
-          </button>
-        </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Undo"
-          title="Undo"
-          disabled={!steps.undo || disabled}
-          onClick={() => travel(undo, 'Change undone.')}
+      <div className={styles.frame}>
+        <TopBar
+          mode={mode}
+          onModeChange={(next) => {
+            setFocus(null);
+            setMode(next);
+          }}
+          phone={width < phone}
+          narrow={narrow}
+          disabled={disabled}
+          steps={steps}
+          onUndo={() => travel(undo, 'Change undone.')}
+          onRedo={() => travel(redo, 'Change restored.')}
+          issues={disabled ? [] : issues}
+          onShow={(id) => {
+            setMode('design');
+            goTo(id);
+          }}
+          footerTaken={footerTaken}
+          onAdd={add}
+          onEmailSettings={() => setSheet({ open: true, kind: 'email' })}
+          onUseHtml={onUseHtml && (() => onUseHtml(renderDesign(design, subject)))}
         >
-          <Undo2 size={17} />
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Redo"
-          title="Redo"
-          disabled={!steps.redo || disabled}
-          onClick={() => travel(redo, 'Change restored.')}
-        >
-          <Redo2 size={17} />
-        </button>
-        {onUseHtml && !disabled && (
-          <span className={styles.topEnd}>
-            <ConfirmButton
-              className="compact"
-              title="Switch to HTML?"
-              description="You will edit the code of this email directly. This is one-way: you cannot come back to the visual editor with this content."
-              onConfirm={async () => onUseHtml(renderDesign(design, subject))}
-            >
-              Edit as HTML
-            </ConfirmButton>
-          </span>
-        )}
-      </div>
-      <p className="sr-only" role="status" aria-live="polite">
-        {message}
-      </p>
-      {refused && (
-        <div className={styles.refused}>
-          <ErrorBox error={refused} />
-        </div>
-      )}
-      {issues.length > 0 && !disabled && (
-        <details className={styles.issues}>
-          <summary>
-            {issues.length === 1 ? '1 thing to check' : `${issues.length} things to check`} before
-            sending
-          </summary>
-          <ul>
-            {issues.map((issue) => (
-              <li key={`${issue.id}:${issue.message}`}>
-                <span>{issue.message}</span>
-                {issue.id && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('design');
-                      goTo(issue.id!);
-                    }}
-                  >
-                    Show
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {mode === 'preview' ? (
-        <DesignPreview design={design} subject={subject} />
-      ) : (
-        <div className={styles.workspace}>
-          {!disabled && (
-            <div className={styles.palette} role="group" aria-label="Add a block">
-              <span className={styles.paletteTitle}>Add a block</span>
-              {palette.map(({ type, icon: Icon }) => (
-                <button
-                  type="button"
-                  key={type}
-                  aria-label={`Add ${blockNames[type].toLowerCase()}`}
-                  draggable
-                  disabled={
-                    type === 'footer' && design.blocks.some((item) => item.type === 'footer')
-                  }
-                  onClick={() => add(type)}
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = 'move';
-                    event.dataTransfer.setData('text/plain', '');
-                    setDrag({ type });
-                  }}
-                  onDragEnd={clearDrag}
-                >
-                  <Icon size={18} aria-hidden="true" />
-                  {blockNames[type]}
-                </button>
-              ))}
+          {refused && (
+            <div className={styles.refused}>
+              <Banner tone="red" onDismiss={() => setRefused('')}>
+                {refused}
+              </Banner>
             </div>
           )}
-          <div
-            className={styles.desk}
-            data-canvas
-            style={{ background: design.style.background }}
-            onClick={() => select(null)}
-          >
-            <div className={styles.card} style={canvasStyle(design)}>
-              <BlockList
-                place={{ parent: null }}
-                shared={{
-                  design,
-                  selected,
-                  focus,
-                  dropAt,
-                  fields,
-                  disabled,
-                  actions,
-                  settings: inlineSettings,
-                }}
+          {narrow && mode === 'design' && block && !disabled && (
+            <div className={styles.tools}>
+              <BlockBar
+                key={block.id}
+                block={block}
+                fields={fields}
+                actions={actions}
+                onSettings={() => setSheet({ open: true, kind: 'block' })}
               />
             </div>
-          </div>
-          {!disabled && (
-            <aside className={styles.inspector} aria-label="Settings">
-              {narrow ? (
-                <>
-                  <h3>Whole email</h3>
-                  {emailSettings}
-                </>
-              ) : (
-                <>
-                  <div className={styles.segments} role="group" aria-label="Settings for">
-                    <button
-                      type="button"
-                      aria-pressed={panel === 'block' && Boolean(block)}
-                      disabled={!block}
-                      onClick={() => setPanel('block')}
-                    >
-                      {block ? blockNames[block.type] : 'Block'}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={panel === 'email' || !block}
-                      onClick={() => setPanel('email')}
-                    >
-                      Whole email
-                    </button>
-                  </div>
-                  {panel === 'block' && blockSettings ? blockSettings : emailSettings}
-                </>
-              )}
-            </aside>
           )}
-        </div>
-      )}
+        </TopBar>
+        <p className="visually-hidden" role="status" aria-live="polite">
+          {message}
+        </p>
+        {mode === 'preview' ? (
+          <DesignPreview design={design} subject={subject} />
+        ) : (
+          <div className={styles.workspace} data-read-only={disabled || undefined}>
+            {!disabled && !narrow && (
+              <div className={styles.palette} role="group" aria-label="Add a block">
+                {palette.map(({ type, icon: Icon }) => (
+                  <button
+                    type="button"
+                    key={type}
+                    aria-label={`Add ${blockNames[type].toLowerCase()}`}
+                    disabled={type === 'footer' && footerTaken}
+                    data-dragged={
+                      (dragging && 'type' in dragging.source && dragging.source.type === type) ||
+                      undefined
+                    }
+                    className={`pressable ${styles.tile}`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onPointerDown={(event) => drag.grab(event, { type })}
+                    onClick={() => !drag.wasDragged() && add(type)}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    {blockNames[type]}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div
+              ref={canvas}
+              className={canvasStyles.desk}
+              data-canvas
+              data-narrow={narrow || undefined}
+              data-dragging={dragging ? true : undefined}
+              style={{ background: design.style.background }}
+              onClick={() => select(null)}
+            >
+              <div className={canvasStyles.card} style={canvasStyle(design)}>
+                <BlockList
+                  place={{ parent: null }}
+                  shared={{
+                    design,
+                    selected,
+                    focus,
+                    dragged: dragging && 'id' in dragging.source ? dragging.source.id : null,
+                    dropAt,
+                    fields,
+                    disabled,
+                    narrow,
+                    actions,
+                  }}
+                />
+              </div>
+            </div>
+            {!disabled && !narrow && (
+              <aside className={styles.inspector} aria-label="Settings">
+                <Segmented
+                  block
+                  label="Settings for"
+                  value={block ? panel : 'email'}
+                  onValueChange={setPanel}
+                >
+                  <Segment value="block" disabled={!block}>
+                    {block ? blockNames[block.type] : 'Block'}
+                  </Segment>
+                  <Segment value="email">Whole email</Segment>
+                </Segmented>
+                <div
+                  key={panel === 'block' && block ? block.id : 'email'}
+                  className={styles.settings}
+                >
+                  {panel === 'block' && blockSettings ? blockSettings : emailSettings}
+                </div>
+              </aside>
+            )}
+          </div>
+        )}
+      </div>
       {!disabled && mode === 'design' && !narrow && (
-        <p className="small muted">
-          Drag a block by its handle, or select it and press Alt with the up or down arrow. Press
-          Enter to type and Escape to leave the text.
+        <p className={styles.hint}>
+          Drag a block by its handle, or select it and press <Kbd>⌥↑</Kbd> <Kbd>⌥↓</Kbd> to move it.{' '}
+          <Kbd>Enter</Kbd> starts typing and <Kbd>Esc</Kbd> leaves the text.
         </p>
       )}
+      {narrow && !disabled && (
+        <Drawer open={sheet.open} onOpenChange={(open) => setSheet({ ...sheet, open })}>
+          <DrawerContent
+            side={width < phone ? 'bottom' : 'right'}
+            className={styles.sheet}
+            aria-describedby={undefined}
+          >
+            <DrawerHeader
+              title={blockSheet ? `${blockNames[blockSheet.type]} settings` : 'Email settings'}
+            />
+            <DrawerBody>{blockSheet ? blockSettings : emailSettings}</DrawerBody>
+          </DrawerContent>
+        </Drawer>
+      )}
+      {dragging && held && HeldIcon && (
+        <Ghost
+          ref={drag.ghost}
+          x={dragging.x}
+          y={dragging.y}
+          icon={<HeldIcon size={16} aria-hidden="true" />}
+        >
+          {blockNames[held.type]}
+        </Ghost>
+      )}
     </div>
+  );
+}
+
+function Ghost({
+  ref,
+  x,
+  y,
+  icon,
+  children,
+}: {
+  ref: Ref<HTMLDivElement>;
+  x: number;
+  y: number;
+  icon: ReactNode;
+  children: ReactNode;
+}) {
+  return createPortal(
+    <div
+      ref={ref}
+      aria-hidden="true"
+      className={styles.ghost}
+      style={{ translate: `${x}px ${y}px` }}
+    >
+      <span className={styles.chip}>
+        {icon}
+        {children}
+      </span>
+    </div>,
+    document.body,
   );
 }

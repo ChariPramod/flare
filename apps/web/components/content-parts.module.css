@@ -1,0 +1,14 @@
+.card {
+  padding-block: var(--spacing-16);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+}
+.waiting {
+  min-height: 480px;
+}
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}

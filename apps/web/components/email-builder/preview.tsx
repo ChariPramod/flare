@@ -1,18 +1,64 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { AlignLeft, Monitor, Moon, Smartphone, Sun } from 'lucide-react';
+import { SlidingHighlight } from '../ds/motion';
+import { Segment, Segmented } from '../ds/segmented';
+import { Select, SelectItem } from '../ds/select';
 import type { Design } from './design';
 import { fillFields, renderDesign, usedFields } from './render';
 import { fieldLabel } from './field-label';
 import { SafeEmailPreview } from './safe-email-preview';
-import styles from './email-builder.module.css';
+import styles from './preview.module.css';
+
+type Scheme = 'light' | 'dark';
+type Layer = { key: number; html: string; scheme: Scheme; ready: boolean };
 
 const unsubscribe = 'https://example.test/preferences/preview';
 
+function SmoothEmail({ html, scheme }: { html: string; scheme: Scheme }) {
+  const [layers, setLayers] = useState<Layer[]>([{ key: 0, html, scheme, ready: false }]);
+  const last = layers.at(-1)!;
+  if (last.html !== html || last.scheme !== scheme)
+    setLayers([
+      ...layers.filter((layer) => layer.ready).slice(-1),
+      { key: last.key + 1, html, scheme, ready: false },
+    ]);
+  return (
+    <div className={styles.layers}>
+      {layers.map((layer) => {
+        const current = layer === last;
+        return (
+          <div
+            key={layer.key}
+            data-ready={layer.ready || undefined}
+            className={styles.layer}
+            aria-hidden={!current || undefined}
+            inert={!current}
+            onTransitionEnd={() => current && layers.length > 1 && setLayers([last])}
+          >
+            <SafeEmailPreview
+              title={current ? 'Email preview' : ''}
+              html={layer.html}
+              images
+              scheme={layer.scheme}
+              height={680}
+              onLoad={() =>
+                setLayers((now) =>
+                  now.map((item) => (item.key === layer.key ? { ...item, ready: true } : item)),
+                )
+              }
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function DesignPreview({ design, subject }: { design: Design; subject: string }) {
-  const [view, setView] = useState<'desktop' | 'phone' | 'text'>('desktop');
-  const [scheme, setScheme] = useState<'light' | 'dark'>('light');
-  const [person, setPerson] = useState<'sample' | 'empty'>('sample');
+  const [view, setView] = useState('desktop');
+  const [scheme, setScheme] = useState<Scheme>('light');
+  const [person, setPerson] = useState('sample');
   const content = useMemo(() => renderDesign(design, subject), [design, subject]);
   const values: Record<string, string> = { FLARE_UNSUBSCRIBE_URL: unsubscribe };
   const known: Record<string, string> = {
@@ -28,68 +74,60 @@ export function DesignPreview({ design, subject }: { design: Design; subject: st
           ? known.email!
           : (content.variables[name] ?? '');
   const preheader = fillFields(design.preheader, values, false);
+  const icon = { size: 16, 'aria-hidden': true } as const;
   return (
-    <section className={styles.previewPane} aria-label="Design preview">
-      <div className={styles.previewBar}>
-        <div className={styles.segments} role="group" aria-label="Preview size">
-          <button
-            type="button"
-            aria-pressed={view === 'desktop'}
-            onClick={() => setView('desktop')}
-          >
-            <Monitor size={15} aria-hidden="true" /> Desktop
-          </button>
-          <button type="button" aria-pressed={view === 'phone'} onClick={() => setView('phone')}>
-            <Smartphone size={15} aria-hidden="true" /> Phone
-          </button>
-          <button type="button" aria-pressed={view === 'text'} onClick={() => setView('text')}>
-            <AlignLeft size={15} aria-hidden="true" /> Plain text
-          </button>
-        </div>
-        <div className={styles.segments} role="group" aria-label="Preview theme">
-          <button
-            type="button"
-            aria-pressed={scheme === 'light'}
-            disabled={view === 'text'}
-            onClick={() => setScheme('light')}
-          >
-            <Sun size={15} aria-hidden="true" /> Light
-          </button>
-          <button
-            type="button"
-            aria-pressed={scheme === 'dark'}
-            disabled={view === 'text'}
-            onClick={() => setScheme('dark')}
-          >
-            <Moon size={15} aria-hidden="true" /> Dark
-          </button>
-        </div>
-        <select
-          aria-label="Preview contact"
-          className={styles.previewPerson}
-          value={person}
-          onChange={(event) => setPerson(event.target.value as 'sample' | 'empty')}
+    <section className={styles.pane} aria-label="Design preview">
+      <div className={styles.bar}>
+        <Segmented label="Preview size" value={view} onValueChange={setView}>
+          <Segment value="desktop" icon={<Monitor {...icon} />}>
+            Desktop
+          </Segment>
+          <Segment value="phone" icon={<Smartphone {...icon} />}>
+            Phone
+          </Segment>
+          <Segment value="text" icon={<AlignLeft {...icon} />}>
+            Plain text
+          </Segment>
+        </Segmented>
+        <Segmented
+          label="Preview theme"
+          value={scheme}
+          disabled={view === 'text'}
+          onValueChange={(next) => setScheme(next as Scheme)}
         >
-          <option value="sample">Sample contact: Alex Morgan</option>
-          <option value="empty">Contact with missing details</option>
-        </select>
+          <Segment value="light" icon={<Sun {...icon} />}>
+            Light
+          </Segment>
+          <Segment value="dark" icon={<Moon {...icon} />}>
+            Dark
+          </Segment>
+        </Segmented>
+        <Select
+          aria-label="Preview contact"
+          tone="surface"
+          className={styles.person}
+          value={person}
+          onValueChange={setPerson}
+        >
+          <SelectItem value="sample">Sample contact: Alex Morgan</SelectItem>
+          <SelectItem value="empty">Contact with missing details</SelectItem>
+        </Select>
       </div>
-      <div className={styles.inboxLine}>
-        <strong>{fillFields(subject, values, false) || 'No subject yet'}</strong>
-        {preheader && <span>{preheader}</span>}
+      <div className={styles.stage}>
+        <div key={view} data-view={view} className={styles.device}>
+          <SlidingHighlight group="email-preview-device" spring="snap" className={styles.plate} />
+          <div className={styles.inbox}>
+            <strong>{fillFields(subject, values, false) || 'No subject yet'}</strong>
+            {preheader && <span>{preheader}</span>}
+          </div>
+          {view === 'text' ? (
+            <pre className={styles.plain}>{fillFields(content.text, values, false)}</pre>
+          ) : (
+            <SmoothEmail html={fillFields(content.html, values, true)} scheme={scheme} />
+          )}
+        </div>
       </div>
-      {view === 'text' ? (
-        <pre className={styles.previewText}>{fillFields(content.text, values, false)}</pre>
-      ) : (
-        <SafeEmailPreview
-          html={fillFields(content.html, values, true)}
-          images
-          scheme={scheme}
-          width={view === 'phone' ? 390 : undefined}
-          height={680}
-        />
-      )}
-      <p className="small muted">
+      <p className={styles.note}>
         Email apps differ a little. Dark colours show in apps that support them.
       </p>
     </section>

@@ -1,12 +1,18 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, ArrowLeftRight } from 'lucide-react';
+import { Button } from '../ds/button';
+import { Segment, Segmented } from '../ds/segmented';
+import { Select, SelectItem } from '../ds/select';
+import { Slider } from '../ds/slider';
+import { Switch } from '../ds/switch';
+import { Field, Input } from '../ds/text-field';
+import { Textarea } from '../ds/textarea';
 import { fonts, limits, type Align, type Block, type Design } from './design';
-import { FieldMenu, insertAtCursor, noRoom } from './field-menu';
+import { PersonalField } from './personal-field';
 import { usedFields } from './render';
 import { fieldLabel } from './field-label';
-import { Button, Field } from '../ui';
-import styles from './email-builder.module.css';
+import styles from './inspector.module.css';
 
 export type Change = (change: (design: Design) => Design, tag?: string) => void;
 
@@ -18,26 +24,33 @@ function Choice<T extends string | number>({
 }: {
   label: string;
   value: T;
-  options: { value: T; name: string; icon?: React.ReactNode }[];
+  options: { value: T; name: string; icon?: ReactNode }[];
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="field">
-      <span className="field-label">{label}</span>
-      <div className={styles.segments} role="group" aria-label={label}>
+    <div className={styles.choice}>
+      <span aria-hidden="true" className={styles.label}>
+        {label}
+      </span>
+      <Segmented
+        block
+        label={label}
+        value={String(value)}
+        onValueChange={(next) =>
+          onChange(options.find((option) => String(option.value) === next)!.value)
+        }
+      >
         {options.map((option) => (
-          <button
-            type="button"
+          <Segment
             key={option.value}
-            aria-pressed={option.value === value}
-            aria-label={option.icon ? option.name : undefined}
-            title={option.icon ? option.name : undefined}
-            onClick={() => onChange(option.value)}
+            value={String(option.value)}
+            icon={option.icon}
+            label={option.icon ? option.name : undefined}
           >
-            {option.icon ?? option.name}
-          </button>
+            {option.icon ? undefined : option.name}
+          </Segment>
         ))}
-      </div>
+      </Segmented>
     </div>
   );
 }
@@ -51,47 +64,43 @@ const AlignChoice = ({ value, onChange }: { value: Align; onChange: (value: Alig
   <Choice label="Alignment" value={value} options={alignments} onChange={onChange} />
 );
 
-function PersonalField({
+function Measure({
   label,
+  unit,
   value,
-  onChange,
-  fields,
-  hint,
-  placeholder,
-  maxLength = limits.line,
+  ...rest
 }: {
   label: string;
-  value: string;
-  onChange: (value: string) => void;
-  fields: string[];
-  hint?: string;
-  placeholder?: string;
-  maxLength?: number;
+  unit: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onValueChange: (value: number) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [full, setFull] = useState(false);
+  const amount = `${value}${unit}`;
   return (
-    <div>
-      <Field label={label} hint={hint} error={full ? noRoom(maxLength) : undefined}>
-        <input
-          ref={input}
-          value={value}
-          maxLength={maxLength}
-          placeholder={placeholder}
-          onChange={(event) => {
-            setFull(false);
-            onChange(event.target.value);
-          }}
-        />
-      </Field>
-      <FieldMenu
-        fields={fields}
-        onPick={(name) => {
-          const next = insertAtCursor(input.current!, name);
-          setFull(next === null);
-          if (next !== null) onChange(next);
-        }}
-      />
+    <Field
+      className={styles.measure}
+      label={
+        <>
+          {label} <span className={styles.amount}>{amount}</span>
+        </>
+      }
+    >
+      <Slider {...rest} value={value} valueText={amount} />
+    </Field>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={id} className={styles.group}>
+      <p id={id} className={styles.heading}>
+        {title}
+      </p>
+      {children}
     </div>
   );
 }
@@ -111,11 +120,15 @@ function ColourField({
       <input
         type="color"
         aria-label={label}
+        className={styles.swatch}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
       <span aria-hidden="true">{label}</span>
-      <input
+      <Input
+        mono
+        size="sm"
+        className={styles.code}
         aria-label={`${label} code`}
         value={draft ?? value}
         maxLength={7}
@@ -135,11 +148,10 @@ function Fallbacks({ names, design, change }: { names: string[]; design: Design;
   const shown = names.filter((name) => name !== 'email' && !name.includes('.'));
   if (!shown.length) return null;
   return (
-    <fieldset className={styles.group}>
-      <legend>When a contact detail is missing</legend>
+    <Group title="When a contact detail is missing">
       {shown.map((name) => (
         <Field key={name} label={`Instead of ${fieldLabel(name).toLowerCase()}, write`}>
-          <input
+          <Input
             value={design.fallbacks[name] ?? ''}
             maxLength={500}
             placeholder="Leave empty to show nothing"
@@ -155,7 +167,7 @@ function Fallbacks({ names, design, change }: { names: string[]; design: Design;
           />
         </Field>
       ))}
-    </fieldset>
+    </Group>
   );
 }
 
@@ -174,7 +186,7 @@ export function BlockSettings({
 }) {
   const own = usedFields({ ...design, preheader: '', blocks: [block] });
   return (
-    <>
+    <div className={styles.settings}>
       {block.type === 'heading' && (
         <>
           <Choice
@@ -193,15 +205,15 @@ export function BlockSettings({
       {block.type === 'text' && (
         <>
           <AlignChoice value={block.align} onChange={(align) => update({ align })} />
-          <p className="small muted">
+          <p className={styles.note}>
             Type in the email itself. Use the bar above the text for bold, links and lists.
           </p>
         </>
       )}
       {block.type === 'image' && (
         <>
-          <Field label="Image address" hint="A web address that starts with https://">
-            <input
+          <Field label="Image address" help="A web address that starts with https://">
+            <Input
               value={block.src}
               maxLength={2000}
               inputMode="url"
@@ -209,15 +221,15 @@ export function BlockSettings({
               onChange={(event) => update({ src: event.target.value }, 'src')}
             />
           </Field>
-          <Field label="Description" hint="Read aloud, and shown when images are off.">
-            <input
+          <Field label="Description" help="Read aloud, and shown when images are off.">
+            <Input
               value={block.alt}
               maxLength={2000}
               onChange={(event) => update({ alt: event.target.value }, 'alt')}
             />
           </Field>
-          <Field label="Link when clicked (optional)">
-            <input
+          <Field label="Link when clicked" optional>
+            <Input
               value={block.link}
               maxLength={2000}
               inputMode="url"
@@ -225,16 +237,15 @@ export function BlockSettings({
               onChange={(event) => update({ link: event.target.value }, 'link')}
             />
           </Field>
-          <Field label={`Width: ${block.width}%`}>
-            <input
-              type="range"
-              min={10}
-              max={100}
-              step={5}
-              value={block.width}
-              onChange={(event) => update({ width: Number(event.target.value) }, 'width')}
-            />
-          </Field>
+          <Measure
+            label="Width"
+            unit="%"
+            min={10}
+            max={100}
+            step={5}
+            value={block.width}
+            onValueChange={(width) => update({ width }, 'width')}
+          />
           <AlignChoice value={block.align} onChange={(align) => update({ align })} />
         </>
       )}
@@ -243,11 +254,12 @@ export function BlockSettings({
           <PersonalField
             label="Button text"
             value={block.label}
+            maxLength={limits.line}
             fields={fields}
-            onChange={(label) => update({ label }, 'label')}
+            onValueChange={(label) => update({ label }, 'label')}
           />
-          <Field label="Link" hint="Where the button leads.">
-            <input
+          <Field label="Link" help="Where the button leads.">
+            <Input
               value={block.link}
               maxLength={2000}
               inputMode="url"
@@ -256,56 +268,53 @@ export function BlockSettings({
             />
           </Field>
           <AlignChoice value={block.align} onChange={(align) => update({ align })} />
-          <label className="inline-check">
-            <input
-              type="checkbox"
-              checked={block.full}
-              onChange={(event) => update({ full: event.target.checked })}
-            />
-            Full width
-          </label>
+          <Switch
+            size="sm"
+            label="Full width"
+            checked={block.full}
+            onCheckedChange={(full) => update({ full })}
+          />
         </>
       )}
       {block.type === 'spacer' && (
-        <Field label={`Height: ${block.height} pixels`}>
-          <input
-            type="range"
-            min={4}
-            max={120}
-            step={4}
-            value={block.height}
-            onChange={(event) => update({ height: Number(event.target.value) }, 'height')}
-          />
-        </Field>
+        <Measure
+          label="Height"
+          unit=" px"
+          min={4}
+          max={120}
+          step={4}
+          value={block.height}
+          onValueChange={(height) => update({ height }, 'height')}
+        />
       )}
       {block.type === 'divider' && (
-        <p className="small muted">A thin line. Its colour follows the text colour.</p>
+        <p className={styles.note}>A thin line. Its colour follows the text colour.</p>
       )}
       {block.type === 'columns' && (
         <>
-          <p className="small muted">
+          <p className={styles.note}>
             Click inside a column to edit it. On phones the right column moves under the left one.
           </p>
           <Button
-            type="button"
-            className="compact"
+            variant="outline"
+            leading={<ArrowLeftRight size={16} aria-hidden="true" />}
             onClick={() => update({ columns: [block.columns[1], block.columns[0]] })}
           >
-            <ArrowLeftRight size={14} aria-hidden="true" /> Swap columns
+            Swap columns
           </Button>
         </>
       )}
       {block.type === 'footer' && (
         <>
           <Field label="Company name">
-            <input
+            <Input
               value={block.company}
               maxLength={300}
               onChange={(event) => update({ company: event.target.value }, 'company')}
             />
           </Field>
-          <Field label="Postal address" hint="Many countries require it in marketing email.">
-            <textarea
+          <Field label="Postal address" help="Many countries require it in marketing email.">
+            <Textarea
               rows={3}
               value={block.address}
               maxLength={1000}
@@ -314,9 +323,9 @@ export function BlockSettings({
           </Field>
           <Field
             label="Unsubscribe link text"
-            hint="The link is added for you and is different for each contact."
+            help="The link is added for you and is different for each contact."
           >
-            <input
+            <Input
               value={block.unsubscribe}
               maxLength={300}
               placeholder="Unsubscribe"
@@ -326,7 +335,7 @@ export function BlockSettings({
         </>
       )}
       <Fallbacks names={own} design={design} change={change} />
-    </>
+    </div>
   );
 }
 
@@ -353,17 +362,16 @@ export function EmailSettings({
     ['text', 'Text'],
   ] as const;
   return (
-    <>
+    <div className={styles.settings}>
       <PersonalField
         label="Preview line"
-        hint="Shown next to the subject in the inbox."
+        help="Shown next to the subject in the inbox."
         maxLength={limits.preheader}
         value={design.preheader}
         fields={fields}
-        onChange={(preheader) => change((current) => ({ ...current, preheader }), 'preheader')}
+        onValueChange={(preheader) => change((current) => ({ ...current, preheader }), 'preheader')}
       />
-      <fieldset className={styles.group}>
-        <legend>Colours</legend>
+      <Group title="Colours">
         {colours.map(([name, label]) => (
           <ColourField
             key={name}
@@ -372,30 +380,29 @@ export function EmailSettings({
             onChange={(value) => restyle({ [name]: value })}
           />
         ))}
-      </fieldset>
-      <Field label="Font" hint="These fonts work in every email app.">
-        <select
+      </Group>
+      <Field label="Font" help="These fonts work in every email app.">
+        <Select
           value={design.style.font}
-          onChange={(event) => restyle({ font: event.target.value as keyof typeof fonts })}
+          onValueChange={(font) => restyle({ font: font as keyof typeof fonts })}
         >
           {Object.entries(fonts).map(([key, font]) => (
-            <option key={key} value={key}>
+            <SelectItem key={key} value={key}>
               {font.name}
-            </option>
+            </SelectItem>
           ))}
-        </select>
+        </Select>
       </Field>
-      <Field label={`Width: ${design.style.width} pixels`}>
-        <input
-          type="range"
-          min={480}
-          max={720}
-          step={20}
-          value={design.style.width}
-          onChange={(event) => restyle({ width: Number(event.target.value) })}
-        />
-      </Field>
+      <Measure
+        label="Width"
+        unit=" px"
+        min={480}
+        max={720}
+        step={20}
+        value={design.style.width}
+        onValueChange={(width) => restyle({ width })}
+      />
       <Fallbacks names={usedFields(design, subject)} design={design} change={change} />
-    </>
+    </div>
   );
 }

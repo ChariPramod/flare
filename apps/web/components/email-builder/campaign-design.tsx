@@ -1,15 +1,15 @@
 'use client';
 import { useMemo, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { Pencil } from 'lucide-react';
 import type { CampaignEmail } from '../campaign-studio';
+import { Button } from '../ds/button';
+import { Dialog, DialogClose, DialogContent, DialogHeader } from '../ds/dialog';
 import EmailBuilder, { type RenderedEmail } from './email-builder';
 import { changeSubject } from './prepare';
 import { fillFields } from './render';
 import { SafeEmailPreview } from './safe-email-preview';
 import { SubjectField } from './subject-field';
-import { Button } from '../ui';
-import styles from './email-builder.module.css';
+import styles from './campaign-design.module.css';
 
 export default function CampaignDesign({
   value,
@@ -36,49 +36,55 @@ export default function CampaignDesign({
         onChange={(subject) => onChange(changeSubject(design, subject))}
       />
       <div className={styles.summary}>
-        <div className={styles.top}>
-          <strong>Your email design</strong>
-          <span className={styles.topEnd}>
-            <Button type="button" className="primary" onClick={() => setOpen(true)}>
-              <Pencil size={15} aria-hidden="true" /> Edit design
-            </Button>
-          </span>
+        <div className={styles.head}>
+          <p className={styles.title}>Your email design</p>
+          <Button
+            variant="primary"
+            size="sm"
+            leading={<Pencil size={16} aria-hidden="true" />}
+            onClick={() => setOpen(true)}
+          >
+            Edit design
+          </Button>
         </div>
-        <SafeEmailPreview
-          title="Current email design"
-          html={picture}
-          images
-          scheme="light"
-          height={360}
-        />
-        <Dialog.Root open={open} onOpenChange={setOpen}>
-          <Dialog.Portal>
-            <Dialog.Content
-              className={styles.fullscreen}
-              aria-describedby={undefined}
-              onEscapeKeyDown={(event) => event.preventDefault()}
-              onInteractOutside={(event) => event.preventDefault()}
-            >
-              <div className={styles.fullscreenHead}>
-                <Dialog.Title>Design your email</Dialog.Title>
-                <Button type="button" className="primary" onClick={() => setOpen(false)}>
-                  Done
-                </Button>
-              </div>
-              <div className={styles.fullscreenBody}>
-                <EmailBuilder
-                  value={design}
-                  subject={subject}
-                  onChange={(design, rendered) => onChange({ design, ...rendered })}
-                  onUseHtml={(rendered) => {
-                    setOpen(false);
-                    onUseHtml(rendered);
-                  }}
-                />
-              </div>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <div className={styles.picture}>
+          <SafeEmailPreview
+            title="Current email design"
+            html={picture}
+            images
+            scheme="light"
+            height={360}
+          />
+        </div>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent
+            className={styles.fullscreen}
+            onEscapeKeyDown={(event) => event.preventDefault()}
+            onInteractOutside={(event) => event.preventDefault()}
+          >
+            <DialogHeader
+              title="Design your email"
+              description="Everything you change here stays in this campaign’s draft."
+              close={false}
+              actions={
+                <DialogClose asChild>
+                  <Button variant="primary">Done</Button>
+                </DialogClose>
+              }
+            />
+            <div className={styles.body}>
+              <EmailBuilder
+                value={design}
+                subject={subject}
+                onChange={(design, rendered) => onChange({ design, ...rendered })}
+                onUseHtml={(rendered) => {
+                  setOpen(false);
+                  onUseHtml(rendered);
+                }}
+              />
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </>
   );

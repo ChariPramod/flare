@@ -1,0 +1,103 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+  padding: var(--spacing-3);
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.person {
+  width: auto;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.stage {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  padding: var(--spacing-6);
+  border-radius: var(--radius-ml);
+  background: var(--color-well);
+  box-shadow: var(--shadow-well);
+}
+.device {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 760px;
+  padding: var(--spacing-2);
+}
+.device[data-view='phone'] {
+  max-width: 390px;
+}
+.device .plate {
+  z-index: -1;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+}
+.inbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-2) var(--spacing-3) var(--spacing-3);
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+}
+.inbox strong {
+  font-weight: var(--font-weight-semibold);
+}
+.inbox span {
+  color: var(--color-muted);
+}
+.layers {
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  transition: opacity var(--duration-3) var(--ease-soft);
+}
+.layer[data-ready] {
+  opacity: 1;
+}
+.plain {
+  height: 680px;
+  margin: 0;
+  padding: var(--spacing-4);
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  color: var(--color-ink-soft);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+@media (max-width: 640px) {
+  .stage {
+    padding: var(--spacing-2);
+  }
+  .person {
+    width: 100%;
+    margin: 0;
+  }
+}
