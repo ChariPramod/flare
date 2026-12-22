@@ -47,7 +47,12 @@ pub trait Handler: Send + Sync + 'static {
         None
     }
 
-    async fn sign_in(&self, user: &str, password: &str) -> Result<Option<Self::Account>, Reply> {
+    async fn sign_in(
+        &self,
+        user: &str,
+        password: &str,
+        _peer: IpAddr,
+    ) -> Result<Option<Self::Account>, Reply> {
         Ok(self.authenticate(user, password).await)
     }
 

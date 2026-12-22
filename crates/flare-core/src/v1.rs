@@ -7,12 +7,13 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uuid::Uuid;
 
 const DEFAULT_LIMIT: i64 = 25;
 const MAX_LIMIT: i64 = 100;
 const MAX_PAGE: i64 = 100_000;
 
-fn bad_request(mut error: ApiError) -> ApiError {
+pub fn bad_request(mut error: ApiError) -> ApiError {
     if error.status == StatusCode::UNPROCESSABLE_ENTITY {
         error.status = StatusCode::BAD_REQUEST;
     }
@@ -41,6 +42,19 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for Params<T> {
         extract::Params::from_request_parts(parts, state)
             .await
             .map(|extract::Params(value)| Self(value))
+            .map_err(bad_request)
+    }
+}
+
+pub struct Id(pub Uuid);
+
+impl<S: Send + Sync> FromRequestParts<S> for Id {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
+        extract::Id::from_request_parts(parts, state)
+            .await
+            .map(|extract::Id(id)| Self(id))
             .map_err(bad_request)
     }
 }

@@ -187,3 +187,44 @@ async fn contacts_from_before_the_timeline_get_their_history() {
         ]
     );
 }
+
+#[tokio::test]
+async fn what_came_from_a_campaign_names_it() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    let extra = json!({"segments": [{"id": news}]});
+    let ada = app.contact("ada@example.org", extra).await;
+    let campaign = app
+        .broadcast(news, json!({"name": "Spring", "send": true}))
+        .await;
+    app.drain().await;
+    app.deliver().await;
+    let letter = json!({"from": "a@example.com", "to": "ada@example.org", "subject": "Receipt", "html": "<p>x</p>"});
+    flare_delivery::submit(
+        &app.app,
+        &app.principal(),
+        vec![letter],
+        flare_delivery::Submission::default(),
+    )
+    .await
+    .unwrap();
+    app.deliver().await;
+    let path = format!("/contacts/{ada}/activity");
+    let all = app.get(&format!("{path}?limit=100")).await;
+    let entries = all["data"].as_array().unwrap();
+    let about = |subject: &str| {
+        let found = entries
+            .iter()
+            .filter(|entry| entry["email"]["subject"] == subject);
+        found.collect::<Vec<_>>()
+    };
+    let expected = json!({"id": campaign, "name": "Spring"});
+    let (mails, others) = (about("Hello there"), about("Receipt"));
+    assert!(!mails.is_empty() && !others.is_empty(), "{all}");
+    assert!(mails.iter().all(|entry| entry["broadcast"] == expected));
+    assert!(others.iter().all(|entry| entry.get("broadcast").is_none()));
+    assert!(entry(&all, "segment.added").get("broadcast").is_none());
+
+    let stranger = app.stranger().await;
+    assert_eq!(app.status_with(&stranger, "GET", &path, None).await, 404);
+}

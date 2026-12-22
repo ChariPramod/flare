@@ -2,7 +2,7 @@ use crate::{
     client::Flare,
     error::Result,
     page::{Created, Deleted, List, Page},
-    path,
+    path::segment,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -144,7 +144,7 @@ impl Templates<'_> {
     }
 
     pub async fn get(&self, id_or_alias: &str) -> Result<Template> {
-        self.0.get(path(id_or_alias)).send().await
+        self.0.get(path(id_or_alias)?).send().await
     }
 
     pub async fn list(&self, list: List) -> Result<Page<Template>> {
@@ -153,7 +153,7 @@ impl Templates<'_> {
 
     pub async fn update(&self, id_or_alias: &str, template: TemplateDraft) -> Result<Created> {
         self.0
-            .patch(path(id_or_alias))
+            .patch(path(id_or_alias)?)
             .json(&template)?
             .send()
             .await
@@ -161,14 +161,14 @@ impl Templates<'_> {
 
     pub async fn publish(&self, id_or_alias: &str) -> Result<Created> {
         self.0
-            .post(format!("{}/publish", path(id_or_alias)))
+            .post(format!("{}/publish", path(id_or_alias)?))
             .send()
             .await
     }
 
     pub async fn duplicate(&self, id_or_alias: &str) -> Result<Created> {
         self.0
-            .post(format!("{}/duplicate", path(id_or_alias)))
+            .post(format!("{}/duplicate", path(id_or_alias)?))
             .send()
             .await
     }
@@ -179,17 +179,17 @@ impl Templates<'_> {
         variables: Map<String, Value>,
     ) -> Result<TemplatePreview> {
         self.0
-            .post(format!("{}/preview", path(id_or_alias)))
+            .post(format!("{}/preview", path(id_or_alias)?))
             .json(&json!({"variables": variables}))?
             .send()
             .await
     }
 
     pub async fn delete(&self, id_or_alias: &str) -> Result<Deleted> {
-        self.0.delete(path(id_or_alias)).send().await
+        self.0.delete(path(id_or_alias)?).send().await
     }
 }
 
-fn path(id_or_alias: &str) -> String {
-    format!("/templates/{}", path::segment(id_or_alias))
+fn path(id_or_alias: &str) -> Result<String> {
+    Ok(format!("/templates/{}", segment(id_or_alias)?))
 }

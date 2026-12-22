@@ -11,6 +11,7 @@ use flare_core::{
     crypto::random_bytes,
     db::Tx,
     error::violates,
+    input::included,
     page::{Cursor, PageQuery},
 };
 use flare_delivery::EnvironmentSettings;
@@ -34,6 +35,7 @@ pub struct Inbox {
     pub agent_tone: Option<String>,
     pub agent_actions: Vec<String>,
     pub agent_auto_send: bool,
+    pub agent_include_read: bool,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -113,7 +115,7 @@ pub async fn find(tx: &mut Tx, principal: &Principal, reference: &str) -> Result
     };
     sqlx::query_as(
         "select id, email_address, receiving_address, from_name, agent_id,
-            agent_instructions, agent_tone, agent_actions, agent_auto_send
+            agent_instructions, agent_tone, agent_actions, agent_auto_send, agent_include_read
          from inboxes where (id = $1 or email_address = $2) and ($3::uuid is null or domain_id = $3)",
     )
     .bind(id)
@@ -295,12 +297,44 @@ pub async fn create(
     ))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    limit: Option<i64>,
+    after: Option<Uuid>,
+    before: Option<Uuid>,
+    include: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Found {
+    #[serde(flatten)]
+    listing: Listing<Overview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unread_total: Option<i64>,
+}
+
+async fn unread_total(tx: &mut Tx, domain_id: Option<Uuid>) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "select count(*) from inbox_threads t join inboxes i on i.id = t.inbox_id
+         where t.folder = 'inbox' and ($1::uuid is null or i.domain_id = $1)
+            and exists(select 1 from inbox_emails e where e.thread_id = t.id and not e.read)",
+    )
+    .bind(domain_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 pub async fn list(
     State(app): State<App>,
     principal: Principal,
-    Params(query): Params<PageQuery>,
-) -> Result<Json<Listing<Overview>>> {
-    let page = Page::try_from(query)?;
+    Params(query): Params<ListQuery>,
+) -> Result<Json<Found>> {
+    let include = included(query.include.as_deref(), &["unread_total"])?;
+    let page = Page::try_from(PageQuery {
+        limit: query.limit,
+        after: query.after,
+        before: query.before,
+    })?;
     let mut tx = app.tenant(principal.tenant).await?;
     if let Cursor::After(id) | Cursor::Before(id) = page.cursor {
         find(&mut tx, &principal, &id.to_string()).await?;
@@ -311,8 +345,15 @@ pub async fn list(
     }
     page.push(&mut query, "inboxes");
     let rows = query.build_query_as().fetch_all(&mut *tx).await?;
+    let unread_total = match include.is_empty() {
+        true => None,
+        false => Some(unread_total(&mut tx, principal.domain_id).await?),
+    };
     tx.commit().await?;
-    Ok(Json(page.finish(rows)))
+    Ok(Json(Found {
+        listing: page.finish(rows),
+        unread_total,
+    }))
 }
 
 pub async fn get(

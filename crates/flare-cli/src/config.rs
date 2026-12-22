@@ -1,14 +1,16 @@
+use crate::files;
 use anyhow::{Context, Result, ensure};
 use flare_sdk::Flare;
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, DirBuilder, OpenOptions},
-    io::{ErrorKind, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    fs::DirBuilder,
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
 };
 
 const LOCAL_API: &str = "http://localhost:4000";
+const LARGEST_FILE: u64 = 64 * 1024;
 
 #[derive(Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -31,19 +33,9 @@ pub fn path() -> Result<PathBuf> {
 
 impl Saved {
     pub fn load(path: &Path) -> Result<Self> {
-        let metadata = match fs::metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => {
-                return Err(error).with_context(|| format!("could not read {}", path.display()));
-            }
+        let Some(content) = files::read_private(path, LARGEST_FILE)? else {
+            return Ok(Self::default());
         };
-        ensure!(
-            metadata.permissions().mode() & 0o077 == 0,
-            "{path} can be read by other users; run `chmod 600 {path}`",
-            path = path.display()
-        );
-        let content = fs::read(path)?;
         serde_json::from_slice(&content)
             .with_context(|| format!("{} is not valid JSON", path.display()))
     }
@@ -56,39 +48,51 @@ impl Saved {
                 .create(directory)
                 .with_context(|| format!("could not create {}", directory.display()))?;
         }
-        let staging = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&staging)
-            .with_context(|| format!("could not write {}", staging.display()))?;
-        writeln!(file, "{}", serde_json::to_string_pretty(self)?)?;
-        fs::rename(&staging, path)?;
-        Ok(())
+        let content = format!("{}\n", serde_json::to_string_pretty(self)?);
+        files::replace(path, content.as_bytes(), 0o600)
     }
 }
 
-pub fn api_url(flag: Option<String>, saved: &Saved) -> String {
-    flag.or_else(|| saved.base_url.clone())
-        .unwrap_or_else(|| LOCAL_API.into())
+pub fn api_url(flag: Option<String>, saved: &Saved) -> Result<String> {
+    let address = flag
+        .or_else(|| saved.base_url.clone())
+        .unwrap_or_else(|| LOCAL_API.into());
+    let url = Url::parse(&address).with_context(|| format!("{address} is not an address"))?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    ensure!(
+        url.scheme() == "https" || (url.scheme() == "http" && local),
+        "the API address must start with https://, unless it is this computer"
+    );
+    ensure!(
+        url.username().is_empty() && url.password().is_none(),
+        "the API address cannot contain a user name or password"
+    );
+    ensure!(
+        url.path() == "/" && url.query().is_none() && url.fragment().is_none(),
+        "the API address cannot contain a path"
+    );
+    Ok(url.origin().ascii_serialization())
+}
+
+pub fn api_key(saved: &Saved) -> Option<String> {
+    std::env::var("FLARE_API_KEY")
+        .ok()
+        .filter(|key| !key.is_empty())
+        .or_else(|| saved.api_key.clone())
 }
 
 pub fn connect(url: Option<String>) -> Result<Flare> {
     let saved = Saved::load(&path()?)?;
-    let api_key = std::env::var("FLARE_API_KEY")
-        .ok()
-        .filter(|key| !key.is_empty())
-        .or_else(|| saved.api_key.clone())
-        .context("sign in with `flare login` or set FLARE_API_KEY")?;
+    let api_key = api_key(&saved).context("sign in with `flare login` or set FLARE_API_KEY")?;
     Ok(Flare::builder(api_key)
-        .base_url(api_url(url, &saved))
+        .base_url(api_url(url, &saved)?)
         .build()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
     fn the_file_is_private_and_a_loose_one_is_refused() {
@@ -109,6 +113,32 @@ mod tests {
         assert!(fs::read_to_string(&path).unwrap().contains("\"baseUrl\""));
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(Saved::load(&path).is_err());
+        saved.save(&path).unwrap();
+        let link = directory.join("link.json");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let problem = Saved::load(&link).unwrap_err().to_string();
+        assert!(problem.contains("is a link"), "{problem}");
+        assert!(Saved::load(&directory).is_err());
+        files::replace(&path, &vec![b' '; 70_000], 0o600).unwrap();
+        let problem = Saved::load(&path).unwrap_err().to_string();
+        assert!(problem.contains("larger than"), "{problem}");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_key_only_travels_over_a_safe_address() {
+        let check = |address: &str| api_url(Some(address.into()), &Saved::default());
+        assert_eq!(
+            check("https://api.example.com/").unwrap(),
+            "https://api.example.com"
+        );
+        assert_eq!(
+            check("http://127.0.0.1:4000").unwrap(),
+            "http://127.0.0.1:4000"
+        );
+        assert!(check("http://api.example.com").is_err());
+        assert!(check("https://user:pass@api.example.com").is_err());
+        assert!(check("https://api.example.com/v1").is_err());
+        assert!(check("ftp://localhost").is_err());
     }
 }

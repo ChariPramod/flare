@@ -1,15 +1,28 @@
-use crate::{audit, input};
+mod campaign;
+pub mod inspect;
+mod list;
+mod trial;
+mod usage;
+
+pub use campaign::remove_unused;
+
+use crate::{audit, authors::Authors, input};
 use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Body, Listing, Params, Principal, Result, crypto::sha256_hex, db::Tx,
-    error::violates, page::PageQuery,
+    ApiError, App, Body, Listing, Params, Principal, Result,
+    crypto::sha256_hex,
+    db::Tx,
+    error::violates,
+    idempotency::{self, Request},
+    page::PageQuery,
 };
 use flare_delivery::submit::render_parts;
 use flare_mail::template;
@@ -20,10 +33,23 @@ use std::collections::{BTreeSet, HashSet};
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
+macro_rules! hidden {
+    () => {
+        "'^campaign-[0-9a-f-]{36}$'"
+    };
+}
+pub(crate) use hidden;
+
 const MAX_VARIABLES: usize = 50;
+const MAX_NOTE: usize = 200;
 pub const MAX_SUBJECT: usize = 998;
 pub const MAX_HTML: usize = template::MAX_SOURCE;
 pub const MAX_TEXT: usize = template::MAX_SOURCE;
+pub const UNSUBSCRIBE_URLS: [&str; 3] = [
+    "FLARE_UNSUBSCRIBE_URL",
+    "RESEND_UNSUBSCRIBE_URL",
+    "UNSUBSCRIBE_URL",
+];
 const RESERVED: &[&str] = &[
     "FIRST_NAME",
     "LAST_NAME",
@@ -35,15 +61,24 @@ const RESERVED: &[&str] = &[
 
 pub fn router() -> Router<App> {
     Router::new()
-        .route("/templates", get(list).post(create))
+        .route("/templates", get(list::list).post(create))
         .route(
             "/templates/{template}",
             get(retrieve).patch(update).delete(remove),
         )
         .route("/templates/{template}/publish", post(publish))
         .route("/templates/{template}/duplicate", post(duplicate))
+        .route("/templates/{template}/unarchive", post(unarchive))
+        .route("/templates/{template}/usage", get(usage::usage))
+        .route("/templates/{template}/test", post(trial::send))
         .route("/templates/{template}/preview", post(preview))
+        .route("/templates/{template}/render", post(inspect::render))
+        .route("/templates/{template}/variables", get(inspect::variables))
         .route("/templates/{template}/versions", get(versions))
+        .route(
+            "/templates/{template}/versions/{version}/diff/{other}",
+            get(inspect::diff),
+        )
         .route(
             "/templates/{template}/versions/{version}/restore",
             post(restore),
@@ -115,17 +150,23 @@ impl Content {
             .collect()
     }
 
-    fn used(&self) -> Result<BTreeSet<String>> {
-        let mut used = BTreeSet::new();
-        for (part, source) in [
-            ("subject", self.subject.as_deref()),
-            ("html", Some(self.html.as_str())),
-            ("text", self.text.as_deref()),
-        ] {
-            used.extend(variables_in(part, source.unwrap_or_default())?);
-        }
-        Ok(used)
+    fn parts(&self) -> Parts<'_> {
+        [
+            ("subject", self.subject.as_deref().unwrap_or_default()),
+            ("html", self.html.as_str()),
+            ("text", self.text.as_deref().unwrap_or_default()),
+        ]
     }
+}
+
+pub type Parts<'a> = [(&'static str, &'a str); 3];
+
+pub fn used(parts: Parts<'_>) -> Result<BTreeSet<String>> {
+    let mut used = BTreeSet::new();
+    for (part, source) in parts {
+        used.extend(variables_in(part, source)?);
+    }
+    Ok(used)
 }
 
 pub fn variables_in(part: &str, source: &str) -> Result<Vec<String>> {
@@ -136,7 +177,6 @@ pub fn variables_in(part: &str, source: &str) -> Result<Vec<String>> {
 #[derive(sqlx::FromRow)]
 struct VersionRow {
     id: Uuid,
-    version: i32,
     subject: String,
     html: String,
     text_body: Option<String>,
@@ -150,7 +190,7 @@ struct VersionRow {
 impl VersionRow {
     async fn find(tx: &mut Tx, template: Uuid, version: i32) -> Result<Option<Self>> {
         Ok(sqlx::query_as(
-            "select id, version, subject, html, text_body, variables, definitions, sender, reply_to, created_at
+            "select id, subject, html, text_body, variables, definitions, sender, reply_to, created_at
              from template_versions where template_id = $1 and version = $2",
         )
         .bind(template)
@@ -198,6 +238,8 @@ struct Template {
     id: Uuid,
     name: String,
     identifier: String,
+    former_identifier: Option<String>,
+    archived: bool,
     current_version: i32,
     draft: Option<Stored<Content>>,
     created_at: DateTime<Utc>,
@@ -205,13 +247,19 @@ struct Template {
     published_at: Option<DateTime<Utc>>,
 }
 
-const TEMPLATES: &str = "select id, name, identifier, current_version, draft, created_at, updated_at,
+const TEMPLATES: &str = concat!(
+    "select id, name, identifier, former_identifier, archived, current_version, draft, created_at, updated_at,
         (select v.created_at from template_versions v
             where v.template_id = email_templates.id and v.version = email_templates.current_version) as published_at
-     from email_templates where not archived and identifier !~ '^campaign-[0-9a-f-]{36}$'";
+     from email_templates where identifier !~ ",
+    hidden!()
+);
 
 impl Template {
     fn alias(&self) -> Option<&str> {
+        if self.archived {
+            return self.former_identifier.as_deref();
+        }
         Some(self.identifier.as_str()).filter(|alias| *alias != generated_identifier(self.id))
     }
 
@@ -243,14 +291,14 @@ fn generated_identifier(id: Uuid) -> String {
 }
 
 async fn find(tx: &mut Tx, reference: &str) -> Result<Template> {
-    load(tx, reference, "").await
+    load(tx, reference, " and not archived").await
 }
 
 async fn lock(tx: &mut Tx, reference: &str) -> Result<Template> {
-    load(tx, reference, " for update").await
+    load(tx, reference, " and not archived for update").await
 }
 
-async fn load(tx: &mut Tx, reference: &str, lock: &str) -> Result<Template> {
+async fn load(tx: &mut Tx, reference: &str, rest: &str) -> Result<Template> {
     let mut query = QueryBuilder::new(TEMPLATES);
     match reference.parse::<Uuid>() {
         Ok(id) => query.push(" and id = ").push_bind(id),
@@ -258,7 +306,7 @@ async fn load(tx: &mut Tx, reference: &str, lock: &str) -> Result<Template> {
             .push(" and identifier = ")
             .push_bind(reference.to_owned()),
     };
-    query.push(lock);
+    query.push(rest);
     query
         .build_query_as()
         .fetch_optional(&mut **tx)
@@ -284,7 +332,7 @@ fn alias(value: &str) -> Result<String> {
     }
 }
 
-fn taken(error: sqlx::Error) -> ApiError {
+fn taken_alias(error: sqlx::Error) -> ApiError {
     if violates(
         &error,
         "email_templates_org_id_environment_id_identifier_key",
@@ -418,7 +466,7 @@ impl Input {
         if let Some(variables) = self.variables {
             content.variables = define(variables, &content.variables)?;
         }
-        content.used()?;
+        used(content.parts())?;
         Ok(())
     }
 }
@@ -443,7 +491,7 @@ async fn insert(
     .bind(Stored(content))
     .execute(&mut **tx)
     .await
-    .map_err(taken)?;
+    .map_err(taken_alias)?;
     audit::record(tx, principal, "template.created", id, json!({"name": name})).await?;
     Ok(id)
 }
@@ -485,19 +533,6 @@ async fn create(
         StatusCode::CREATED,
         Json(json!({"object": "template", "id": id})),
     ))
-}
-
-async fn list(
-    State(app): State<App>,
-    principal: Principal,
-    Params(query): Params<PageQuery>,
-) -> Result<Json<Listing<Value>>> {
-    let page = input::page(query, 20)?;
-    let mut tx = app.tenant(principal.tenant).await?;
-    let mut query = QueryBuilder::new(TEMPLATES);
-    page.push(&mut query, "email_templates");
-    let rows: Vec<Template> = query.build_query_as().fetch_all(&mut *tx).await?;
-    Ok(Json(page.finish(rows).map(|template| template.summary())))
 }
 
 async fn retrieve(
@@ -563,7 +598,7 @@ async fn update(
     .bind(identifier)
     .execute(&mut *tx)
     .await
-    .map_err(taken)?;
+    .map_err(taken_alias)?;
     if body.changes_content() {
         let mut content = template.content(&mut tx).await?;
         if template.draft.is_none() {
@@ -583,29 +618,13 @@ async fn remove(
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     let template = lock(&mut tx, &template).await?;
-    let automations: Vec<String> = sqlx::query_scalar(
-        "select name from automations where (enabled or draining)
-            and (jsonb_path_exists(to_jsonb(automations), '$.**.template.id ? (@ == $id || @ == $alias)', $1)
-                or jsonb_path_exists(to_jsonb(automations), '$.**.template_id ? (@ == $id || @ == $alias)', $1))
-         limit 5",
-    )
-    .bind(json!({"id": template.id, "alias": template.identifier}))
-    .fetch_all(&mut *tx)
-    .await?;
-    if !automations.is_empty() {
-        return Err(ApiError::conflict(
-            "resource_in_use",
-            format!(
-                "These automations send this template: {}.",
-                automations.join(", ")
-            ),
-        )
-        .hint("Turn the automations off or give them another template first."));
-    }
+    usage::Uses::require_none_active(&mut tx, &template).await?;
     sqlx::query(
-        "update email_templates set archived = true, identifier = 'deleted-' || id, updated_at = now() where id = $1",
+        "update email_templates set archived = true, former_identifier = $2, identifier = 'deleted-' || id,
+            updated_at = now() where id = $1",
     )
     .bind(template.id)
+    .bind(template.alias())
     .execute(&mut *tx)
     .await?;
     audit::record(
@@ -622,19 +641,73 @@ async fn remove(
     ))
 }
 
-async fn publish(
+async fn unarchive(
     State(app): State<App>,
     principal: Principal,
     Path(template): Path<String>,
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
+    let template = load(&mut tx, &template, " for update").await?;
+    let mut alias = template.alias().map(str::to_owned);
+    if template.archived {
+        let taken: bool = sqlx::query_scalar(
+            "select exists(select 1 from email_templates where identifier = $1)",
+        )
+        .bind(&alias)
+        .fetch_one(&mut *tx)
+        .await?;
+        alias = alias.filter(|_| !taken);
+        sqlx::query(
+            "update email_templates set archived = false, former_identifier = null, identifier = $2, updated_at = now()
+             where id = $1",
+        )
+        .bind(template.id)
+        .bind(alias.clone().unwrap_or_else(|| generated_identifier(template.id)))
+        .execute(&mut *tx)
+        .await
+        .map_err(taken_alias)?;
+        let metadata = json!({"name": template.name});
+        audit::record(
+            &mut tx,
+            &principal,
+            "template.unarchived",
+            template.id,
+            metadata,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(
+        json!({"object": "template", "id": template.id, "alias": alias}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Publish {
+    note: Option<String>,
+}
+
+async fn publish(
+    State(app): State<App>,
+    principal: Principal,
+    Path(template): Path<String>,
+    Body(body): Body<Publish>,
+) -> Result<Json<Value>> {
+    let note = input::text("note", body.note.as_deref().unwrap_or_default(), MAX_NOTE)?;
+    let note = Some(note).filter(|note| !note.is_empty());
+    let mut tx = app.tenant(principal.tenant).await?;
     let template = lock(&mut tx, &template).await?;
+    if note.is_some() && template.draft.is_none() {
+        return Err(ApiError::validation(
+            "There is nothing new to publish, so there is no version to keep the `note` with.",
+        ));
+    }
     if let Some(Stored(content)) = &template.draft {
         let version: i32 = sqlx::query_scalar(
             "insert into template_versions(org_id, environment_id, template_id, version, id, subject, html,
-                text_body, variables, definitions, sender, reply_to)
+                text_body, variables, definitions, sender, reply_to, created_by, note)
              values ($1, $2, $3, (select coalesce(max(version), 0) + 1 from template_versions where template_id = $3),
-                $4, $5, $6, $7, $8, $9, $10, $11)
+                $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
              returning version",
         )
         .bind(principal.tenant.org_id)
@@ -648,6 +721,8 @@ async fn publish(
         .bind(Stored(&content.variables))
         .bind(&content.from)
         .bind(&content.reply_to)
+        .bind(principal.actor_id())
+        .bind(note)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(
@@ -674,7 +749,14 @@ async fn duplicate(
     State(app): State<App>,
     principal: Principal,
     Path(template): Path<String>,
-) -> Result<Json<Value>> {
+    headers: HeaderMap,
+) -> Result<Response> {
+    let operation = "templates.duplicate";
+    let request = json!({"template": template});
+    let claim = match idempotency::begin(&app, &principal, &headers, operation, &request).await? {
+        Request::Replayed(response) => return Ok(response),
+        Request::Fresh(claim) => claim,
+    };
     let mut tx = app.tenant(principal.tenant).await?;
     let template = find(&mut tx, &template).await?;
     let mut content = template.content(&mut tx).await?;
@@ -688,8 +770,20 @@ async fn duplicate(
         &content,
     )
     .await?;
+    let body = json!({"object": "template", "id": id});
+    idempotency::finish(&mut tx, &principal, claim, StatusCode::OK, &body).await?;
     tx.commit().await?;
-    Ok(Json(json!({"object": "template", "id": id})))
+    Ok(Json(body).into_response())
+}
+
+async fn content_of(tx: &mut Tx, template: &Template, version: Option<i32>) -> Result<Content> {
+    match version {
+        Some(version) => VersionRow::find(tx, template.id, version)
+            .await?
+            .map(VersionRow::content)
+            .ok_or_else(|| ApiError::not_found("Template version")),
+        None => template.content(tx).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -707,15 +801,9 @@ async fn preview(
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
     let template = find(&mut tx, &template).await?;
-    let content = match body.version {
-        Some(version) => VersionRow::find(&mut tx, template.id, version)
-            .await?
-            .map(VersionRow::content)
-            .ok_or_else(|| ApiError::not_found("Template version"))?,
-        None => template.content(&mut tx).await?,
-    };
+    let content = content_of(&mut tx, &template, body.version).await?;
     drop(tx);
-    let used = content.used()?;
+    let used = used(content.parts())?;
     let mut variables = content.fallbacks();
     variables.extend(body.variables);
     let missing: Vec<&String> = used
@@ -746,6 +834,16 @@ async fn preview(
     })))
 }
 
+#[derive(sqlx::FromRow)]
+struct Listed {
+    id: Uuid,
+    version: i32,
+    subject: String,
+    note: Option<String>,
+    created_by: Option<Uuid>,
+    created_at: DateTime<Utc>,
+}
+
 async fn versions(
     State(app): State<App>,
     principal: Principal,
@@ -756,18 +854,24 @@ async fn versions(
     let mut tx = app.tenant(principal.tenant).await?;
     let template = find(&mut tx, &template).await?;
     let mut query = QueryBuilder::new(
-        "select id, version, subject, html, text_body, variables, definitions, sender, reply_to, created_at
-         from template_versions where template_id = ",
+        "select id, version, subject, note, created_by, created_at from template_versions where template_id = ",
     );
     query.push_bind(template.id);
     page.push(&mut query, "template_versions");
-    let rows: Vec<VersionRow> = query.build_query_as().fetch_all(&mut *tx).await?;
+    let rows: Vec<Listed> = query.build_query_as().fetch_all(&mut *tx).await?;
+    let ids = rows
+        .iter()
+        .filter_map(|version| version.created_by)
+        .collect();
+    let authors = Authors::load(&app, tx, ids).await?;
     Ok(Json(page.finish(rows).map(|version| {
         json!({
             "id": version.id,
             "version": version.version,
             "subject": version.subject,
             "current": version.version == template.current_version,
+            "note": version.note,
+            "created_by": authors.json(version.created_by),
             "created_at": version.created_at,
         })
     })))

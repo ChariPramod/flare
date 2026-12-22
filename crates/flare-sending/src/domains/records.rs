@@ -51,6 +51,18 @@ pub struct Record {
     pub found: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Add,
+    Replace,
+    RemoveOthers,
 }
 
 impl Record {
@@ -65,6 +77,8 @@ impl Record {
             priority: (kind == Kind::Mx).then_some(MX_PRIORITY),
             found: Vec::new(),
             problem: None,
+            change: None,
+            expected: None,
         }
     }
 
@@ -111,6 +125,10 @@ struct Postal {
     host: String,
     target: String,
     spf_host: String,
+}
+
+pub fn uses_postal(config: &Config) -> bool {
+    postal(config).is_some()
 }
 
 fn postal(config: &Config) -> Option<Postal> {
@@ -263,6 +281,13 @@ pub fn describe(record: &Record, domain: &str, status: Status) -> Value {
     if status != Status::Verified && status != Status::NotStarted {
         body["found"] = record.found.clone().into();
         body["problem"] = record.problem.clone().into();
+        body["expected"] = record
+            .expected
+            .as_ref()
+            .unwrap_or(&record.value)
+            .clone()
+            .into();
+        body["change"] = json!(record.change);
     }
     body
 }

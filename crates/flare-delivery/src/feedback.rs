@@ -8,7 +8,7 @@ use flare_mail::bounce::{Action, Classification, Kind, Recipient, Report, parse}
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub(crate) const EMAILED_SOURCES: [&str; 2] = ["dsn", "arf"];
+pub const EMAILED_SOURCES: [&str; 2] = ["dsn", "arf"];
 const DOMAIN: &[u8] = b"flare-return-path-v2.";
 const RECIPIENT_DOMAIN: &[u8] = b"flare-return-path-recipient-v2.";
 const LOCAL_PART: &str = "bounce+";

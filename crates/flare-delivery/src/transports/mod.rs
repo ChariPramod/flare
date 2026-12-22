@@ -22,6 +22,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const TLS_ANSWER_LIFETIME: Duration = Duration::from_secs(300);
+const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Envelope<'a> {
     pub from: &'a str,
@@ -171,6 +172,21 @@ impl Client {
             let key = instance.identity.config_fingerprint.clone();
             answers.insert(key, (answer, Instant::now()));
         }
+    }
+
+    pub async fn ses_identity(
+        &self,
+        instance: &Instance,
+        name: &str,
+    ) -> anyhow::Result<Option<Value>> {
+        let Settings::Ses(ses) = &instance.settings else {
+            return Ok(None);
+        };
+        let endpoint = ses::endpoint(&ses.region);
+        let lookup = ses::identity(&self.http, &endpoint, instance, ses, name);
+        tokio::time::timeout(IDENTITY_TIMEOUT, lookup)
+            .await
+            .context("SES did not answer in time")?
     }
 
     pub async fn send(&self, app: &App, instance: &Instance, envelope: &Envelope<'_>) -> Report {

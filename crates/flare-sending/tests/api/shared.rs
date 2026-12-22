@@ -1,9 +1,10 @@
-use axum::Router;
+use axum::{Router, body::Body, http::Request};
 use flare_core::{
     Tenant,
     testing::{TestApp, TestResponse},
 };
 use serde_json::{Value, json};
+use tower::ServiceExt;
 use uuid::Uuid;
 
 pub struct Api {
@@ -13,7 +14,6 @@ pub struct Api {
 }
 
 pub struct Stranger {
-    pub tenant: Tenant,
     pub key: String,
     pub domain_id: Uuid,
 }
@@ -63,27 +63,6 @@ impl Api {
             .await
     }
 
-    pub async fn call_as_session(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-    ) -> TestResponse {
-        let bearer = format!("Bearer {}", self.test.session_token());
-        let (org, environment) = (
-            self.test.org_id.to_string(),
-            self.test.development.to_string(),
-        );
-        let headers = [
-            ("authorization", bearer.as_str()),
-            ("x-org-id", org.as_str()),
-            ("x-environment-id", environment.as_str()),
-        ];
-        self.test
-            .call_with(&self.router, method, path, body, &headers)
-            .await
-    }
-
     pub async fn open(&self, url: &str) -> TestResponse {
         let path = url
             .strip_prefix(&self.test.app.config.public_api_url)
@@ -116,10 +95,67 @@ impl Api {
         };
         let (_, key) = self.test.create_key(tenant, "full_access", None).await;
         Stranger {
-            tenant,
             key,
             domain_id: self.test.create_domain(tenant, "globex.com").await,
         }
+    }
+
+    pub async fn stranger_key(&self) -> String {
+        let known: Option<Uuid> = sqlx::query_scalar(
+            "select e.id from environments e join organizations o on o.id = e.org_id where o.slug = 'globex'",
+        )
+        .fetch_optional(&self.test.app.db)
+        .await
+        .unwrap();
+        let Some(environment_id) = known else {
+            return self.stranger().await.key;
+        };
+        let org_id: Uuid = sqlx::query_scalar("select org_id from environments where id = $1")
+            .bind(environment_id)
+            .fetch_one(&self.test.app.db)
+            .await
+            .unwrap();
+        let tenant = Tenant {
+            org_id,
+            environment_id,
+        };
+        self.test.create_key(tenant, "full_access", None).await.1
+    }
+
+    pub async fn upload(&self, key: Option<&str>, path: &str, file: &[u8]) -> TestResponse {
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(
+                "authorization",
+                format!("Bearer {}", key.unwrap_or(&self.test.key)),
+            )
+            .body(Body::from(file.to_vec()))
+            .unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, 10_000_000).await.unwrap();
+        TestResponse {
+            status: parts.status,
+            headers: parts.headers,
+            json: serde_json::from_slice(&bytes).unwrap_or_default(),
+            bytes,
+        }
+    }
+
+    pub async fn viewer(&self) -> String {
+        let tenant = self.test.tenant();
+        let (id, key) = self.test.create_key(tenant, "full_access", None).await;
+        sqlx::query(
+            "with full_key as (update api_keys set revoked_at = now() where id = $1 returning *)
+             insert into api_keys(org_id, environment_id, name, token_hash, prefix, permission)
+             select org_id, environment_id, name, 'restricted:' || token_hash, prefix, 'read_only' from full_key",
+        )
+        .bind(id)
+        .execute(&self.test.app.db)
+        .await
+        .unwrap();
+        key
     }
 
     pub async fn run_job(&self, name: &str) -> u64 {

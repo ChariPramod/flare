@@ -6,7 +6,12 @@ use super::{
 use crate::audit;
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
-use flare_core::{ApiError, App, Body, Id, Principal, Result, db, db::Tx};
+use flare_core::{
+    ApiError, App, Body, Id, Principal, Result,
+    cause::{SYSTEM, caused_by},
+    db,
+    db::Tx,
+};
 use serde_json::{Value, json};
 use sqlx::QueryBuilder;
 use uuid::Uuid;
@@ -250,7 +255,11 @@ pub async fn verify(
         return Ok(Json(find(&app, &principal, id).await?.describe()));
     }
     for owner in &owners {
-        release(&app, &mut tx, owner, "domain-claim").await?;
+        caused_by(
+            SYSTEM.to_owned(),
+            release(&app, &mut tx, owner, "domain-claim"),
+        )
+        .await?;
     }
     settle(&mut tx, &claim, "completed", None, None).await?;
     sqlx::query(

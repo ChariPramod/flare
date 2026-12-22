@@ -73,6 +73,19 @@ async fn people_are_counted_and_machines_are_flagged() {
         .unwrap();
     assert_eq!(clicked.1["click"]["link"], "https://example.com/?a=1&b=2");
     assert_eq!(clicked.1["click"]["userAgent"], BROWSER);
+    for (field, expected) in [
+        ("client", "Safari"),
+        ("os", "macOS"),
+        ("device", "desktop"),
+        ("actor", "person"),
+    ] {
+        assert_eq!(clicked.1["click"][field], expected);
+    }
+    assert!(
+        events
+            .iter()
+            .any(|(_, data)| data["click"]["actor"] == "machine")
+    );
 }
 
 #[tokio::test]

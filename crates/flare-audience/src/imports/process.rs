@@ -4,7 +4,11 @@ use super::{
     store::{keep_opt_outs, store},
 };
 use csv::{Position, ReaderBuilder, StringRecord};
-use flare_core::{App, Tenant, db::Tx};
+use flare_core::{
+    App, Tenant,
+    cause::{SYSTEM, caused_by},
+    db::Tx,
+};
 use uuid::Uuid;
 
 const MAX_ERRORS: i32 = 10_000;
@@ -15,19 +19,20 @@ pub async fn run(app: &App) -> anyhow::Result<u64> {
     )
     .execute(&app.db)
     .await?;
-    let open: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "select distinct on (org_id) id, org_id, environment_id from contact_imports
+    let open: Vec<(Uuid, Uuid, Uuid, Option<String>)> = sqlx::query_as(
+        "select distinct on (org_id) id, org_id, environment_id, plan->>'actor' from contact_imports
          where status in ('queued', 'in_progress') order by org_id, created_at, id",
     )
     .fetch_all(&app.db)
     .await?;
     let (mut done, mut problem) = (0, None);
-    for (id, org_id, environment_id) in open {
+    for (id, org_id, environment_id, actor) in open {
         let tenant = Tenant {
             org_id,
             environment_id,
         };
-        match advance(app, tenant, id).await {
+        let actor = actor.unwrap_or_else(|| SYSTEM.to_owned());
+        match caused_by(actor, advance(app, tenant, id)).await {
             Ok(progress) => done += u64::from(progress),
             Err(error) if is_permanent(&error) => {
                 tracing::error!(import = %id, %error, "contact import failed");
@@ -108,7 +113,7 @@ async fn advance(app: &App, tenant: Tenant, id: Uuid) -> sqlx::Result<bool> {
     let failures = std::mem::take(&mut rows.failures);
     let duplicates = rows.duplicates;
     let (rows, opt_outs) = rows.finish();
-    let mut counts = store(&mut tx, tenant, &plan, &rows).await?;
+    let mut counts = store(app, &mut tx, tenant, &plan, &rows).await?;
     if plan.skip_existing {
         counts.skipped += duplicates;
     } else {

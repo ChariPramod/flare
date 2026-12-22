@@ -14,6 +14,7 @@ mod failure;
 mod flare_format;
 mod graph;
 mod json_logic;
+pub mod publication;
 mod run;
 mod runs;
 mod schema;
@@ -24,6 +25,7 @@ mod simulate;
 mod stats;
 mod step;
 mod store;
+mod v1;
 mod webhook;
 
 use axum::Router;
@@ -39,6 +41,7 @@ pub fn router() -> Router<App> {
         .merge(runs::router())
         .merge(simulate::router())
         .merge(stats::router())
+        .merge(v1::router())
 }
 
 pub fn public_router() -> Router<App> {

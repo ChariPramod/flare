@@ -5,6 +5,8 @@ use serde::{Deserialize, Deserializer};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
+pub use flare_core::input::{included, pattern};
+
 pub fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
@@ -74,14 +76,6 @@ pub fn strict_email(value: &str) -> Result<String> {
     } else {
         Err(invalid_email())
     }
-}
-
-pub fn pattern(value: &str) -> String {
-    let escaped = value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    format!("%{escaped}%")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

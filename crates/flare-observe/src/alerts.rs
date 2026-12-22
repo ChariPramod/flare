@@ -89,6 +89,15 @@ impl Metric {
         }
     }
 
+    pub fn breach(self, value: f64, threshold: f64) -> String {
+        format!(
+            "{} is {}, at or above the limit of {}.",
+            self.label(),
+            self.show(value),
+            self.show(threshold)
+        )
+    }
+
     fn default_threshold(self) -> f64 {
         match self {
             Self::BounceRate => 4.0,
@@ -109,7 +118,7 @@ impl Metric {
 }
 
 #[derive(Deserialize)]
-struct Create {
+pub struct Create {
     metric: Metric,
     name: Option<String>,
     threshold: Option<f64>,
@@ -118,6 +127,30 @@ struct Create {
     #[serde(default)]
     emails: Vec<String>,
     enabled: Option<bool>,
+}
+
+impl Create {
+    pub fn rule(self) -> Result<Rule> {
+        let metric = self.metric;
+        let rule = Rule {
+            id: Uuid::new_v4(),
+            name: self.name.unwrap_or_else(|| metric.label().into()),
+            metric: metric.as_str().into(),
+            threshold: self.threshold.unwrap_or_else(|| metric.default_threshold()),
+            window_minutes: self
+                .window_minutes
+                .unwrap_or_else(|| metric.default_window()),
+            minimum_sent: self.minimum_sent.unwrap_or(100),
+            emails: self.emails,
+            enabled: self.enabled.unwrap_or(true),
+            last_value: None,
+            evaluated_at: None,
+            created_at: Utc::now(),
+            recovering_since: None,
+        };
+        check(&rule)?;
+        Ok(rule)
+    }
 }
 
 #[derive(Deserialize)]
@@ -187,7 +220,7 @@ fn check(rule: &Rule) -> Result<()> {
     Ok(())
 }
 
-async fn find(tx: &mut Tx, id: Uuid) -> Result<Rule> {
+pub async fn find(tx: &mut Tx, id: Uuid) -> Result<Rule> {
     let mut query = QueryBuilder::<Postgres>::new(RULES);
     query.push(" and id = ").push_bind(id).push(" for update");
     query
@@ -202,26 +235,7 @@ async fn create(
     principal: Principal,
     Body(input): Body<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let metric = input.metric;
-    let rule = Rule {
-        id: Uuid::new_v4(),
-        name: input.name.unwrap_or_else(|| metric.label().into()),
-        metric: metric.as_str().into(),
-        threshold: input
-            .threshold
-            .unwrap_or_else(|| metric.default_threshold()),
-        window_minutes: input
-            .window_minutes
-            .unwrap_or_else(|| metric.default_window()),
-        minimum_sent: input.minimum_sent.unwrap_or(100),
-        emails: input.emails,
-        enabled: input.enabled.unwrap_or(true),
-        last_value: None,
-        evaluated_at: None,
-        created_at: Utc::now(),
-        recovering_since: None,
-    };
-    check(&rule)?;
+    let rule = input.rule()?;
     let tenant = principal.tenant;
     let mut tx = app.tenant(tenant).await?;
     let lock = format!("{}/{}/alert-rules", tenant.org_id, tenant.environment_id);

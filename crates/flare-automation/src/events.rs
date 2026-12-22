@@ -11,8 +11,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Body, Listing, Page, Params, Principal, Result, crypto::sha256_hex, db::Tx,
-    error::violates, page::PageQuery,
+    ApiError, App, Body, Listing, Page, Params, Principal, Result, Tenant, crypto::sha256_hex,
+    db::Tx, error::violates, page::PageQuery,
 };
 use flare_mail::address::Mailbox;
 use serde::{Deserialize, Serialize};
@@ -261,7 +261,7 @@ async fn send(
     }
     let contact_id = match recipient {
         Recipient::Email(email) => {
-            contacts::find_or_create(&mut tx, principal.tenant, &email).await?
+            contacts::find_or_create(&app, &mut tx, principal.tenant, &email, &principal).await?
         }
         Recipient::Id(id) => contacts::load(&mut tx, id)
             .await?
@@ -269,7 +269,15 @@ async fn send(
             .map(|contact| contact.id)
             .ok_or_else(|| ApiError::not_found("Contact"))?,
     };
-    let id = record(&mut tx, &principal, contact_id, &input.event, payload).await?;
+    let id = record(
+        &mut tx,
+        principal.tenant,
+        contact_id,
+        &input.event,
+        &format!("api:{}", Uuid::new_v4()),
+        Value::Object(payload),
+    )
+    .await?;
     let response = json!({"object": "event", "event": input.event, "id": id});
     if let Some(key) = &key {
         store_response(&mut tx, &principal, key, &response).await?;
@@ -290,23 +298,24 @@ fn accepted(body: Value, replayed: Option<&'static str>) -> Response {
     response
 }
 
-async fn record(
+pub async fn record(
     tx: &mut Tx,
-    principal: &Principal,
+    tenant: Tenant,
     contact_id: Uuid,
     name: &str,
-    payload: Map<String, Value>,
+    external_id: &str,
+    payload: Value,
 ) -> sqlx::Result<Uuid> {
     sqlx::query_scalar(
         "insert into automation_events(org_id, environment_id, contact_id, name, external_id, data, created_at)
          values ($1, $2, $3, $4, $5, $6, clock_timestamp()) returning id",
     )
-    .bind(principal.tenant.org_id)
-    .bind(principal.tenant.environment_id)
+    .bind(tenant.org_id)
+    .bind(tenant.environment_id)
     .bind(contact_id)
     .bind(name)
-    .bind(format!("api:{}", Uuid::new_v4()))
-    .bind(Value::Object(payload))
+    .bind(external_id)
+    .bind(payload)
     .fetch_one(&mut **tx)
     .await
 }

@@ -183,6 +183,12 @@ impl TestApp {
         let mut config = Config::from_map(env).unwrap();
         config.storage = StorageConfig::Memory;
         let pool = db::connect(&config.database_url, 8).await.unwrap();
+        sqlx::raw_sql(
+            "alter table event_outbox add constraint every_event_names_its_actor check (actor is not null)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let dns = Arc::new(FakeDns::default());
         let app = App::assemble(config, pool, dns.clone()).unwrap();
 
@@ -391,7 +397,9 @@ impl TestApp {
 impl Drop for TestApp {
     fn drop(&mut self) {
         let database = self.database.clone();
-        let _ = std::thread::spawn(move || {
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let _done = done;
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -404,7 +412,7 @@ impl Drop for TestApp {
                         .await;
                 }
             });
-        })
-        .join();
+        });
+        let _ = finished.recv_timeout(std::time::Duration::from_secs(2));
     }
 }

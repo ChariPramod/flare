@@ -1,4 +1,5 @@
 use crate::{
+    actors::Actors,
     events::{Event, OutboxRow, check_filters, enrich, push_filters},
     fields::Fields,
     range,
@@ -262,7 +263,7 @@ async fn activity(
     let fields = Fields(query);
     let page = fields.page()?;
     let mut query = QueryBuilder::<Postgres>::new(
-        "select id, type, data, created_at, target_endpoint_id from event_outbox where not test",
+        "select id, type, data, created_at, target_endpoint_id, actor from event_outbox where not test",
     );
     push_filters(&mut query, "type", &types(&fields)?);
     if let Some(id) = fields.parsed::<Uuid>("email_id", "a valid UUID")? {
@@ -282,10 +283,18 @@ async fn activity(
     let rows: Vec<OutboxRow> = query.build_query_as().fetch_all(&mut *tx).await?;
     let Listing { has_more, data, .. } = page.finish(rows);
     let events = enrich(&mut tx, data).await?;
+    let actors = Actors::load(&app, &mut tx, &events).await?;
     tx.commit().await?;
     Ok(Json(Listing {
         object: "list",
         has_more,
-        data: events.iter().map(Event::payload).collect(),
+        data: events
+            .iter()
+            .map(|event| {
+                let mut entry = event.payload();
+                entry["actor"] = actors.describe(event.actor.as_deref());
+                entry
+            })
+            .collect(),
     }))
 }

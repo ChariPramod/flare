@@ -18,7 +18,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Principal, Result,
+    ApiError, App, Principal, Result, consent,
     db::Tx,
     v1::{Body, Id, Numbered, NumberedQuery, Params, bad_request},
 };
@@ -220,6 +220,7 @@ async fn bulk(
         ))));
     }
     let mut tx = app.tenant(principal.tenant).await?;
+    consent::given_by(&mut tx, &principal).await?;
     let changed = match &body {
         Bulk::AddToList { ids, list_id } => {
             change_list(&mut tx, *list_id).await?;
@@ -229,15 +230,7 @@ async fn bulk(
             change_list(&mut tx, *list_id).await?;
             segments::leave(&mut tx, *list_id, ids).await?
         }
-        Bulk::Unsubscribe { ids } => {
-            sqlx::query_scalar(
-                "update contacts set unsubscribed = true, updated_at = now()
-                 where id = any($1) and deleted_at is null and not unsubscribed returning id",
-            )
-            .bind(ids)
-            .fetch_all(&mut *tx)
-            .await?
-        }
+        Bulk::Unsubscribe { ids } => contacts::unsubscribe(&mut tx, ids).await?,
         Bulk::Delete { ids } => contacts::delete(&mut tx, &principal, ids, true).await?,
     };
     if !matches!(body, Bulk::Delete { .. }) {
@@ -279,6 +272,7 @@ impl Change {
             last_name: name("last_name", self.last_name)?,
             properties: self.properties,
             unsubscribed: self.unsubscribed,
+            in_bulk: false,
         })
     }
 }
@@ -318,11 +312,12 @@ async fn create(
     }
     .check()?;
     let mut tx = app.tenant(principal.tenant).await?;
+    consent::given_by(&mut tx, &principal).await?;
     Definitions::load(&mut tx)
         .await?
         .check(&fields.properties)?;
     let Saved { contact, created } =
-        contacts::upsert(&mut tx, principal.tenant, &email, fields).await?;
+        contacts::upsert(&app, &mut tx, principal.tenant, &email, fields).await?;
     let kind = if created {
         "contact.created"
     } else {
@@ -342,11 +337,12 @@ async fn update(
 ) -> Result<Json<Contact>> {
     let fields = body.check()?;
     let mut tx = app.tenant(principal.tenant).await?;
+    consent::given_by(&mut tx, &principal).await?;
     contacts::find(&mut tx, &input::Reference::Id(id)).await?;
     Definitions::load(&mut tx)
         .await?
         .check(&fields.properties)?;
-    contacts::change(&mut tx, principal.tenant, id, None, fields).await?;
+    contacts::change(&app, &mut tx, principal.tenant, id, None, fields).await?;
     let contact = row(&mut tx, id).await?;
     tx.commit().await?;
     Ok(Json(contact))
@@ -502,6 +498,7 @@ async fn prefer(
         ))));
     }
     let mut tx = app.tenant(principal.tenant).await?;
+    consent::given_by(&mut tx, &principal).await?;
     let contact = contacts::find(&mut tx, &input::Reference::Id(id)).await?;
     let choices: Vec<topics::Choice> = body
         .topics
@@ -525,7 +522,7 @@ async fn prefer(
             unsubscribed: body.unsubscribed,
             ..Fields::default()
         };
-        contacts::change(&mut tx, principal.tenant, id, None, fields).await?;
+        contacts::change(&app, &mut tx, principal.tenant, id, None, fields).await?;
     }
     topics::choose(&mut tx, principal.tenant, id, &contact.email, &topics).await?;
     tx.commit().await?;

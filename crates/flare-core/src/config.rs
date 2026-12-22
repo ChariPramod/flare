@@ -1,4 +1,6 @@
+use crate::client;
 use anyhow::{Context, Result, bail, ensure};
+use ipnet::IpNet;
 use std::{collections::HashMap, net::IpAddr, path::PathBuf, str::FromStr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +96,7 @@ pub struct Config {
     pub webhook_allowed_origins: Vec<String>,
     pub operator_user_ids: Vec<uuid::Uuid>,
     pub trust_forwarded_for: bool,
+    pub trusted_proxies: Vec<IpNet>,
     pub env: HashMap<String, String>,
 }
 
@@ -164,6 +167,25 @@ fn byte_size(value: &str) -> Result<usize> {
         },
     };
     Ok(digits.trim().parse::<usize>()? * scale)
+}
+
+fn trusted_proxies(names: &[String]) -> Result<Vec<IpNet>> {
+    let mut networks = Vec::new();
+    for name in names {
+        let ranges: &[&str] = match name.as_str() {
+            "loopback" => &["127.0.0.0/8", "::1/128"],
+            "linklocal" => &["169.254.0.0/16", "fe80::/10"],
+            "uniquelocal" => &["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"],
+            other => &[other],
+        };
+        for range in ranges {
+            let network = client::network(range).with_context(|| {
+                format!("TRUST_PROXY needs addresses, CIDR ranges, `loopback`, `linklocal` or `uniquelocal`, not {range}")
+            })?;
+            networks.push(network);
+        }
+    }
+    Ok(networks)
 }
 
 impl Config {
@@ -276,6 +298,7 @@ impl Config {
                 .map(|value| value.parse().context("FLARE_OPERATOR_USER_IDS is invalid"))
                 .collect::<Result<_>>()?,
             trust_forwarded_for: vars.flag("FLARE_FORWARD_CLIENT_IP"),
+            trusted_proxies: trusted_proxies(&vars.list("TRUST_PROXY"))?,
             env,
         })
     }

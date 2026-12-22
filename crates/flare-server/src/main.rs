@@ -5,7 +5,7 @@ use flare_delivery::{
     approval::{self, Approval},
     request::TrafficClass,
 };
-use flare_server::{Options, Server, dev, health, startup};
+use flare_server::{Options, Server, dev, health, seed, setup, startup};
 use std::{
     net::{IpAddr, Ipv4Addr},
     process::ExitCode,
@@ -42,6 +42,10 @@ enum Command {
     },
     #[command(about = "Run everything locally with generated secrets and captured mail")]
     Dev,
+    #[command(about = "Write the settings of a new installation, with new secrets")]
+    Setup(setup::Setup),
+    #[command(about = "Create the first organization, its owner, a key and demo data")]
+    Seed,
 }
 
 #[derive(Args)]
@@ -102,6 +106,8 @@ async fn run(command: Command) -> Result<()> {
         Command::Approve(arguments) => approve(arguments).await,
         Command::Healthcheck { port } => health::probe(port).await,
         Command::Dev => dev::run().await,
+        Command::Setup(arguments) => setup::run(&arguments),
+        Command::Seed => seed::run().await,
     }
 }
 

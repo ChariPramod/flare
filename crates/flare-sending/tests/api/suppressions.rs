@@ -139,3 +139,90 @@ async fn an_emailed_bounce_names_its_email_and_can_be_removed() {
         .await
         .expect(200);
 }
+
+#[tokio::test]
+async fn suppressions_move_between_files_and_the_list() {
+    let api = Api::new().await;
+    let file = b"email,reason\r\nAda@example.org,bounce\r\n'+bob@example.org,\r\nada@example.org,manual\r\nnobody,manual\r\n";
+    let imported = api.upload(None, "/suppressions/import", file).await;
+    let imported = imported.expect(200);
+    assert_eq!(
+        (
+            &imported["added"],
+            &imported["already_suppressed"],
+            &imported["refused"]
+        ),
+        (&json!(2), &json!(0), &json!(1))
+    );
+    assert_eq!(imported["errors"][0]["line"], 5);
+    let ada = api.get("/suppressions/ada@example.org").await;
+    assert_eq!(
+        (&ada["reason"], &ada["protected"]),
+        (&json!("hard_bounce"), &json!(false))
+    );
+    let events: i64 = sqlx::query_scalar(
+        "select count(*) from event_outbox where type = 'suppression.added' and data->>'id' is not null",
+    )
+    .fetch_one(&api.test.app.db)
+    .await
+    .unwrap();
+    assert_eq!(events, 2);
+    let audits: i64 = sqlx::query_scalar(
+        "select count(*) from audit_logs where action = 'suppressions.imported' and metadata->>'added' = '2'",
+    )
+    .fetch_one(&api.test.app.db)
+    .await
+    .unwrap();
+    assert_eq!(audits, 1);
+
+    let export = api.call("GET", "/suppressions/export", None).await;
+    assert_eq!(export.headers["content-type"], "text/csv; charset=utf-8");
+    let text = String::from_utf8(export.bytes.to_vec()).unwrap();
+    assert!(text.starts_with("email,reason,source_id,created_at,protected\r\n"));
+    assert!(text.contains("ada@example.org,hard_bounce,,"));
+    assert!(text.contains("'+bob@example.org,manual,,"));
+    let back = api
+        .upload(None, "/suppressions/import", text.as_bytes())
+        .await;
+    assert_eq!(back.expect(200)["already_suppressed"], 2);
+    let bounces = api
+        .call(
+            "GET",
+            "/suppressions/export?origin=bounce&format=jsonl",
+            None,
+        )
+        .await;
+    let lines = String::from_utf8(bounces.bytes.to_vec()).unwrap();
+    assert_eq!(lines.lines().count(), 1);
+    api.call("DELETE", "/suppressions/ada@example.org", None)
+        .await
+        .expect(200);
+}
+
+#[tokio::test]
+async fn suppression_files_are_checked_and_private() {
+    let api = Api::new().await;
+    for file in ["", "name\nAda\n", "\u{0}"] {
+        let refused = api
+            .upload(None, "/suppressions/import", file.as_bytes())
+            .await;
+        assert_eq!(refused.status, 422, "{file:?}");
+    }
+    let refused = api
+        .call("GET", "/suppressions/export?format=xml", None)
+        .await;
+    assert_eq!(refused.status, 422);
+    let viewer = api.viewer().await;
+    let refused = api
+        .upload(Some(&viewer), "/suppressions/import", b"a@example.org")
+        .await;
+    assert_eq!(refused.status, 403);
+    api.upload(None, "/suppressions/import", b"a@example.org")
+        .await
+        .expect(200);
+    let stranger = api.stranger_key().await;
+    let foreign = api
+        .call_as(&stranger, "GET", "/suppressions/export", None)
+        .await;
+    assert!(!String::from_utf8_lossy(&foreign.bytes).contains("a@example.org"));
+}

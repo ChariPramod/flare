@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use flare_core::{ApiError, Principal, Result, db::Tx};
+use flare_delivery::events::public_event;
 use flare_mail::address::domain_of;
 use serde::Serialize;
 use serde_json::Value;
@@ -7,7 +8,8 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 pub const SUMMARY: &str = "select messages.id, messages.domain_id, messages.envelope_from, messages.status, messages.last_event,
-    messages.created_at, messages.scheduled_at, coalesce(messages.subject, messages.request->>'subject') as subject,
+    messages.hold_reason, messages.created_at, messages.scheduled_at,
+    coalesce(messages.subject, messages.request->>'subject') as subject,
     messages.request - '{html,text,attachments}'::text[] as request from messages where true";
 
 #[derive(Debug, sqlx::FromRow)]
@@ -17,6 +19,7 @@ pub struct Row {
     pub envelope_from: String,
     pub status: String,
     pub last_event: Option<String>,
+    pub hold_reason: Option<String>,
     pub created_at: DateTime<Utc>,
     pub scheduled_at: DateTime<Utc>,
     pub subject: Option<String>,
@@ -37,6 +40,7 @@ pub struct Summary {
     pub scheduled_at: Option<DateTime<Utc>>,
     pub last_event: String,
     pub status: String,
+    pub hold_reason: Option<String>,
     #[serde(skip_serializing_if = "is_empty")]
     pub tags: Value,
 }
@@ -64,17 +68,6 @@ pub fn message_id(id: Uuid, envelope_from: &str) -> String {
     format!("<{id}@{}>", domain_of(envelope_from))
 }
 
-pub fn public_event<'a>(status: &'a str, last_event: Option<&'a str>) -> &'a str {
-    match status {
-        "canceled" | "failed" | "suppressed" | "bounced" | "complained" => status,
-        "held" => "queued",
-        _ => match last_event.unwrap_or(status) {
-            "held" => "queued",
-            event => event,
-        },
-    }
-}
-
 impl From<Row> for Summary {
     fn from(row: Row) -> Self {
         Self {
@@ -93,6 +86,7 @@ impl From<Row> for Summary {
             scheduled_at: Some(row.scheduled_at).filter(|at| *at != row.created_at),
             last_event: public_event(&row.status, row.last_event.as_deref()).to_owned(),
             status: row.status,
+            hold_reason: row.hold_reason,
             tags: row.request["tags"].clone(),
         }
     }
@@ -104,7 +98,6 @@ pub struct Stored {
     pub row: Row,
     pub mime_key: Option<String>,
     pub error: Option<String>,
-    pub hold_reason: Option<String>,
     pub traffic_class: Option<String>,
     pub sandbox: bool,
     pub size_bytes: Option<i32>,

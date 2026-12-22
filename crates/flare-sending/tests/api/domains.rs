@@ -240,6 +240,25 @@ async fn every_mistake_in_dns_is_explained() {
         let problem = record(&checked, label, kind)["problem"].as_str().unwrap();
         assert!(problem.contains(expected), "{label} {kind}: {problem}");
     }
+    for (label, kind, change, expected) in [
+        ("DKIM", "TXT", "replace", value),
+        ("SPF", "MX", "add", "mx.flare.test"),
+        ("Receiving", "MX", "replace", "mx.flare.test"),
+        ("Tracking", "CNAME", "replace", &format!("{tracking}.")),
+        ("DMARC", "TXT", "replace", "v=DMARC1; p=none"),
+    ] {
+        let wrong = record(&checked, label, kind);
+        assert_eq!(wrong["change"], change, "{wrong}");
+        assert_eq!(wrong["expected"], expected, "{wrong}");
+    }
+    let spf = record(&checked, "SPF", "TXT");
+    assert_eq!(spf["change"], "remove_others");
+    assert!(
+        spf["expected"]
+            .as_str()
+            .unwrap()
+            .starts_with("v=spf1 a mx ")
+    );
     assert_eq!(
         record(&checked, "DKIM", "TXT")["found"],
         json!([&value[..255]])
@@ -398,6 +417,13 @@ async fn a_new_dkim_key_takes_over_once_its_record_is_visible() {
     assert_eq!(signer(&api).await, new);
 }
 
+async fn deletion_actors(api: &Api) -> Vec<String> {
+    sqlx::query_scalar("select actor from event_outbox where type = 'domain.deleted'")
+        .fetch_all(&api.test.app.db)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_claim_moves_a_domain_only_with_proof_and_after_the_safety_checks() {
     let api = Api::new().await;
@@ -451,6 +477,7 @@ async fn a_claim_moves_a_domain_only_with_proof_and_after_the_safety_checks() {
     .await;
     let completed = api.post(&verify, json!({}), 200).await;
     assert_eq!(completed["status"], "completed", "{completed}");
+    assert_eq!(deletion_actors(&api).await, ["system"]);
     api.call_as(
         &stranger.key,
         "GET",
@@ -503,7 +530,8 @@ async fn deleting_a_domain_waits_for_its_mail_and_frees_the_name() {
         .post("/domains", json!({"name": "example.com"}), 201)
         .await;
     assert_ne!(again["id"], json!(api.test.domain_id));
-    assert_eq!(events(&api, "domain.deleted").await, 1);
+    let key = format!("api_key:{}", api.test.key_id);
+    assert_eq!(deletion_actors(&api).await, [key]);
 }
 
 #[tokio::test]
@@ -554,6 +582,19 @@ async fn the_zone_file_holds_only_what_is_safe_to_import() {
         "_dmarc.mail.acme.com. 3600 IN TXT \"v=DMARC1; p=reject\""
     );
     assert!(line("; mail.acme.com:").contains("mx.google.com"), "{file}");
+    let path = format!("{}/zone-file", path(&domain));
+    let plain = api.call("GET", &path, None).await;
+    assert_eq!(plain.status, 200);
+    assert_eq!(plain.headers["content-type"], "text/dns; charset=utf-8");
+    assert_eq!(
+        plain.headers["content-disposition"],
+        "attachment; filename=\"mail.acme.com.zone\""
+    );
+    let text = String::from_utf8(plain.bytes.to_vec()).unwrap();
+    assert_eq!(text, format!("$ORIGIN acme.com.\n$TTL 3600\n{file}"));
+    let stranger = api.stranger_key().await;
+    let foreign = api.call_as(&stranger, "GET", &path, None).await;
+    assert_eq!(foreign.status, 404);
 }
 
 #[tokio::test]

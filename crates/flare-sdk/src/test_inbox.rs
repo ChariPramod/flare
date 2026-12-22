@@ -3,6 +3,7 @@ use crate::{
     emails::EmailDetails,
     error::Result,
     page::{Deleted, List, Page},
+    path::segment,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -85,7 +86,10 @@ impl TestInbox<'_> {
     }
 
     pub async fn get(&self, id: &str) -> Result<TestEmail> {
-        self.0.get(format!("/test-inbox/{id}")).send().await
+        self.0
+            .get(format!("/test-inbox/{}", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn wait(&self, wanted: WaitFor) -> Result<TestEmail> {

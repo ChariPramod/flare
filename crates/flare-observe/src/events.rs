@@ -26,6 +26,8 @@ pub struct OutboxRow {
     pub data: Value,
     pub created_at: DateTime<Utc>,
     pub target_endpoint_id: Option<Uuid>,
+    #[sqlx(default)]
+    pub actor: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +39,7 @@ pub struct Event {
     pub target_endpoint_id: Option<Uuid>,
     pub domain_id: Option<Uuid>,
     pub tags: Map<String, Value>,
+    pub actor: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -185,6 +188,7 @@ pub async fn enrich(tx: &mut Tx, rows: Vec<OutboxRow>) -> sqlx::Result<Vec<Event
                 target_endpoint_id: row.target_endpoint_id,
                 domain_id,
                 tags,
+                actor: row.actor,
             }
         })
         .collect())
@@ -306,6 +310,31 @@ fn email_data(
         data.insert(name.into(), detail);
     }
     Value::Object(data)
+}
+
+pub fn sample_email(kind: &str, data: Value) -> Value {
+    let now = Utc::now();
+    let row = OutboxRow {
+        id: Uuid::new_v4(),
+        kind: kind.to_owned(),
+        data,
+        created_at: now,
+        target_endpoint_id: None,
+        actor: None,
+    };
+    let message = Message {
+        id: Uuid::new_v4(),
+        domain_id: Uuid::new_v4(),
+        created_at: now,
+        sender: Some("Acme <onboarding@example.com>".into()),
+        recipients: None,
+        subject: Some("Sending this example".into()),
+        broadcast_id: Some(Uuid::new_v4()),
+        template_id: Some(Uuid::new_v4()),
+        tags: None,
+    };
+    let tags = Map::from_iter([("category".to_owned(), "confirm_email".into())]);
+    email_data(&row, &message, &tags, &HashMap::new())
 }
 
 struct Details<'a>(&'a Value, &'a Value);
@@ -491,6 +520,7 @@ mod tests {
                 "diagnostic": "smtp; 552 5.2.2 mailbox full"}),
             created_at: Utc::now(),
             target_endpoint_id: None,
+            actor: None,
         };
         let (name, bounce) = detail(&row, None).unwrap();
         assert_eq!(name, "bounce");

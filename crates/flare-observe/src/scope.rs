@@ -91,6 +91,16 @@ impl Scope {
         })
     }
 
+    pub fn previous(&self) -> Self {
+        let start = self.start - (self.end - self.start);
+        Self {
+            start,
+            end: self.start,
+            shown_end: self.start,
+            ..self.clone()
+        }
+    }
+
     pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
         query
             .push(" and m.created_at >= ")

@@ -1,6 +1,7 @@
 use crate::{
     audit, deliver,
     events::{Event, check_filters, unknown_filters},
+    headers::Headers,
     samples,
 };
 use axum::{
@@ -11,7 +12,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Body, Id, Listing, Page, Params, Principal, Result, Role,
+    ApiError, App, Body, Id, Listing, Page, Params, Principal, Result, Role, Tenant,
     crypto::new_webhook_secret,
     db::{Tx, advisory_lock},
     http::is_public,
@@ -33,6 +34,7 @@ const MAX_TAG: usize = 256;
 pub fn router() -> Router<App> {
     Router::new()
         .route("/webhooks", get(list).post(create))
+        .route("/webhooks/event-types", get(event_types))
         .route("/webhooks/{id}", get(retrieve).patch(update).delete(remove))
         .route("/webhooks/{id}/signing-secret/rotate", post(rotate))
         .route("/webhooks/{id}/test", post(test))
@@ -55,6 +57,8 @@ struct Create {
     domain_ids: Vec<Uuid>,
     #[serde(default)]
     tags: BTreeMap<String, String>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +69,7 @@ struct Update {
     status: Option<Status>,
     domain_ids: Option<Vec<Uuid>>,
     tags: Option<BTreeMap<String, String>>,
+    headers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -77,14 +82,36 @@ fn default_test() -> String {
     "email.delivered".into()
 }
 
+pub struct New {
+    pub name: String,
+    pub url: String,
+    pub events: Vec<String>,
+    pub enabled: bool,
+    pub domain_ids: Vec<Uuid>,
+    pub tags: BTreeMap<String, String>,
+    pub headers: Headers,
+}
+
+#[derive(Default)]
+pub struct Change {
+    pub name: Option<String>,
+    pub url: Option<String>,
+    pub events: Option<Vec<String>>,
+    pub enabled: Option<bool>,
+    pub domain_ids: Option<Vec<Uuid>>,
+    pub tags: Option<BTreeMap<String, String>>,
+    pub headers: Option<Headers>,
+}
+
 #[derive(sqlx::FromRow)]
-struct Endpoint {
-    id: Uuid,
-    name: String,
-    url: String,
-    events: Jsonb<Vec<String>>,
-    enabled: bool,
+pub struct Endpoint {
+    pub id: Uuid,
+    pub name: String,
+    pub url: String,
+    pub events: Jsonb<Vec<String>>,
+    pub enabled: bool,
     secret_cipher: String,
+    headers_cipher: Option<String>,
     previous_secret_until: Option<DateTime<Utc>>,
     disabled_reason: Option<String>,
     domain_ids: Vec<Uuid>,
@@ -92,7 +119,8 @@ struct Endpoint {
     created_at: DateTime<Utc>,
 }
 
-const COLUMNS: &str = "select id, name, url, events, enabled, secret_cipher, previous_secret_until,
+const COLUMNS: &str =
+    "select id, name, url, events, enabled, secret_cipher, headers_cipher, previous_secret_until,
     disabled_reason, domain_ids, tags, created_at from webhook_endpoints where true";
 
 #[derive(Serialize)]
@@ -106,11 +134,14 @@ struct Summary {
     domain_ids: Vec<Uuid>,
     tags: BTreeMap<String, String>,
     disabled_reason: Option<String>,
+    header_names: Vec<String>,
 }
 
-impl From<Endpoint> for Summary {
-    fn from(row: Endpoint) -> Self {
-        Self {
+impl Summary {
+    fn new(app: &App, tenant: Tenant, row: Endpoint) -> anyhow::Result<Self> {
+        let headers = Headers::open(app, tenant, row.id, row.headers_cipher.as_deref())?;
+        Ok(Self {
+            header_names: headers.names(),
             id: row.id,
             endpoint: row.url,
             events: row.events.0,
@@ -124,7 +155,7 @@ impl From<Endpoint> for Summary {
             domain_ids: row.domain_ids,
             tags: row.tags.0,
             disabled_reason: row.disabled_reason,
-        }
+        })
     }
 }
 
@@ -145,9 +176,9 @@ async fn find(tx: &mut Tx, id: Uuid, lock: bool) -> Result<Endpoint> {
         .ok_or_else(not_found)
 }
 
-fn check_url(app: &App, value: &str) -> Result<()> {
+pub fn check_url(app: &App, field: &str, value: &str) -> Result<()> {
     let invalid = |message: &str| {
-        ApiError::validation(format!("Invalid `endpoint` field: {message}")).hint(
+        ApiError::validation(format!("Invalid `{field}` field: {message}")).hint(
             "Use a public HTTPS URL. To get the events on your own machine, run `flare listen --forward-to http://localhost:3000`.",
         )
     };
@@ -191,7 +222,7 @@ fn check_url(app: &App, value: &str) -> Result<()> {
     }
 }
 
-fn check_name(name: &str) -> Result<()> {
+pub fn check_name(name: &str) -> Result<()> {
     if name.trim().is_empty() || name.chars().count() > MAX_NAME {
         return Err(ApiError::validation(format!(
             "The `name` needs between 1 and {MAX_NAME} characters."
@@ -246,18 +277,37 @@ async fn create(
     principal: Principal,
     Body(input): Body<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    check_url(&app, &input.endpoint)?;
+    check_url(&app, "endpoint", &input.endpoint)?;
     check_filters(&input.events)?;
     check_tags(&input.tags)?;
     let name = input.name.unwrap_or_else(|| host(&input.endpoint));
     check_name(&name)?;
+    let headers = Headers::parse(input.headers)?;
+    let endpoint = New {
+        name: name.trim().to_owned(),
+        url: input.endpoint,
+        events: input.events,
+        enabled: input.status != Some(Status::Disabled),
+        domain_ids: input.domain_ids,
+        tags: input.tags,
+        headers,
+    };
+    let (id, secret) = insert(&app, &principal, &endpoint).await?;
+    let body = json!({"object": "webhook", "id": id, "signing_secret": secret});
+    Ok((
+        StatusCode::CREATED,
+        Json(with_warnings(body, &endpoint.events)),
+    ))
+}
+
+pub async fn insert(app: &App, principal: &Principal, endpoint: &New) -> Result<(Uuid, String)> {
     let tenant = principal.tenant;
     let id = Uuid::new_v4();
     let secret = new_webhook_secret();
     let mut tx = app.tenant(tenant).await?;
     let lock = format!("{}/{}/webhooks", tenant.org_id, tenant.environment_id);
     advisory_lock(&mut tx, &lock).await?;
-    check_domains(&mut tx, &input.domain_ids).await?;
+    check_domains(&mut tx, &endpoint.domain_ids).await?;
     let count: i64 = sqlx::query_scalar("select count(*) from webhook_endpoints")
         .fetch_one(&mut *tx)
         .await?;
@@ -269,31 +319,45 @@ async fn create(
     }
     sqlx::query(
         "insert into webhook_endpoints(id, org_id, environment_id, name, url, events, enabled,
-            secret_cipher, domain_ids, tags)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            secret_cipher, domain_ids, tags, headers_cipher)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(id)
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
-    .bind(name.trim())
-    .bind(&input.endpoint)
-    .bind(Jsonb(&input.events))
-    .bind(input.status != Some(Status::Disabled))
+    .bind(&endpoint.name)
+    .bind(&endpoint.url)
+    .bind(Jsonb(&endpoint.events))
+    .bind(endpoint.enabled)
     .bind(
         app.cipher
             .encrypt(&secret, &deliver::secret_scope(tenant, id))?,
     )
-    .bind(&input.domain_ids)
-    .bind(Jsonb(&input.tags))
+    .bind(&endpoint.domain_ids)
+    .bind(Jsonb(&endpoint.tags))
+    .bind(endpoint.headers.seal(app, tenant, id)?)
     .execute(&mut *tx)
     .await?;
-    audit::record(&mut tx, &principal, "webhook.created", id).await?;
+    audit::record(&mut tx, principal, "webhook.created", id).await?;
     tx.commit().await?;
-    let body = json!({"object": "webhook", "id": id, "signing_secret": secret});
-    Ok((
-        StatusCode::CREATED,
-        Json(with_warnings(body, &input.events)),
-    ))
+    Ok((id, secret))
+}
+
+async fn event_types(_: Principal) -> Json<Listing<Value>> {
+    let types = samples::described().filter_map(|(kind, description)| {
+        let sample = Event {
+            id: Uuid::new_v4(),
+            kind: kind.to_owned(),
+            data: samples::sample(kind)?,
+            created_at: Utc::now(),
+            target_endpoint_id: None,
+            domain_id: None,
+            tags: serde_json::Map::new(),
+            actor: None,
+        };
+        Some(json!({"type": kind, "description": description, "sample": sample.payload()}))
+    });
+    Json(Listing::all(types.collect()))
 }
 
 async fn list(
@@ -307,7 +371,16 @@ async fn list(
     let mut tx = app.tenant(principal.tenant).await?;
     let rows: Vec<Endpoint> = query.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(page.finish(rows).map(Summary::from)))
+    let Listing { has_more, data, .. } = page.finish(rows);
+    let data = data
+        .into_iter()
+        .map(|row| Summary::new(&app, principal.tenant, row))
+        .collect::<anyhow::Result<_>>()?;
+    Ok(Json(Listing {
+        object: "list",
+        has_more,
+        data,
+    }))
 }
 
 async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
@@ -321,7 +394,7 @@ async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> R
     let previous = row
         .previous_secret_until
         .filter(|until| *until > Utc::now());
-    let mut body = serde_json::to_value(Summary::from(row))?;
+    let mut body = serde_json::to_value(Summary::new(&app, principal.tenant, row)?)?;
     body["object"] = "webhook".into();
     body["previous_secret_expires_at"] = json!(previous);
     if principal.role != Role::Viewer {
@@ -337,7 +410,7 @@ async fn update(
     Body(input): Body<Update>,
 ) -> Result<Json<Value>> {
     if let Some(endpoint) = &input.endpoint {
-        check_url(&app, endpoint)?;
+        check_url(&app, "endpoint", endpoint)?;
     }
     if let Some(events) = &input.events {
         check_filters(events)?;
@@ -348,44 +421,73 @@ async fn update(
     if let Some(tags) = &input.tags {
         check_tags(tags)?;
     }
+    let change = Change {
+        name: input.name.map(|name| name.trim().to_owned()),
+        url: input.endpoint,
+        events: input.events,
+        enabled: input.status.map(|status| status == Status::Enabled),
+        domain_ids: input.domain_ids,
+        tags: input.tags,
+        headers: input.headers.map(Headers::parse).transpose()?,
+    };
+    let saved = apply(&app, &principal, id, change).await?;
+    let body = json!({"object": "webhook", "id": id});
+    Ok(Json(with_warnings(body, &saved.events)))
+}
+
+pub async fn apply(app: &App, principal: &Principal, id: Uuid, change: Change) -> Result<Endpoint> {
     let mut tx = app.tenant(principal.tenant).await?;
-    if let Some(ids) = &input.domain_ids {
+    if let Some(ids) = &change.domain_ids {
         check_domains(&mut tx, ids).await?;
     }
     let old = find(&mut tx, id, true).await?;
-    let enabled = input
-        .status
-        .map_or(old.enabled, |status| status == Status::Enabled);
-    let events = input.events.unwrap_or(old.events.0);
-    sqlx::query(
+    let moved = change
+        .url
+        .as_deref()
+        .is_some_and(|url| origin(url) != origin(&old.url));
+    if moved && old.headers_cipher.is_some() && change.headers.is_none() {
+        return Err(ApiError::validation(
+            "This webhook has custom headers, and the new `endpoint` is on another server.",
+        )
+        .hint("Send `headers` again with the new URL, or `\"headers\": {}` to remove them. Flare does not pass stored values to a new server by itself."));
+    }
+    let headers = match &change.headers {
+        Some(headers) => headers.seal(app, principal.tenant, id)?,
+        None => old.headers_cipher,
+    };
+    let saved: Endpoint = sqlx::query_as(
         "update webhook_endpoints set name = $2, url = $3, events = $4, enabled = $5,
             disabled_reason = case when $5 then null else disabled_reason end,
             failing_since = case when url = $3 then failing_since end,
-            domain_ids = $6, tags = $7, updated_at = now()
-         where id = $1",
+            domain_ids = $6, tags = $7, headers_cipher = $8, updated_at = now()
+         where id = $1 returning *",
     )
     .bind(id)
-    .bind(input.name.as_deref().map_or(old.name.as_str(), str::trim))
-    .bind(input.endpoint.unwrap_or(old.url))
-    .bind(Jsonb(&events))
-    .bind(enabled)
-    .bind(input.domain_ids.unwrap_or(old.domain_ids))
-    .bind(Jsonb(input.tags.unwrap_or(old.tags.0)))
-    .execute(&mut *tx)
+    .bind(change.name.unwrap_or(old.name))
+    .bind(change.url.unwrap_or(old.url))
+    .bind(change.events.map_or(old.events, Jsonb))
+    .bind(change.enabled.unwrap_or(old.enabled))
+    .bind(change.domain_ids.unwrap_or(old.domain_ids))
+    .bind(change.tags.map_or(old.tags, Jsonb))
+    .bind(headers)
+    .fetch_one(&mut *tx)
     .await?;
-    if enabled {
+    if saved.enabled {
         resolve_alert(&mut tx, id).await?;
     }
-    audit::record(&mut tx, &principal, "webhook.updated", id).await?;
+    audit::record(&mut tx, principal, "webhook.updated", id).await?;
     tx.commit().await?;
     app.events_ready.notify_waiters();
-    let body = json!({"object": "webhook", "id": id});
-    Ok(Json(with_warnings(body, &events)))
+    Ok(saved)
 }
 
-async fn resolve_alert(tx: &mut Tx, id: Uuid) -> sqlx::Result<()> {
+fn origin(url: &str) -> Option<String> {
+    Some(Url::parse(url).ok()?.origin().ascii_serialization())
+}
+
+pub async fn resolve_alert(tx: &mut Tx, id: Uuid) -> sqlx::Result<()> {
     sqlx::query(
-        "update operation_alerts set resolved_at = now()
+        "update operation_alerts set resolved_at = now(), email_pending = false
          where resource_id = $1 and kind = 'webhook.disabled' and resolved_at is null",
     )
     .bind(id)
@@ -416,6 +518,20 @@ async fn remove(State(app): State<App>, principal: Principal, Id(id): Id) -> Res
 }
 
 async fn rotate(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
+    let (secret, until) = rotate_secret(&app, &principal, id).await?;
+    Ok(Json(json!({
+        "object": "webhook",
+        "id": id,
+        "signing_secret": secret,
+        "previous_secret_expires_at": until,
+    })))
+}
+
+pub async fn rotate_secret(
+    app: &App,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<(String, DateTime<Utc>)> {
     let secret = new_webhook_secret();
     let cipher = app
         .cipher
@@ -431,14 +547,9 @@ async fn rotate(State(app): State<App>, principal: Principal, Id(id): Id) -> Res
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(not_found)?;
-    audit::record(&mut tx, &principal, "webhook.secret_rotated", id).await?;
+    audit::record(&mut tx, principal, "webhook.secret_rotated", id).await?;
     tx.commit().await?;
-    Ok(Json(json!({
-        "object": "webhook",
-        "id": id,
-        "signing_secret": secret,
-        "previous_secret_expires_at": until,
-    })))
+    Ok((secret, until))
 }
 
 async fn test(
@@ -460,6 +571,7 @@ async fn test(
         target_endpoint_id: Some(id),
         domain_id: None,
         tags: serde_json::Map::new(),
+        actor: None,
     };
     let outcome = deliver::deliver_test(&app, principal.tenant, id, &event)
         .await?

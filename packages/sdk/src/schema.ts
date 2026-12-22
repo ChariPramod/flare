@@ -428,7 +428,7 @@ export interface paths {
         };
         /**
          * templates (read)
-         * @description Validated inputs may have additional semantic constraints documented in the resource guide.
+         * @description The templates people can pick, last changed first. An email that was written for one campaign only is not in the list: read it with its id.
          */
         get: operations["AudienceController_templates"];
         put?: never;
@@ -536,7 +536,7 @@ export interface paths {
         };
         /**
          * broadcast (read)
-         * @description Validated inputs may have additional semantic constraints documented in the resource guide.
+         * @description A campaign with its numbers. `follow_up` says which earlier campaign it follows, and is null when it follows none.
          */
         get: operations["AudienceController_broadcast"];
         put?: never;
@@ -7966,9 +7966,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
+                    "application/json": ({
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
+                        } | null;
+                    } & {
                         [key: string]: unknown;
-                    }[];
+                    })[];
                 };
             };
             /** @description Request failed */
@@ -8124,6 +8147,21 @@ export interface operations {
                     /** @enum {string|null} */
                     winner_metric?: "open" | "click" | null;
                     decide_after_seconds?: number | null;
+                    /**
+                     * @description Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.
+                     * @example {
+                     *       "source": "newsletter",
+                     *       "medium": "email",
+                     *       "campaign": "spring"
+                     *     }
+                     */
+                    utm?: {
+                        source?: string;
+                        medium?: string;
+                        campaign?: string;
+                        term?: string;
+                        content?: string;
+                    } | null;
                 };
             };
         };
@@ -8140,6 +8178,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
+                        } | null;
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -8273,7 +8334,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "audience_pending": false,
+                     *       "created_at": "2026-12-22T11:55:08.216346Z",
+                     *       "creation_hash": null,
+                     *       "creation_key": null,
+                     *       "decide_after_seconds": null,
+                     *       "decide_at": null,
+                     *       "design": null,
+                     *       "environment_id": "5aa3efa9-768c-44ae-8436-83e2bc85132e",
+                     *       "error": null,
+                     *       "finished_at": null,
+                     *       "follow_up": {
+                     *         "broadcast_id": "c1fd1a36-6a48-4193-810f-019309a414e4",
+                     *         "when": "not_clicked"
+                     *       },
+                     *       "id": "0e8541ea-f122-474c-99a1-51d0bf3bca92",
+                     *       "list_id": "00876375-51ed-4e16-b0f1-fbe3d80ce593",
+                     *       "name": "First (follow-up)",
+                     *       "next_dispatch_at": null,
+                     *       "org_id": "ce7ac8a0-f99a-4557-83de-c04407828adc",
+                     *       "preview_text": null,
+                     *       "rate_per_second": 50,
+                     *       "reply_to": [],
+                     *       "scheduled_at": null,
+                     *       "segment_id": null,
+                     *       "sender": "Acme <news@example.com>",
+                     *       "started_at": null,
+                     *       "stats": {
+                     *         "events": [],
+                     *         "messages": [],
+                     *         "recipients": []
+                     *       },
+                     *       "status": "draft",
+                     *       "template_id": "5456bf87-d5db-4a79-9e7f-322ff420d76d",
+                     *       "template_version": 1,
+                     *       "test_percent": null,
+                     *       "topic_id": null,
+                     *       "updated_at": "2026-12-22T11:55:08.216346Z",
+                     *       "utm": null,
+                     *       "variants": [],
+                     *       "winner": null,
+                     *       "winner_metric": null
+                     *     }
+                     */
                     "application/json": {
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
+                        } | null;
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -8433,6 +8562,21 @@ export interface operations {
                     decide_after_seconds?: number | null;
                     /** Format: date-time */
                     updated_at?: string;
+                    /**
+                     * @description Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.
+                     * @example {
+                     *       "source": "newsletter",
+                     *       "medium": "email",
+                     *       "campaign": "spring"
+                     *     }
+                     */
+                    utm?: {
+                        source?: string;
+                        medium?: string;
+                        campaign?: string;
+                        term?: string;
+                        content?: string;
+                    } | null;
                 };
             };
         };
@@ -8449,6 +8593,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description Campaign parameters added to every web link
+                         * @example {
+                         *       "source": "newsletter",
+                         *       "medium": "email",
+                         *       "campaign": "spring"
+                         *     }
+                         */
+                        utm?: {
+                            source?: string;
+                            medium?: string;
+                            campaign?: string;
+                            term?: string;
+                            content?: string;
+                        } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
+                        } | null;
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -9060,8 +9227,19 @@ export interface operations {
         };
         requestBody: {
             content: {
+                /**
+                 * @example {
+                 *       "scheduled_at": "2027-03-01T09:00:00Z",
+                 *       "allow_blocked": true
+                 *     }
+                 */
                 "application/json": {
                     scheduled_at?: string;
+                    /**
+                     * @description Schedule it even when the checks block it. A 409 `campaign_not_ready` lists them.
+                     * @default false
+                     */
+                    allow_blocked?: boolean;
                 };
             };
         };
@@ -9122,14 +9300,44 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Request failed */
+            /** @description The campaign is not ready: `checks` says what blocks it. Or its status does not allow scheduling. */
             409: {
                 headers: {
                     "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    /**
+                     * @example {
+                     *       "statusCode": 409,
+                     *       "name": "campaign_not_ready",
+                     *       "message": "This broadcast is not ready to send. Nobody would receive this broadcast.",
+                     *       "hint": "Fix the `checks`, or send `allow_blocked: true` to send it anyway.",
+                     *       "checks": [
+                     *         {
+                     *           "id": "empty_audience",
+                     *           "severity": "high",
+                     *           "title": "Nobody would receive this broadcast.",
+                     *           "detail": "Nobody would receive this broadcast.",
+                     *           "fix": "Add contacts to the segment or choose another one."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        statusCode: number;
+                        /** @enum {string} */
+                        name: "campaign_not_ready";
+                        message: string;
+                        hint: string;
+                        checks: {
+                            id: string;
+                            severity: string;
+                            title: string;
+                            detail: string;
+                            fix: string;
+                        }[];
+                    } | components["schemas"]["Error"];
                 };
             };
             /** @description Request failed */
@@ -10142,6 +10350,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        user?: {
+                            /** @description May open the staff console. It does not say that the person is signed in to it. */
+                            staff: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -17088,9 +17303,129 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "channels": {
+                     *         "email": [
+                     *           {
+                     *             "id": "smtp",
+                     *             "name": "Flare SMTP relay",
+                     *             "description": "All workflow email enters the Flare email pipeline."
+                     *           }
+                     *         ],
+                     *         "sms": [
+                     *           {
+                     *             "id": "twilio",
+                     *             "name": "Twilio",
+                     *             "credentials": [
+                     *               "accountSid",
+                     *               "token",
+                     *               "from"
+                     *             ],
+                     *             "optional": []
+                     *           },
+                     *           {
+                     *             "id": "plivo",
+                     *             "name": "Plivo",
+                     *             "credentials": [
+                     *               "accountSid",
+                     *               "token",
+                     *               "from"
+                     *             ],
+                     *             "optional": []
+                     *           }
+                     *         ],
+                     *         "push": [
+                     *           {
+                     *             "id": "apns",
+                     *             "name": "Apple Push",
+                     *             "credentials": [
+                     *               "privateKey",
+                     *               "keyId",
+                     *               "teamId",
+                     *               "bundleId"
+                     *             ],
+                     *             "optional": [
+                     *               "sandbox"
+                     *             ]
+                     *           }
+                     *         ],
+                     *         "chat": [
+                     *           {
+                     *             "id": "slack",
+                     *             "name": "Slack",
+                     *             "credentials": [],
+                     *             "optional": [
+                     *               "webhookUrl"
+                     *             ]
+                     *           },
+                     *           {
+                     *             "id": "discord",
+                     *             "name": "Discord",
+                     *             "credentials": [],
+                     *             "optional": [
+                     *               "webhookUrl"
+                     *             ]
+                     *           }
+                     *         ],
+                     *         "in_app": [
+                     *           {
+                     *             "id": "flare",
+                     *             "name": "Flare Inbox"
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
                     "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                        channels: {
+                            email: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            sms: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            push: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            chat: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            in_app: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                        };
+                    };
                 };
             };
             /** @description Request failed */
@@ -17220,9 +17555,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "c81d4e2e-bcf2-41e6-869b-7df92533d2db",
+                     *           "identifier": "twilio-main",
+                     *           "name": "Twilio",
+                     *           "provider": "twilio",
+                     *           "channel": "sms",
+                     *           "active": true,
+                     *           "is_primary": true,
+                     *           "priority": 0,
+                     *           "conditions": null,
+                     *           "credentials": [
+                     *             "accountSid",
+                     *             "token",
+                     *             "from"
+                     *           ],
+                     *           "created_at": "2026-12-22T08:40:07.753395Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                            identifier: string;
+                            name: string;
+                            provider: string;
+                            /** @enum {string} */
+                            channel: "email" | "sms" | "push" | "chat" | "in_app";
+                            active: boolean;
+                            is_primary: boolean;
+                            priority: number;
+                            conditions: {
+                                [key: string]: unknown;
+                            } | null;
+                            /** @description The names of the credentials that are set, never a value. `null` when Flare cannot read the stored credentials */
+                            credentials: string[] | null;
+                            /** Format: date-time */
+                            created_at: string;
+                        }[];
+                    };
                 };
             };
             /** @description Request failed */

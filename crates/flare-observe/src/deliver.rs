@@ -1,4 +1,4 @@
-use crate::{events::Event, fanout};
+use crate::{events::Event, fanout, headers::Headers};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
@@ -9,7 +9,7 @@ use flare_core::{
 use futures::future::join_all;
 use reqwest::{
     Method,
-    header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, USER_AGENT},
+    header::{CONTENT_TYPE, HeaderName, HeaderValue, USER_AGENT},
 };
 use serde_json::{Value, json};
 use std::{
@@ -41,11 +41,12 @@ struct Target {
     enabled: bool,
     secret_cipher: String,
     previous_secret_cipher: Option<String>,
+    headers_cipher: Option<String>,
 }
 
 async fn lock_target(tx: &mut Tx, id: Uuid) -> sqlx::Result<Option<Target>> {
     sqlx::query_as(
-        "select id, url, enabled, secret_cipher,
+        "select id, url, enabled, secret_cipher, headers_cipher,
             case when previous_secret_until > now() then previous_secret_cipher end as previous_secret_cipher
          from webhook_endpoints where id = $1 for no key update",
     )
@@ -366,7 +367,13 @@ fn request(app: &App, attempt: &Attempt) -> Result<SafeRequest> {
         .collect::<Result<Vec<_>>>()
         .context("the signing secret could not be read; rotate it")?
         .join(" ");
-    let mut headers = HeaderMap::new();
+    let mut headers = Headers::open(
+        app,
+        attempt.tenant,
+        attempt.target.id,
+        attempt.target.headers_cipher.as_deref(),
+    )?
+    .to_map()?;
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(USER_AGENT, HeaderValue::from_static("Flare-Webhooks/1"));
     for (name, value) in [
@@ -499,30 +506,33 @@ pub async fn finish(app: &App, attempt: &Attempt, outcome: &Outcome) -> sqlx::Re
 }
 
 pub async fn disable_if_failing(tx: &mut Tx, tenant: Tenant, id: Uuid) -> sqlx::Result<()> {
-    let reason: Option<String> = sqlx::query_scalar(
-        "update webhook_endpoints set enabled = false, failing_since = null, updated_at = now(),
+    let paused: Option<(String, DateTime<Utc>)> = sqlx::query_as(
+        "with failing as (select id, failing_since as since from webhook_endpoints
+            where id = $1 and enabled and failing_since <= now() - make_interval(days => $2) for update)
+         update webhook_endpoints e set enabled = false, failing_since = null, updated_at = now(),
             disabled_reason = format('Flare turned this webhook off because every delivery has failed since %s UTC.',
-                to_char(failing_since at time zone 'UTC', 'YYYY-MM-DD HH24:MI'))
-         where id = $1 and enabled and failing_since <= now() - make_interval(days => $2)
-         returning disabled_reason",
+                to_char(since at time zone 'UTC', 'YYYY-MM-DD HH24:MI'))
+         from failing where e.id = failing.id returning e.disabled_reason, since",
     )
     .bind(id)
     .bind(FAILING_DAYS)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some(reason) = reason else {
+    let Some((reason, since)) = paused else {
         return Ok(());
     };
     sqlx::query(
-        "insert into operation_alerts(org_id, environment_id, kind, resource_id, message)
-         values ($1, $2, 'webhook.disabled', $3, $4)",
+        "insert into operation_alerts(org_id, environment_id, kind, resource_id, message, details,
+            email_pending)
+         values ($1, $2, 'webhook.disabled', $3, $4, $5, true)",
     )
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
     .bind(id)
     .bind(format!(
-        "{reason} Fix the endpoint, enable the webhook, then replay what it missed."
+        "{reason} Fix the endpoint, then resume the webhook. It can send what it missed."
     ))
+    .bind(json!({"failing_since": since}))
     .execute(&mut **tx)
     .await?;
     let data = json!({"endpoint_id": id, "reason": reason});

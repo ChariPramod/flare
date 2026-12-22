@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use axum::{
-    Router,
+    Extension, Router,
     body::Body,
     extract::{DefaultBodyLimit, MatchedPath, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
@@ -13,6 +13,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use flare_core::{ApiError, App, auth, config::Config};
+use flare_identity::{
+    forwarding::{self, Forwarding},
+    transfers,
+};
 use futures::StreamExt;
 use std::{
     any::Any,
@@ -32,11 +36,18 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const SLOWEST_UPLOAD: u64 = 128 * 1024;
 const LARGEST_UPLOAD: u64 = 128 * 1024 * 1024;
 const PREFLIGHT_AGE: Duration = Duration::from_secs(600);
-const LONG_LIVED: &[&str] = &["/stream", "/test-inbox/wait"];
+const LONG_LIVED: &[&str] = &["/stream", "/inbox/stream", "/test-inbox/wait"];
 const MAX_REQUEST_ID: usize = 128;
+const QUIET: &[&str] = &[
+    "/livez",
+    "/readyz",
+    "/health",
+    "/ready",
+    "/internal/metrics",
+];
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
-fn authenticated() -> Router<App> {
+fn authenticated(config: &Config) -> Router<App> {
     flare_sending::router()
         .merge(flare_audience::router())
         .merge(flare_observe::router())
@@ -44,19 +55,19 @@ fn authenticated() -> Router<App> {
         .merge(flare_inbox::router())
         .merge(flare_identity::router())
         .merge(flare_operator::router())
-        .merge(flare_notify::router())
+        .merge(flare_notify::router(config))
 }
 
-fn public() -> Router<App> {
+fn public(app: &App) -> Router<App> {
     flare_delivery::public_router()
         .merge(flare_sending::public_router())
         .merge(flare_audience::public_router())
         .merge(flare_observe::public_router())
         .merge(flare_automation::public_router())
         .merge(flare_inbox::public_router())
-        .merge(flare_identity::public_router())
-        .merge(flare_operator::public_router())
-        .merge(flare_notify::public_router())
+        .merge(flare_identity::public_router(app))
+        .merge(flare_operator::public_router(app))
+        .merge(flare_notify::public_router(&app.config))
 }
 
 pub fn guarded(router: Router<App>, stop: &CancellationToken) -> Router<App> {
@@ -73,18 +84,27 @@ pub fn router(app: App, stop: CancellationToken) -> Result<Router> {
         .map(|upstream| Proxy::new(upstream, app.config.trust_forwarded_for))
         .transpose()?
         .map(Arc::new);
-    let api = guarded(authenticated(), &stop)
+    let forwarding = Forwarding::new(app.clone())?;
+    let api = guarded(authenticated(&app.config), &stop)
         .layer(from_fn_with_state(app.clone(), auth::middleware))
         .layer(from_fn_with_state(app.clone(), flare_observe::log_requests));
-    Ok(api
-        .merge(guarded(public(), &stop))
-        .merge(health::router())
+    let replay = flare_observe::Replay(api.clone().with_state(app.clone()));
+    let api = api.layer(Extension(replay));
+    let public = guarded(public(&app), &stop)
+        .layer(from_fn_with_state(app.clone(), flare_observe::log_requests));
+    let signed = api
+        .merge(public)
+        .layer(from_fn_with_state(forwarding, forwarding::middleware));
+    Ok(signed
+        .merge(health::router("api"))
         .merge(reference::router())
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(app.config.body_limit_bytes))
         .layer(CompressionLayer::new())
         .layer(cors(&app.config)?)
         .fallback(move |request: Request| unmatched(proxy.clone(), request))
+        .layer(from_fn_with_state(app.clone(), transfers::cors))
+        .layer(from_fn(flare_notify::inbox_cors))
         .layer(CatchPanicLayer::custom(panicked))
         .layer(from_fn(traced))
         .with_state(app))
@@ -92,7 +112,7 @@ pub fn router(app: App, stop: CancellationToken) -> Result<Router> {
 
 pub fn monitoring(app: App, stop: CancellationToken) -> Router {
     guarded(
-        health::router().merge(flare_observe::public_router()),
+        health::router("worker").merge(flare_observe::worker_router()),
         &stop,
     )
     .method_not_allowed_fallback(method_not_allowed)
@@ -121,6 +141,7 @@ fn cors(config: &Config) -> Result<CorsLayer> {
         .expose_headers([
             REQUEST_ID,
             header::RETRY_AFTER,
+            header::CONTENT_DISPOSITION,
             HeaderName::from_static("ratelimit-limit"),
             HeaderName::from_static("ratelimit-remaining"),
             HeaderName::from_static("ratelimit-reset"),
@@ -225,7 +246,7 @@ async fn traced(mut request: Request, next: Next) -> Response {
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str)
         .to_owned();
-    let quiet = matches!(route.as_str(), "/livez" | "/readyz" | "/metrics");
+    let quiet = QUIET.contains(&route.as_str());
     let own_id = given.is_some().then_some(log_id.as_str());
     let span =
         tracing::info_span!("request", id, log_id = own_id, method = %request.method(), route);

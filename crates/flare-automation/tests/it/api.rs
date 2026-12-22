@@ -321,6 +321,24 @@ async fn enabling_needs_a_verified_sender_outside_capture_mode() {
 }
 
 #[tokio::test]
+async fn a_run_names_its_contact_and_steps() {
+    let app = Fixture::new().await;
+    let mut pause = delay("pause", "1 day");
+    pause["name"] = json!("Let them settle in");
+    let automation = app.simple(vec![trigger("user.created"), pause]).await;
+    app.send("user.created", "ada@example.org", json!({})).await;
+    app.settle().await;
+    let listed = app.runs(automation).await.remove(0);
+    assert_eq!(listed["contact"]["email"], "ada@example.org");
+    let run = app
+        .get(&format!("/automations/{automation}/runs/{}", id(&listed)))
+        .await;
+    assert_eq!(run["contact"], listed["contact"]);
+    assert_eq!(run["steps"][0].get("name"), None);
+    assert_eq!(run["steps"][1]["name"], "Let them settle in");
+}
+
+#[tokio::test]
 async fn another_tenant_sees_nothing() {
     let app = Fixture::new().await;
     let automation = app
@@ -387,4 +405,67 @@ async fn another_tenant_sees_nothing() {
     .expect(202);
     app.settle().await;
     assert_eq!(app.runs(automation).await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_list_of_runs_says_where_each_one_is() {
+    let app = Fixture::new().await;
+    let automation = app
+        .simple(vec![trigger("go"), delay("pause", "1 day"), email("hello")])
+        .await;
+    for address in ["ada@example.org", "bob_1@example.org", "bobx1@example.org"] {
+        app.send("go", address, json!({})).await;
+    }
+    app.settle().await;
+    sqlx::query("update automation_runs set error = 'The daily limit is reached.' where contact_id = (select id from contacts where email = 'ada@example.org')")
+        .execute(&app.app.db)
+        .await
+        .unwrap();
+    let runs = format!("/automations/{automation}/runs");
+    let found = async |query: &str| {
+        let listed = app.get(&format!("{runs}?{query}")).await;
+        listed["data"].as_array().unwrap().clone()
+    };
+    let ada = found("q=%20ADA@").await;
+    assert_eq!(ada.len(), 1);
+    assert_eq!(
+        (&ada[0]["current_step"], &ada[0]["error"]),
+        (&json!("pause"), &json!("The daily limit is reached."))
+    );
+    let one = app
+        .get(&format!("{runs}/{}", ada[0]["id"].as_str().unwrap()))
+        .await;
+    assert!(ada[0]["next_step_at"].is_string());
+    for (name, value) in ada[0].as_object().unwrap() {
+        assert_eq!(&one[name], value, "{name}");
+    }
+    assert_eq!(found("q=bob_1").await.len(), 1);
+    assert_eq!(found("q=example.org&limit=2").await.len(), 2);
+    assert_eq!(found("q=").await.len(), 3);
+    assert_eq!(found("q=nobody").await, Vec::<Value>::new());
+
+    app.rewind("2 days").await;
+    app.settle().await;
+    let done = found("q=bob_1&status=completed").await;
+    assert_eq!(done.len(), 1);
+    for name in ["current_step", "next_step_at", "error"] {
+        assert_eq!(done[0][name], Value::Null, "{name}");
+    }
+    assert_eq!(found("q=bob_1&status=running").await.len(), 0);
+    let wrong = format!("{runs}?q=ada&limit=0");
+    app.request("GET", &wrong, Value::Null).await.expect(422);
+    let (_, foreign) = app
+        .create_key(app.production_tenant(), "full_access", None)
+        .await;
+    let bearer = format!("Bearer {foreign}");
+    let path = format!("{runs}?q=ada");
+    app.call_with(
+        &app.router,
+        "GET",
+        &path,
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await
+    .expect(404);
 }

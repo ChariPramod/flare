@@ -15,15 +15,15 @@ const MAX_DESTINATIONS: usize = 10;
 const MAX_PATTERN: usize = 320;
 
 #[derive(Debug, sqlx::FromRow)]
-struct Rule {
+pub struct Rule {
     id: Uuid,
-    domain: String,
-    recipient: Option<String>,
-    sender: Option<String>,
+    pub domain: String,
+    pub recipient: Option<String>,
+    pub sender: Option<String>,
     destinations: Option<Value>,
     webhook_id: Option<Uuid>,
     inbox_id: Option<Uuid>,
-    enabled: bool,
+    pub enabled: bool,
     created_at: DateTime<Utc>,
 }
 
@@ -36,10 +36,10 @@ const RULES: &str = "select r.*, d.name as domain from (
     ) r join domains d on d.id = r.domain_id where true";
 
 #[derive(Debug, Deserialize)]
-struct Forward {
-    from: String,
+pub struct Forward {
+    pub from: String,
     #[serde(default, deserialize_with = "addresses")]
-    to: Option<Vec<String>>,
+    pub to: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,7 +60,7 @@ pub struct Update {
     enabled: bool,
 }
 
-enum Target {
+pub enum Target {
     Forward {
         sender: String,
         destinations: Vec<String>,
@@ -70,14 +70,21 @@ enum Target {
 }
 
 impl Rule {
-    fn view(self) -> Value {
+    pub fn pattern(&self) -> String {
+        self.recipient
+            .clone()
+            .unwrap_or_else(|| format!("*@{}", self.domain))
+    }
+
+    pub fn view(self) -> Value {
+        let recipient = self.pattern();
         let forward = self
             .sender
             .map(|sender| json!({"from": sender, "to": self.destinations}));
         json!({
             "object": "receiving_rule",
             "id": self.id,
-            "recipient": self.recipient.unwrap_or_else(|| format!("*@{}", self.domain)),
+            "recipient": recipient,
             "forward": forward,
             "webhook_id": self.webhook_id,
             "inbox_id": self.inbox_id,
@@ -106,7 +113,7 @@ fn pattern(value: &str) -> Result<(String, String)> {
     Ok((value.clone(), domain.to_owned()))
 }
 
-async fn check_forward(
+pub async fn check_forward(
     tx: &mut Tx,
     principal: &Principal,
     receiving_domain: &str,
@@ -151,7 +158,7 @@ async fn check_forward(
     })
 }
 
-async fn find(tx: &mut Tx, principal: &Principal, id: Uuid) -> Result<Rule> {
+pub async fn find(tx: &mut Tx, principal: &Principal, id: Uuid) -> Result<Rule> {
     let mut query = QueryBuilder::new(RULES);
     query.push(" and r.id = ").push_bind(id);
     if let Some(domain_id) = principal.domain_id {
@@ -212,7 +219,7 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(rule.view())))
 }
 
-async fn receiving_domain(tx: &mut Tx, principal: &Principal, name: &str) -> Result<Uuid> {
+pub async fn receiving_domain(tx: &mut Tx, principal: &Principal, name: &str) -> Result<Uuid> {
     let id: Option<Uuid> = sqlx::query_scalar(
         "select id from domains where name = $1 and receiving and ($2::uuid is null or id = $2)",
     )
@@ -241,7 +248,7 @@ async fn receiving_domain(tx: &mut Tx, principal: &Principal, name: &str) -> Res
     Ok(id)
 }
 
-async fn insert(
+pub async fn insert(
     tx: &mut Tx,
     principal: &Principal,
     domain_id: Uuid,
@@ -345,7 +352,7 @@ pub async fn remove(
     ))
 }
 
-async fn audit(tx: &mut Tx, principal: &Principal, action: &str, id: Uuid) -> sqlx::Result<()> {
+pub async fn audit(tx: &mut Tx, principal: &Principal, action: &str, id: Uuid) -> sqlx::Result<()> {
     sqlx::query(
         "insert into audit_logs(org_id, environment_id, actor_id, action, resource_id)
          values ($1, $2, $3, $4, $5)",

@@ -1,6 +1,11 @@
 use super::{Plan, Target, rows::Row};
 use crate::contacts;
-use flare_core::{Tenant, db::Tx};
+use flare_core::{
+    App, Tenant,
+    consent::{self, Source},
+    db::Tx,
+    opt_outs,
+};
 use serde_json::Value;
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -15,19 +20,22 @@ pub struct Counts {
 }
 
 pub async fn store(
+    app: &App,
     tx: &mut Tx,
     tenant: Tenant,
     plan: &Plan,
     rows: &[(String, Row)],
 ) -> sqlx::Result<Counts> {
+    consent::given_by(tx, Source::Import).await?;
     let mut counts = Counts::default();
     for batch in rows.chunks(BATCH) {
-        store_batch(tx, tenant, plan, batch, &mut counts).await?;
+        store_batch(app, tx, tenant, plan, batch, &mut counts).await?;
     }
     Ok(counts)
 }
 
 async fn store_batch(
+    app: &App,
     tx: &mut Tx,
     tenant: Tenant,
     plan: &Plan,
@@ -35,7 +43,6 @@ async fn store_batch(
     counts: &mut Counts,
 ) -> sqlx::Result<()> {
     let emails: Vec<&str> = batch.iter().map(|(email, _)| email.as_str()).collect();
-    let unsubscribed: Vec<bool> = batch.iter().map(|(_, row)| row.unsubscribed).collect();
     let column = |pick: fn(&Row) -> &Option<String>| -> Vec<&str> {
         batch
             .iter()
@@ -46,14 +53,22 @@ async fn store_batch(
         .iter()
         .map(|(_, row)| Value::Object(row.properties.clone()))
         .collect();
-    let deleted: HashSet<Uuid> = sqlx::query_scalar(
-        "select id from contacts where email = any($1) and deleted_at is not null order by email for update",
+    let known: Vec<(Uuid, bool)> = sqlx::query_as(
+        "select id, deleted_at is not null from contacts where email = any($1) order by email for update",
     )
     .bind(&emails)
     .fetch_all(&mut **tx)
-    .await?
-    .into_iter()
-    .collect();
+    .await?;
+    let deleted: HashSet<Uuid> = known
+        .into_iter()
+        .filter_map(|(id, deleted)| deleted.then_some(id))
+        .collect();
+    let opted_out = opt_outs::remembered(app, tx, tenant, &emails).await?;
+    let unsubscribed: Vec<bool> = batch
+        .iter()
+        .zip(opted_out)
+        .map(|((_, row), opted_out)| row.unsubscribed || opted_out)
+        .collect();
     let saved: Vec<(Uuid, bool)> = sqlx::query_as(
         "insert into contacts as c (org_id, environment_id, email, first_name, last_name, unsubscribed, properties)
          select $1, $2, r.email, r.first_name, r.last_name, r.unsubscribed, jsonb_strip_nulls(r.properties)

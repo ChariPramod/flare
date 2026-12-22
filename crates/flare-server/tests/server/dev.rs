@@ -36,7 +36,7 @@ async fn seeding_twice_keeps_one_working_key() {
     let mut secrets = Secrets::load(&directory).unwrap();
     assert!(seed(&test.app, &mut secrets).await.unwrap());
     assert!(!seed(&test.app, &mut secrets).await.unwrap());
-    let known = authenticate_token(&test.app, &secrets.api_key, &Default::default())
+    let known = authenticate_token(&test.app, &secrets.api_key, &Default::default(), None)
         .await
         .unwrap();
     assert!(known.principal.can_manage_keys);

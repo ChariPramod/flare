@@ -362,7 +362,7 @@ async fn bring_in(
         None => None,
     };
     plan.segments = list.iter().map(|(id, _)| *id).collect();
-    let counts = store(&mut tx, principal.tenant, &plan, &contacts).await?;
+    let counts = store(app, &mut tx, principal.tenant, &plan, &contacts).await?;
     keep_opt_outs(&mut tx, principal.tenant, &opt_outs).await?;
     tx.commit().await?;
     let (list_id, list_name) = list.unzip();

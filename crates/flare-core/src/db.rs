@@ -1,4 +1,4 @@
-use crate::{auth::Tenant, crypto::sha256_hex};
+use crate::{auth::Tenant, cause, crypto::sha256_hex};
 use anyhow::{Context, Result, ensure};
 use include_dir::{Dir, include_dir};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction, postgres::PgPoolOptions};
@@ -189,10 +189,12 @@ pub async fn enter_tenant(tx: &mut Tx, tenant: Tenant) -> sqlx::Result<()> {
         .execute(&mut **tx)
         .await?;
     sqlx::query(
-        "select set_config('flare.org_id', $1, true), set_config('flare.environment_id', $2, true)",
+        "select set_config('flare.org_id', $1, true), set_config('flare.environment_id', $2, true),
+            set_config('flare.actor', $3, true)",
     )
     .bind(tenant.org_id.to_string())
     .bind(tenant.environment_id.to_string())
+    .bind(cause::current())
     .execute(&mut **tx)
     .await?;
     Ok(())

@@ -5,6 +5,7 @@ use bytes::Bytes;
 use flare_core::{
     ApiError, App, Result,
     auth::{Authenticated, authenticate_token},
+    cause::{self, caused_by},
 };
 use flare_delivery::Submission;
 use flare_mail::{
@@ -13,7 +14,7 @@ use flare_mail::{
 };
 use mail_parser::{AddressList, Header, HeaderForm, Message, MessageParser, PartKind, PartRole};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::{collections::HashSet, net::IpAddr};
 
 const IDEMPOTENCY_HEADER: &str = "resend-idempotency-key";
 const USERNAMES: &[&str] = &["resend", "flare"];
@@ -49,19 +50,33 @@ impl SubmissionHandler {
         Self { app }
     }
 
-    async fn authorize(&self, key: &str) -> Result<Authenticated> {
+    async fn authorize(&self, key: &str, address: IpAddr) -> Result<Authenticated> {
         if !key.starts_with("fl_") {
             return Err(refused("The password must be a Flare API key."));
         }
-        authenticate_token(&self.app, key, &HeaderMap::new()).await
+        authenticate_token(
+            &self.app,
+            key,
+            &HeaderMap::new(),
+            Some(address.to_canonical()),
+        )
+        .await
     }
 
-    async fn accept(&self, key: &str, from: &str, to: &[String], raw: &[u8]) -> Result<String> {
+    async fn accept(
+        &self,
+        key: &str,
+        peer: IpAddr,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+    ) -> Result<String> {
         let Authenticated {
             principal,
             rate_limit,
             rate_burst,
-        } = self.authorize(key).await?;
+            ..
+        } = self.authorize(key, peer).await?;
         let decision = self
             .app
             .limiter
@@ -82,7 +97,11 @@ impl SubmissionHandler {
             idempotency_key,
             ..Submission::default()
         };
-        let outcome = flare_delivery::submit(&self.app, &principal, requests, submission).await?;
+        let outcome = caused_by(
+            cause::of(&principal),
+            flare_delivery::submit(&self.app, &principal, requests, submission),
+        )
+        .await?;
         let ids: Vec<String> = outcome
             .data
             .iter()
@@ -96,11 +115,16 @@ impl SubmissionHandler {
 impl Handler for SubmissionHandler {
     type Account = Account;
 
-    async fn sign_in(&self, user: &str, password: &str) -> Result<Option<Account>, Reply> {
+    async fn sign_in(
+        &self,
+        user: &str,
+        password: &str,
+        peer: IpAddr,
+    ) -> Result<Option<Account>, Reply> {
         if !USERNAMES.contains(&user) {
             return Ok(None);
         }
-        match self.authorize(password).await {
+        match self.authorize(password, peer).await {
             Ok(_) => Ok(Some(Account {
                 key: password.to_owned(),
             })),
@@ -132,7 +156,10 @@ impl Handler for SubmissionHandler {
         raw: Bytes,
     ) -> Result<String, Reply> {
         let accepted = match &session.account {
-            Some(account) => self.accept(&account.key, from, to, &raw).await,
+            Some(account) => {
+                self.accept(&account.key, session.peer.ip(), from, to, &raw)
+                    .await
+            }
             None => Err(refused("Authenticate before sending.")),
         };
         accepted.map_err(reply)

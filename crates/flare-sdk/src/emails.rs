@@ -1,9 +1,11 @@
 use crate::{
     client::Flare,
     error::Result,
-    page::{Created, List, Page},
+    page::{Created, ExportFormat, List, Page},
+    path::segment,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use reqwest::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -263,6 +265,102 @@ pub struct EmailDetails {
     pub created_at: String,
 }
 
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct EmailFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_after: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_before: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Selection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filter: Option<EmailFilter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    dry_run: bool,
+}
+
+impl Selection {
+    pub fn ids<T: Into<String>>(ids: impl IntoIterator<Item = T>) -> Self {
+        Self {
+            ids: Some(ids.into_iter().map(Into::into).collect()),
+            ..Self::default()
+        }
+    }
+
+    pub fn matching(filter: EmailFilter) -> Self {
+        Self {
+            filter: Some(filter),
+            ..Self::default()
+        }
+    }
+
+    pub fn limit(mut self, limit: u32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    pub fn after(mut self, id: impl Into<String>) -> Self {
+        self.after = Some(id.into());
+        self
+    }
+
+    fn dry(mut self) -> Self {
+        self.dry_run = true;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Refusal {
+    pub name: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Canceled {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Refusal>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Resent {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Refusal>,
+}
+
+#[derive(Deserialize)]
+struct Matched {
+    matched: u64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct StoredAttachment {
     pub id: String,
@@ -316,7 +414,7 @@ impl Emails<'_> {
     }
 
     pub async fn get(&self, id: &str) -> Result<EmailDetails> {
-        self.0.get(format!("/emails/{id}")).send().await
+        self.0.get(format!("/emails/{}", segment(id)?)).send().await
     }
 
     pub async fn list(&self, list: List) -> Result<Page<EmailDetails>> {
@@ -325,27 +423,88 @@ impl Emails<'_> {
 
     pub async fn reschedule(&self, id: &str, when: &str) -> Result<Created> {
         self.0
-            .patch(format!("/emails/{id}"))
+            .patch(format!("/emails/{}", segment(id)?))
             .json(&json!({"scheduled_at": when}))?
             .send()
             .await
     }
 
     pub async fn cancel(&self, id: &str) -> Result<Created> {
-        self.0.post(format!("/emails/{id}/cancel")).send().await
+        self.0
+            .post(format!("/emails/{}/cancel", segment(id)?))
+            .send()
+            .await
+    }
+
+    pub async fn resend(&self, id: &str, to: &[&str]) -> Result<SentEmail> {
+        let body = if to.is_empty() {
+            json!({})
+        } else {
+            json!({"to": to})
+        };
+        self.0
+            .post(format!("/emails/{}/resend", segment(id)?))
+            .json(&body)?
+            .idempotency_key(None)
+            .send()
+            .await
+    }
+
+    pub async fn cancel_many(&self, selection: Selection) -> Result<Page<Canceled>> {
+        self.0.post("/emails/cancel").json(&selection)?.send().await
+    }
+
+    pub async fn count_cancelable(&self, selection: Selection) -> Result<u64> {
+        self.count("/emails/cancel", selection).await
+    }
+
+    pub async fn resend_many(
+        &self,
+        selection: Selection,
+        idempotency_key: Option<String>,
+    ) -> Result<Page<Resent>> {
+        self.0
+            .post("/emails/resend")
+            .json(&selection)?
+            .idempotency_key(idempotency_key)
+            .send()
+            .await
+    }
+
+    pub async fn count_resendable(&self, selection: Selection) -> Result<u64> {
+        self.count("/emails/resend", selection).await
+    }
+
+    async fn count(&self, path: &str, selection: Selection) -> Result<u64> {
+        let request = self.0.post(path).json(&selection.dry())?;
+        let answer: Matched = request.send().await?;
+        Ok(answer.matched)
+    }
+
+    pub async fn export(&self, format: ExportFormat, filter: &EmailFilter) -> Result<Response> {
+        self.0
+            .get("/emails/export")
+            .query(&format.parameter())?
+            .query(filter)?
+            .timeout(None)
+            .response()
+            .await
     }
 
     pub async fn attachments(&self, id: &str, list: List) -> Result<Page<StoredAttachment>> {
         self.0
-            .get(format!("/emails/{id}/attachments"))
+            .get(format!("/emails/{}/attachments", segment(id)?))
             .query(&list)?
             .send()
             .await
     }
 
     pub async fn timeline(&self, id: &str) -> Result<Vec<TimelineEntry>> {
-        let timeline: Page<TimelineEntry> =
-            self.0.get(format!("/emails/{id}/timeline")).send().await?;
+        let timeline: Page<TimelineEntry> = self
+            .0
+            .get(format!("/emails/{}/timeline", segment(id)?))
+            .send()
+            .await?;
         Ok(timeline.data)
     }
 }

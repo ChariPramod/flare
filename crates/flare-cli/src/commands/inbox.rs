@@ -2,7 +2,7 @@ use super::{Paging, list, post};
 use crate::output::{Output, clean, line, listing, text, time};
 use anyhow::Result;
 use clap::{Args, Subcommand};
-use flare_sdk::{Flare, WaitFor};
+use flare_sdk::{Flare, WaitFor, segment};
 use serde_json::{Value, json};
 use std::{
     process::{Command, Stdio},
@@ -86,7 +86,7 @@ pub async fn run(flare: &Flare, output: Output, command: TestInbox) -> Result<()
         }
         TestInbox::Open { id } => {
             let options = json!({"expires_in": "1 hour"});
-            let shared = post(flare, format!("/emails/{id}/share"), &options).await?;
+            let shared = post(flare, format!("/emails/{}/share", segment(&id)?), &options).await?;
             output.show(&shared, |shared| clean(&text(&shared["url"])));
             let url = shared["url"].as_str().unwrap_or_default();
             let web = url.starts_with("http://") || url.starts_with("https://");

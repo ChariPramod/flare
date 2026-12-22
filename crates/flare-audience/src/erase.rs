@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, State},
     routing::post,
 };
-use flare_core::{ApiError, App, Principal, Result, db::Tx};
+use flare_core::{ApiError, App, Principal, Result, db::Tx, opt_outs};
 use flare_delivery::{purge, submit::change_schedule};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -20,6 +20,7 @@ struct Person {
     id: Uuid,
     addresses: Vec<String>,
     active: bool,
+    opted_out: bool,
 }
 
 impl Person {
@@ -28,8 +29,8 @@ impl Person {
             Reference::Id(id) => (Some(id), None),
             Reference::Email(email) => (None, Some(email)),
         };
-        let found: Option<(Uuid, String, bool)> = sqlx::query_as(
-            "select id, email, deleted_at is null from contacts
+        let found: Option<(Uuid, String, bool, bool)> = sqlx::query_as(
+            "select id, email, deleted_at is null, unsubscribed from contacts
              where (id = $1 or email = $2) and email <> 'erased-' || id || '@' || $3 for update",
         )
         .bind(id)
@@ -37,7 +38,7 @@ impl Person {
         .bind(DOMAIN)
         .fetch_optional(&mut **tx)
         .await?;
-        let (id, email, active) = found.ok_or_else(|| ApiError::not_found("Contact"))?;
+        let (id, email, active, opted_out) = found.ok_or_else(|| ApiError::not_found("Contact"))?;
         let addresses = sqlx::query_scalar(
             "select $2 union select r.address from messages m
              join message_recipients r on r.org_id = m.org_id and r.environment_id = m.environment_id and r.message_id = m.id
@@ -51,6 +52,7 @@ impl Person {
             id,
             addresses,
             active,
+            opted_out,
         })
     }
 
@@ -321,7 +323,11 @@ async fn erase(
         return Err(busy(blocking));
     }
     let ids: Vec<Uuid> = emails.iter().map(|email| email.id).collect();
-    let kept = kept(&mut tx, &person).await?;
+    let mut kept = kept(&mut tx, &person).await?;
+    kept["opt_out"] = person.opted_out.into();
+    if person.opted_out {
+        opt_outs::remember(&app, &mut tx, principal.tenant, &person.addresses).await?;
+    }
     scrub_emails(&mut tx, &person, &ids).await?;
     let webhook_events = scrub_webhooks(&mut tx, &person, &ids).await?;
     let request_logs = scrub_logs(&mut tx, &person).await?;

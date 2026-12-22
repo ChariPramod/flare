@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::Result;
 use chrono::Utc;
-use flare_core::{App, db::Tx};
+use flare_core::{App, counters::PROVIDER_ATTEMPTS, db::Tx};
 use flare_mail::{
     bounce::classify,
     smtp::{Exchange, RecipientResult, Verdict},
@@ -167,6 +167,7 @@ impl Outcome {
         report: &Report,
         settle: Option<Duration>,
     ) -> Result<()> {
+        PROVIDER_ATTEMPTS.add(&group.instance.identity.id, self.status);
         let mut result = Ok(Settled::Waiting);
         for pause in SAVE_RETRIES {
             sleep(Duration::from_secs(pause)).await;
