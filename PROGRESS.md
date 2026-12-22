@@ -9,7 +9,8 @@ Updated: 2026-12-22, America/Chicago.
 - The tests of the old services were moved to the Rust server first. They found six mistakes in it, which are fixed.
 - **Upgrade:** follow [Upgrade from the TypeScript version](docs/operations/deployment.md#upgrade-from-the-typescript-version). Novu's history is not carried over.
 - **Local verification:** 1,043 Rust tests, clippy and fmt pass on all 14 crates; 869 other unit tests and 284 browser tests pass, with 2 screenshot comparisons skipped outside Linux. A copy of a local installation was upgraded and 160 addresses were read on the old and the new server: no data was lost. Migrate, seed and a full demo work on an empty database.
-- **Not verified:** an upgrade of a real production installation, the backup tool on real volumes, real mailboxes, SES, SNS and Postal accounts, real DNS checks, a real single sign-on provider, and real SMS, push and chat providers.
+- **CI on the Docker images:** 11 acceptance steps, 10 live browser tests, and an encrypted backup with an isolated restore pass.
+- **Not verified:** an upgrade of a real production installation, real mailboxes, SES, SNS and Postal accounts, real DNS checks, a real single sign-on provider, and real SMS, push and chat providers.
 - **Next:** review and merge pull requests 7 to 12 in order.
 
 ## Previous work — dashboard pages for the new backend
