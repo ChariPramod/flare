@@ -137,6 +137,7 @@ async fn calls(app: &Fixture) -> Vec<Call> {
         call("POST", "/v1/integrations", twilio),
         call("POST", "/v1/publish", json!({"workflows": ["welcome"]})),
         call("GET", "/subscribers", Value::Null),
+        call("GET", "/workflow-topics", Value::Null),
         call("GET", "/v1/workflows", Value::Null),
         call("GET", "/v1/activity", Value::Null),
         call(
@@ -226,6 +227,7 @@ async fn outsiders_change_nothing(app: &Fixture, foreign: &str) {
     assert_eq!(canceled.expect(200)["canceled"], 0);
     for path in [
         "/subscribers",
+        "/workflow-topics",
         "/v1/workflows",
         "/v1/activity",
         "/v1/subscribers",

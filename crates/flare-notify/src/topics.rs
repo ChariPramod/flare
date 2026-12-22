@@ -18,10 +18,12 @@ use flare_core::{
     db::Tx,
     extract::parse_value,
     idempotency::{self, Request},
+    input::included,
+    page::PageQuery,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{QueryBuilder, types::Json as Stored};
+use sqlx::{Postgres, QueryBuilder, types::Json as Stored};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -29,6 +31,7 @@ const MAX_ROWS: usize = 500;
 
 pub fn router() -> Router<App> {
     Router::new()
+        .route("/workflow-topics", get(all))
         .route("/workflow-topics/{key}", patch(rename).delete(remove))
         .route("/topics/{key}/subscribers", get(members))
         .route("/topics/{key}/subscribers/batch", post(batch))
@@ -63,6 +66,82 @@ pub async fn find(tx: &mut Tx, key: &str) -> Result<Topic> {
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(missing)
+}
+
+#[derive(Deserialize)]
+struct Wanted {
+    search: Option<String>,
+    include: Option<String>,
+    limit: Option<i64>,
+    after: Option<Uuid>,
+    before: Option<Uuid>,
+}
+
+impl Wanted {
+    fn query(&self, columns: &str) -> QueryBuilder<Postgres> {
+        let mut query = QueryBuilder::new("select ");
+        query.push(columns).push(" from topics where true");
+        let search = self.search.as_deref().map(str::trim).unwrap_or_default();
+        if !search.is_empty() {
+            query.push(" and concat_ws(E'\\n', topics.key, topics.name) ilike ");
+            query.push_bind(list::pattern(search));
+        }
+        query
+    }
+}
+
+#[derive(Serialize)]
+struct Found {
+    #[serde(flatten)]
+    listing: Listing<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<i64>,
+}
+
+async fn people_in(tx: &mut Tx, topics: &[Uuid]) -> sqlx::Result<HashMap<Uuid, i64>> {
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "select topic_id, count(distinct subscriber_id) from topic_subscriptions
+         where topic_id = any($1) group by topic_id",
+    )
+    .bind(topics)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+async fn all(
+    State(app): State<App>,
+    principal: Principal,
+    Params(wanted): Params<Wanted>,
+) -> Result<Json<Found>> {
+    list::check_search(wanted.search.as_deref())?;
+    let with_total = !included(wanted.include.as_deref(), &["total"])?.is_empty();
+    let page = Page::try_from(PageQuery {
+        limit: wanted.limit,
+        after: wanted.after,
+        before: wanted.before,
+    })?;
+    let mut tx = app.tenant(principal.tenant).await?;
+    let mut query = wanted.query("topics.id, topics.key, topics.name, topics.created_at");
+    page.push(&mut query, "topics");
+    let topics: Vec<Topic> = query.build_query_as().fetch_all(&mut *tx).await?;
+    let topics = page.finish(topics);
+    let ids: Vec<Uuid> = topics.data.iter().map(|topic| topic.id).collect();
+    let people = people_in(&mut tx, &ids).await?;
+    let total = match with_total {
+        true => {
+            let mut query = wanted.query("count(*)");
+            Some(query.build_query_scalar().fetch_one(&mut *tx).await?)
+        }
+        false => None,
+    };
+    tx.commit().await?;
+    let listing = topics.map(|topic| {
+        let mut body = topic.describe();
+        body["subscribers"] = json!(people.get(&topic.id).copied().unwrap_or(0));
+        body
+    });
+    Ok(Json(Found { listing, total }))
 }
 
 #[derive(sqlx::FromRow)]

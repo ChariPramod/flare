@@ -1,3 +1,4 @@
+use crate::{ApiError, Result as Answer};
 use chrono::Duration;
 use serde::{Deserialize, Deserializer};
 
@@ -15,6 +16,22 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+pub fn included<'a>(value: Option<&'a str>, known: &[&str]) -> Answer<Vec<&'a str>> {
+    let names: Vec<&str> = value
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    match names.iter().find(|name| !known.contains(name)) {
+        None => Ok(names),
+        Some(name) => Err(ApiError::validation(format!(
+            "The `include` does not know {name:?}. It can hold: {}.",
+            known.join(", ")
+        ))),
+    }
 }
 
 pub fn duration(value: &str) -> Option<Duration> {

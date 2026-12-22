@@ -74,6 +74,9 @@ impl Actors {
                 let (id, name) = self.runs.get(&run).cloned().unzip();
                 json!({"type": "automation", "id": id, "name": name, "run_id": run})
             }
+            Some(("contact", _)) => {
+                json!({"type": "system", "id": null, "name": "The contact"})
+            }
             _ => json!({"type": "system", "id": null, "name": "Flare"}),
         }
     }

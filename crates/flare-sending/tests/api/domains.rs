@@ -417,6 +417,13 @@ async fn a_new_dkim_key_takes_over_once_its_record_is_visible() {
     assert_eq!(signer(&api).await, new);
 }
 
+async fn deletion_actors(api: &Api) -> Vec<String> {
+    sqlx::query_scalar("select actor from event_outbox where type = 'domain.deleted'")
+        .fetch_all(&api.test.app.db)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_claim_moves_a_domain_only_with_proof_and_after_the_safety_checks() {
     let api = Api::new().await;
@@ -470,6 +477,7 @@ async fn a_claim_moves_a_domain_only_with_proof_and_after_the_safety_checks() {
     .await;
     let completed = api.post(&verify, json!({}), 200).await;
     assert_eq!(completed["status"], "completed", "{completed}");
+    assert_eq!(deletion_actors(&api).await, ["system"]);
     api.call_as(
         &stranger.key,
         "GET",
@@ -522,7 +530,8 @@ async fn deleting_a_domain_waits_for_its_mail_and_frees_the_name() {
         .post("/domains", json!({"name": "example.com"}), 201)
         .await;
     assert_ne!(again["id"], json!(api.test.domain_id));
-    assert_eq!(events(&api, "domain.deleted").await, 1);
+    let key = format!("api_key:{}", api.test.key_id);
+    assert_eq!(deletion_actors(&api).await, [key]);
 }
 
 #[tokio::test]

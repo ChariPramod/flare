@@ -183,6 +183,12 @@ impl TestApp {
         let mut config = Config::from_map(env).unwrap();
         config.storage = StorageConfig::Memory;
         let pool = db::connect(&config.database_url, 8).await.unwrap();
+        sqlx::raw_sql(
+            "alter table event_outbox add constraint every_event_names_its_actor check (actor is not null)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let dns = Arc::new(FakeDns::default());
         let app = App::assemble(config, pool, dns.clone()).unwrap();
 

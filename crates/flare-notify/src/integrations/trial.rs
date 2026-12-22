@@ -14,6 +14,7 @@ use flare_delivery::{
 use flare_mail::address::Mailbox;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 const TITLE: &str = "Flare test message";
@@ -27,6 +28,65 @@ const PUBLIC: [&str; 2] = ["from", "sandbox"];
 #[serde(deny_unknown_fields)]
 pub struct Trial {
     to: String,
+}
+
+fn is_phone_number(provider: &str, to: &str) -> bool {
+    let number = match provider {
+        "twilio" => to.strip_prefix("whatsapp:").unwrap_or(to),
+        _ => to,
+    };
+    let digits = match number.strip_prefix('+') {
+        Some(digits) => digits,
+        None if provider == "plivo" => number,
+        None => return false,
+    };
+    (7..=15).contains(&digits.len())
+        && !digits.starts_with('0')
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_device_token(to: &str) -> bool {
+    to.len().is_multiple_of(2) && to.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn is_webhook(to: &str) -> bool {
+    Url::parse(to).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https") && url.has_host() && url.path() != "/"
+    })
+}
+
+fn check_address(channel: Channel, provider: &str, to: &str) -> Result<()> {
+    let (fits, message, hint) = match channel {
+        Channel::Email => (
+            Mailbox::parse(to).is_ok(),
+            "The `to` must be one email address for an email integration.",
+            "Use an address such as `ada@example.org`.",
+        ),
+        Channel::Sms => (
+            is_phone_number(provider, to),
+            "The `to` must be a phone number in the international format (E.164) for an SMS integration.",
+            "Use `+`, the country code and the number, without spaces, such as `+2250102030405`.",
+        ),
+        Channel::Push => (
+            is_device_token(to),
+            "The `to` must be a device token for a push integration.",
+            "Use the token your app got from Apple, written as hexadecimal digits.",
+        ),
+        Channel::Chat => (
+            is_webhook(to),
+            "The `to` must be a webhook URL for a chat integration.",
+            "Use the full address of the incoming webhook, such as `https://hooks.slack.com/services/...`.",
+        ),
+        Channel::InApp => (
+            false,
+            "The in-app inbox has no provider to test.",
+            "Trigger a workflow with an in-app step instead.",
+        ),
+    };
+    match fits {
+        true => Ok(()),
+        false => Err(ApiError::validation(message).hint(hint)),
+    }
 }
 
 fn refusal(failure: Failure) -> ApiError {
@@ -127,11 +187,6 @@ impl Trial {
                     "Set it with `PATCH /integrations/{id}` and `{\"credentials\": {\"from\": \"hello@example.com\"}}`.",
                 )
             })?;
-        if Mailbox::parse(&self.to).is_err() {
-            return Err(ApiError::validation(
-                "The `to` must be one email address for an email integration.",
-            ));
-        }
         let request = json!({"from": from, "to": [self.to], "subject": TITLE, "text": TEXT});
         let prepared =
             flare_delivery::prepare(app, principal, vec![request], Submission::default()).await?;
@@ -202,13 +257,8 @@ impl Trial {
             identifier: saved.row.identifier,
             provider: saved.row.provider,
         };
+        check_address(integration.channel, &integration.provider, &self.to)?;
         let result = match integration.channel {
-            Channel::InApp => {
-                return Err(
-                    ApiError::validation("The in-app inbox has no provider to test.")
-                        .hint("Trigger a workflow with an in-app step instead."),
-                );
-            }
             Channel::Email => self.email(app, principal, id, &integration).await?,
             _ => self.provider(app, principal, id, &integration).await?,
         };
@@ -229,6 +279,45 @@ impl Trial {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_addresses_that_can_be_right_reach_a_provider() {
+        let token = "a1".repeat(32);
+        for (channel, provider, to) in [
+            (Channel::Sms, "twilio", "+2250102030405"),
+            (Channel::Sms, "twilio", "+6834000"),
+            (Channel::Sms, "twilio", "whatsapp:+2250102030405"),
+            (Channel::Sms, "plivo", "2250102030405"),
+            (Channel::Push, "apns", token.as_str()),
+            (
+                Channel::Chat,
+                "slack",
+                "https://hooks.slack.com/services/T1/B1/x",
+            ),
+            (Channel::Email, "smtp", "ada@example.org"),
+        ] {
+            assert!(check_address(channel, provider, to).is_ok(), "{to}");
+        }
+        for (channel, provider, to) in [
+            (Channel::Sms, "twilio", "hello"),
+            (Channel::Sms, "twilio", "2250102030405"),
+            (Channel::Sms, "twilio", "+0102030405"),
+            (Channel::Sms, "twilio", "+225 01 02 03 04 05"),
+            (Channel::Sms, "plivo", "whatsapp:+2250102030405"),
+            (Channel::Sms, "plivo", "+1234567890123456"),
+            (Channel::Sms, "plivo", "+123456"),
+            (Channel::Push, "apns", "hello"),
+            (Channel::Push, "apns", "abc"),
+            (Channel::Chat, "slack", "#general"),
+            (Channel::Chat, "slack", "https://hooks.slack.com"),
+            (Channel::Chat, "discord", "mailto:ada@example.org"),
+            (Channel::Email, "smtp", "hello"),
+            (Channel::InApp, "flare", "ada"),
+        ] {
+            let error = check_address(channel, provider, to).unwrap_err();
+            assert!(error.hint.is_some(), "{to}");
+        }
+    }
 
     #[test]
     fn secrets_are_hidden_in_what_a_provider_answers() {

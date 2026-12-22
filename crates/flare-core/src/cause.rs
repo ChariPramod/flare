@@ -1,7 +1,7 @@
 use crate::{Principal, auth::Actor};
 use std::future::Future;
 
-const SYSTEM: &str = "system";
+pub const SYSTEM: &str = "system";
 
 tokio::task_local! {
     static CAUSE: String;

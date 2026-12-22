@@ -24,8 +24,8 @@ async fn catalog(_: Principal) -> Json<Value> {
 }
 
 async fn list(State(app): State<App>, principal: Principal) -> Result<Json<Value>> {
-    let mut tx = app.tenant(principal.tenant).await?;
-    Ok(Json(json!({"data": integrations::list(&mut tx).await?})))
+    let data = integrations::list(&app, principal.tenant).await?;
+    Ok(Json(json!({"data": data})))
 }
 
 async fn create(
