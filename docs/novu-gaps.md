@@ -12,10 +12,6 @@ Browse the [documentation index](README.md).
 
 [Open this section](architecture/novu-gaps.md#flare-implementations).
 
-## Inbox React lifecycle patch
-
-[Open this section](architecture/novu-gaps.md#inbox-react-lifecycle-patch).
-
 ## Runtime evidence
 
 [Open this section](architecture/novu-gaps.md#runtime-evidence).
@@ -27,3 +23,7 @@ Browse the [documentation index](README.md).
 ## Native job inspection and destructive acceptance
 
 [Open this section](architecture/novu-gaps.md#native-job-inspection-and-destructive-acceptance).
+
+## Inbox React lifecycle patch
+
+[Open this section](architecture/novu-gaps.md#inbox-react-lifecycle-patch).
