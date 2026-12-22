@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The whole dashboard is rebuilt on one design system, with a dark and a light theme designed together: a side panel with live numbers per section, tables that keep their search and page in the address, charts, forms, dialogs and drawers. Every component can be seen in every state at `/design-system`. See [the guide](docs/development/design-system.md).
+- The Emails page searches every email by subject, sender, recipient or id, filters by status and date, and shows who each email went to. It used to hold the latest 100 without recipients. It reads from `flare-server`.
+- Sign-in, password reset, invitation and two-factor forms can no longer put a password in the address when they are submitted before the page has loaded its scripts.
 - The dashboard opens as a campaign tool. A sidebar switch chooses between a short **Campaigns** menu and the full **Developer** console; no address changed, and page search finds every page from both. A new Home page shows a getting-started checklist driven by real state, whether mail can go out, a banner in `capture` or `redirect` mode, and recent campaigns.
 - Add a visual email editor for templates and campaigns: blocks, email-wide styles, contact details with fallbacks, desktop, phone and dark previews, and undo. It produces table-based HTML with inline styles and a plain-text version, stores its design as JSON in a new `design` field on template versions and broadcasts, and reopens it unchanged. HTML mode stays.
 - Campaign results: the list shows recipients, delivered, opened and clicked; a report page adds rates, progress, reasons for unsent mail, activity over time, most clicked links, and a recipient table with filter, search and CSV export. A/B tests can be set up in the dashboard and report each version within the test group. "Delivered" now means handed over and not bounced, in one database function used everywhere a campaign is counted. Unsubscribe links no longer count as clicks.

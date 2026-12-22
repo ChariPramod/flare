@@ -8,6 +8,7 @@ Use the [repository README](../../README.md) for installation and the [website a
 | Add optional pytest checks or run Ruff                          | [Python harness](testing-python.md)             |
 | Define deterministic product expectations                       | [Product behavior evals](evals.md)              |
 | Use or change the SDK, CLI and local MCP server                 | [Developer tools](developer-tools.md)           |
+| Build or change a dashboard page or component                   | [Dashboard design system](design-system.md)     |
 | Update the public API and generated types                       | [HTTP contract](../api/README.md)               |
 | Review executed tests and outstanding acceptance gates          | [Acceptance and evidence ledger](acceptance.md) |
 

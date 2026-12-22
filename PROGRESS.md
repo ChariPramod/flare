@@ -1,8 +1,18 @@
 # Flare progress
 
-Updated: 2026-12-21, America/Chicago.
+Updated: 2026-12-22, America/Chicago.
 
-## Current work — campaign console and platform console
+## Current work — one design system for the dashboard
+
+- Branch **`claude/design-system`**, stacked on `claude/campaign-console`. See the [design system guide](docs/development/design-system.md); run the dashboard and open `/design-system` for every component.
+- Every page is rebuilt on the new components: sign-in and invitations, the side panel, Home and Overview, campaigns and results, contacts, templates and the email builder, the sending and receiving pages, monitoring, logs, webhooks, settings and the platform console. Workflows, automations and the in-app inbox viewer keep the old look until their backend moves to Rust.
+- No route or permission changed. The Emails page now reads the list from `flare-server`, so it needs the Rust server in front of the API.
+- Fixed on the way: a password could reach the address bar when a sign-in form was submitted before its scripts had loaded; Back on a searched list dropped the page number.
+- **Local verification:** 184 fixture browser tests pass in Chrome and the 2 screenshot comparisons are skipped outside Linux; 418 dashboard unit tests, lint, types, format and docs checks pass. Every page was looked at in a real browser on the local stack, in both themes, at desktop and phone width.
+- **Not verified:** Safari, Firefox, a real phone and a real screen reader. The Linux screenshot references are from the old look and have to be replaced from the CI artifact after review.
+- **Next:** the whole backend moves to Rust behind the same `/v1` contract. Contacts are done; identity, the notification engine, sending and campaigns are in progress.
+
+## Previous work — campaign console and platform console
 
 - Branch **`claude/campaign-console`**, stacked on `claude/rust-email-platform`. See the [campaign console guide](docs/product/campaign-console.md) and the [platform console section](docs/product/sender-reputation.md#platform-console).
 - **For clients:** a Campaigns view with a short menu and a Home page, a visual email editor for templates and campaigns, A/B tests from the dashboard, a report per campaign, contact management without JSON, emailed team invitations and password reset. The Developer view keeps every existing page.
