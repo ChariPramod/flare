@@ -143,6 +143,16 @@
 .surface > .fill {
   flex: 1 1 auto;
 }
+@media (max-width: 480px) {
+  .surface [data-slot='dialog-footer'] {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .surface [data-slot='dialog-footer'] > :not(:global(.visually-hidden)) {
+    flex: 1 1 auto;
+    width: auto;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .drawer,
   .drawer[data-state='closed'] {

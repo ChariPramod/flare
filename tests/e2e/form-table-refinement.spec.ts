@@ -128,7 +128,7 @@ test('table failures have a retry state and background failures retain previousl
   await request.post(`${fixtureUrl}/fixtures/inbound-pagination`);
   await login(page);
   let unavailable = true;
-  await page.route('**/api/forwarding-rules', (route) =>
+  await page.route('**/api/platform/emails/receiving/rules', (route) =>
     unavailable
       ? route.fulfill({ status: 503, json: { message: 'Forwarding rules unavailable' } })
       : route.continue(),
@@ -202,9 +202,9 @@ test('one contact search reaches beyond the first server page and explains unmat
   const filtered = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return (
-      url.pathname === '/api/contacts' &&
-      url.searchParams.get('q') === target &&
-      url.searchParams.get('page') === '1'
+      url.pathname === '/api/platform/contacts' &&
+      url.searchParams.get('search') === target &&
+      !url.searchParams.has('after')
     );
   });
   await search.fill(target);

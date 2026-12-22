@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../lib/api';
 import {
   campaignStatus,
@@ -8,6 +9,8 @@ import {
   type SavedAbTest,
 } from '../lib/campaign-report';
 import type { Tone } from './ds/badge';
+import type { Utm } from '../lib/campaign-links';
+import type { Extra } from '../lib/campaign-root';
 import type { SavedDesign } from './email-builder/design';
 
 export type Named = { id: string; name: string };
@@ -19,29 +22,30 @@ export type Content = {
   variables: Record<string, unknown>;
   design?: SavedDesign | null;
 };
-export type Campaign = Partial<SavedAbTest> & {
-  id: string;
-  name: string;
-  sender: string;
-  template_id: string;
-  template_version: number;
-  list_id?: string | null;
-  segment_id: string | null;
-  topic_id: string | null;
-  rate_per_second: number;
-  created_at?: string;
-  updated_at?: string;
-  status: string;
-  scheduled_at: string | null;
-  started_at?: string | null;
-  finished_at?: string | null;
-  decide_at?: string | null;
-  winner?: number | null;
-  error: string | null;
-  design?: SavedDesign | null;
-  results?: Counts | null;
-  stats: BasicStats;
-};
+export type Campaign = Partial<SavedAbTest> &
+  Extra & {
+    id: string;
+    name: string;
+    sender: string;
+    template_id: string;
+    template_version: number;
+    list_id?: string | null;
+    segment_id: string | null;
+    topic_id: string | null;
+    rate_per_second: number;
+    created_at?: string;
+    updated_at?: string;
+    status: string;
+    scheduled_at: string | null;
+    started_at?: string | null;
+    finished_at?: string | null;
+    decide_at?: string | null;
+    winner?: number | null;
+    error: string | null;
+    design?: SavedDesign | null;
+    results?: Counts | null;
+    stats: BasicStats;
+  };
 export type Timing = 'draft' | 'now' | 'later';
 export type Delivery = { timing: Timing; at?: string };
 export type CampaignDraft = {
@@ -65,6 +69,7 @@ export type CampaignDraft = {
   day: string;
   time: string;
   ab?: AbDraft;
+  utm?: Utm;
   updated_at?: string;
   request?: { body: string; key: string };
 };
@@ -74,6 +79,7 @@ export function initialDraft(
   campaign?: Campaign,
   list = '',
   content?: Content,
+  utm?: Utm | null,
 ): CampaignDraft {
   const ab = campaign && readAbTest(campaign, content?.variables);
   return {
@@ -97,6 +103,7 @@ export function initialDraft(
     day: '',
     time: '',
     ...(ab ? { ab } : {}),
+    ...(utm ? { utm } : {}),
   };
 }
 
@@ -104,7 +111,7 @@ const tones: Record<string, Tone> = {
   Scheduled: 'blue',
   Sending: 'sage',
   Sent: 'sage',
-  Paused: 'amber',
+  Waiting: 'amber',
   Failed: 'red',
 };
 export function statusOf(campaign: Campaign) {
@@ -148,6 +155,14 @@ export function useAudienceNames() {
       (list_id ? 'A contact list' : 'A segment')
     );
   };
+}
+
+export function useCampaignReload() {
+  const client = useQueryClient();
+  return () =>
+    client.invalidateQueries({
+      predicate: ({ queryKey }) => /^(platform\/)?broadcasts\b/.test(String(queryKey[1])),
+    });
 }
 
 export function savedAddress(id: string, { timing, at }: Delivery) {

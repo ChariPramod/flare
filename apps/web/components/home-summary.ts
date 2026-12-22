@@ -59,7 +59,7 @@ export function lastCampaignSentence(campaign: Campaign | undefined, now: Date) 
   const name = short(campaign.name);
   const results = campaign.results;
   const status = campaignStatus(campaign).label;
-  if (status === 'Paused') return `${name} is paused. Open it to see why.`;
+  if (status === 'Waiting') return `${name} is waiting to go on. Open it to see why.`;
   if (campaign.status === 'sending')
     return results
       ? `${name} is going out now. ${results.sent.toLocaleString()} of ${results.recipients.toLocaleString()} sent so far.`

@@ -12,7 +12,7 @@ const settle = 300;
 export const secretStay = 30_000;
 
 export function SecretOnce({
-  value,
+  value: secret,
   prefix = '',
   label,
   noun = 'key',
@@ -20,13 +20,15 @@ export function SecretOnce({
   className = '',
   ...rest
 }: Omit<ComponentProps<'div'>, 'children'> & {
-  value: string;
+  value: string | string[];
   prefix?: string;
   label: string;
   noun?: string;
   defaultShown?: boolean;
 }) {
   const id = useId();
+  const lines = Array.isArray(secret) ? secret : undefined;
+  const value = lines ? lines.join('\n') : String(secret);
   const text = useRef<HTMLElement>(null);
   const [shown, setShown] = useState(defaultShown);
   const [news, setNews] = useState('');
@@ -80,7 +82,22 @@ export function SecretOnce({
         {label}
       </span>
       <div className={styles.field}>
-        {shown ? (
+        {lines ? (
+          <ul aria-label={label} data-slot="secret-value" className={styles.lines}>
+            {lines.map((line, index) => (
+              <li key={index}>
+                {shown ? (
+                  line
+                ) : (
+                  <>
+                    <span aria-hidden="true">{maskOf(line, prefix)}</span>
+                    <span className="visually-hidden">Hidden</span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : shown ? (
           <code key="shown" ref={text} data-slot="secret-value" className={styles.value}>
             {value}
           </code>

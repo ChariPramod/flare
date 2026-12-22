@@ -1,22 +1,41 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
-import { CircleX, Copy, Eye, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
+import {
+  CircleX,
+  Copy,
+  Eye,
+  MailQuestion,
+  Pencil,
+  RefreshCw,
+  Send,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { api, isUnknownItem, useApi } from '../lib/api';
+import { api, ApiError, isUnknownItem, useApi } from '../lib/api';
+import {
+  authorOf,
+  readChecks,
+  waitingText,
+  type RootCampaign,
+  type SendCheck,
+} from '../lib/campaign-root';
+import { utmFields } from '../lib/campaign-links';
 import { testGroups } from '../lib/campaign-report';
 import { useAbTests } from './campaign-ab';
-import { CancelCampaign, DeleteDraft } from './campaign-actions';
+import { CancelCampaign, cancelledText, DeleteDraft } from './campaign-actions';
 import { CampaignComposer, isFuture } from './campaign-composer';
 import styles from './campaign-detail.module.css';
 import { CampaignEmailView } from './campaign-email-view';
+import { FollowUp, FollowUpOf } from './campaign-follow-up';
 import {
   momentText,
   people,
   savedAddress,
   statusOf,
   useAudienceNames,
+  useCampaignReload,
   type Campaign,
   type Content,
   type Named,
@@ -26,6 +45,7 @@ import { CampaignReport, DeliveryNotice, useTestModeText } from './campaign-repo
 import { StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
+import { Checkbox } from './ds/checkbox';
 import { DateTimeField } from './ds/date-picker';
 import { localToday } from './ds/dates';
 import { useDelayed } from './ds/delayed';
@@ -95,19 +115,30 @@ function SendDialog({
   eligible: number;
   campaign: Campaign;
   audience?: string;
-  onConfirm: () => Promise<void>;
+  onConfirm: (anyway: boolean) => Promise<void>;
 }) {
   const testMode = useTestModeText();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [checks, setChecks] = useState<SendCheck[]>([]);
+  const [accepted, setAccepted] = useState(false);
+  const refused = checks.length > 0;
+  const reset = () => {
+    setError('');
+    setChecks([]);
+    setAccepted(false);
+  };
   const confirm = async () => {
     setBusy(true);
     setError('');
     try {
-      await onConfirm();
+      await onConfirm(refused);
+      reset();
       onOpenChange(false);
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      const found = problem instanceof ApiError ? readChecks(problem.body) : [];
+      if (found.length) setChecks(found);
+      else setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
       setBusy(false);
     }
@@ -117,46 +148,88 @@ function SendDialog({
       open={open}
       onOpenChange={(next) => {
         if (busy) return;
-        setError('');
+        reset();
         onOpenChange(next);
       }}
     >
       <DialogContent onInteractOutside={(event) => event.preventDefault()}>
         <DialogHeader
-          title={at ? 'Schedule this campaign?' : 'Send this campaign now?'}
-          description={`${eligible.toLocaleString()} ${eligible === 1 ? 'person gets' : 'people get'} this email. ${
-            at ? `It goes out ${momentText(at)}.` : 'Sending starts right away.'
-          }`}
+          title={
+            refused
+              ? 'This campaign is not ready'
+              : at
+                ? 'Schedule this campaign?'
+                : 'Send this campaign now?'
+          }
+          description={
+            refused
+              ? `Nothing was sent. ${checks.length === 1 ? 'One thing needs' : `${checks.length} things need`} your attention first.`
+              : `${eligible.toLocaleString()} ${eligible === 1 ? 'person gets' : 'people get'} this email. ${
+                  at ? `It goes out ${momentText(at)}.` : 'Sending starts right away.'
+                }`
+          }
         />
         <DialogBody>
           <div className={styles.stack}>
-            {testMode && <Banner tone="blue">{testMode.trim()}</Banner>}
-            <KeyValueList>
-              <KeyValue label="Campaign">{campaign.name}</KeyValue>
-              <KeyValue label="From">{campaign.sender}</KeyValue>
-              {audience && <KeyValue label="Audience">{audience}</KeyValue>}
-            </KeyValueList>
-            <p className={styles.quiet}>
-              {at
-                ? 'You can change the time or cancel until then. Anyone who unsubscribes before it goes out is skipped.'
-                : 'Emails that are already on their way cannot be called back.'}
-            </p>
+            {refused ? (
+              <>
+                <ul className={styles.problems}>
+                  {checks.map(({ id, title, fix }) => (
+                    <li key={id}>
+                      <TriangleAlert size={18} aria-hidden="true" />
+                      <div>
+                        <p className={styles.problem}>{title}</p>
+                        <p className={styles.quiet}>{fix}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <Checkbox
+                  label="Send it anyway"
+                  description="It can wait until this is fixed, or reach nobody."
+                  checked={accepted}
+                  disabled={busy}
+                  onCheckedChange={(next) => setAccepted(next === true)}
+                />
+              </>
+            ) : (
+              <>
+                {testMode && <Banner tone="blue">{testMode.trim()}</Banner>}
+                <KeyValueList>
+                  <KeyValue label="Campaign">{campaign.name}</KeyValue>
+                  <KeyValue label="From">{campaign.sender}</KeyValue>
+                  {audience && <KeyValue label="Audience">{audience}</KeyValue>}
+                </KeyValueList>
+                <p className={styles.quiet}>
+                  {at
+                    ? 'You can change the time or cancel until then. Anyone who unsubscribes before it goes out is skipped.'
+                    : 'Emails that are already on their way cannot be called back.'}
+                </p>
+              </>
+            )}
             {error && <Banner tone="red">{error}</Banner>}
           </div>
         </DialogBody>
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="outline" disabled={busy}>
-              Keep it
+              {refused ? 'Fix it first' : 'Keep it'}
             </Button>
           </DialogClose>
           <Button
-            variant="primary"
+            variant={refused ? 'danger' : 'primary'}
             loading={busy}
+            disabled={refused && !accepted}
             leading={<Send size={16} aria-hidden="true" />}
             onClick={() => void confirm()}
           >
-            {at ? 'Schedule campaign' : `Send to ${people(eligible)}`}
+            {refused
+              ? at
+                ? 'Schedule anyway'
+                : 'Send anyway'
+              : at
+                ? 'Schedule campaign'
+                : `Send to ${people(eligible)}`}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -257,8 +330,14 @@ function DeliveryCard({
         eligible={data?.eligible ?? 0}
         campaign={campaign}
         audience={audienceName}
-        onConfirm={async () => {
-          await api(`broadcasts/${campaign.id}/schedule`, 'POST', at ? { scheduled_at: at } : {});
+        onConfirm={async (anyway) => {
+          const when = at ? { scheduled_at: at } : {};
+          if (planned) await api(`broadcasts/${campaign.id}/schedule`, 'POST', when);
+          else
+            await api(`platform/broadcasts/${campaign.id}/send`, 'POST', {
+              ...when,
+              ...(anyway && { allow_blocked: true }),
+            });
           await onSent(
             at
               ? `Scheduled for ${momentText(at).replace(/^on /, '')}. You can change the time or cancel before it starts.`
@@ -450,18 +529,24 @@ function DetailSkeleton() {
 export function CampaignDetail({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<Campaign>(`broadcasts/${id}`, 3000);
   const campaign = query.data;
+  const root = useApi<RootCampaign>(
+    `platform/broadcasts/${id}`,
+    campaign?.error && ['scheduled', 'sending'].includes(campaign.status) ? 5000 : undefined,
+  );
+  const original = root.data?.follow_up;
   const upcoming = campaign ? ['draft', 'scheduled'].includes(campaign.status) : false;
   const audience = useAudience(id, upcoming || !campaign);
   const topics = useApi<Named[]>('audience-topics');
   const nameOf = useAudienceNames();
   const removable = useAbTests() === true;
-  const client = useQueryClient();
+  const reload = useCampaignReload();
   const router = useRouter();
   const params = useSearchParams();
   const waiting = useDelayed(query.isPending);
   const [viewing, setViewing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [following, setFollowing] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const page = `/broadcasts/${id}`;
 
@@ -526,12 +611,15 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
     );
 
   const status = statusOf(campaign);
+  const held = root.data?.waiting && waitingText(root.data.waiting, momentText);
+  const author = authorOf(root.data?.created_by)?.name;
+  const tags = utmFields.flatMap(({ key }) => root.data?.utm?.[key] ?? []);
   const audienceName = nameOf(campaign);
   const topic = topics.data?.find((item) => item.id === campaign.topic_id);
   const refresh = async () => {
     await query.refetch();
     await audience.refetch();
-    void client.invalidateQueries({ queryKey: ['api', 'broadcasts'], exact: true });
+    void reload();
   };
   const view: PageAction = {
     label: 'View email',
@@ -572,7 +660,7 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
                 onSelect: () => setCancelling(true),
               },
             ]
-          : [view];
+          : [view, duplicate];
   const primary = !writable
     ? undefined
     : campaign.status === 'draft'
@@ -583,7 +671,13 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
         }
       : campaign.status === 'scheduled'
         ? undefined
-        : duplicate;
+        : campaign.status === 'sent'
+          ? {
+              label: 'Follow up',
+              icon: <MailQuestion size={16} aria-hidden="true" />,
+              onSelect: () => setFollowing(true),
+            }
+          : duplicate;
   const wanted = campaign.status === 'draft' ? params.get('send') : null;
 
   return (
@@ -614,10 +708,17 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
           {query.error.message}
         </Banner>
       )}
-      {campaign.error && (
-        <Banner tone={campaign.status === 'sending' ? 'amber' : 'red'} title="Sending stopped">
-          {campaign.error}
+      {held ? (
+        <Banner tone="amber" title={held.title}>
+          {held.message} {held.next}
         </Banner>
+      ) : (
+        campaign.error &&
+        !['scheduled', 'sending'].includes(campaign.status) && (
+          <Banner tone="red" title="Sending stopped">
+            {campaign.error}
+          </Banner>
+        )
       )}
       {wanted && !confirmed && writable && (
         <Banner tone="blue" title="Your draft is saved">
@@ -670,7 +771,14 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
                 {campaign.sender}
               </KeyValue>
               <KeyValue label="Audience">{audienceName ?? '\u00a0'}</KeyValue>
+              {original && (
+                <KeyValue label="Follow-up to">
+                  <FollowUpOf {...original} />
+                </KeyValue>
+              )}
               {campaign.topic_id && <KeyValue label="Topic">{topic?.name ?? '\u00a0'}</KeyValue>}
+              {author && <KeyValue label="Written by">{author}</KeyValue>}
+              {tags.length > 0 && <KeyValue label="Link tags">{tags.join(', ')}</KeyValue>}
               <KeyValue label="Speed">Up to {campaign.rate_per_second} emails per second</KeyValue>
               <KeyValue label="Campaign ID" mono copy={campaign.id}>
                 {campaign.id}
@@ -692,13 +800,15 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
       <CancelCampaign
         id={id}
         name={campaign.name}
+        status={campaign.status}
         open={cancelling}
         onOpenChange={setCancelling}
         onDone={async () => {
-          toast.success('Campaign cancelled. Emails already on their way may still arrive.');
+          toast.success(cancelledText(campaign.name, campaign.status));
           await refresh();
         }}
       />
+      {following && <FollowUp campaign={campaign} close={() => setFollowing(false)} />}
     </PageBody>
   );
 }

@@ -1,12 +1,21 @@
 'use client';
 
-import { Ban, ListPlus, MailCheck, Plus, Trash2, X } from 'lucide-react';
+import { Ban, Eraser, ListPlus, MailCheck, Plus, Trash2, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useId, useState, type ReactNode } from 'react';
 import { api, date, isUnknownItem, useApi } from '../lib/api';
-import { blockedText, contactName, contactStatus, type ContactRow } from '../lib/contacts';
+import {
+  blockedText,
+  contactName,
+  contactStatus,
+  sourceLabel,
+  sourceText,
+  type ContactLine,
+  type ContactRow,
+} from '../lib/contacts';
 import { day, messageOf, RetryBanner, useAudienceReload } from './audience-parts';
 import styles from './contact-detail.module.css';
+import { EraseContact } from './contact-erase';
 import { ContactHistory } from './contact-history';
 import type { ContactList } from './contact-import';
 import { ContactBadge } from './contacts-page';
@@ -119,6 +128,7 @@ function Person({
   const reload = useAudienceReload();
   const [question, setQuestion] = useState<Question>('delete');
   const [asking, setAsking] = useState(false);
+  const [erasing, setErasing] = useState(false);
   const name = contactName(contact);
   const title = name || contact.email;
   const ask = (next: Question) => {
@@ -169,7 +179,7 @@ function Person({
             {title}
           </span>
         }
-        status={<ContactBadge contact={contact} />}
+        status={<ContactBadge status={contactStatus(contact)} />}
         description={[name && contact.email, `Added ${date(contact.created_at)}`]
           .filter(Boolean)
           .join(' · ')}
@@ -192,6 +202,12 @@ function Person({
                   icon: <Trash2 size={16} />,
                   danger: true,
                   onSelect: () => ask('delete'),
+                },
+                {
+                  label: 'Erase personal data',
+                  icon: <Eraser size={16} />,
+                  danger: true,
+                  onSelect: () => setErasing(true),
                 },
               ]
             : []
@@ -220,6 +236,15 @@ function Person({
         <ContactHistory id={contact.id} />
       </PageColumns>
       <ConfirmDialog open={asking} onOpenChange={setAsking} {...questions[question]} />
+      <EraseContact
+        id={contact.id}
+        open={erasing}
+        close={() => setErasing(false)}
+        left={() => {
+          router.push('/audience/contacts');
+          void reload();
+        }}
+      />
     </PageBody>
   );
 }
@@ -380,6 +405,7 @@ function Details({
 
 function Subscription({ contact }: { contact: Contact }) {
   const status = contactStatus(contact);
+  const { data: line } = useApi<ContactLine>(`platform/contacts/${contact.id}`);
   return (
     <SectionCard
       title={status === 'subscribed' ? 'Receives your campaigns' : 'Does not receive campaigns'}
@@ -400,6 +426,18 @@ function Subscription({ contact }: { contact: Contact }) {
           </p>
         )}
       </div>
+      {line && (
+        <dl className={styles.facts}>
+          <dt>Opens</dt>
+          <dd>{line.opens.toLocaleString('en')}</dd>
+          <dt>Clicks</dt>
+          <dd>{line.clicks.toLocaleString('en')}</dd>
+          <dt>Last active</dt>
+          <dd>{line.last_activity_at ? date(line.last_activity_at) : 'Not yet'}</dd>
+          <dt>Joined through</dt>
+          <dd title={sourceText(line.consent_source)}>{sourceLabel(line.consent_source)}</dd>
+        </dl>
+      )}
     </SectionCard>
   );
 }

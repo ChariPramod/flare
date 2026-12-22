@@ -4,7 +4,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, Eye, FileText, List, Send, Users } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { api, useApi, type Session } from '../lib/api';
+import { cleanUtm } from '../lib/campaign-links';
 import { firstSubject, saveAbTest, versionVariables, type MainEmail } from '../lib/campaign-report';
+import type { RootCampaign } from '../lib/campaign-root';
 import { abTestErrors, AbTestFields, useAbTests } from './campaign-ab';
 import styles from './campaign-composer.module.css';
 import {
@@ -26,6 +28,8 @@ import {
   type CampaignPreview,
   type PreviewContact,
 } from './campaign-studio';
+import { missedText } from './campaign-follow-up';
+import { LinkTags } from './campaign-tags';
 import type { ContactList } from './contact-import';
 import { useDrafts, useEditorDraft } from './drafts';
 import { Badge } from './ds/badge';
@@ -123,6 +127,7 @@ export function CampaignComposer(props: ComposerProps) {
       (templates.data && !templates.data.some((item) => item.id === source.template_id))),
   );
   const [content, setContent] = useState<Content>();
+  const [root, setRoot] = useState<RootCampaign>();
   const [error, setError] = useState<Error>();
   const [attempt, setAttempt] = useState(0);
   const path = owned ? `templates/${source!.template_id}?version=${source!.template_version}` : '';
@@ -138,9 +143,20 @@ export function CampaignComposer(props: ComposerProps) {
       current = false;
     };
   }, [path, attempt]);
+  useEffect(() => {
+    if (!source) return;
+    let current = true;
+    api<RootCampaign>(`platform/broadcasts/${source.id}`).then(
+      (value) => current && setRoot(value),
+      (error) => current && setError(error),
+    );
+    return () => {
+      current = false;
+    };
+  }, [source, attempt]);
   const settled = !source || production || !templates.isPending;
   const failure = session.error ?? error;
-  const waiting = !session.data || !settled || (owned && !content);
+  const waiting = !session.data || !settled || (owned && !content) || Boolean(source && !root);
   const skeleton = useDelayed(waiting && !failure);
   if (failure || waiting || skeleton)
     return (
@@ -155,6 +171,7 @@ export function CampaignComposer(props: ComposerProps) {
                 variant="outline"
                 onClick={() => {
                   if (session.error) void session.refetch();
+                  setError(undefined);
                   setAttempt(attempt + 1);
                 }}
               >
@@ -181,6 +198,7 @@ export function CampaignComposer(props: ComposerProps) {
       copyFrom={props.copyFrom && source}
       production={session.data.principal.production}
       content={content}
+      root={root}
     />
   );
 }
@@ -190,10 +208,11 @@ function CampaignForm({
   campaign,
   copyFrom,
   content: savedContent,
+  root,
   listId = '',
   close,
   complete,
-}: ComposerProps & { production: boolean; content?: Content }) {
+}: ComposerProps & { production: boolean; content?: Content; root?: RootCampaign }) {
   const client = useQueryClient();
   const drafts = useDrafts();
   const id = useId();
@@ -203,7 +222,7 @@ function CampaignForm({
   const segments = useApi<Named[]>('audience-segments');
   const topics = useApi<Named[]>('audience-topics');
   const source = campaign ?? copyFrom;
-  const initial = initialDraft(production, source, listId, savedContent);
+  const initial = initialDraft(production, source, listId, savedContent, root?.utm);
   if (campaign) initial.updated_at = campaign.updated_at;
   if (copyFrom) initial.name = `${copyFrom.name.slice(0, 111)} — copy`;
   const draft = useEditorDraft<CampaignDraft>(
@@ -329,6 +348,7 @@ function CampaignForm({
   const senderId = `${id}-sender`;
   const targetId = `${id}-target`;
   const contentId = `${id}-content`;
+  const tagsId = `${id}-tags`;
   const whenId = `${id}-when`;
   const speedId = `${id}-speed`;
   const need = (problem: boolean, at: string, message: string): FormError[] =>
@@ -351,6 +371,11 @@ function CampaignForm({
     ),
     ...need(value.mode === 'template' && !value.template_id, contentId, 'Choose a template.'),
     ...abTestErrors(value.ab),
+    ...need(
+      Boolean(value.utm) && !cleanUtm(value.utm),
+      tagsId,
+      'Fill in at least one tag, or turn link tags off.',
+    ),
   ];
   const scheduleErrors = [
     ...need(
@@ -443,11 +468,23 @@ function CampaignForm({
         campaign ? undefined : request.key,
       );
       if (drafts.generation() !== generation) return;
+      const tags = cleanUtm(value.utm);
+      let updated_at = saved.updated_at;
+      if (JSON.stringify(tags) !== JSON.stringify(campaign ? cleanUtm(root?.utm) : null)) {
+        try {
+          await api(`platform/broadcasts/${saved.id}`, 'PATCH', { utm: tags });
+          if (campaign) updated_at = (await api<Campaign>(`broadcasts/${saved.id}`)).updated_at;
+        } catch (problem) {
+          if (campaign) draft.setValue({ ...submitted, updated_at });
+          throw new Error(
+            `The draft is saved, but its link tags are not. ${(problem as Error).message} Save again to finish.`,
+          );
+        }
+        if (drafts.generation() !== generation) return;
+      }
       draft.saved(
         submitted,
-        campaign
-          ? { ...submitted, updated_at: saved.updated_at, timing: 'draft', day: '', time: '' }
-          : initial,
+        campaign ? { ...submitted, updated_at, timing: 'draft', day: '', time: '' } : initial,
       );
       void client.invalidateQueries({ queryKey: ['api'] });
       complete(saved.id, {
@@ -711,6 +748,17 @@ function CampaignForm({
               />
             </div>
           )}
+          <LinkTags
+            id={tagsId}
+            value={value.utm}
+            name={value.name}
+            html={value.mode === 'compose' ? value.html : ''}
+            error={say(showErrors, contentErrors, tagsId)}
+            onChange={(utm) => {
+              const { utm: _previous, ...rest } = value;
+              draft.setValue(utm ? { ...rest, utm } : rest);
+            }}
+          />
           <div className={styles.part}>
             <PreviewRecipient
               key={`${value.audience}/${value.list_id}/${value.segment_id}`}
@@ -837,7 +885,13 @@ function CampaignForm({
               label="Audience"
               detail={
                 [
-                  value.audience === 'list' && list && people(list.contact_count),
+                  campaign &&
+                    root?.follow_up &&
+                    `A follow-up, only for ${missedText[root.follow_up.when]}`,
+                  value.audience === 'list' &&
+                    list &&
+                    !(campaign && root?.follow_up) &&
+                    people(list.contact_count),
                   value.audience === 'segment' && 'Everyone who matches when it goes out',
                   topic && `Topic: ${topic.name}`,
                 ]
@@ -874,6 +928,11 @@ function CampaignForm({
                 onEdit={() => goTo(1)}
               >
                 {value.ab.others.length + 1} versions
+              </ReviewItem>
+            )}
+            {value.utm && (
+              <ReviewItem label="Link tags" onEdit={() => goTo(1)}>
+                {Object.values(cleanUtm(value.utm) ?? {}).join(', ') || unset}
               </ReviewItem>
             )}
             <ReviewItem

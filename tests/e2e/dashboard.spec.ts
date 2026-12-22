@@ -255,6 +255,9 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   await page.getByRole('link', { name: /Production receiver/ }).click();
   await expect(page.getByRole('heading', { name: 'Production receiver' })).toBeVisible();
   await page.getByRole('button', { name: 'Send test', exact: true }).click();
+  await page.getByRole('button', { name: 'Send test event', exact: true }).click();
+  await expect(page.getByText('Your server answered 204')).toBeVisible();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: /^webhook\.test/ }).click();
   await expect(page.getByRole('heading', { name: 'Attempt history' })).toBeVisible();
   await expect(page.getByText('Attempt 1 · 204')).toBeVisible();
@@ -391,7 +394,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
     .getByRole('alertdialog', { name: 'Cancel campaign?' })
     .getByRole('button', { name: 'Cancel campaign', exact: true })
     .click();
-  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Cancelled');
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Draft');
   expect(errors).toEqual([]);
 });
 

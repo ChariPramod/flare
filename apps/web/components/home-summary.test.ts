@@ -81,7 +81,9 @@ describe('the sentence about the last campaign', () => {
     expect(lastCampaignSentence(sending, now)).toBe(
       'News is going out now. 30 of 100 sent so far.',
     );
-    expect(lastCampaignSentence({ ...sending, error: 'stopped' }, now)).toContain('is paused');
+    expect(lastCampaignSentence({ ...sending, error: 'stopped' }, now)).toContain(
+      'is waiting to go on',
+    );
     expect(lastCampaignSentence(undefined, now)).toContain('Nothing has been sent yet');
   });
   it('shortens a very long name', () => {

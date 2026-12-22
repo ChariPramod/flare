@@ -1,13 +1,23 @@
 export type ContactRow = {
   id: string;
   email: string;
-  first_name: string;
-  last_name: string;
+  first_name: string | null;
+  last_name: string | null;
   properties: Record<string, unknown>;
   unsubscribed: boolean;
   unsubscribed_at?: string | null;
   blocked_reason?: string | null;
   created_at: string;
+};
+export type ContactLine = Pick<
+  ContactRow,
+  'id' | 'email' | 'first_name' | 'last_name' | 'unsubscribed' | 'created_at'
+> & {
+  consent_source: string | null;
+  segments: { id: string; name: string }[];
+  opens: number;
+  clicks: number;
+  last_activity_at: string | null;
 };
 export type ContactStatus = 'subscribed' | 'unsubscribed' | 'blocked';
 export const statusLabels: Record<ContactStatus, string> = {
@@ -22,11 +32,26 @@ const reasons: Record<string, string> = {
   unknown_bounce: 'An earlier email came back.',
   complaint: 'This person marked an earlier email as spam.',
 };
-export const contactStatus = (contact: ContactRow): ContactStatus =>
+const sources: Record<string, [label: string, sentence: string]> = {
+  dashboard: ['Your team', 'Someone on your team added this person by hand.'],
+  import: ['Import', 'This person came in with an imported file.'],
+  api: ['Your app', 'Your own app or website added this person.'],
+  automation: ['Automation', 'An automation added this person.'],
+  recipient: ['Their choice', 'This person chose to receive your email.'],
+};
+export const sourceLabel = (source: string | null) =>
+  source ? (sources[source]?.[0] ?? source) : 'Not recorded';
+export const sourceText = (source: string | null) =>
+  (source && sources[source]?.[1]) || 'There is no record of how this person agreed.';
+export const contactStatus = (
+  contact: Pick<ContactRow, 'unsubscribed' | 'blocked_reason'>,
+): ContactStatus =>
   contact.unsubscribed ? 'unsubscribed' : contact.blocked_reason ? 'blocked' : 'subscribed';
 export const blockedText = (reason: string) => reasons[reason] ?? 'This address is blocked.';
-export const contactName = (contact: ContactRow) =>
+export const contactName = (contact: Pick<ContactRow, 'first_name' | 'last_name'>) =>
   [contact.first_name, contact.last_name].filter(Boolean).join(' ');
+export const people = (count: number) =>
+  `${count.toLocaleString('en')} ${count === 1 ? 'person' : 'people'}`;
 
 export type ContactFilters = { q: string; status: string; list_id: string; segment_id: string };
 export function readFilters(search: string): ContactFilters {
@@ -40,4 +65,70 @@ export function readFilters(search: string): ContactFilters {
 }
 export function filterQuery(filters: ContactFilters) {
   return new URLSearchParams(Object.entries(filters).filter(([, value]) => value)).toString();
+}
+
+export const contactSorts = [
+  'email',
+  'segments',
+  'opens',
+  'clicks',
+  'consent_source',
+  'last_activity_at',
+  'created_at',
+] as const;
+export type ContactSort = { column: string; direction: 'ascending' | 'descending' };
+export const newestFirst: ContactSort = { column: 'created_at', direction: 'descending' };
+export type ContactPlace = { page: number; after: string; before: string };
+export const firstPlace: ContactPlace = { page: 1, after: '', before: '' };
+
+export function readSort(search: string): ContactSort {
+  const params = new URLSearchParams(search);
+  const column = params.get('sort') ?? '';
+  if (!(contactSorts as readonly string[]).includes(column)) return newestFirst;
+  return { column, direction: params.get('order') === 'asc' ? 'ascending' : 'descending' };
+}
+export function readPlace(search: string): ContactPlace {
+  const params = new URLSearchParams(search);
+  const after = params.get('after') ?? '';
+  const before = after ? '' : (params.get('before') ?? '');
+  const page = Math.trunc(Number(params.get('page')));
+  return page > 1 && (after || before) ? { page, after, before } : firstPlace;
+}
+
+const orderOf = ({ direction }: ContactSort) => (direction === 'ascending' ? 'asc' : 'desc');
+const isUsual = ({ column, direction }: ContactSort) =>
+  column === newestFirst.column && direction === newestFirst.direction;
+
+export function contactAddress(filters: ContactFilters, sort: ContactSort, place: ContactPlace) {
+  const address = new URLSearchParams(filterQuery(filters));
+  if (!isUsual(sort)) {
+    address.set('sort', sort.column);
+    address.set('order', orderOf(sort));
+  }
+  if (place.page > 1) {
+    address.set('page', String(place.page));
+    if (place.after) address.set('after', place.after);
+    if (place.before) address.set('before', place.before);
+  }
+  return address.toString();
+}
+
+export function matching({ q, ...rest }: ContactFilters): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries({ search: q.trim(), ...rest }).filter(([, value]) => value),
+  );
+}
+
+export function contactQuery(
+  filters: ContactFilters,
+  sort: ContactSort,
+  { after, before }: Pick<ContactPlace, 'after' | 'before'> = firstPlace,
+) {
+  return new URLSearchParams({
+    ...matching(filters),
+    sort: sort.column,
+    order: orderOf(sort),
+    ...(after && { after }),
+    ...(before && { before }),
+  }).toString();
 }

@@ -10,14 +10,17 @@ import {
   Send,
   Trash2,
   CircleX,
+  UserRound,
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../lib/api';
+import { bulkTakes, withRoot, type RootLine } from '../lib/campaign-root';
 import { useAbTests } from './campaign-ab';
-import { CancelCampaign, DeleteDraft } from './campaign-actions';
+import { CancelCampaign, cancelledText, DeleteDraft } from './campaign-actions';
+import { useCampaignBulk } from './campaign-bulk';
 import { CampaignEmailView } from './campaign-email-view';
 import { pageSizes, readAddress, writeAddress, type ListAddress } from './campaign-list-address';
 import styles from './campaign-list.module.css';
@@ -31,6 +34,7 @@ import {
 import { DeliveryNotice } from './campaign-report';
 import { Badge, StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
+import { BulkAction } from './ds/bulk-bar';
 import { Button, IconButton } from './ds/button';
 import {
   DataTable,
@@ -48,14 +52,21 @@ import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
 import { Pagination } from './ds/pagination';
 import { Segment, Segmented } from './ds/segmented';
-import { pageCountOf, sortRows, type SortValue } from './ds/table-logic';
+import {
+  noSelection,
+  pageCountOf,
+  selectedCount,
+  sortRows,
+  type SortValue,
+} from './ds/table-logic';
 import { toast } from './ds/toast';
 import { TableSearch, TableToolbar, ViewMenu } from './ds/table-toolbar';
 import popup from './ds/popup.module.css';
+import { useColumns } from './table-columns';
 
 const most = 100;
 const usualStatuses = ['Draft', 'Scheduled', 'Sending', 'Sent'];
-const otherStatuses = ['Paused', 'Cancelled', 'Failed'];
+const otherStatuses = ['Waiting', 'Cancelled', 'Failed'];
 const share = (row: Campaign, key: 'delivered' | 'opened' | 'clicked') => {
   const whole = key === 'delivered' ? row.results?.sent : row.results?.delivered;
   return whole ? Math.min(100, (row.results![key] / whole) * 100) : null;
@@ -126,11 +137,42 @@ const figures: Column[] = [
     read: (row) => share(row, key),
     cell: (row) => <Percent value={share(row, key)} />,
   })),
+  {
+    id: 'author',
+    header: 'Written by',
+    width: 148,
+    sortable: true,
+    read: (row) => row.author?.name,
+    cell: (row) =>
+      row.author ? (
+        <span title={row.author.name}>{row.author.name}</span>
+      ) : (
+        <TableNumber value={null} />
+      ),
+  },
 ];
+
+const older = (line: RootLine, status: string): Campaign => ({
+  id: line.id,
+  name: line.name,
+  status,
+  created_at: line.created_at,
+  scheduled_at: line.scheduled_at,
+  started_at: line.sent_at,
+  segment_id: line.audience.segment?.id ?? null,
+  topic_id: null,
+  sender: '',
+  template_id: '',
+  template_version: 0,
+  rate_per_second: 0,
+  error: line.waiting?.message ?? null,
+  stats: { recipients: [], messages: [], events: [] },
+});
 
 function passes(row: Campaign, { field, operator, values }: Filter) {
   if (!values.length) return true;
   if (field === 'audience') return values.includes(audienceOf(row)) === (operator === 'is');
+  if (field === 'author') return values.includes(row.author?.id ?? '') === (operator === 'is');
   const value = share(row, field as 'opened' | 'clicked');
   const limit = Number(values[0]);
   if (value === null || Number.isNaN(limit)) return false;
@@ -193,9 +235,11 @@ function CampaignMenu({
           </IconButton>
         </MenuTrigger>
         <MenuContent align="end">
-          <MenuItem icon={<Eye />} onSelect={() => ask('view')}>
-            View email
-          </MenuItem>
+          {row.template_id && (
+            <MenuItem icon={<Eye />} onSelect={() => ask('view')}>
+              View email
+            </MenuItem>
+          )}
           {writable && draft && link(<Pencil />, 'Edit draft', `/broadcasts/${row.id}?edit=1`)}
           {writable && link(<Copy />, 'Duplicate as draft', `/broadcasts/${row.id}?copy=1`)}
           {writable && ((draft && removable) || stops) && <MenuSeparator />}
@@ -219,14 +263,33 @@ const segmentName = (status: string) => (status === 'Draft' ? 'Drafts' : status)
 
 export function CampaignList({ writable }: { writable: boolean }) {
   const query = useApi<Campaign[]>('broadcasts', 10000);
-  const audienceName = useAudienceNames();
+  const lines = useApi<{ data: RootLine[]; has_more: boolean }>(
+    `platform/broadcasts?limit=${most}`,
+    10000,
+  );
+  const nameOf = useAudienceNames();
+  const audienceName = (row: Campaign) => row.audience ?? nameOf(row);
   const removable = useAbTests() === true;
   const params = useSearchParams();
   const [density, setDensity] = useState<TableDensity>('comfortable');
-  const [hidden, setHidden] = useState<string[]>([]);
+  const { isShown, show } = useColumns('campaigns');
+  const [selection, setSelection] = useState(noSelection);
   const [asked, setAsked] = useState<Asked>();
   const [open, setOpen] = useState(false);
-  const campaigns = query.data ?? [];
+  const searched = (params.get('q') ?? '').trim();
+  const beyond = Boolean(lines.data?.has_more);
+  const wider = useApi<{ data: RootLine[] }>(
+    beyond && searched
+      ? `platform/broadcasts?${new URLSearchParams({ limit: String(most), q: searched })}`
+      : `platform/broadcasts?limit=${most}`,
+    undefined,
+    true,
+  );
+  const campaigns: Campaign[] = query.data
+    ? withRoot(query.data, [...(lines.data?.data ?? []), ...(wider.data?.data ?? [])], older)
+    : [];
+  const usual = (id: string) => id !== 'author';
+  const bulk = useCampaignBulk(() => setSelection(noSelection));
 
   const columns: Column[] = [
     {
@@ -237,8 +300,10 @@ export function CampaignList({ writable }: { writable: boolean }) {
       cell: (row) => {
         const name = audienceName(row);
         const counts = row.results;
-        const progress =
-          row.status === 'sending' && counts
+        const retry = row.waiting?.retry_at;
+        const progress = retry
+          ? `, goes on ${momentText(retry)}`
+          : row.status === 'sending' && counts
             ? `, ${counts.sent.toLocaleString()} of ${counts.recipients.toLocaleString()} sent`
             : '';
         return (
@@ -259,6 +324,18 @@ export function CampaignList({ writable }: { writable: boolean }) {
       icon: <Users />,
       options: [...new Map(campaigns.map((row) => [audienceOf(row), row])).entries()]
         .map(([value, row]) => ({ value, label: audienceName(row) ?? '…' }))
+        .toSorted((one, other) => one.label.localeCompare(other.label)),
+    },
+    {
+      id: 'author',
+      label: 'Written by',
+      icon: <UserRound />,
+      options: [
+        ...new Map(
+          campaigns.flatMap(({ author }) => (author ? [[author.id, author.name]] : [])),
+        ).entries(),
+      ]
+        .map(([value, label]) => ({ value, label }))
         .toSorted((one, other) => one.label.localeCompare(other.label)),
     },
     {
@@ -293,7 +370,7 @@ export function CampaignList({ writable }: { writable: boolean }) {
   const words = text.trim().toLowerCase();
   const narrowed = campaigns.filter(
     (row) =>
-      `${row.name} ${audienceName(row) ?? ''}`.toLowerCase().includes(words) &&
+      `${row.name} ${row.subject ?? ''} ${audienceName(row) ?? ''}`.toLowerCase().includes(words) &&
       address.filters.every((filter) => passes(row, filter)),
   );
   const labels = narrowed.map((row) => statusOf(row).label);
@@ -314,6 +391,9 @@ export function CampaignList({ writable }: { writable: boolean }) {
     (page - 1) * address.pageSize,
     page * address.pageSize,
   );
+  const chosen = selection.all ? found : found.filter(({ id }) => selection.ids.has(id));
+  const takes = (action: 'cancel' | 'delete') =>
+    chosen.some(({ status }) => bulkTakes(action, status));
   const next = campaigns
     .filter((row) => row.status === 'scheduled' && row.scheduled_at)
     .toSorted((one, other) => Date.parse(one.scheduled_at!) - Date.parse(other.scheduled_at!))[0];
@@ -409,7 +489,7 @@ export function CampaignList({ writable }: { writable: boolean }) {
             density={density}
             loading={query.isPending}
             columns={[
-              ...columns.filter(({ id }) => !hidden.includes(id)),
+              ...columns.filter(({ id }) => id === 'name' || isShown(id, usual(id))),
               {
                 id: 'actions',
                 header: 'Actions',
@@ -432,6 +512,36 @@ export function CampaignList({ writable }: { writable: boolean }) {
             total={found.length}
             sort={address.sort}
             onSortChange={(sort) => go({ sort })}
+            selection={
+              writable ? { ...selection, ids: new Set(chosen.map(({ id }) => id)) } : undefined
+            }
+            onSelectionChange={setSelection}
+            bulkActions={
+              <>
+                <BulkAction
+                  icon={<Copy aria-hidden="true" />}
+                  onClick={() => bulk.start('duplicate', chosen)}
+                >
+                  Duplicate
+                </BulkAction>
+                {takes('cancel') && (
+                  <BulkAction
+                    icon={<CircleX aria-hidden="true" />}
+                    onClick={() => bulk.start('cancel', chosen)}
+                  >
+                    Cancel
+                  </BulkAction>
+                )}
+                {takes('delete') && (
+                  <BulkAction
+                    icon={<Trash2 aria-hidden="true" />}
+                    onClick={() => bulk.start('delete', chosen)}
+                  >
+                    Delete drafts
+                  </BulkAction>
+                )}
+              </>
+            }
             toolbar={
               <TableToolbar
                 search={<TableSearch label="Search campaigns" value={text} onValueChange={type} />}
@@ -440,11 +550,9 @@ export function CampaignList({ writable }: { writable: boolean }) {
                     columns={figures.map(({ id, header }) => ({
                       id,
                       label: header,
-                      shown: !hidden.includes(id),
+                      shown: isShown(id, usual(id)),
                     }))}
-                    onColumnChange={(id, shown) =>
-                      setHidden(shown ? hidden.filter((item) => item !== id) : [...hidden, id])
-                    }
+                    onColumnChange={show}
                     density={density}
                     onDensityChange={setDensity}
                   />
@@ -464,6 +572,7 @@ export function CampaignList({ writable }: { writable: boolean }) {
                   total={found.length}
                   pageSize={address.pageSize}
                   pageSizes={pageSizes}
+                  selected={selectedCount(selection, found.length)}
                   onPageChange={(value) => go({ page: value })}
                   onPageSizeChange={(pageSize) => go({ pageSize })}
                 />
@@ -504,7 +613,8 @@ export function CampaignList({ writable }: { writable: boolean }) {
               {counted && 'Opens are an estimate: some mail apps hide or invent them. '}
               {uncounted &&
                 'Numbers are shown for your latest campaigns. Open an older one to see its results. '}
-              {campaigns.length >= most && `This list holds your latest ${most} campaigns.`}
+              {campaigns.length >= most &&
+                `This list holds your latest ${most} campaigns.${beyond ? ' Search finds older ones too.' : ''}`}
             </p>
           )}
         </div>
@@ -517,12 +627,12 @@ export function CampaignList({ writable }: { writable: boolean }) {
       />
       <CancelCampaign
         {...dialog('cancel')}
+        status={asked?.row.status ?? ''}
         onDone={async () => {
-          toast.success(
-            `“${asked!.row.name}” is cancelled. Emails already on their way may still arrive.`,
-          );
+          toast.success(cancelledText(asked!.row.name, asked!.row.status));
         }}
       />
+      {bulk.dialog}
       {open && asked?.action === 'view' && (
         <CampaignEmailView campaign={asked.row} close={() => setOpen(false)} />
       )}

@@ -3,6 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useCallback, useState, type FormEvent, type ReactNode } from 'react';
+import { people } from '../lib/contacts';
 import styles from './audience-parts.module.css';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
@@ -53,11 +54,10 @@ export function AudienceHeader({
   );
 }
 
+export { people };
+
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : 'That did not work. Try again.';
-
-export const people = (count: number) =>
-  `${count.toLocaleString('en')} ${count === 1 ? 'person' : 'people'}`;
 
 export function day(value: string) {
   const when = new Date(value);
@@ -69,7 +69,7 @@ export function day(value: string) {
   });
 }
 
-const audiencePaths = ['contact', 'audience-'];
+const audiencePaths = ['contact', 'audience-', 'platform/contacts', 'platform/segments'];
 export function useAudienceReload() {
   const client = useQueryClient();
   return useCallback(

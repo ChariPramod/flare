@@ -4,6 +4,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public body: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -35,6 +36,7 @@ export async function responseJson<T>(response: Response): Promise<T> {
         ? [reason, failure.hint].filter((part) => typeof part === 'string').join(' ')
         : JSON.stringify(reason),
       response.status,
+      failure,
     );
   }
   return data as T;

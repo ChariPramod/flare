@@ -54,6 +54,7 @@ const filters: [string, string, (counts: Statistics) => number][] = [
   ['', 'All', (counts) => counts.recipients],
   ['delivered', 'Delivered', (counts) => counts.delivered],
   ['opened', 'Opened', (counts) => counts.opened],
+  ['not_opened', 'Did not open', (counts) => counts.delivered - counts.opened],
   ['clicked', 'Clicked', (counts) => counts.clicked],
   ['bounced', 'Bounced', (counts) => counts.bounced],
   ['unsubscribed', 'Unsubscribed', (counts) => counts.unsubscribed],
