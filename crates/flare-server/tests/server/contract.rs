@@ -807,6 +807,9 @@ async fn content(api: &mut Api) {
     let image = api.send("POST /images", &[], kind, form.to_owned()).await;
     assert_eq!(image["content_type"], "image/gif");
     api.get("/images", &[]).await;
+    api.get("/images/{id}", &[&id(&image)]).await;
+    let showing = format!("/templates?image_id={}", id(&image));
+    api.get(&showing, &[]).await;
     api.get("/i/{token}", &[&last_segment(&image["url"])]).await;
     api.call("DELETE /images/{id}", &[&id(&image)], Value::Null)
         .await;
@@ -1032,6 +1035,11 @@ async fn broadcasts(api: &mut Api) {
     let delivered = "/broadcasts/{id}/recipients?type=delivered";
     api.until(delivered, &[&broadcast], |body| body["data"] != json!([]))
         .await;
+    api.get(
+        "/broadcasts/{id}/recipients?link=https://example.com&reason=none",
+        &[&broadcast],
+    )
+    .await;
     api.get("/broadcasts/{id}/clicked-links?limit=5", &[&broadcast])
         .await;
     api.get("/broadcasts?include=results", &[]).await;
@@ -1128,6 +1136,7 @@ async fn automations(api: &mut Api, template: &str) {
     let happened =
         json!({"event": "user.created", "email": "ann@example.org", "payload": {"plan": "pro"}});
     api.call("POST /events/send", &[], happened).await;
+    api.get("/events/received?limit=5", &[]).await;
     let runs = "/automations/{id}/runs?status=running&q=ann";
     let runs = api
         .until(runs, &[&automation], |body| body["data"] != json!([]))
@@ -1579,6 +1588,16 @@ async fn notifications(api: &mut Api) {
         Value::Null,
     )
     .await;
+    let every = "/workflows/runs?workflow_id=order-shipped&subscriber_id=ada&status=cancelled&channel=in_app&limit=5";
+    api.get(every, &[]).await;
+    api.get("/workflows/runs?topic=none&integration=none", &[])
+        .await;
+    api.get(
+        "/workflows/{id}/runs?topic=none&integration=none",
+        &["order-short"],
+    )
+    .await;
+    api.get("/workflows/health?days=30", &[]).await;
     let failed = "/workflows/{id}/runs?status=failed";
     let runs = api
         .until(failed, &["order-short"], |body| body["data"] != json!([]))
@@ -1697,7 +1716,7 @@ async fn reports(api: &mut Api) {
     )
     .await;
     api.get(
-        "/metrics/breakdown?include_sandbox=true&by=provider,transport,broadcast",
+        "/metrics/breakdown?include_sandbox=true&by=provider,transport,broadcast,api_key",
         &[],
     )
     .await;
@@ -1706,6 +1725,8 @@ async fn reports(api: &mut Api) {
         &[],
     )
     .await;
+    let one_key = "/metrics?api_key_id=00000000-0000-4000-8000-000000000000&metrics=sent";
+    api.get(one_key, &[]).await;
     api.get("/metrics?include_sandbox=true&timezone=Europe/Paris", &[])
         .await;
     api.get("/metrics/heatmap?include_sandbox=true&metric=sent", &[])
@@ -1755,4 +1776,6 @@ async fn reports(api: &mut Api) {
     api.call("DELETE /alerts/rules/{id}", &[&rule], Value::Null)
         .await;
     api.get("/alerts?status=open", &[]).await;
+    let ruled = "/alerts?kind=queue_depth&rule_id=00000000-0000-4000-8000-000000000000";
+    api.get(ruled, &[]).await;
 }

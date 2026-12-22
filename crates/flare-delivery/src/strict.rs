@@ -31,10 +31,10 @@ const RESERVED_VARIABLES: &[&str] = &[
     "FLARE_UNSUBSCRIBE_URL",
 ];
 
-pub fn check(request: &Value) -> Result<()> {
+pub fn check(request: &Value, has_sender: bool) -> Result<()> {
     let email = object("email", request)?;
     known("email", email, EMAIL)?;
-    if !email.contains_key("from") {
+    if !has_sender && !email.contains_key("from") {
         return Err(ApiError::missing_field("from"));
     }
     for field in ["to", "cc", "bcc", "reply_to"] {
@@ -165,7 +165,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .extend(changes.as_object().unwrap().clone());
-        check(&email)
+        check(&email, false)
     }
 
     #[test]
@@ -198,6 +198,6 @@ mod tests {
         ] {
             assert!(with(changes.clone()).is_err(), "{changes}");
         }
-        assert!(check(&json!([])).is_err());
+        assert!(check(&json!([]), false).is_err());
     }
 }

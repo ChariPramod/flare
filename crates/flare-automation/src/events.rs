@@ -1,5 +1,5 @@
 use crate::{
-    audit, contacts,
+    audit, contacts, received,
     schema::{Schema, check_event_name, check_text},
 };
 use axum::{
@@ -31,6 +31,7 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/events", post(create).get(list))
         .route("/events/send", post(send))
+        .route("/events/received", get(received::list))
         .route(
             "/events/{identifier}",
             get(retrieve).patch(update).delete(remove),

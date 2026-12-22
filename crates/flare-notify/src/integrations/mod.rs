@@ -1,7 +1,8 @@
 mod change;
+mod results;
 mod trial;
 
-use self::{change::Update, trial::Trial};
+use self::{change::Update, results::Results, trial::Trial};
 use crate::{
     failure::Failure,
     logic,
@@ -60,6 +61,7 @@ async fn test(
 
 #[derive(Clone, Debug)]
 pub struct Integration {
+    pub id: Uuid,
     pub identifier: String,
     pub provider: String,
     pub channel: Channel,
@@ -68,6 +70,7 @@ pub struct Integration {
 
 #[derive(sqlx::FromRow)]
 struct Stored {
+    id: Uuid,
     identifier: String,
     provider: String,
     credential_cipher: String,
@@ -98,7 +101,7 @@ pub async fn pick(
     scope: &Scope,
 ) -> Result<Option<Integration>, Failure> {
     let rows: Vec<Stored> = sqlx::query_as(
-        "select identifier, provider, credential_cipher, conditions from integrations
+        "select id, identifier, provider, credential_cipher, conditions from integrations
          where channel = $1 and active order by is_primary desc, priority, created_at, id",
     )
     .bind(channel.as_str())
@@ -118,6 +121,7 @@ pub async fn pick(
             })?;
         if fits {
             return Ok(Some(Integration {
+                id: row.id,
                 credentials: open(app, tenant, &row.credential_cipher)?,
                 identifier: row.identifier,
                 provider: row.provider,
@@ -184,6 +188,8 @@ struct Kept {
     credential_cipher: String,
     conditions: Option<Value>,
     created_at: DateTime<Utc>,
+    #[sqlx(flatten)]
+    results: Results,
 }
 
 #[derive(Debug, Serialize)]
@@ -193,6 +199,8 @@ pub struct Listed {
     conditions: Option<Value>,
     credentials: Option<Vec<&'static str>>,
     created_at: DateTime<Utc>,
+    #[serde(flatten)]
+    results: Results,
 }
 
 impl Kept {
@@ -212,6 +220,7 @@ impl Kept {
             conditions: self.conditions,
             credentials,
             created_at: self.created_at,
+            results: self.results,
         }
     }
 }
@@ -337,13 +346,7 @@ fn configured() -> ApiError {
 
 pub async fn list(app: &App, tenant: Tenant) -> Result<Vec<Listed>> {
     let mut tx = app.tenant(tenant).await?;
-    let rows: Vec<Kept> = sqlx::query_as(
-        "select id, identifier, name, provider, channel, active, is_primary, priority, credential_cipher,
-            conditions, created_at
-         from integrations order by channel, priority",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows: Vec<Kept> = sqlx::query_as(results::LISTED).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(rows
         .into_iter()

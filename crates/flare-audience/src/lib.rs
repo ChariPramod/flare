@@ -13,6 +13,7 @@ mod images;
 mod imports;
 mod input;
 mod layouts;
+mod members;
 mod preferences;
 mod properties;
 mod search;
@@ -23,6 +24,8 @@ mod token;
 mod topics;
 mod translations;
 mod v1;
+
+pub use members::{count_members, count_opted_in, segments_of};
 
 use axum::Router;
 use flare_core::{App, Job};

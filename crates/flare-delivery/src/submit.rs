@@ -17,6 +17,7 @@ use flare_core::{
     db::{Tx, advisory_lock},
     dkim_keys::DkimPair,
     error::violates,
+    extract::parse_value,
     http::SafeRequest,
     outbox,
     store::Upload,
@@ -55,6 +56,7 @@ pub struct Submission {
     pub forwarded_id: Option<Uuid>,
     pub request_id: Option<String>,
     pub strict: bool,
+    pub defaults: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -285,11 +287,31 @@ async fn prepare_one(
     now: DateTime<Utc>,
     new_domains: &mut usize,
 ) -> Result<Item> {
+    let settings = {
+        let mut tx = app.tenant(principal.tenant).await?;
+        let settings = EnvironmentSettings::load(app, &mut tx, principal.tenant).await?;
+        tx.commit().await?;
+        settings
+    };
+    let has_sender = submission.defaults && settings.default_from.is_some();
     if submission.strict {
-        strict::check(&request)?;
+        strict::check(&request, has_sender)?;
     }
-    let request = EmailRequest::parse(request)?;
-    let draft = draft(app, principal, request, now, new_domains).await?;
+    let mut request: EmailRequest = parse_value(request)?;
+    if submission.defaults && request.template.is_none() {
+        request.fill(&settings);
+    }
+    request.validate()?;
+    let draft = draft(
+        app,
+        principal,
+        request,
+        submission,
+        &settings,
+        now,
+        new_domains,
+    )
+    .await?;
     let files = load_files(app, &draft.request).await?;
     let (draft, files, raw) = {
         let app = app.clone();
@@ -355,12 +377,19 @@ async fn draft(
     app: &App,
     principal: &Principal,
     mut request: EmailRequest,
+    submission: &Submission,
+    settings: &EnvironmentSettings,
     now: DateTime<Utc>,
     new_domains: &mut usize,
 ) -> Result<Draft> {
     let mut tx = app.tenant(principal.tenant).await?;
-    let settings = EnvironmentSettings::load(app, &mut tx, principal.tenant).await?;
     let template = apply_template(&mut tx, &mut request).await?;
+    if submission.defaults {
+        request.fill(settings);
+    }
+    if request.from.is_empty() {
+        return Err(ApiError::missing_field("from"));
+    }
     let sender = request.sender()?;
     let mut envelope = request.envelope()?;
     let simulated = envelope
@@ -423,18 +452,22 @@ pub async fn check_sender(app: &App, tx: &mut Tx, tenant: Tenant, request: &Valu
     let sender = request.sender()?;
     request.envelope()?;
     let settings = EnvironmentSettings::load(app, tx, tenant).await?;
+    check_domain(tx, &settings, sender.domain()).await
+}
+
+pub async fn check_domain(tx: &mut Tx, settings: &EnvironmentSettings, name: &str) -> Result<()> {
     if settings.delivery_mode == DeliveryMode::Capture {
         return Ok(());
     }
     let ready: Option<bool> =
         sqlx::query_scalar("select status = 'verified' and sending from domains where name = $1")
-            .bind(sender.domain())
+            .bind(name)
             .fetch_optional(&mut **tx)
             .await?;
     if ready == Some(true) {
         Ok(())
     } else {
-        Err(unverified(sender.domain()))
+        Err(unverified(name))
     }
 }
 
@@ -444,7 +477,7 @@ fn unverified(domain: &str) -> ApiError {
         format!("The `{domain}` domain is not verified."),
     )
     .code("domain_unverified")
-    .hint("Add the domain with POST /domains, publish its DNS records, then POST /domains/{id}/verify. To test without a domain, set the environment's delivery mode to `capture`.")
+    .hint("Add the domain on the Domains page or with POST /domains, publish its DNS records, then verify it. To test without a domain, set the environment's delivery mode to `capture`.")
 }
 
 fn too_many_domains(domain: &str) -> ApiError {
@@ -540,7 +573,7 @@ async fn apply_template(tx: &mut Tx, request: &mut EmailRequest) -> Result<Optio
     .await
     .context("rendering stopped")??;
     if request.from.is_empty() {
-        request.from = sender.ok_or_else(|| ApiError::missing_field("from"))?;
+        request.from = sender.unwrap_or_default();
     }
     if request.reply_to.is_empty() {
         request.reply_to = reply_to;

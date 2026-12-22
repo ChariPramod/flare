@@ -78,6 +78,8 @@ struct Filters {
     q: String,
     segment_id: Option<Uuid>,
     list_id: Option<Uuid>,
+    topic_id: Option<Uuid>,
+    broadcast_id: Option<Uuid>,
     status: Option<Status>,
 }
 
@@ -97,7 +99,9 @@ impl Filters {
         if let Some(id) = self.list_id {
             lists::require(tx, id).await?;
         }
-        let mut search = Search::default();
+        let mut search = Search::default()
+            .with_topic(self.topic_id)
+            .with_broadcast(self.broadcast_id);
         search.segments = self.segment_id.into_iter().chain(self.list_id).collect();
         search.text = Some(text).filter(|text| !text.is_empty());
         search.status = self.status;

@@ -6,6 +6,7 @@ use flare_core::{
     page::{Cursor, PageQuery},
     range::instant,
 };
+use flare_delivery::related;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
@@ -153,6 +154,7 @@ pub struct Search {
     email_contains: Option<String>,
     unsubscribed: Option<bool>,
     topics: Vec<Uuid>,
+    broadcast: Option<Uuid>,
     properties: Vec<(String, String)>,
     created: Period,
     engaged: Period,
@@ -171,6 +173,20 @@ impl Search {
             segments: vec![id],
             ..Self::default()
         }
+    }
+
+    pub fn in_topic(id: Uuid) -> Self {
+        Self::default().with_topic(Some(id))
+    }
+
+    pub fn with_topic(mut self, id: Option<Uuid>) -> Self {
+        self.topics.extend(id);
+        self
+    }
+
+    pub fn with_broadcast(mut self, id: Option<Uuid>) -> Self {
+        self.broadcast = id;
+        self
     }
 
     pub fn parse(params: Vec<(String, String)>) -> Result<(Self, Vec<String>)> {
@@ -197,6 +213,7 @@ impl Search {
                     search.segments.push(id(&key, &value)?);
                 }
                 "topic_id" => search.topics.push(id(&key, &value)?),
+                "broadcast_id" => search.broadcast = Some(id(&key, &value)?),
                 "created_after" => search.created.after = Some(instant(&key, &value)?),
                 "created_before" => search.created.before = Some(instant(&key, &value)?),
                 "engaged_after" => search.engaged.after = Some(instant(&key, &value)?),
@@ -226,6 +243,9 @@ impl Search {
             query.push("), ");
             query.push_bind(default_opt_in);
             query.push(")");
+        }
+        if let Some(id) = self.broadcast {
+            related::push(query, related::CONTACTS_OF_BROADCAST, id);
         }
         if let Some(text) = &self.text {
             query.push(" and (contacts.email ilike ");

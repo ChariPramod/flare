@@ -4,6 +4,7 @@ mod content;
 mod engine;
 mod execution;
 mod failure;
+mod health;
 mod inbox;
 mod integrations;
 mod logic;

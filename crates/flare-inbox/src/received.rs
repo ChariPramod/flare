@@ -173,6 +173,7 @@ pub struct ListQuery {
     after: Option<Uuid>,
     before: Option<Uuid>,
     to: Option<String>,
+    domain_id: Option<Uuid>,
     start_date: Option<String>,
     end_date: Option<String>,
 }
@@ -191,7 +192,10 @@ pub async fn list(
     let period = period(params.start_date.as_deref(), params.end_date.as_deref())?;
     let mut query = QueryBuilder::new(COLUMNS);
     query.push(" and status <> 'pending'");
-    if let Some(domain_id) = principal.domain_id {
+    for domain_id in [principal.domain_id, params.domain_id]
+        .into_iter()
+        .flatten()
+    {
         query.push(" and domain_id = ").push_bind(domain_id);
     }
     if !recipients.is_empty() {

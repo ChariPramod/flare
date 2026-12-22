@@ -31,6 +31,7 @@ const BATCH: usize = 100;
 const CONTACT_BATCH: &str = "/contacts/batch";
 const CONTACT_ERASE: &str = "/contacts/{contact}/erase";
 const PRIVATE_IMPORT: &str = "[NOT STORED: contact import]";
+const SWITCHED_OFF: &str = "[NOT STORED: switched off in the settings]";
 const HIDDEN: &[&str] = &[
     "html",
     "text",
@@ -405,9 +406,18 @@ async fn store(app: &App, entries: &[Entry]) -> sqlx::Result<()> {
         "insert into request_logs(id, org_id, environment_id, key_id, actor_id, method, path, status,
             latency_ms, user_agent, request_body, response_body, created_at, trace_id, route,
             idempotency_key)
-         select * from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::text[],
+         select l.id, l.org_id, l.environment_id, l.key_id, l.actor_id, l.method, l.path, l.status,
+            l.latency_ms, l.user_agent,
+            case when s.log_bodies is false and l.request_body ? 'body' and l.request_body->'body' <> 'null'
+                then jsonb_set(l.request_body, '{body}', $17) else l.request_body end,
+            case when s.log_bodies is false and l.response_body <> 'null' then $17 else l.response_body end,
+            l.created_at, l.trace_id, l.route, l.idempotency_key
+         from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::text[],
             $7::text[], $8::int[], $9::int[], $10::text[], $11::jsonb[], $12::jsonb[], $13::timestamptz[],
             $14::text[], $15::text[], $16::text[])
+            as l(id, org_id, environment_id, key_id, actor_id, method, path, status, latency_ms, user_agent,
+                request_body, response_body, created_at, trace_id, route, idempotency_key)
+         left join environment_settings s on s.org_id = l.org_id and s.environment_id = l.environment_id
          on conflict (id) do nothing",
     )
     .bind(column(entries, |entry| entry.id))
@@ -430,6 +440,7 @@ async fn store(app: &App, entries: &[Entry]) -> sqlx::Result<()> {
     .bind(column(entries, |entry| entry.trace_id.clone()))
     .bind(column(entries, |entry| entry.route.clone()))
     .bind(column(entries, |entry| entry.idempotency_key.clone()))
+    .bind(Json(SWITCHED_OFF))
     .execute(&app.db)
     .await?;
     Ok(())

@@ -279,6 +279,7 @@ pub async fn resend(
         batch: true,
         permissive: true,
         idempotency_key: None,
+        defaults: false,
         ..send::submission(&headers)?
     };
     let prepared = if requests.is_empty() {

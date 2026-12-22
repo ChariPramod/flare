@@ -127,7 +127,7 @@
             "name": "status",
             "in": "query",
             "schema": { "type": "string" },
-            "description": "Matches the status or the latest event"
+            "description": "Matches the status or the latest event; several are separated by commas"
           },
           { "name": "to", "in": "query", "schema": { "type": "string" } },
           { "name": "from", "in": "query", "schema": { "type": "string" } },
@@ -154,6 +154,66 @@
             "in": "query",
             "schema": { "type": "string" },
             "description": "Search addresses, subject and id"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Sent with this API key"
+          },
+          {
+            "name": "template_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Written with this template, also by a broadcast or a workflow"
+          },
+          {
+            "name": "broadcast_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "name": "automation_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Sent by a run of this automation"
+          },
+          {
+            "name": "contact_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Sent to this contact"
+          },
+          {
+            "name": "log_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Created by this API request"
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Mailbox provider of a recipient, as in `/metrics/breakdown`"
+          },
+          {
+            "name": "reached",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sent",
+                "delivered",
+                "delivery_delayed",
+                "bounced",
+                "complained",
+                "failed",
+                "suppressed",
+                "opened",
+                "clicked"
+              ]
+            },
+            "description": "A recipient ever got this far, whatever happened later"
           }
         ],
         "responses": {
@@ -463,7 +523,7 @@
             "name": "status",
             "in": "query",
             "schema": { "type": "string" },
-            "description": "Matches the status or the latest event"
+            "description": "Matches the status or the latest event; several are separated by commas"
           },
           { "name": "to", "in": "query", "schema": { "type": "string" } },
           { "name": "from", "in": "query", "schema": { "type": "string" } },
@@ -490,6 +550,66 @@
             "in": "query",
             "schema": { "type": "string" },
             "description": "Search addresses, subject and id"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Sent with this API key"
+          },
+          {
+            "name": "template_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Written with this template, also by a broadcast or a workflow"
+          },
+          {
+            "name": "broadcast_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "name": "automation_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Sent by a run of this automation"
+          },
+          {
+            "name": "contact_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Sent to this contact"
+          },
+          {
+            "name": "log_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Created by this API request"
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Mailbox provider of a recipient, as in `/metrics/breakdown`"
+          },
+          {
+            "name": "reached",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sent",
+                "delivered",
+                "delivery_delayed",
+                "bounced",
+                "complained",
+                "failed",
+                "suppressed",
+                "opened",
+                "clicked"
+              ]
+            },
+            "description": "A recipient ever got this far, whatever happened later"
           }
         ],
         "responses": {
@@ -1670,7 +1790,10 @@
                     "status": 422,
                     "name": "validation_error",
                     "message": "Invalid `to` field."
-                  }
+                  },
+                  "by_endpoint": [
+                    { "method": "POST", "endpoint": "/emails", "requests": 5104, "errors": 12 }
+                  ]
                 }
               }
             }
@@ -1706,7 +1829,8 @@
                   "organization": { "id": "3f0f6b0a-54a9-4a66-9d0c-7b7a0d1e5005", "name": "Acme" },
                   "environment": {
                     "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b6006",
-                    "name": "Production"
+                    "name": "Production",
+                    "production": true
                   },
                   "permission": "sending_access",
                   "limits": {
@@ -2620,7 +2744,23 @@
                   },
                   "redirect_to": { "type": ["string", "null"] },
                   "store_content": { "type": "boolean" },
-                  "content_retention_days": { "type": ["integer", "null"] }
+                  "content_retention_days": { "type": ["integer", "null"] },
+                  "default_from": {
+                    "type": ["string", "null"],
+                    "description": "Sender of an email that names none, `Name <address>` on a verified domain"
+                  },
+                  "default_reply_to": {
+                    "type": ["string", "null"],
+                    "description": "Reply address of an email that names none"
+                  },
+                  "log_bodies": {
+                    "type": "boolean",
+                    "description": "Keep the request and response bodies in the request log"
+                  },
+                  "log_retention_days": {
+                    "type": ["integer", "null"],
+                    "description": "Days a request stays in the log. `null` uses the days of the server, `api.log_retention_days`, which is also the most"
+                  }
                 }
               }
             }
@@ -3348,6 +3488,24 @@
               "type": "integer"
             },
             "description": "1 to 100, 20 when left out"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Only requests made with this key"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "A path or a route such as `/domains/{id}`; end it with `*` to match a beginning"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["key", "dashboard"] },
+            "description": "Requests of API keys, or of the dashboard"
           }
         ],
         "responses": {
@@ -3518,6 +3676,12 @@
             "in": "query",
             "schema": { "type": "string" },
             "description": "Comma-separated: period, domain, email, broadcast, tag, template, provider, transport"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
           }
         ],
         "responses": {
@@ -3807,6 +3971,12 @@
               "type": "string"
             },
             "description": "Comma-separated names, or all when left out"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
           }
         ],
         "responses": {
@@ -3991,6 +4161,12 @@
               "enum": ["sent", "delivered", "opened", "clicked", "bounced", "complained"]
             },
             "description": "`opened` when left out"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
           }
         ],
         "responses": {
@@ -4263,6 +4439,12 @@
             "name": "granularity",
             "in": "query",
             "schema": { "type": "string", "enum": ["hourly", "daily", "weekly", "monthly"] }
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
           }
         ],
         "responses": {
@@ -4369,7 +4551,13 @@
             "in": "query",
             "required": true,
             "schema": { "type": "string" },
-            "description": "One or more of domain, broadcast, tag, template, provider, recipient_domain and transport"
+            "description": "One or more of domain, broadcast, tag, template, provider, recipient_domain, transport and api_key"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
           }
         ],
         "responses": {
@@ -4465,6 +4653,12 @@
             "in": "query",
             "schema": { "type": "boolean" },
             "description": "Count test emails too"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
           }
         ],
         "responses": {
@@ -4583,6 +4777,12 @@
             "in": "query",
             "schema": { "type": "boolean" },
             "description": "Count test emails too"
+          },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
           }
         ],
         "responses": {
@@ -4661,7 +4861,13 @@
             "schema": { "type": "boolean" },
             "description": "Count test emails too"
           },
-          { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          {
+            "name": "api_key_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Sent with these API keys, comma-separated ids"
+          }
         ],
         "responses": {
           "200": {
@@ -5007,7 +5213,19 @@
             "schema": { "type": "string", "enum": ["open", "resolved"] }
           },
           { "name": "from", "in": "query", "schema": { "type": "string" } },
-          { "name": "to", "in": "query", "schema": { "type": "string" } }
+          { "name": "to", "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "rule_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Only the alerts of this rule"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Such as `queue_depth`"
+          }
         ],
         "responses": {
           "200": {
@@ -5085,6 +5303,12 @@
             "description": "What to add, separated by commas: `total` counts every contact that matches, `properties` adds the contact properties to each contact",
             "schema": { "type": "string" },
             "example": "total,properties"
+          },
+          {
+            "name": "broadcast_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Received this broadcast"
           }
         ],
         "responses": {
@@ -7160,7 +7384,13 @@
           },
           { "$ref": "#/components/parameters/Limit" },
           { "$ref": "#/components/parameters/After" },
-          { "$ref": "#/components/parameters/Before" }
+          { "$ref": "#/components/parameters/Before" },
+          {
+            "name": "image_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Templates that show this image, in the published version or the draft"
+          }
         ],
         "responses": {
           "200": {
@@ -9114,6 +9344,52 @@
           },
           "default": { "$ref": "#/components/responses/Error" }
         }
+      },
+      "get": {
+        "tags": ["Images"],
+        "summary": "Retrieve an image",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string", "format": "uuid" },
+                    "name": { "type": "string" },
+                    "url": {
+                      "type": "string",
+                      "description": "Public address to put in `<img src>`. It needs no key"
+                    },
+                    "content_type": {
+                      "type": "string",
+                      "enum": ["image/png", "image/jpeg", "image/gif", "image/webp"]
+                    },
+                    "size": { "type": "integer", "description": "Bytes" },
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "created_by": { "$ref": "#/components/schemas/Author" },
+                    "created_at": { "type": "string", "format": "date-time" }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "url",
+                    "content_type",
+                    "size",
+                    "width",
+                    "height",
+                    "created_by",
+                    "created_at"
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
       }
     },
     "/i/{token}": {
@@ -9280,6 +9556,30 @@
             "in": "query",
             "description": "`name` starts at A, the others with the newest or the highest",
             "schema": { "type": "string", "enum": ["asc", "desc"] }
+          },
+          {
+            "name": "list_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Uses this list"
+          },
+          {
+            "name": "topic_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Uses this topic"
+          },
+          {
+            "name": "template_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Uses this template"
+          },
+          {
+            "name": "contact_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Sent to this contact"
           }
         ],
         "responses": {
@@ -9826,6 +10126,18 @@
             "name": "bounce_type",
             "in": "query",
             "schema": { "type": "string", "enum": ["permanent", "transient", "undetermined"] }
+          },
+          {
+            "name": "link",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Clicked this exact link"
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Not sent for this exact reason, as in `reasons` of the statistics"
           }
         ],
         "responses": {
@@ -10476,6 +10788,24 @@
             "name": "status",
             "in": "query",
             "schema": { "type": "string", "enum": ["enabled", "draining", "disabled"] }
+          },
+          {
+            "name": "list_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Uses this list"
+          },
+          {
+            "name": "topic_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Uses this topic"
+          },
+          {
+            "name": "template_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Uses this template"
           }
         ],
         "responses": {
@@ -10697,6 +11027,12 @@
             "in": "query",
             "schema": { "type": "string" },
             "description": "Text in the address of the contact"
+          },
+          {
+            "name": "contact_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Only the runs of this contact"
           }
         ],
         "responses": {
@@ -11082,6 +11418,18 @@
             "in": "query",
             "schema": { "type": "string" },
             "description": "Only the runs of this trigger"
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Started by a trigger for this topic key"
+          },
+          {
+            "name": "integration",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "A step was carried by the integration with this identifier"
           }
         ],
         "responses": {
@@ -11169,6 +11517,8 @@
                   "overrides": {},
                   "context": {},
                   "merged_into": null,
+                  "trigger_id": "2d5f0a57-90f6-4c0b-9d5e-3f0f6d3b7a10",
+                  "log_id": null,
                   "steps": [
                     {
                       "id": "bell",
@@ -11452,7 +11802,13 @@
           },
           { "$ref": "#/components/parameters/Limit" },
           { "$ref": "#/components/parameters/After" },
-          { "$ref": "#/components/parameters/Before" }
+          { "$ref": "#/components/parameters/Before" },
+          {
+            "name": "workflow",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Had a run of this workflow"
+          }
         ],
         "responses": {
           "200": {
@@ -12713,7 +13069,8 @@
           { "$ref": "#/components/parameters/Before" },
           { "name": "to", "in": "query", "schema": { "type": "string" } },
           { "name": "start_date", "in": "query", "schema": { "type": "string" } },
-          { "name": "end_date", "in": "query", "schema": { "type": "string" } }
+          { "name": "end_date", "in": "query", "schema": { "type": "string" } },
+          { "name": "domain_id", "in": "query", "schema": { "type": "string", "format": "uuid" } }
         ],
         "responses": {
           "200": {
@@ -15522,6 +15879,235 @@
           "default": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/workflows/runs": {
+      "get": {
+        "tags": ["Workflows"],
+        "summary": "List the runs of every workflow",
+        "description": "A trigger starts one run for each subscriber it reaches.",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Only the runs of this workflow"
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["in_app", "email", "sms", "push", "chat"] },
+            "description": "Has a step of this channel"
+          },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/After" },
+          { "$ref": "#/components/parameters/Before" },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Comma-separated: `running`, `completed`, `failed`, `cancelled`"
+          },
+          {
+            "name": "subscriber_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Only the runs of this subscriber"
+          },
+          {
+            "name": "transaction_id",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Only the runs of this trigger"
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Started by a trigger for this topic key"
+          },
+          {
+            "name": "integration",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "A step was carried by the integration with this identifier"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": { "type": "string", "const": "list" },
+                    "has_more": { "type": "boolean" },
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/WorkflowRunSummary" }
+                    }
+                  },
+                  "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "object": "workflow_run",
+                      "id": "0b6a1c1e-6f0d-4f0b-8a52-0d3c5f0f7b11",
+                      "workflow_id": "order-shipped",
+                      "subscriber_id": "ada",
+                      "transaction_id": "order-1042",
+                      "status": "failed",
+                      "status_reason": "render_failed",
+                      "error": "The step \"mail\" uses `payload.carier` in its `subject`, but this run has no such value. Send it, or write `{{ payload.carier|default('…') }}`.",
+                      "next_step_at": null,
+                      "created_at": "2026-12-22T08:40:07.753395Z",
+                      "completed_at": "2026-12-22T08:40:07.806289Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/workflows/health": {
+      "get": {
+        "tags": ["Workflows"],
+        "summary": "See how each workflow is doing",
+        "description": "One row for each workflow that ran in the period.",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "schema": { "type": "integer" },
+            "description": "1 to 90, 7 when left out"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": { "type": "string", "const": "list" },
+                    "days": { "type": "integer" },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workflow_id": { "type": "string" },
+                          "runs": { "type": "integer" },
+                          "completed": { "type": "integer" },
+                          "failed": { "type": "integer" },
+                          "running": { "type": "integer" },
+                          "last_run_at": { "type": "string", "format": "date-time" }
+                        },
+                        "required": [
+                          "workflow_id",
+                          "runs",
+                          "completed",
+                          "failed",
+                          "running",
+                          "last_run_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["object", "days", "data"]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/events/received": {
+      "get": {
+        "tags": ["Events"],
+        "summary": "List the events that arrived",
+        "description": "The newest first, each with the automation runs it started. Events that Flare reports itself are listed too.",
+        "parameters": [
+          {
+            "name": "event",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Only events with this name"
+          },
+          {
+            "name": "contact_id",
+            "in": "query",
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "Only events of this contact"
+          },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/After" },
+          { "$ref": "#/components/parameters/Before" }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": { "type": "string", "const": "list" },
+                    "has_more": { "type": "boolean" },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string", "format": "uuid" },
+                          "event": { "type": "string" },
+                          "contact": {
+                            "type": "object",
+                            "properties": {
+                              "id": { "type": "string", "format": "uuid" },
+                              "email": { "type": ["string", "null"] }
+                            },
+                            "required": ["id", "email"]
+                          },
+                          "payload": { "type": "object" },
+                          "created_at": { "type": "string", "format": "date-time" },
+                          "runs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": { "type": "string", "format": "uuid" },
+                                "automation_id": { "type": "string", "format": "uuid" },
+                                "automation_name": { "type": "string" },
+                                "status": {
+                                  "type": "string",
+                                  "enum": ["running", "completed", "failed", "cancelled", "skipped"]
+                                }
+                              },
+                              "required": ["id", "automation_id", "automation_name", "status"]
+                            }
+                          }
+                        },
+                        "required": ["id", "event", "contact", "payload", "created_at", "runs"]
+                      }
+                    }
+                  },
+                  "required": ["object", "has_more", "data"]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -15766,7 +16352,7 @@
         "properties": {
           "from": {
             "type": "string",
-            "description": "`Name <address>` on one of your verified domains"
+            "description": "`Name <address>` on one of your verified domains. Needed unless the template or `default_from` in the settings has one"
           },
           "to": { "$ref": "#/components/schemas/Addresses", "description": "Up to 50 addresses" },
           "cc": { "anyOf": [{ "$ref": "#/components/schemas/Addresses" }, { "type": "null" }] },
@@ -15798,7 +16384,7 @@
           },
           "traffic_class": { "type": "string", "enum": ["transactional", "marketing"] }
         },
-        "required": ["from", "to"]
+        "required": ["to"]
       },
       "SentEmail": {
         "type": "object",
@@ -16443,7 +17029,7 @@
             "properties": {
               "status": {
                 "type": "string",
-                "description": "Matches the status or the latest event"
+                "description": "Matches the status or the latest event; several are separated by commas"
               },
               "to": { "type": "string" },
               "from": { "type": "string" },
@@ -16902,14 +17488,103 @@
             "description": "Where every email goes in the `redirect` mode"
           },
           "store_content": { "type": "boolean" },
-          "content_retention_days": { "type": ["integer", "null"] }
+          "content_retention_days": { "type": ["integer", "null"] },
+          "default_from": {
+            "type": ["string", "null"],
+            "description": "Sender of an email that names none, `Name <address>` on a verified domain"
+          },
+          "default_reply_to": {
+            "type": ["string", "null"],
+            "description": "Reply address of an email that names none"
+          },
+          "log_bodies": {
+            "type": "boolean",
+            "description": "Keep the request and response bodies in the request log"
+          },
+          "log_retention_days": {
+            "type": ["integer", "null"],
+            "description": "Days a request stays in the log. `null` uses the days of the server, `api.log_retention_days`, which is also the most"
+          },
+          "organization": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": "string" }
+            },
+            "required": ["id", "name"]
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": "string" },
+              "production": { "type": "boolean" }
+            },
+            "required": ["id", "name", "production"]
+          },
+          "api": {
+            "type": "object",
+            "properties": {
+              "url": { "type": "string" },
+              "region": { "type": ["string", "null"] },
+              "requests_per_second": { "type": "integer" },
+              "burst": { "type": "integer" },
+              "max_request_bytes": { "type": "integer" },
+              "max_email_bytes": { "type": "integer" },
+              "max_attachment_bytes": { "type": "integer" },
+              "log_retention_days": { "type": "integer" }
+            },
+            "required": [
+              "url",
+              "region",
+              "requests_per_second",
+              "burst",
+              "max_request_bytes",
+              "max_email_bytes",
+              "max_attachment_bytes",
+              "log_retention_days"
+            ]
+          },
+          "smtp": {
+            "type": ["object", "null"],
+            "properties": {
+              "host": { "type": "string" },
+              "port": { "type": "integer" },
+              "tls": { "type": "string", "enum": ["none", "starttls", "implicit"] },
+              "username": { "type": "string", "description": "The password is an API key" },
+              "max_recipients": { "type": "integer" },
+              "max_message_bytes": { "type": "integer" }
+            },
+            "required": ["host", "port", "tls", "username", "max_recipients", "max_message_bytes"],
+            "description": "`null` when the server does not accept email over SMTP"
+          },
+          "webhooks": {
+            "type": "object",
+            "properties": {
+              "signature": { "type": "string" },
+              "headers": { "type": "array", "items": { "type": "string" } },
+              "signed_content": { "type": "string" },
+              "secret_prefix": { "type": "string" }
+            },
+            "required": ["signature", "headers", "signed_content", "secret_prefix"],
+            "description": "How webhooks are signed"
+          }
         },
         "required": [
           "object",
           "delivery_mode",
           "redirect_to",
           "store_content",
-          "content_retention_days"
+          "content_retention_days",
+          "default_from",
+          "default_reply_to",
+          "log_bodies",
+          "log_retention_days",
+          "organization",
+          "environment",
+          "api",
+          "smtp",
+          "webhooks"
         ]
       },
       "LogErrorGroup": {
@@ -17547,7 +18222,9 @@
           "click_rate": { "type": "number", "description": "Percent" },
           "bounce_rate": { "type": "number", "description": "Percent" },
           "complaint_rate": { "type": "number", "description": "Percent" },
-          "unsubscribe_rate": { "type": "number", "description": "Percent" }
+          "unsubscribe_rate": { "type": "number", "description": "Percent" },
+          "api_key_id": { "type": ["string", "null"], "format": "uuid" },
+          "api_key_name": { "type": ["string", "null"] }
         }
       },
       "LatencyValues": {
@@ -19825,6 +20502,16 @@
           "steps": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/WorkflowRunStep" }
+          },
+          "trigger_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The trigger that started the run, as in `/v1/activity/{id}`"
+          },
+          "log_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The API request that started the run, while it is in the log"
           }
         },
         "required": [
@@ -19843,7 +20530,9 @@
           "overrides",
           "context",
           "merged_into",
-          "steps"
+          "steps",
+          "trigger_id",
+          "log_id"
         ],
         "description": "A run with its payload and steps"
       },
@@ -21113,6 +21802,20 @@
               },
               { "type": "null" }
             ]
+          },
+          "by_endpoint": {
+            "type": "array",
+            "description": "The five endpoints it calls most",
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": { "type": "string" },
+                "endpoint": { "type": "string" },
+                "requests": { "type": "integer" },
+                "errors": { "type": "integer" }
+              },
+              "required": ["method", "endpoint", "requests", "errors"]
+            }
           }
         },
         "required": [
@@ -21125,7 +21828,8 @@
           "days",
           "requests",
           "errors",
-          "last_error"
+          "last_error",
+          "by_endpoint"
         ]
       },
       "Identity": {
@@ -21192,9 +21896,10 @@
             "type": "object",
             "properties": {
               "id": { "type": "string", "format": "uuid" },
-              "name": { "type": "string" }
+              "name": { "type": "string" },
+              "production": { "type": "boolean" }
             },
-            "required": ["id", "name"]
+            "required": ["id", "name", "production"]
           },
           "permission": {
             "type": "string",

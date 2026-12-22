@@ -1,6 +1,6 @@
 use crate::{
     audience,
-    execution::{self, Claim, Execution, Outcome},
+    execution::{self, Carrier, Claim, Execution, Outcome},
     failure::Failure,
     inbox::live::announce,
     integrations::is_empty,
@@ -88,7 +88,8 @@ pub async fn advance_executions(app: App, stop: CancellationToken) -> anyhow::Re
 
 async fn run(app: App, claim: Claim) -> anyhow::Result<()> {
     loop {
-        let more = match advance(&app, &claim).await {
+        let mut carrier = None;
+        let more = match advance(&app, &claim, &mut carrier).await {
             Ok(more) => more,
             Err(failure) => {
                 let mut tx = app.tenant(claim.tenant).await?;
@@ -97,6 +98,9 @@ async fn run(app: App, claim: Claim) -> anyhow::Result<()> {
                 more
             }
         };
+        if let Some(carrier) = carrier {
+            execution::note_carrier(&app, &claim, &carrier).await?;
+        }
         if !more {
             app.events_ready.notify_waiters();
             return Ok(());
@@ -159,6 +163,7 @@ async fn decide(
     tx: &mut Tx,
     execution: &Execution,
     step: &Step,
+    carrier: &mut Option<Carrier>,
 ) -> Result<Next, Failure> {
     let rows = execution::history(tx, execution.id).await?;
     let row = rows.iter().find(|row| row.step_id == step.step_id);
@@ -182,13 +187,20 @@ async fn decide(
         }
     }
     let controls = render(step, &execution.overrides, &scope)?;
+    let carried_by = |integration_id| Carrier {
+        step_id: step.step_id.clone(),
+        integration_id,
+    };
     let tenant = execution.tenant;
     let outcome = match step.kind {
         StepKind::Email => {
             let id = &execution.workflow.workflow_id;
             match email::plan(app, tx, tenant, id, &controls, &scope).await? {
                 email::Plan::Settle(outcome) => outcome,
-                email::Plan::Send(request) => return Ok(Next::Email(request)),
+                email::Plan::Send(request, integration) => {
+                    *carrier = integration.map(carried_by);
+                    return Ok(Next::Email(request));
+                }
             }
         }
         StepKind::HttpRequest => return http::plan(&controls).map(Next::Request),
@@ -197,6 +209,7 @@ async fn decide(
             match message::plan(app, tx, tenant, channel, &controls, &scope).await? {
                 message::Plan::Settle(outcome) => outcome,
                 message::Plan::Send(delivery) => {
+                    *carrier = Some(carried_by(delivery.integration.id));
                     execution::mark_running(tx, execution, step).await?;
                     return Ok(Next::Message(delivery));
                 }
@@ -221,7 +234,7 @@ async fn is_finished(tx: &mut Tx, execution: &Execution, step: &Step) -> sqlx::R
     .await
 }
 
-async fn advance(app: &App, claim: &Claim) -> Result<bool, Failure> {
+async fn advance(app: &App, claim: &Claim, carrier: &mut Option<Carrier>) -> Result<bool, Failure> {
     let mut tx = app.tenant(claim.tenant).await?;
     let Some(execution) = execution::lock(&mut tx, claim).await? else {
         return Ok(false);
@@ -242,7 +255,7 @@ async fn advance(app: &App, claim: &Claim) -> Result<bool, Failure> {
         tx.commit().await?;
         return Ok(more);
     }
-    let answer = match decide(app, &mut tx, &execution, step).await? {
+    let answer = match decide(app, &mut tx, &execution, step, carrier).await? {
         Next::Settle(outcome) => {
             let more = execution::settle(&mut tx, &execution, step, outcome).await?;
             tx.commit().await?;

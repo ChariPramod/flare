@@ -162,6 +162,9 @@ async fn a_broadcast_reaches_everyone_who_still_wants_it() {
     );
     assert_eq!(request["reply_to"], json!(["help@example.com"]));
 
+    let left = "The%20contact%20unsubscribed.";
+    let path = format!("/broadcasts/{broadcast}/recipients?reason={left}");
+    assert_eq!(emails(&app.get(&path).await), ["left@example.org"]);
     let reasons: Vec<_> = outcomes(&app, broadcast)
         .await
         .into_iter()
@@ -951,6 +954,13 @@ async fn recipients_and_links_are_reported() {
     assert_eq!(
         clicked["data"][0]["clicked_links"],
         json!([{"url": "https://a.example", "clicks": 2}])
+    );
+    let by_link = |link: &str| format!("{path}/recipients?link={link}");
+    let found = app.get(&by_link("https://a.example")).await;
+    assert!(emails(&found).contains(&"p0@example.org"));
+    assert_eq!(
+        app.get(&by_link("https://a.exampl")).await["data"],
+        json!([])
     );
     let bounced = app
         .get(&format!(

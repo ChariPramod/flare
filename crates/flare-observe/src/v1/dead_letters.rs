@@ -1,3 +1,6 @@
+mod restart;
+mod source;
+
 use super::refused;
 use axum::{
     Json, Router,
@@ -9,16 +12,21 @@ use chrono::{DateTime, Utc};
 use flare_core::{
     ApiError, App, Principal, Result,
     db::Tx,
-    v1::{Numbered, NumberedQuery, Params, Rows},
+    v1::{Body, Numbered, NumberedQuery, Params, Rows},
 };
-use flare_notify::{RETRY_DAYS, requeue_run};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
+
+const MOST_CAUSES: i64 = 100;
+const MOST_RESTARTED: usize = 500;
 
 pub fn router() -> Router<App> {
     Router::new()
         .route("/v1/dead-letters", get(list))
+        .route("/v1/dead-letters/causes", get(causes))
+        .route("/v1/dead-letters/redrive", post(redrive_many))
         .route("/v1/dead-letters/{kind}/{id}/redrive", post(redrive))
 }
 
@@ -31,6 +39,9 @@ struct DeadLetter {
     attempts: i32,
     created_at: DateTime<Utc>,
     redrivable: bool,
+    name: Option<String>,
+    parent_id: Option<String>,
+    cause: String,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -59,6 +70,18 @@ impl Kind {
         })
     }
 
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Workflow => "workflow",
+            Self::Email => "email",
+            Self::Webhook => "webhook",
+            Self::Inbound => "inbound",
+            Self::Forward => "forward",
+            Self::Automation => "automation",
+            Self::Publication => "publication",
+        }
+    }
+
     fn action(self) -> &'static str {
         match self {
             Self::Workflow => "dead_letter.workflow.redriven",
@@ -72,6 +95,14 @@ impl Kind {
     }
 }
 
+impl TryFrom<String> for Kind {
+    type Error = ApiError;
+
+    fn try_from(value: String) -> Result<Self> {
+        known(&value)
+    }
+}
+
 #[derive(Serialize)]
 struct Redriven {
     id: Uuid,
@@ -79,38 +110,44 @@ struct Redriven {
     status: &'static str,
 }
 
-const OTHERS: &str = "
-     union all select 'email', m.id, m.status, m.error,
-        (select count(*)::int from transport_attempts a where a.message_id = m.id), m.created_at,
-        m.claim_id is null and m.content_purged_at is null and not exists(select 1 from transport_attempts a
-            where a.message_id = m.id and a.status in ('started', 'ambiguous'))
-     from messages m where m.status = 'failed'
-     union all select 'webhook', id, status, error, attempts, created_at, true
-     from webhook_deliveries where status = 'failed'
-     union all select 'inbound', id, status, error, attempts, created_at, true
-     from inbound_messages where status = 'failed'
-     union all select 'forward', id, status, error, attempts, created_at, true
-     from inbound_forwards where status = 'failed'
-     union all select 'automation', id, status, error, attempts, created_at, true
-     from automation_runs where status = 'failed'
-     union all select 'publication', id, status, error, 0, created_at, false
-     from publication_operations where status = 'failed'";
+#[derive(Deserialize)]
+struct Filter {
+    kind: Option<String>,
+    cause: Option<String>,
+    id: Option<Uuid>,
+}
+
+impl Filter {
+    fn kind(&self) -> Result<Option<Kind>> {
+        self.kind.as_deref().map(known).transpose()
+    }
+}
+
+fn known(kind: &str) -> Result<Kind> {
+    Kind::parse(kind).ok_or_else(|| {
+        refused(
+            "The kind must be `workflow`, `email`, `webhook`, `inbound`, `forward`, `automation` or `publication`.",
+        )
+    })
+}
 
 async fn list(
     State(app): State<App>,
     principal: Principal,
     Params(page): Params<NumberedQuery>,
+    Params(filter): Params<Filter>,
 ) -> Result<Json<Rows<DeadLetter>>> {
     let page = Numbered::try_from(page)?;
-    let mut query = QueryBuilder::<Postgres>::new(
-        "select * from (select 'workflow' as kind, id, status, error, attempts, created_at,
-            finished_at > now() - make_interval(days => ",
-    );
+    let mut query = QueryBuilder::<Postgres>::new("select * from (select failures.*, ");
+    source::cause(&mut query);
+    query.push(" as cause from ");
+    source::failures(&mut query, filter.kind()?, filter.id);
+    query.push(" failures) named where true");
+    if let Some(cause) = &filter.cause {
+        query.push(" and cause = ").push_bind(cause);
+    }
     query
-        .push_bind(RETRY_DAYS as i32)
-        .push(") as redrivable from workflow_executions where status = 'failed'")
-        .push(OTHERS)
-        .push(") failures order by created_at desc, id limit ")
+        .push(" order by created_at desc, id limit ")
         .push_bind(page.limit)
         .push(" offset ")
         .push_bind(page.offset());
@@ -120,47 +157,56 @@ async fn list(
     Ok(Json(page.rows(failures)))
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+struct Cause {
+    kind: String,
+    cause: String,
+    error: Option<String>,
+    count: i64,
+    redrivable: i64,
+    first_at: DateTime<Utc>,
+    last_at: DateTime<Utc>,
+}
+
+async fn causes(
+    State(app): State<App>,
+    principal: Principal,
+    Params(filter): Params<Filter>,
+) -> Result<Json<Value>> {
+    let mut query = QueryBuilder::<Postgres>::new(
+        "select kind, cause, (array_agg(error order by created_at desc, id))[1] as error, count(*) as count,
+            count(*) filter (where redrivable) as redrivable, min(created_at) as first_at, max(created_at) as last_at
+         from (select failures.*, ",
+    );
+    source::cause(&mut query);
+    query.push(" as cause from ");
+    source::failures(&mut query, filter.kind()?, None);
+    query
+        .push(" failures) named group by kind, cause order by count(*) desc, max(created_at) desc, kind, cause limit ")
+        .push_bind(MOST_CAUSES);
+    let mut tx = app.tenant(principal.tenant).await?;
+    let causes: Vec<Cause> = query.build_query_as().fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"data": causes})))
+}
+
 fn conflict(message: &str) -> ApiError {
     ApiError::conflict("conflict", message)
 }
 
-async fn redrive(
-    State(app): State<App>,
-    principal: Principal,
-    Path((kind, id)): Path<(String, String)>,
-) -> Result<(StatusCode, Json<Redriven>)> {
-    let kind = Kind::parse(&kind).ok_or_else(|| {
-        refused(
-            "The kind must be `workflow`, `email`, `webhook`, `inbound`, `forward`, `automation` or `publication`.",
-        )
-    })?;
-    let id: Uuid = id
-        .parse()
-        .map_err(|_| refused("The `id` must be a valid UUID."))?;
-    if principal.domain_id.is_some() {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "invalid_permission",
-            "A key limited to one domain cannot restart failed work.",
-        )
-        .hint("Use a key without a domain limit."));
+fn check_key(principal: &Principal) -> Result<()> {
+    if principal.domain_id.is_none() {
+        return Ok(());
     }
-    let mut tx = app.tenant(principal.tenant).await?;
-    let restarted = match kind {
-        Kind::Workflow => requeue_run(&mut tx, id).await?,
-        Kind::Email => restart_email(&mut tx, id).await?,
-        Kind::Publication => {
-            return Err(conflict(
-                "Retry the publication, or publish a corrected version.",
-            ));
-        }
-        other => restart(&mut tx, other, id).await?,
-    };
-    if !restarted {
-        return Err(conflict(
-            "No failed work with this id can be restarted now.",
-        ));
-    }
+    Err(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "invalid_permission",
+        "A key limited to one domain cannot restart failed work.",
+    )
+    .hint("Use a key without a domain limit."))
+}
+
+async fn record(tx: &mut Tx, principal: &Principal, kind: Kind, id: Uuid) -> Result<()> {
     sqlx::query(
         "insert into audit_logs(org_id, environment_id, actor_id, action, resource_id)
          values ($1, $2, $3, $4, $5)",
@@ -170,8 +216,24 @@ async fn redrive(
     .bind(principal.actor_id().to_string())
     .bind(kind.action())
     .bind(id.to_string())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+async fn redrive(
+    State(app): State<App>,
+    principal: Principal,
+    Path((kind, id)): Path<(String, String)>,
+) -> Result<(StatusCode, Json<Redriven>)> {
+    let kind = known(&kind)?;
+    let id: Uuid = id
+        .parse()
+        .map_err(|_| refused("The `id` must be a valid UUID."))?;
+    check_key(&principal)?;
+    let mut tx = app.tenant(principal.tenant).await?;
+    restart::restart_one(&mut tx, kind, id).await?;
+    record(&mut tx, &principal, kind, id).await?;
     tx.commit().await?;
     app.events_ready.notify_waiters();
     app.mail_ready.notify_waiters();
@@ -183,85 +245,65 @@ async fn redrive(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
-async fn restart(tx: &mut Tx, kind: Kind, id: Uuid) -> Result<bool> {
-    let statement = match kind {
-        Kind::Webhook => {
-            "update webhook_deliveries d set status = 'pending', cycle_attempts = 0, replays = replays + 1,
-                replaying = false, resume_at = null, next_attempt_at = now(), error = null
-             where id = $1 and status = 'failed' and claim_id is null
-                and exists(select 1 from webhook_endpoints e where e.id = d.endpoint_id and e.enabled)"
-        }
-        Kind::Inbound => {
-            "with restarted as (update inbound_messages set status = 'pending', attempts = 0,
-                next_attempt_at = now(), error = null where id = $1 and status = 'failed' returning id),
-             forgotten as (delete from inbound_attempts a using restarted where a.inbound_id = restarted.id)
-             select id from restarted"
-        }
-        Kind::Forward => {
-            "update inbound_forwards set status = 'pending', attempts = 0, next_attempt_at = now(), error = null
-             where id = $1 and status = 'failed' and message_id is null"
-        }
-        Kind::Automation => {
-            "update automation_runs r set status = 'queued', status_reason = null, attempts = 0, error = null,
-                finished_at = null, next_step_at = now(), updated_at = now()
-             where id = $1 and status = 'failed'
-                and not exists(select 1 from automation_runs again where again.retry_of = r.id)"
-        }
-        Kind::Workflow | Kind::Email | Kind::Publication => return Ok(false),
-    };
-    let done = sqlx::query(statement).bind(id).execute(&mut **tx).await?;
-    Ok(done.rows_affected() > 0)
+#[derive(Clone, Copy, Deserialize, sqlx::FromRow)]
+#[serde(deny_unknown_fields)]
+struct Item {
+    #[sqlx(try_from = "String")]
+    kind: Kind,
+    id: Uuid,
 }
 
-async fn restart_email(tx: &mut Tx, id: Uuid) -> Result<bool> {
-    let found: Option<(String, bool, bool)> = sqlx::query_as(
-        "select status, claim_id is not null, content_purged_at is not null from messages where id = $1 for update",
-    )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some((status, claimed, purged)) = found else {
-        return Err(ApiError::not_found("Dead letter"));
-    };
-    if status != "failed" || claimed {
-        return Err(conflict(
-            "Only a failed email that is not being sent can be restarted.",
-        ));
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Many {
+    kind: Option<Kind>,
+    cause: Option<String>,
+    items: Option<Vec<Item>>,
+}
+
+async fn chosen(tx: &mut Tx, input: Many) -> Result<Vec<Item>> {
+    match (input.kind, input.cause, input.items) {
+        (None, None, Some(items)) if (1..=MOST_RESTARTED).contains(&items.len()) => Ok(items),
+        (Some(kind), Some(cause), None) => {
+            let mut query =
+                QueryBuilder::<Postgres>::new("select kind, id from (select failures.*, ");
+            source::cause(&mut query);
+            query.push(" as cause from ");
+            source::failures(&mut query, Some(kind), None);
+            query
+                .push(" failures) named where redrivable and cause = ")
+                .push_bind(cause)
+                .push(" order by created_at, id limit ")
+                .push_bind(MOST_RESTARTED as i64);
+            Ok(query.build_query_as().fetch_all(&mut **tx).await?)
+        }
+        _ => Err(refused(format!(
+            "Send either `kind` and `cause`, or `items` with 1 to {MOST_RESTARTED} entries."
+        ))),
     }
-    if purged {
-        return Err(conflict(
-            "The content of this email was deleted, so it cannot be sent again.",
-        ));
+}
+
+async fn redrive_many(
+    State(app): State<App>,
+    principal: Principal,
+    Body(input): Body<Many>,
+) -> Result<Json<Value>> {
+    check_key(&principal)?;
+    let mut tx = app.tenant(principal.tenant).await?;
+    let items = chosen(&mut tx, input).await?;
+    let (mut queued, mut skipped) = (0, 0);
+    for Item { kind, id } in items {
+        match restart::restart_one(&mut tx, kind, id).await {
+            Ok(()) => {
+                record(&mut tx, &principal, kind, id).await?;
+                queued += 1;
+            }
+            Err(error) if error.is_internal() => return Err(error),
+            Err(_) => skipped += 1,
+        }
     }
-    let uncertain: bool = sqlx::query_scalar(
-        "select exists(select 1 from transport_attempts
-            where message_id = $1 and status in ('started', 'ambiguous'))",
-    )
-    .bind(id)
-    .fetch_one(&mut **tx)
-    .await?;
-    if uncertain {
-        return Err(conflict(
-            "A provider may already have accepted this email, so it is not sent again.",
-        ));
-    }
-    let recipients = sqlx::query(
-        "update message_recipients set status = 'queued', error = null where message_id = $1 and status = 'failed'",
-    )
-    .bind(id)
-    .execute(&mut **tx)
-    .await?;
-    if recipients.rows_affected() == 0 {
-        return Err(conflict("The email has no failed recipient."));
-    }
-    sqlx::query(
-        "update messages set status = 'queued', last_event = 'queued', delivery_finished_at = null,
-            delivery_started_at = null, lease_until = null, scheduled_at = now(), next_attempt_at = now(),
-            redrives = redrives + 1, error = null, updated_at = now()
-         where id = $1",
-    )
-    .bind(id)
-    .execute(&mut **tx)
-    .await?;
-    Ok(true)
+    tx.commit().await?;
+    app.events_ready.notify_waiters();
+    app.mail_ready.notify_waiters();
+    Ok(Json(json!({"queued": queued, "skipped": skipped})))
 }

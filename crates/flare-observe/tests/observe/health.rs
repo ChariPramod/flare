@@ -349,3 +349,48 @@ async fn ended_workflow_runs_and_inbox_items_expire_but_consent_stays() {
         assert_eq!(bench.count(query).await, left, "{query}");
     }
 }
+
+#[tokio::test]
+async fn an_environment_keeps_logs_for_fewer_days_and_without_bodies() {
+    let bench = Bench::new(&[]).await;
+    bench
+        .sql(
+            "insert into environment_settings(org_id, environment_id, log_bodies, log_retention_days)
+                select org_id, id, false, 5 from environments where name = 'Development';
+             insert into request_logs(id, org_id, environment_id, method, path, status, latency_ms, created_at)
+                select gen_random_uuid(), org_id, id, 'GET', '/', 200, 1, now() - n * interval '4 days'
+                from environments, generate_series(0, 2) n;",
+        )
+        .await;
+    while bench.job("observe-retention").await > 0 {}
+    let kept = "select count(*) from request_logs l join environments e on e.id = l.environment_id where e.name = ";
+    assert_eq!(
+        bench.count(&*format!("{kept}'Development'").leak()).await,
+        2
+    );
+    assert_eq!(bench.count(&*format!("{kept}'Production'").leak()).await, 3);
+
+    let api = bench
+        .api
+        .clone()
+        .layer(axum::middleware::from_fn_with_state(
+            bench.test.app.clone(),
+            flare_observe::log_requests,
+        ));
+    let body = json!({"name": "Private name", "nothing": true});
+    let answer = bench
+        .test
+        .call(&api, "POST", "/alerts/rules?q=kept", Some(body))
+        .await;
+    assert_eq!(answer.status, 422);
+    flare_observe::flush_request_logs(&bench.test.app).await;
+    let (request, response): (Value, Value) = sqlx::query_as(
+        "select request_body, response_body from request_logs where path = '/alerts/rules'",
+    )
+    .fetch_one(&bench.test.app.db)
+    .await
+    .unwrap();
+    let marker = "[NOT STORED: switched off in the settings]";
+    assert_eq!(request, json!({"body": marker, "query": {"q": "kept"}}));
+    assert_eq!(response, marker);
+}

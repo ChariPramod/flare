@@ -117,6 +117,38 @@ async fn submission_follows_the_rules_of_the_api() {
         assert_eq!(refused.recipients[0].code, Some(code), "{refused:?}");
     }
     assert_eq!(messages(test).await, 1);
+
+    let tenant = test.tenant();
+    sqlx::query(
+        "insert into environment_settings(org_id, environment_id, default_reply_to)
+         values ($1, $2, 'help@example.com')
+         on conflict (org_id, environment_id) do update set default_reply_to = excluded.default_reply_to",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.environment_id)
+    .execute(&test.app.db)
+    .await
+    .unwrap();
+    let plain = "From: team@example.com\r\nTo: ann@example.org\r\nSubject: Hours\r\n\r\nOpen\r\n";
+    client
+        .send(
+            ("flare", key),
+            "team@example.com",
+            &["ann@example.org"],
+            plain,
+        )
+        .await;
+    let stored: String =
+        sqlx::query_scalar("select mime_key from messages where subject = 'Hours'")
+            .fetch_one(&test.app.db)
+            .await
+            .unwrap();
+    let raw = test.app.store.get(&stored, 1_000_000).await.unwrap();
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    assert!(
+        raw.contains("Reply-To: ") && raw.contains("help@example.com"),
+        "{raw}"
+    );
     server.stop().await;
 }
 

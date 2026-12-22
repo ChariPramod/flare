@@ -3,7 +3,7 @@ use crate::{
     model::{ContextKeys, Step, StepKind, Workflow},
 };
 use chrono::{DateTime, Utc};
-use flare_core::{Tenant, db::Tx, outbox};
+use flare_core::{App, Tenant, db::Tx, outbox};
 use serde_json::{Map, Value, json};
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -202,6 +202,28 @@ async fn save(
 
 pub async fn mark_running(tx: &mut Tx, execution: &Execution, step: &Step) -> sqlx::Result<()> {
     save(tx, execution, step, Record::of("running")).await
+}
+
+pub struct Carrier {
+    pub step_id: String,
+    pub integration_id: Uuid,
+}
+
+pub async fn note_carrier(app: &App, claim: &Claim, carrier: &Carrier) -> sqlx::Result<()> {
+    let mut tx = app.tenant(claim.tenant).await?;
+    sqlx::query(
+        "update workflow_execution_steps set integration_id = $4
+         where org_id = $1 and environment_id = $2 and execution_id = $3 and step_id = $5
+            and integration_id is distinct from $4",
+    )
+    .bind(claim.tenant.org_id)
+    .bind(claim.tenant.environment_id)
+    .bind(claim.id)
+    .bind(carrier.integration_id)
+    .bind(&carrier.step_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
 }
 
 pub async fn settle(

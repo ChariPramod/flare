@@ -135,6 +135,7 @@ impl From<Row> for Summary {
 struct Filter {
     status: Option<String>,
     q: Option<String>,
+    contact_id: Option<Uuid>,
     limit: Option<i64>,
     after: Option<Uuid>,
     before: Option<Uuid>,
@@ -163,6 +164,11 @@ async fn list(
         query
             .push(" and contacts.email ilike ")
             .push_bind(pattern(text));
+    }
+    if let Some(contact) = filter.contact_id {
+        query
+            .push(" and automation_runs.contact_id = ")
+            .push_bind(contact);
     }
     page.push(&mut query, "automation_runs");
     let mut tx = app.tenant(principal.tenant).await?;

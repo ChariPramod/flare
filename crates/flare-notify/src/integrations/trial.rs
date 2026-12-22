@@ -252,6 +252,7 @@ impl Trial {
         let saved = Saved::find(&mut tx, id).await?;
         tx.commit().await?;
         let integration = Integration {
+            id: saved.row.id,
             channel: saved.channel()?,
             credentials: saved.credentials(app, principal)?,
             identifier: saved.row.identifier,

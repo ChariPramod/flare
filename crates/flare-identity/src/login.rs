@@ -11,8 +11,9 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use chrono::{DateTime, Utc};
 use flare_core::{ApiError, App, Result, crypto::sha256_hex, v1::Body};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,6 +22,7 @@ pub fn router() -> Router<App> {
         .route("/v1/auth/config", get(config))
         .route("/v1/auth/login", post(login))
         .route("/v1/auth/accept-invite", post(accept_invite))
+        .route("/v1/auth/invitation", post(invitation))
 }
 
 async fn config(State(app): State<App>) -> Json<Value> {
@@ -74,6 +76,39 @@ async fn login(
     let issued = sessions::issue(&mut tx, &app, user_id, &caller).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(issued)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InviteToken {
+    token: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Invitation {
+    organization: String,
+    email: String,
+    role: String,
+    expires_at: DateTime<Utc>,
+    has_account: bool,
+}
+
+async fn invitation(
+    State(app): State<App>,
+    Body(input): Body<InviteToken>,
+) -> Result<Json<Invitation>> {
+    length("token", &input.token, TOKEN)?;
+    let invitation = sqlx::query_as(
+        "select o.name as organization, i.email, i.role, i.expires_at,
+            exists(select 1 from users u where u.email = i.email) as has_account
+         from invites i join organizations o on o.id = i.org_id
+         where i.token_hash = $1 and i.expires_at > now() and i.accepted_at is null",
+    )
+    .bind(sha256_hex(&input.token))
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Invitation"))?;
+    Ok(Json(invitation))
 }
 
 #[derive(Deserialize)]

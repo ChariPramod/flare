@@ -7,6 +7,7 @@ mod inbox;
 mod integrations;
 mod live;
 mod members;
+mod origins;
 mod people;
 mod publication;
 mod recovery;

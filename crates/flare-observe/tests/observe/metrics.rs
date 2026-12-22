@@ -157,6 +157,22 @@ async fn breakdowns_explain_where_problems_come_from() {
         .get("/emails/metrics?tag=category:receipt&metrics=sent")
         .await;
     assert_eq!(tagged["totals"]["sent"], 2);
+    sqlx::query("update messages set submitting_key_id = (select id from api_keys where name = 'test' limit 1) where id = $1")
+        .bind(first)
+        .execute(&bench.test.app.db)
+        .await
+        .unwrap();
+    let keys = bench
+        .get("/metrics/breakdown?by=api_key&metrics=received")
+        .await["data"]
+        .clone();
+    assert_eq!(keys.as_array().unwrap().len(), 1);
+    assert_eq!(keys[0]["api_key_name"], "test");
+    let key = keys[0]["api_key_id"].as_str().unwrap();
+    let only = bench
+        .get(&format!("/metrics?api_key_id={key}&metrics=received"))
+        .await;
+    assert_eq!(only["totals"]["received"], keys[0]["received"]);
     for by in ["template", "broadcast", "transport", "domain,provider"] {
         bench.get(&format!("/metrics/breakdown?by={by}")).await;
     }

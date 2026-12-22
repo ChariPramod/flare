@@ -5,11 +5,12 @@ use serde::Serialize;
 use std::{cell::RefCell, collections::HashSet, sync::LazyLock};
 
 const NEAR: usize = 80;
+const NUMBERED: [&str; 4] = ["order", "commande", "invoice", "facture"];
 
 static URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https?://[^\s<>"'\])]+"#).expect("valid pattern"));
 static KEYWORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(codes?|otp|pin|passcode|one[- ]time|v[eé]rif\w*|confirm\w*|token|password|mot de passe)\b")
+    Regex::new(r"(?i)\b(codes?|otp|pin|passcode|one[- ]time|v[eé]rif\w*|confirm(?:ation|er|ez)?|token|password|mot de passe)\b")
         .expect("valid pattern")
 });
 static CODE: LazyLock<Regex> = LazyLock::new(|| {
@@ -164,7 +165,9 @@ fn stands_alone(text: &str, found: &Match<'_>) -> bool {
     let (previous, earlier) = (before.next(), before.next());
     let (next, later) = (after.next(), after.next());
     let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
-    !previous.is_some_and(|c| "#$€£+".contains(c))
+    let named = text[..found.start()].split_whitespace().next_back();
+    !named.is_some_and(|word| NUMBERED.contains(&word.to_lowercase().as_str()))
+        && !previous.is_some_and(|c| "#$€£+".contains(c))
         && !(previous.is_some_and(joins) && digit(earlier))
         && !(next.is_some_and(joins) && digit(later))
 }
@@ -211,6 +214,7 @@ mod tests {
                 "<div>Use this code to sign in</div><h1>K7P-2QX</h1>",
                 "K7P-2QX",
             ),
+            ("<p>Confirm your email: 7741</p>", "7741"),
             (
                 "<p>Welcome</p><p>551020</p><p>&copy; 2026 Acme, 10115 Berlin</p>",
                 "551020",
@@ -221,6 +225,9 @@ mod tests {
         for html in [
             "<p>Invoice #482913 for $1200, call 555-123-4567</p>",
             "<p>HELLO there</p>",
+            "<p>Your order 1045 is confirmed</p>",
+            "<p>Votre commande 1045 est confirmée</p>",
+            "<p>Please confirm invoice 48291</p>",
             "<a href=\"https://example.com/verify/123456\">Verify</a>",
         ] {
             assert!(from_html(html).codes.is_empty(), "{html}");

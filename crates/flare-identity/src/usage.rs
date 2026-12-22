@@ -1,6 +1,8 @@
 use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
 use flare_core::{ApiError, App, Id, Principal, Result};
+use flare_delivery::EnvironmentSettings;
+use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -25,6 +27,14 @@ struct Failure {
     message: Option<String>,
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+struct Endpoint {
+    method: String,
+    endpoint: String,
+    requests: i64,
+    errors: i64,
+}
+
 pub async fn usage(
     State(app): State<App>,
     principal: Principal,
@@ -32,6 +42,10 @@ pub async fn usage(
 ) -> Result<Json<Value>> {
     principal.require_key_management()?;
     let mut tx = app.tenant(principal.tenant).await?;
+    let settings = EnvironmentSettings::load(&app, &mut tx, principal.tenant).await?;
+    let days = settings
+        .log_retention_days
+        .unwrap_or(app.config.log_retention_days);
     let totals: Totals = sqlx::query_as(
         "select k.name, k.expires_at, k.last_used_at, k.last_used_ip, l.requests, l.errors
          from api_keys k cross join lateral (
@@ -54,6 +68,17 @@ pub async fn usage(
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
+    let by_endpoint: Vec<Endpoint> = sqlx::query_as(
+        "select method, coalesce(route, path) as endpoint, count(*) as requests,
+            count(*) filter (where status >= 400) as errors
+         from request_logs where org_id = $1 and environment_id = $2 and key_id = $3
+         group by 1, 2 order by 3 desc, 1, 2 limit 5",
+    )
+    .bind(principal.tenant.org_id)
+    .bind(principal.tenant.environment_id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     let last_error = failure.map(|failure| {
         json!({
@@ -73,9 +98,10 @@ pub async fn usage(
         "expires_at": totals.expires_at,
         "last_used_at": totals.last_used_at,
         "last_used_ip": totals.last_used_ip,
-        "days": app.config.log_retention_days,
+        "days": days,
         "requests": totals.requests,
         "errors": totals.errors,
         "last_error": last_error,
+        "by_endpoint": by_endpoint,
     })))
 }

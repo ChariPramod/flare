@@ -377,6 +377,8 @@ struct Filter {
     status: Option<AlertStatus>,
     from: Option<String>,
     to: Option<String>,
+    rule_id: Option<Uuid>,
+    kind: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -429,6 +431,12 @@ async fn list(
     }
     if let Some(to) = to {
         query.push(" and created_at < ").push_bind(to);
+    }
+    if let Some(rule) = filter.rule_id {
+        query.push(" and rule_id = ").push_bind(rule);
+    }
+    if let Some(kind) = &filter.kind {
+        query.push(" and kind = ").push_bind(kind);
     }
     page.push(&mut query, "operation_alerts");
     let mut tx = app.tenant(principal.tenant).await?;

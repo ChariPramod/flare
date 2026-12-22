@@ -10,7 +10,7 @@ use axum::{
     },
     http::{HeaderValue, StatusCode, header},
     response::Response,
-    routing::{delete, get},
+    routing::get,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -35,7 +35,7 @@ const COLUMNS: &str =
 pub fn router() -> Router<App> {
     Router::new()
         .route("/images", get(list).post(create))
-        .route("/images/{id}", delete(remove))
+        .route("/images/{id}", get(retrieve).delete(remove))
 }
 
 pub fn public_router() -> Router<App> {
@@ -132,6 +132,19 @@ async fn list(
     Ok(Json(
         page.finish(rows).map(|image| image.json(&app, &authors)),
     ))
+}
+
+async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
+    let mut query = QueryBuilder::new(COLUMNS);
+    query.push(" where id = ").push_bind(id);
+    let mut tx = app.tenant(principal.tenant).await?;
+    let image: Image = query
+        .build_query_as()
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Image"))?;
+    let authors = Authors::load(&app, tx, image.created_by.into_iter().collect()).await?;
+    Ok(Json(image.json(&app, &authors)))
 }
 
 fn broken(error: &MultipartError) -> ApiError {

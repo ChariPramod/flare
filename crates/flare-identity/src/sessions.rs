@@ -66,7 +66,8 @@ pub async fn user(db: impl PgExecutor<'_>, id: Uuid) -> sqlx::Result<User> {
 async fn organizations(db: impl PgExecutor<'_>, user_id: Uuid) -> sqlx::Result<Vec<Organization>> {
     sqlx::query_as(
         "select o.id, o.name, m.role,
-            json_agg(json_build_object('id', e.id, 'name', e.name) order by e.name) as environments
+            json_agg(json_build_object('id', e.id, 'name', coalesce(e.label, e.name),
+                'production', e.name = 'Production') order by e.name) as environments
          from memberships m
          join organizations o on o.id = m.org_id
          join environments e on e.org_id = o.id

@@ -3,6 +3,7 @@ pub mod account_email;
 mod api_keys;
 mod audit;
 mod audit_logs;
+mod comparison;
 mod environments;
 pub mod forwarding;
 pub mod input;
@@ -12,6 +13,7 @@ pub mod limits;
 mod login;
 mod me;
 pub mod mfa;
+mod names;
 mod oidc;
 mod one_time;
 pub mod password;
@@ -33,6 +35,8 @@ pub fn router() -> Router<App> {
         .merge(sessions::router())
         .merge(mfa::router())
         .merge(environments::router())
+        .merge(names::router())
+        .merge(comparison::router())
         .merge(team::router())
         .merge(api_keys::router())
         .merge(audit_logs::router())

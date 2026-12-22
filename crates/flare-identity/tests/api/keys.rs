@@ -344,6 +344,11 @@ async fn usage_counts_requests_and_shows_the_last_error() {
     assert_eq!((&used["requests"], &used["errors"]), (&json!(3), &json!(2)));
     assert_eq!(used["last_error"]["status"], 404);
     assert_eq!(used["last_error"]["message"], "m404");
+    assert_eq!(unused["by_endpoint"], json!([]));
+    assert_eq!(
+        used["by_endpoint"][1],
+        json!({"method": "GET", "endpoint": "/emails/404", "requests": 1, "errors": 1})
+    );
     api.call("GET", &target, None).await.expect(403);
     let stranger = api.stranger().await;
     api.execute("update api_keys set can_manage_keys = true where name = 'test'")

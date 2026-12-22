@@ -23,6 +23,23 @@ fn cutoff(app: &App) -> DateTime<Utc> {
 }
 
 async fn expire_logs(app: &App) -> sqlx::Result<u64> {
+    let own = sqlx::query(
+        "with old as materialized (
+            select due.id from environment_settings s
+            cross join lateral (
+                select l.id from request_logs l
+                where l.org_id = s.org_id and l.environment_id = s.environment_id
+                    and l.created_at < now() - s.log_retention_days * interval '1 day'
+                order by l.created_at limit $1 for update skip locked
+            ) due
+            where s.log_retention_days is not null limit $1
+         )
+         delete from request_logs l using old where l.id = old.id",
+    )
+    .bind(BATCH)
+    .execute(&app.db)
+    .await?
+    .rows_affected();
     let deleted = sqlx::query(
         "with old as materialized (select id from request_logs where created_at < $1
             order by created_at limit $2 for update skip locked)
@@ -32,7 +49,7 @@ async fn expire_logs(app: &App) -> sqlx::Result<u64> {
     .bind(BATCH)
     .execute(&app.db)
     .await?;
-    Ok(deleted.rows_affected())
+    Ok(own + deleted.rows_affected())
 }
 
 async fn expire_idempotency(app: &App) -> sqlx::Result<u64> {
