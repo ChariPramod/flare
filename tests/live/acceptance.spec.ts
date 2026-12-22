@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openDeveloperView } from './developer-view';
 function required(name: string) {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is required for live-stack acceptance`);
@@ -10,7 +11,7 @@ test('live login → workflow → Novu activity', async ({ page }) => {
   await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
   await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await openDeveloperView(page);
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Development' });
   await page.getByRole('link', { name: 'Workflows', exact: true }).click();
   await page.getByRole('button', { name: 'Create workflow', exact: true }).click();
@@ -49,7 +50,7 @@ test('live domain DNS screen → email → provider acceptance', async ({ page }
   await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
   await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await openDeveloperView(page);
   await page.getByRole('link', { name: 'Domains', exact: true }).click();
   await page.getByRole('button', { name: 'Add domain', exact: true }).click();
   await page.getByLabel('Domain name').fill(`acceptance-${Date.now()}.example.test`);
@@ -80,7 +81,7 @@ test('live inbound retrieval preserves envelope recipients and blocks remote HTM
   await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
   await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await openDeveloperView(page);
   await page.goto(`/inbound/${required('E2E_INBOUND_ID')}`);
   await expect(
     page.getByText('incoming@example.net → hidden@acceptance.test', { exact: true }),
@@ -112,7 +113,7 @@ test('live layout editing and selected publication reaches verified completion',
   await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
   await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await openDeveloperView(page);
   await page.goto('/layouts');
   const name = `Browser layout ${Date.now()}`;
   const identifier = `browser-layout-${Date.now()}`;
@@ -144,7 +145,7 @@ test('live dead-letter redrive preserves identity and reaches Novu', async ({ pa
   await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
   await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await openDeveloperView(page);
   await page.goto('/dead-letters');
   const label = `workflow · ${required('E2E_REDRIVE_ID').slice(0, 8)}`;
   await page.getByRole('button', { name: label, exact: true }).click();

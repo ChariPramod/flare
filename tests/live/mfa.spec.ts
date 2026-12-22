@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { openDeveloperView } from './developer-view';
 
 // Enrollment material must never enter retained screenshots, videos or traces.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
@@ -52,19 +53,28 @@ async function expectPrivateFieldsCleared(page: Page) {
     .toBe(true);
 }
 
-async function login(page: Page, email: string, password: string, code = '', accepted = true) {
-  await page.goto('/login');
-  await page.getByLabel('Work email').fill(email);
-  await fillPrivate(page.getByLabel('Password', { exact: true }), password);
-  await fillPrivate(page.getByLabel('Authenticator or recovery code'), code);
+async function submitLogin(page: Page, status: number) {
   const response = page.waitForResponse(
     (result) => new URL(result.url()).pathname === '/api/auth/login',
   );
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   // The dashboard intentionally strips the bearer token from this response.
-  expect((await response).status(), 'Browser login HTTP status').toBe(accepted ? 200 : 401);
-  if (accepted)
-    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  expect((await response).status(), 'Browser login HTTP status').toBe(status);
+}
+
+async function login(page: Page, email: string, password: string, code = '', accepted = true) {
+  await page.goto('/login');
+  const codeField = page.getByLabel('Authenticator or recovery code');
+  await page.getByLabel('Work email').fill(email);
+  await fillPrivate(page.getByLabel('Password', { exact: true }), password);
+  await expect(codeField).toBeHidden();
+  if (code || !accepted) {
+    await submitLogin(page, 401);
+    await expect(codeField).toBeVisible();
+  }
+  if (code) await fillPrivate(codeField, code);
+  if (code || accepted) await submitLogin(page, accepted ? 200 : 401);
+  if (accepted) await openDeveloperView(page);
   else await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
 }
 
@@ -137,7 +147,7 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
     await page.getByLabel('Your name').fill('Browser MFA acceptance');
     await fillPrivate(page.getByLabel('Create password'), password);
     await page.getByRole('button', { name: 'Accept invitation', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await openDeveloperView(page);
     await page.getByRole('link', { name: 'Workflows', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Create workflow', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toBeHidden();
