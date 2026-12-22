@@ -373,7 +373,7 @@ function LogContent({ query }: { query: ReturnType<typeof useLog> }) {
       </KeyValueList>
       <Body title="Request body" value={log.request_body} />
       <Body title="Response body" value={log.response_body} />
-      <CurlPart id={log.id} />
+      {!log.endpoint.startsWith('/v1/') && <CurlPart id={log.id} />}
     </div>
   );
 }

@@ -108,7 +108,7 @@ test('a simulation sends nothing and names the step, the field and the value', a
   await expect(result).toContainText('payload.trial');
   await expect(result).toContainText('Skipped, because its condition was not met');
   await panel.getByRole('button', { name: /^Use it in your code/ }).click();
-  await expect(panel.locator('pre').filter({ hasText: 'FlareClient' })).toContainText(
+  await expect(panel.locator('pre').filter({ hasText: 'await fetch(' })).toContainText(
     'simulate-steps',
   );
   await panel.getByRole('radio', { name: 'cURL', exact: true }).click();

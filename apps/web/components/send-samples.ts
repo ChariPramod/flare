@@ -12,6 +12,6 @@ export function useApiPlace() {
 }
 
 export function useSendSamples(domain = 'yourcompany.com') {
-  const { email, ...place } = useApiPlace();
-  return firstRequest({ ...place, from: `hello@${domain}`, to: email });
+  const { email, address } = useApiPlace();
+  return firstRequest({ address, from: `hello@${domain}`, to: email });
 }

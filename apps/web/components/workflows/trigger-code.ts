@@ -19,21 +19,17 @@ export function curlCode({ name, to, payload }: Trigger, { address, environment 
   -d '${indent(shellSafe(body), 2)}'`;
 }
 
-export function sdkCode({ name, to, payload }: Trigger, { address, environment }: Place) {
-  return `import { FlareClient } from '@pareto-labs/flare-sdk';
-
-const flare = new FlareClient({
-  baseUrl: ${address ? `'${address}'` : 'process.env.FLARE_API_URL!'},
-  apiKey: process.env.FLARE_API_KEY!,
-  environmentId: '${environment}',
-});
-
-await flare.trigger(
-  {
-    name: ${JSON.stringify(name)},
-    to: ${JSON.stringify(to)},
-    payload: ${indent(JSON.stringify(payload, null, 2), 4)},
+export function nodeCode({ name, to, payload }: Trigger, { address, environment }: Place) {
+  const url = '/v1/events/trigger';
+  return `const response = await fetch(${address ? `'${address}${url}'` : `\`\${process.env.FLARE_API_URL}${url}\``}, {
+  method: 'POST',
+  headers: {
+    Authorization: \`Bearer \${process.env.FLARE_API_KEY}\`,
+    'X-Environment-Id': '${environment}',
+    'Idempotency-Key': crypto.randomUUID(),
+    'Content-Type': 'application/json',
   },
-  crypto.randomUUID(),
-);`;
+  body: JSON.stringify(${indent(JSON.stringify({ name, to, payload }, null, 2), 2)}),
+});
+console.log(response.status, await response.json());`;
 }

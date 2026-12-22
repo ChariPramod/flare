@@ -30,7 +30,7 @@ import { SimulatedSteps, type Simulation } from './simulated-steps';
 import { samplePayload } from './steps';
 import styles from './test-panel.module.css';
 import { useApiPlace } from '../send-samples';
-import { curlCode, sdkCode } from './trigger-code';
+import { curlCode, nodeCode } from './trigger-code';
 
 type Mode = 'simulate' | 'send';
 type Accepted = { ids?: string[]; transactionId: string; recipients?: number };
@@ -93,9 +93,9 @@ function StartedRun({
 
 function CodeSection({ name, to, payload }: { name: string; to: string; payload: unknown }) {
   const place = useApiPlace();
-  const [language, setLanguage] = useState('TypeScript');
+  const [language, setLanguage] = useState('Node');
   const trigger = { name, to: to || 'subscriber-id', payload };
-  const code = language === 'cURL' ? curlCode(trigger, place) : sdkCode(trigger, place);
+  const code = language === 'cURL' ? curlCode(trigger, place) : nodeCode(trigger, place);
   return (
     <Accordion type="single" collapsible>
       <AccordionItem value="code">
@@ -105,7 +105,7 @@ function CodeSection({ name, to, payload }: { name: string; to: string; payload:
         <AccordionContent>
           <div className={styles.code}>
             <Segmented size="sm" label="Language" value={language} onValueChange={setLanguage}>
-              <Segment value="TypeScript">TypeScript</Segment>
+              <Segment value="Node">Node</Segment>
               <Segment value="cURL">cURL</Segment>
             </Segmented>
             <CodeBlock language={language} code={code} />
