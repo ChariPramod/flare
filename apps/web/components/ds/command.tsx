@@ -18,11 +18,16 @@ import popup from './popup.module.css';
 
 export type { CommandEntry, CommandGroup } from './command-filter';
 
-function Title({ text, query }: { text: string; query: string }) {
+function Title({ id, text, query }: { id: string; text: string; query: string }) {
   const parts = matchParts(text, query);
-  if (!parts) return <span className={styles.title}>{text}</span>;
+  if (!parts)
+    return (
+      <span id={id} className={styles.title}>
+        {text}
+      </span>
+    );
   return (
-    <span className={styles.title} data-matched="">
+    <span id={id} className={styles.title} data-matched="">
       {parts[0]}
       <mark>{parts[1]}</mark>
       {parts[2]}
@@ -121,6 +126,8 @@ export function Command({
                 key={entry.id}
                 id={rowId(entry)}
                 role="option"
+                aria-labelledby={`${rowId(entry)}-title`}
+                aria-describedby={`${rowId(entry)}-hint ${rowId(entry)}-end`}
                 aria-selected={entry === chosen}
                 aria-disabled={entry.blocked ? true : undefined}
                 data-disabled={entry.blocked ? '' : undefined}
@@ -137,9 +144,14 @@ export function Command({
                     {entry.icon}
                   </span>
                 )}
-                <Title text={entry.title} query={query} />
-                {entry.hint && <span className={styles.hint}>{entry.hint}</span>}
-                <span className={styles.end}>
+                <Title id={`${rowId(entry)}-title`} text={entry.title} query={query} />
+                {entry.hint && (
+                  <span id={`${rowId(entry)}-hint`} className={styles.hint}>
+                    {entry.hint}
+                  </span>
+                )}
+                <span id={`${rowId(entry)}-end`} className={styles.end}>
+                  {entry.note && <span className={styles.reason}>{entry.note}</span>}
                   {entry.blocked && <span className={styles.reason}>{entry.blocked}</span>}
                   {entry.shortcut && !entry.blocked && <Kbd variant="plain">{entry.shortcut}</Kbd>}
                   {entry === chosen && <CornerDownLeft size={16} aria-hidden="true" />}

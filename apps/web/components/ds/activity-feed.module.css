@@ -70,6 +70,17 @@ a.row:focus-visible {
   height: 16px;
   stroke-width: 1.6;
 }
+.feed[data-icons='tile'] .row {
+  align-items: center;
+}
+.feed[data-icons='tile'] .icon {
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--color-subtle);
+  box-shadow: var(--shadow-ring);
+}
 .item[data-failed] .icon {
   color: var(--color-red);
 }

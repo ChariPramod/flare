@@ -14,6 +14,7 @@ export type UnsavedBarProps = Omit<ComponentProps<'div'>, 'children'> & {
   error?: string;
   nudge?: number;
   shortcut?: boolean;
+  saveLabel?: string;
   onSave: () => void;
   onDiscard: () => void;
 };
@@ -24,6 +25,7 @@ export function UnsavedBar({
   error,
   nudge = 0,
   shortcut = true,
+  saveLabel = 'Save',
   onSave,
   onDiscard,
   className = '',
@@ -108,7 +110,7 @@ export function UnsavedBar({
           aria-keyshortcuts={shortcut ? 'Meta+S Control+S' : undefined}
           onClick={onSave}
         >
-          Save
+          {saveLabel}
         </Button>
       </div>
       <span role="status" className="visually-hidden">

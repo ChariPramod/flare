@@ -4,6 +4,7 @@ import { Archive, Copy, Eye, Pencil, Plus, Send, Trash2, Upload } from 'lucide-r
 import { useState } from 'react';
 import { StatusPill } from '../../../components/ds/badge';
 import { PageHeader, type PageAction } from '../../../components/ds/page-header';
+import { Select, SelectItem } from '../../../components/ds/select';
 import { Skeleton } from '../../../components/ds/skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../../../components/ds/tabs';
 import { Specimen } from '../specimen';
@@ -117,6 +118,20 @@ export function HeaderSpecimens() {
               status={<StatusPill tone="amber">Pending</StatusPill>}
               description="Two DNS records are still missing."
               primary={{ label: 'Check again' }}
+            />
+          </Example>
+          <Example label="With controls that change the whole page">
+            <PageHeader
+              headingLevel={3}
+              title="Monitoring"
+              description="Every email sent in the last 24 hours."
+              controls={
+                <Select aria-label="Period" tone="surface" defaultValue="1">
+                  <SelectItem value="1">Last 24 hours</SelectItem>
+                  <SelectItem value="7">Last 7 days</SelectItem>
+                </Select>
+              }
+              primary={{ label: 'New alert', icon: <Plus size={16} /> }}
             />
           </Example>
           <Example label="An action that takes a moment">

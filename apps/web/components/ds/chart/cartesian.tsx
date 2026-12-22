@@ -27,6 +27,7 @@ export type CartesianProps = FigureProps & {
   pointName?: string;
   numbers?: NumberStyle;
   height?: number;
+  picker?: ReactNode;
 };
 export type Plot = {
   inset: number;
@@ -68,6 +69,7 @@ export function Cartesian({
   className,
   value,
   aside,
+  picker,
 }: CartesianProps & {
   kind: string;
   layout: 'band' | 'line';
@@ -113,6 +115,8 @@ export function Cartesian({
     ]),
   };
   const ready = !loading && !blank;
+  const legend =
+    aside ?? (series.length > 1 && <Legend series={series} hidden={hidden} onToggle={toggle} />);
   return (
     <Figure
       kind={kind}
@@ -122,7 +126,14 @@ export function Cartesian({
       className={className}
       value={value}
       aside={
-        aside ?? (series.length > 1 && <Legend series={series} hidden={hidden} onToggle={toggle} />)
+        picker ? (
+          <div className={styles.pickers}>
+            {legend}
+            {picker}
+          </div>
+        ) : (
+          legend
+        )
       }
       table={ready ? table : undefined}
     >

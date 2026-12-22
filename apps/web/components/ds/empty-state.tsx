@@ -16,7 +16,7 @@ export type EmptyStateProps = Omit<ComponentProps<'div'>, 'title'> & {
   title?: ReactNode;
   action?: ReactNode;
   secondary?: ReactNode;
-  headingLevel?: 2 | 3 | 4;
+  headingLevel?: 1 | 2 | 3 | 4;
 };
 
 export function EmptyState({

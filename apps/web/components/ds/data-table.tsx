@@ -68,6 +68,7 @@ export type DataTableProps<Row> = {
   selection?: TableSelection;
   onSelectionChange?: (selection: TableSelection) => void;
   bulkActions?: ReactNode;
+  arrived?: ReadonlySet<string>;
   className?: string;
 };
 
@@ -111,8 +112,8 @@ function useSideScroll(present: boolean) {
     if (!present || !element) return;
     const read = () => {
       const room = element.scrollWidth - element.clientWidth;
-      frame.current!.toggleAttribute('data-before', element.scrollLeft > 0);
-      frame.current!.toggleAttribute('data-after', room - element.scrollLeft > 1);
+      frame.current?.toggleAttribute('data-before', element.scrollLeft > 0);
+      frame.current?.toggleAttribute('data-after', room - element.scrollLeft > 1);
       setScrolls(room > 1);
     };
     const sizes = new ResizeObserver(read);
@@ -150,6 +151,7 @@ export function DataTable<Row>({
   selection,
   onSelectionChange,
   bulkActions,
+  arrived,
   className = '',
 }: DataTableProps<Row>) {
   const root = useRef<HTMLDivElement>(null);
@@ -168,7 +170,7 @@ export function DataTable<Row>({
   const { frame, scroller, scrolls } = useSideScroll(!isEmpty);
   const others = columns
     .slice(1)
-    .reduce((sum, { width, kind = 'text' }) => sum + (width ?? usualWidth[kind]), 0);
+    .reduce((sum, { width, kind = 'text' }) => sum + (width ?? usualWidth[kind]), chevron ? 40 : 0);
 
   const select = (next: TableSelection) => {
     onSelectionChange?.(next);
@@ -404,6 +406,7 @@ export function DataTable<Row>({
                               data-slot="table-row"
                               data-selected={ticked || undefined}
                               data-opens={opens || undefined}
+                              data-live={arrived?.has(id) ? 'arrived' : undefined}
                               className={styles.row}
                               onClick={opens ? openRow : undefined}
                             >

@@ -53,16 +53,16 @@ export function TimelineEvent({
       <div className={`${live.clip} ${styles.event}`}>
         {arrived && <span aria-hidden="true" data-reduced="fade" className={live.tint} />}
         <span aria-hidden="true" className={styles.marker} />
-        <span className={styles.text}>
+        <div className={styles.text}>
           <span data-slot="timeline-event-name" className={styles.name}>
             {name}
           </span>
           {detail && (
-            <span data-slot="timeline-event-detail" className={styles.detail}>
+            <div data-slot="timeline-event-detail" className={styles.detail}>
               {detail}
-            </span>
+            </div>
           )}
-        </span>
+        </div>
         {time &&
           (exactTime ? (
             <Tooltip label={exactTime}>

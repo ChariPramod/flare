@@ -1,6 +1,6 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { useDelayed } from '../delayed';
 import { useExplore } from './explore';
 import { counts, type NumberStyle } from './format';
@@ -14,10 +14,14 @@ import {
   vars,
   type FigureProps,
 } from './parts';
-import { clamp, heatCell, heatLevel } from './scale';
+import { clamp, heatCell, heatLevel, heatSteps } from './scale';
 import styles from './chart.module.css';
 
-const sizes = { sm: { cell: 6, gap: 2, radius: 2 }, md: { cell: 12, gap: 3, radius: 3 } };
+const sizes = {
+  sm: { cell: 6, gap: 2, radius: 2 },
+  md: { cell: 12, gap: 3, radius: 3 },
+  lg: { cell: 32, gap: 4, radius: 4 },
+};
 export type HeatGridProps = FigureProps & {
   values: (number | null)[][];
   rows: string[];
@@ -45,13 +49,13 @@ function Steps() {
 
 const Cells = memo(function Cells({
   values,
-  max,
+  steps,
   first,
   count,
   shape: { cell, gap, radius },
 }: {
   values: (number | null)[][];
-  max: number;
+  steps: number[];
   first: number;
   count: number;
   shape: Shape;
@@ -64,12 +68,12 @@ const Cells = memo(function Cells({
         return (
           <rect
             key={at}
-            x={index * (cell + gap)}
-            y={at * (cell + gap)}
+            x={Math.round(index * (cell + gap))}
+            y={Math.round(at * (cell + gap))}
             width={cell}
             height={cell}
             rx={radius}
-            data-level={heatLevel(value, max)}
+            data-level={heatLevel(value, steps)}
           />
         );
       })}
@@ -94,7 +98,7 @@ export function HeatGrid({
   const held = useDelayed(pending);
   const loading = pending || held;
   const max = Math.max(0, ...values.flatMap((row) => row.map((value) => value ?? 0)));
-  const { cell, gap } = sizes[size];
+  const { cell, gap } = size === 'lg' ? { cell: 21, gap: 4 } : sizes[size];
   const high = rows.length * (cell + gap) - gap;
   const table = {
     corner,
@@ -111,9 +115,9 @@ export function HeatGrid({
     <Figure
       {...figure}
       kind="heat-grid"
-      aside={figure.aside ?? (size === 'md' ? <Steps /> : undefined)}
+      aside={figure.aside ?? (size === 'sm' ? undefined : <Steps />)}
       loading={loading}
-      table={max > 0 && size === 'md' ? table : undefined}
+      table={max > 0 && size !== 'sm' ? table : undefined}
     >
       {max > 0 && !loading ? (
         <Squares
@@ -143,7 +147,11 @@ function Squares({
 }: Omit<HeatGridProps, 'corner' | 'summary'> & { max: number }) {
   const { ref: widthRef, width } = useWidth<HTMLDivElement>();
   const { cell, gap, radius } = sizes[size];
-  const shape = { ...heatCell(width, columns.length, cell, gap), radius };
+  const shape = useMemo(
+    () => ({ ...heatCell(width, columns.length, cell, gap, size === 'sm'), radius }),
+    [width, columns.length, cell, gap, size, radius],
+  );
+  const steps = useMemo(() => heatSteps(values.flat().map((value) => value ?? 0)), [values]);
   const pitch = shape.cell + shape.gap;
   const { ref, draw } = useDraw<HTMLDivElement>(lineLength + columns.length * 12);
   const count = clamp(Math.floor((width + shape.gap) / pitch), 0, columns.length);
@@ -166,13 +174,13 @@ function Squares({
   const text = value === null ? 'No data' : numbers.tooltip(value);
   return (
     <div ref={ref} className={styles.heat} data-size={size} data-draw={draw}>
-      {size === 'md' && (
+      {size !== 'sm' && (
         <div className={styles.heatRows} aria-hidden="true">
           {rows.map((label, index) => (
             <span
               key={label}
               data-on={(point.shown && row === index) || undefined}
-              data-quiet={index % 2 === 1 || undefined}
+              data-quiet={(size === 'md' && index % 2 === 1) || undefined}
               style={vars({ '--y': `${index * pitch + shape.cell / 2}px` })}
             >
               {label}
@@ -196,24 +204,24 @@ function Squares({
             data-shown={point.shown || undefined}
           >
             <g className={styles.cells}>
-              <Cells {...{ values, max, first, count, shape }} />
+              <Cells {...{ values, steps, first, count, shape }} />
             </g>
             {point.shown && value !== null && (
               <rect
                 className={styles.pointed}
-                x={point.column * pitch}
-                y={row * pitch}
+                x={Math.round(point.column * pitch)}
+                y={Math.round(row * pitch)}
                 width={shape.cell}
                 height={shape.cell}
                 rx={shape.radius}
-                data-level={heatLevel(value, max)}
+                data-level={heatLevel(value, steps)}
               />
             )}
           </svg>
           <ChartTooltip
             x={point.column * pitch + shape.cell / 2}
             y={row * pitch - 8}
-            low={size === 'md' ? -40 : -12}
+            low={size === 'sm' ? -12 : -40}
             high={Math.max(width, 168)}
             point={point}
             title={title(row, column)}

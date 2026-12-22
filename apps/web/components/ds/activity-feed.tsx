@@ -19,17 +19,28 @@ export type ActivityGroup = { label: string; items: ActivityItem[] };
 
 export type ActivityFeedProps = Omit<ComponentProps<'div'>, 'children'> & {
   groups: ActivityGroup[];
+  icons?: 'plain' | 'tile';
 };
 
 const flatten = (groups: ActivityGroup[]) =>
   groups.flatMap(({ label, items }) => items.map((item) => ({ ...item, group: label })));
 
-export function ActivityFeed({ groups, className = '', ...rest }: ActivityFeedProps) {
+export function ActivityFeed({
+  groups,
+  icons = 'plain',
+  className = '',
+  ...rest
+}: ActivityFeedProps) {
   const id = useId();
   const { rows, drop } = useLiveRows(groups, flatten);
   const labels = [...new Set(rows.map(({ item }) => item.group))];
   return (
-    <div {...rest} data-slot="activity-feed" className={`${styles.feed} ${className}`}>
+    <div
+      {...rest}
+      data-slot="activity-feed"
+      data-icons={icons}
+      className={`${styles.feed} ${className}`}
+    >
       {labels.map((label, index) => (
         <div key={label} data-slot="activity-group">
           <h3 id={`${id}-${index}`} className={styles.label}>

@@ -242,6 +242,15 @@ export function DataLists() {
         </Themes>
       </Specimen>
       <Specimen
+        title="Activity feed with tiles"
+        description="The same feed with each icon in a tile, as on Home."
+        layout="block"
+      >
+        <Themes>
+          <ActivityFeed icons="tile" groups={[{ label: 'Today', items: settled }]} />
+        </Themes>
+      </Specimen>
+      <Specimen
         title="Email timeline"
         description="What happened to one email. Point at a time for the exact moment."
         motion="a new event opens in 250ms ease-panel · tint 1.2s"

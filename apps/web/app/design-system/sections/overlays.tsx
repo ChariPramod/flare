@@ -58,8 +58,8 @@ import {
 import popover from '../../../components/ds/popover.module.css';
 import { Select, SelectItem } from '../../../components/ds/select';
 import { Field } from '../../../components/ds/text-field';
-import { Toaster, toast } from '../../../components/ds/toast';
-import { Tooltip, TooltipProvider } from '../../../components/ds/tooltip';
+import { toast } from '../../../components/ds/toast';
+import { Tooltip } from '../../../components/ds/tooltip';
 import tooltip from '../../../components/ds/tooltip.module.css';
 import { Kbd } from '../../../components/ds/kbd';
 import { Specimen } from '../specimen';
@@ -537,7 +537,6 @@ function Layers() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Toaster />
     </Specimen>
   );
 }
@@ -605,7 +604,7 @@ function InUse() {
 
 export default function Overlays() {
   return (
-    <TooltipProvider>
+    <>
       <Tooltips />
       <Menus />
       <Popovers />
@@ -616,6 +615,6 @@ export default function Overlays() {
       <Palette />
       <Layers />
       <InUse />
-    </TooltipProvider>
+    </>
   );
 }

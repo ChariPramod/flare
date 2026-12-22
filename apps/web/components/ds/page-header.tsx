@@ -101,6 +101,7 @@ export type PageHeaderProps = Omit<ComponentProps<'header'>, 'title' | 'children
   back?: { label: string; href: string };
   primary?: PageAction;
   actions?: PageAction[];
+  controls?: ReactNode;
   tabs?: ReactNode;
   headingLevel?: 1 | 2 | 3;
 };
@@ -113,6 +114,7 @@ export function PageHeader({
   back,
   primary,
   actions = [],
+  controls,
   tabs,
   headingLevel = 1,
   className = '',
@@ -128,7 +130,7 @@ export function PageHeader({
           {back.label}
         </Link>
       )}
-      <div className={styles.row}>
+      <div className={styles.row} data-controls={controls ? '' : undefined}>
         <div className={styles.words}>
           <div className={styles.name}>
             <Heading data-slot="page-title" className={styles.title}>
@@ -146,8 +148,13 @@ export function PageHeader({
             </div>
           )}
         </div>
-        {(primary || actions.length > 0) && (
+        {(primary || controls || actions.length > 0) && (
           <div data-slot="page-actions" className={styles.actions}>
+            {controls && (
+              <div data-slot="page-controls" className={styles.controls}>
+                {controls}
+              </div>
+            )}
             {actions.length > 0 && (
               <>
                 <Actions actions={actions} room={2} fits="wide" />

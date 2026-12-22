@@ -20,6 +20,7 @@ export type Series = {
   values: number[];
   color?: SeriesColor;
   dashed?: boolean;
+  total?: string;
 };
 export type NumbersTable = { corner: string; columns: string[]; rows: string[][] };
 
@@ -36,7 +37,7 @@ export function Legend({
 }) {
   return (
     <div className={styles.legend} data-slot="chart-legend" role="group" aria-label="Series">
-      {series.map(({ key, name, color = 'sage', dashed }) => (
+      {series.map(({ key, name, color = 'sage', dashed, total }) => (
         <button
           key={key}
           type="button"
@@ -46,6 +47,7 @@ export function Legend({
         >
           <i data-color={color} data-dashed={dashed || undefined} aria-hidden="true" />
           {name}
+          {total !== undefined && <b>{total}</b>}
         </button>
       ))}
     </div>
