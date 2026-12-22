@@ -387,3 +387,103 @@ async fn an_import_can_be_stopped() {
     let late = format!("/contacts/imports/{}/cancel", id(&small));
     app.request("POST", &late, None, 409).await;
 }
+
+#[tokio::test]
+async fn the_list_says_why_someone_gets_no_mail_and_more_on_request() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.define("plan", "string").await;
+    app.contact("ada@example.org", json!({"properties": {"plan": "pro"}}))
+        .await;
+    app.contact(
+        "bob@example.org",
+        json!({"unsubscribed": true, "segments": [{"id": news}]}),
+    )
+    .await;
+    app.contact("cyd@example.org", json!({"segments": [{"id": news}]}))
+        .await;
+    sqlx::query(
+        "with blocked as (insert into suppressions(org_id, address, reason, protected, created_at)
+            values ($1, 'cyd@example.org', 'hard_bounce', true, '2026-01-02T00:00:00Z'))
+         insert into suppressions(org_id, address, reason)
+            select id, 'ada@example.org', 'manual' from organizations where id <> $1",
+    )
+    .bind(app.org_id)
+    .execute(&app.app.db)
+    .await
+    .unwrap();
+    let found = app.get("/contacts").await;
+    assert!(found.get("total").is_none());
+    let ada = row(&found, "ada@example.org");
+    assert_eq!(
+        (&ada["unsubscribed_at"], &ada["suppression"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert!(ada.get("properties").is_none());
+    assert!(row(&found, "bob@example.org")["unsubscribed_at"].is_string());
+    let blocked = json!({"reason": "hard_bounce", "created_at": "2026-01-02T00:00:00Z"});
+    for path in [
+        "/contacts".to_owned(),
+        format!("/segments/{news}/contacts"),
+        format!("/audiences/{news}/contacts"),
+    ] {
+        let found = app.get(&path).await;
+        assert_eq!(
+            row(&found, "cyd@example.org")["suppression"],
+            blocked,
+            "{path}"
+        );
+    }
+    let one = app.get("/contacts/cyd@example.org").await;
+    assert_eq!(one["suppression"], blocked);
+
+    let first = app
+        .get("/contacts?include=total,%20properties&limit=1&sort=email&order=asc")
+        .await;
+    assert_eq!(
+        (&first["total"], &first["has_more"]),
+        (&json!(3), &json!(true))
+    );
+    let ada = &first["data"][0];
+    let one = app.get("/contacts/ada@example.org").await;
+    assert_eq!(ada["properties"], one["properties"]);
+    assert_eq!(ada["properties"]["plan"]["value"], "pro");
+    let next = format!(
+        "/contacts?include=total&limit=1&sort=email&order=asc&after={}",
+        id(ada)
+    );
+    let next = app.get(&next).await;
+    assert_eq!(next["total"], 3);
+    assert_eq!(next["data"][0]["email"], "bob@example.org");
+    assert!(next["data"][0].get("properties").is_none());
+    let filtered = format!("/contacts?include=total&segment_id={news}&unsubscribed=true");
+    assert_eq!(app.get(&filtered).await["total"], 1);
+    assert_eq!(
+        app.get("/contacts?include=total&search=nobody").await["total"],
+        0
+    );
+
+    let refused = app
+        .request("GET", "/contacts?include=total,opens", None, 422)
+        .await;
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("opens") && message.contains("total, properties"));
+    let bearer = format!("Bearer {}", app.stranger().await);
+    let headers = [("authorization", bearer.as_str())];
+    let foreign = app
+        .call_with(
+            &app.router,
+            "GET",
+            "/contacts?include=total,properties",
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(
+        (&foreign.json["total"], &foreign.json["data"]),
+        (&json!(0), &json!([]))
+    );
+    let viewer = app.viewer().await;
+    let allowed = app.status_with(&viewer, "GET", "/contacts?include=total", None);
+    assert_eq!(allowed.await, 200);
+}

@@ -31,8 +31,12 @@ const MAX_ADDRESSES: usize = 100;
 const ALL: i64 = 1000;
 const DEFAULT_OVERLAP: Duration = Duration::hours(24);
 const MAX_OVERLAP: Duration = Duration::days(30);
-const SELECT: &str = "select id, name, prefix, permission, domain_id, can_manage_keys, rate_limit, rate_burst, allowed_ips,
-    created_at, last_used_at, last_used_ip, expires_at from api_keys where revoked_at is null";
+const SELECT: &str = "select id, name, prefix, permission, domain_id, can_manage_keys, allow_publish, rate_limit, rate_burst,
+    allowed_ips, created_at, last_used_at, last_used_ip, expires_at, replaced_by,
+    case when expires_at <= least(revoked_at, now()) then expires_at else revoked_at end as revoked_at,
+    case when expires_at <= least(revoked_at, now()) then 'expired'
+        when revoked_at is not null then 'revoked' else 'active' end as status
+    from api_keys where ";
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -71,6 +75,7 @@ struct ApiKey {
     permission: String,
     domain_id: Option<Uuid>,
     can_manage_keys: bool,
+    allow_publish: bool,
     rate_limit: Option<i32>,
     rate_burst: Option<i32>,
     allowed_ips: Vec<String>,
@@ -78,6 +83,34 @@ struct ApiKey {
     last_used_at: Option<DateTime<Utc>>,
     last_used_ip: Option<String>,
     expires_at: Option<DateTime<Utc>>,
+    status: String,
+    revoked_at: Option<DateTime<Utc>>,
+    replaced_by: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Shown {
+    #[default]
+    Active,
+    Revoked,
+    All,
+}
+
+impl Shown {
+    fn condition(self) -> &'static str {
+        match self {
+            Self::Active => "revoked_at is null and (expires_at is null or expires_at > now())",
+            Self::Revoked => "(revoked_at is not null or expires_at <= now())",
+            Self::All => "true",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Filter {
+    #[serde(default)]
+    status: Shown,
 }
 
 fn check_name(name: &str) -> Result<String> {
@@ -209,6 +242,7 @@ fn networks(addresses: &[String]) -> Vec<IpNet> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Create {
     name: String,
     #[serde(default)]
@@ -217,6 +251,8 @@ struct Create {
     domain_id: Option<Uuid>,
     #[serde(default)]
     can_manage_keys: bool,
+    #[serde(default)]
+    allow_publish: bool,
     rate_limit: Option<i32>,
     rate_burst: Option<i32>,
     #[serde(default)]
@@ -302,12 +338,21 @@ async fn create(
             ));
         }
     }
+    if input.allow_publish {
+        require_session(&principal)?;
+        principal.require(Action::Publish)?;
+        if permission != Permission::FullAccess {
+            return Err(ApiError::validation(
+                "Only keys with the `full_access` permission can publish.",
+            ));
+        }
+    }
     let new = NewKey {
         name,
         permission,
         domain_id: input.domain_id,
         can_manage_keys: input.can_manage_keys,
-        allow_publish: false,
+        allow_publish: input.allow_publish,
         rate_limit: input.rate_limit,
         rate_burst: input.rate_burst,
         allowed_ips: check_addresses(&input.allowed_ips)?,
@@ -330,6 +375,7 @@ async fn create(
             "permission": permission.as_str(),
             "domain_id": input.domain_id,
             "can_manage_keys": new.can_manage_keys,
+            "allow_publish": new.allow_publish,
             "allowed_ips": new.allowed_ips,
         }),
     )
@@ -348,7 +394,7 @@ fn issued(key: &ApiKey, token: &str) -> Result<Value> {
 
 async fn load(tx: &mut Tx, id: Uuid) -> Result<ApiKey> {
     let mut query = QueryBuilder::new(SELECT);
-    query.push(" and id = ").push_bind(id);
+    query.push("revoked_at is null and id = ").push_bind(id);
     query
         .build_query_as()
         .fetch_optional(&mut **tx)
@@ -360,6 +406,7 @@ async fn list(
     State(app): State<App>,
     principal: Principal,
     Params(query): Params<PageQuery>,
+    Params(filter): Params<Filter>,
 ) -> Result<Json<Listing<ApiKey>>> {
     principal.require_key_management()?;
     let everything = query.limit.is_none();
@@ -368,6 +415,7 @@ async fn list(
         page.limit = ALL;
     }
     let mut query = QueryBuilder::new(SELECT);
+    query.push(filter.status.condition());
     page.push(&mut query, "api_keys");
     let mut tx = app.tenant(principal.tenant).await?;
     let rows = query.build_query_as().fetch_all(&mut *tx).await?;
@@ -386,6 +434,7 @@ async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> R
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Update {
     name: Option<String>,
     #[serde(default, deserialize_with = "nullable")]

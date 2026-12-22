@@ -3,7 +3,7 @@ use crate::{
     filter::Filter,
     input,
     properties::Definitions,
-    search::{self, BLOCKED_REASON, Search},
+    search::{self, BLOCKED_REASON, Include, Search},
     shared::{Resource, retire},
 };
 use axum::{
@@ -505,7 +505,14 @@ async fn list_contacts(
     Params(query): Params<PageQuery>,
 ) -> Result<Json<Listing<Value>>> {
     let search = Search::in_segment(id);
-    search::run(&app, &principal, query, DEFAULT_LIMIT, search)
-        .await
-        .map(Json)
+    search::run(
+        &app,
+        &principal,
+        query,
+        DEFAULT_LIMIT,
+        search,
+        Include::default(),
+    )
+    .await
+    .map(|found| Json(found.listing))
 }

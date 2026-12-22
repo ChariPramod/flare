@@ -1,5 +1,7 @@
-use crate::shared::Api;
+use crate::shared::{Api, PASSWORD};
+use flare_identity::password;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 #[tokio::test]
 async fn it_describes_a_key() {
@@ -49,4 +51,42 @@ async fn it_describes_a_person() {
     );
     assert!(me["person"]["email"].as_str().unwrap().contains('@'));
     assert!(me["person"].get("password_hash").is_none());
+}
+
+#[tokio::test]
+async fn a_person_learns_whether_they_are_staff() {
+    let staff = Uuid::new_v4();
+    let api = Api::with_env(&[("FLARE_OPERATOR_USER_IDS", &staff.to_string())]).await;
+    let hash = password::hash(PASSWORD).await.unwrap();
+    api.execute(&format!(
+        "insert into users(id, email, name, password_hash) values ('{staff}', 'staff@example.com', 'Sam', '{hash}')"
+    ))
+    .await;
+    api.join(staff, api.test.org_id, "viewer").await;
+    let login = json!({"email": "staff@example.com", "password": PASSWORD});
+    let issued = api
+        .public("POST", "/v1/auth/login", login)
+        .await
+        .expect(201);
+    let session = api.session(&issued);
+    let me = api
+        .call_in(&session, "GET", "/v1/auth/me", None, &[])
+        .await
+        .expect(200);
+    assert_eq!(
+        (&me["user"]["id"], &me["user"]["staff"]),
+        (&json!(staff), &json!(true))
+    );
+    let owner = api
+        .call_as_session("GET", "/v1/auth/me", None)
+        .await
+        .expect(200);
+    assert_eq!(owner["user"]["staff"], false);
+    let members = api
+        .call_as_session("GET", "/v1/team", None)
+        .await
+        .expect(200);
+    assert!(members.to_string().contains(&staff.to_string()));
+    assert!(!members.to_string().contains("\"staff\""), "{members}");
+    api.call("GET", "/v1/auth/me", None).await.expect(403);
 }

@@ -32,7 +32,9 @@ async fn a_password_opens_a_session_that_signs_out() {
         .call_in(&session, "GET", "/v1/auth/me", None, &[])
         .await
         .expect(200);
-    assert_eq!(me["user"], issued["user"]);
+    let mut user = issued["user"].clone();
+    user["staff"] = false.into();
+    assert_eq!(me["user"], user);
     assert_eq!(me["organizations"], issued["organizations"]);
     assert_eq!(me["principal"]["kind"], "session");
     assert_eq!(me["principal"]["role"], "owner");

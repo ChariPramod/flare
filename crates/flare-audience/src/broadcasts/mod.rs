@@ -14,7 +14,8 @@ pub use audience::{push_follow_up, snapshot};
 pub use compose::{Person, recipient_values};
 pub use engine::run;
 pub use model::{Broadcast, Metric, Variant};
-pub use preflight::check_rendering;
+pub use preflight::{check_rendering, examine};
+pub use utm::Utm;
 
 use crate::{audit, authors::Authors};
 use axum::{

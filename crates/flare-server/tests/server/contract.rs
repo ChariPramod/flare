@@ -650,6 +650,8 @@ async fn keys_suppressions_and_settings(api: &mut Api) {
     api.get("/api-keys/{id}", &[&id(&rotated)]).await;
     api.call("DELETE /api-keys/{id}", &[&id(&rotated)], Value::Null)
         .await;
+    api.get("/api-keys?status=revoked", &[]).await;
+    api.get("/api-keys?status=all&limit=50", &[]).await;
 
     api.call(
         "POST /suppressions",
@@ -856,6 +858,7 @@ async fn contacts(api: &mut Api) {
         format!("topic_id={topic}&list_id={list}&created_after=2026-01-01&sort=email&order=asc");
     api.get(&format!("/contacts?{filters}"), &[]).await;
     api.get("/contacts?sort=last_activity_at", &[]).await;
+    api.get("/contacts?include=total,properties", &[]).await;
     api.get("/contacts/growth?from=2026-01-01&to=2026-01-07", &[])
         .await;
     let mut bulk = json!({
@@ -1028,6 +1031,9 @@ async fn broadcasts(api: &mut Api) {
     api.until(delivered, &[&broadcast], |body| body["data"] != json!([]))
         .await;
     api.get("/broadcasts/{id}/clicked-links?limit=5", &[&broadcast])
+        .await;
+    api.get("/broadcasts?include=results", &[]).await;
+    api.get("/contacts/{contact}/activity", &["ann@example.org"])
         .await;
     api.get("/broadcasts/{id}/statistics", &[&broadcast]).await;
     api.get("/broadcasts/{id}/timeseries?interval=day", &[&broadcast])

@@ -1,4 +1,4 @@
-use super::{audience::SUPPRESSED, model::Broadcast};
+use super::{audience::SUPPRESSED, list::in_time, model::Broadcast};
 use crate::input;
 use axum::{
     Json,
@@ -16,6 +16,7 @@ use flare_core::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::QueryBuilder;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 const MAX_LINKS: i64 = 1000;
@@ -378,7 +379,23 @@ pub async fn clicked_links(
     }))
 }
 
-#[derive(sqlx::FromRow)]
+macro_rules! tallies {
+    () => {
+        "count(*) as recipients,
+            count(*) filter (where r.status = 'pending') as pending,
+            count(*) filter (where r.status = 'queued') as queued,
+            count(*) filter (where r.status = 'skipped') as skipped,
+            count(*) filter (where r.status = 'failed') as failed,
+            count(*) filter (where r.status = 'canceled') as canceled,
+            count(m.sent_at) as sent,
+            count(*) filter (where mail_delivered(m.sent_at, m.delivered_at, m.bounced_at)) as delivered,
+            count(m.opened_at) as opened,
+            count(m.clicked_at) as clicked, count(m.bounced_at) as bounced, count(m.complained_at) as complained,
+            count(r.unsubscribed_at) as unsubscribed"
+    };
+}
+
+#[derive(Default, sqlx::FromRow)]
 struct Counts {
     total: bool,
     tested: Option<bool>,
@@ -487,31 +504,54 @@ async fn activity(tx: &mut Tx, id: Uuid) -> Result<Value> {
 }
 
 async fn counts(tx: &mut Tx, id: Uuid, decide_at: Option<DateTime<Utc>>) -> Result<Vec<Counts>> {
-    Ok(sqlx::query_as(
-        "select grouping(g.tested) = 1 as total, g.tested, g.variant, count(*) as recipients,
-            count(*) filter (where r.status = 'pending') as pending,
-            count(*) filter (where r.status = 'queued') as queued,
-            count(*) filter (where r.status = 'skipped') as skipped,
-            count(*) filter (where r.status = 'failed') as failed,
-            count(*) filter (where r.status = 'canceled') as canceled,
-            count(m.sent_at) as sent,
-            count(*) filter (where mail_delivered(m.sent_at, m.delivered_at, m.bounced_at)) as delivered,
-            count(m.opened_at) as opened,
-            count(m.clicked_at) as clicked, count(m.bounced_at) as bounced, count(m.complained_at) as complained,
-            count(r.unsubscribed_at) as unsubscribed
-         from broadcast_recipients r left join message_recipients m on m.message_id = r.message_id
+    Ok(sqlx::query_as(concat!(
+        "select grouping(g.tested) = 1 as total, g.tested, g.variant, ",
+        tallies!(),
+        " from broadcast_recipients r left join message_recipients m on m.message_id = r.message_id
          left join (select id, created_at from messages where broadcast_id = $1 and $2::timestamptz is not null) s
             on s.id = r.message_id
          cross join lateral (select r.variant is not null
             and ($2 is null or coalesce(s.created_at < $2, false)) as tested) t
          cross join lateral (select t.tested, case when t.tested then r.variant end as variant) g
          where r.broadcast_id = $1 group by grouping sets ((), (g.tested, g.variant))
-         order by total desc, g.variant",
-    )
+         order by total desc, g.variant"
+    ))
     .bind(id)
     .bind(decide_at)
     .fetch_all(&mut **tx)
     .await?)
+}
+
+#[derive(sqlx::FromRow)]
+struct Counted {
+    broadcast_id: Uuid,
+    #[sqlx(flatten)]
+    counts: Counts,
+}
+
+pub async fn results(tx: &mut Tx, ids: &[Uuid]) -> Result<HashMap<Uuid, Value>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut query = QueryBuilder::new(concat!(
+        "select r.broadcast_id, true as total, null::boolean as tested, null::smallint as variant, ",
+        tallies!(),
+        " from broadcast_recipients r left join message_recipients m on m.org_id = r.org_id
+            and m.environment_id = r.environment_id and m.message_id = r.message_id
+         where r.broadcast_id = any("
+    ));
+    query.push_bind(ids).push(") group by r.broadcast_id");
+    let Some(counted) = in_time::<Counted>(tx, &mut query).await? else {
+        return Ok(HashMap::new());
+    };
+    let mut counted: HashMap<Uuid, Counts> = counted
+        .into_iter()
+        .map(|row| (row.broadcast_id, row.counts))
+        .collect();
+    Ok(ids
+        .iter()
+        .map(|id| (*id, counted.remove(id).unwrap_or_default().json().into()))
+        .collect())
 }
 
 pub async fn total(tx: &mut Tx, id: Uuid) -> Result<Map<String, Value>> {

@@ -1,4 +1,4 @@
-use crate::{contacts::Contact, input, segments, topics};
+use crate::{contacts::Contact, input, properties::Definitions, segments, topics};
 use chrono::{DateTime, Utc};
 use flare_core::{
     ApiError, App, Listing, Principal, Result,
@@ -6,7 +6,7 @@ use flare_core::{
     page::{Cursor, PageQuery},
     range::instant,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -313,6 +313,23 @@ pub struct Detailed {
     opens: i64,
     clicks: i64,
     last_activity_at: Option<DateTime<Utc>>,
+    unsubscribed_at: Option<DateTime<Utc>>,
+    suppression_reason: Option<String>,
+    suppressed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Include {
+    pub total: bool,
+    pub properties: bool,
+}
+
+#[derive(Serialize)]
+pub struct Found {
+    #[serde(flatten)]
+    pub listing: Listing<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<i64>,
 }
 
 impl Detailed {
@@ -323,9 +340,18 @@ impl Detailed {
         value["opens"] = self.opens.into();
         value["clicks"] = self.clicks.into();
         value["last_activity_at"] = json!(self.last_activity_at);
+        value["unsubscribed_at"] = json!(self.unsubscribed_at);
+        value["suppression"] = self
+            .suppression_reason
+            .as_ref()
+            .map(|reason| json!({"reason": reason, "created_at": self.suppressed_at}))
+            .into();
         value
     }
 }
+
+const LISTED: &str = ") contacts
+    left join suppressions blocked on blocked.org_id = contacts.org_id and blocked.address = contacts.email";
 
 fn details() -> QueryBuilder<Postgres> {
     let columns = [
@@ -337,13 +363,15 @@ fn details() -> QueryBuilder<Postgres> {
     .map(|(value, name)| format!("{} as {name}", value.replace("{}", "contacts")))
     .join(", ");
     QueryBuilder::new(format!(
-        "select id, email, first_name, last_name, properties, unsubscribed, created_at, consent_source, {columns} from (select contacts.* from contacts where "
+        "select contacts.id, contacts.email, contacts.first_name, contacts.last_name, contacts.properties, contacts.unsubscribed,
+            contacts.created_at, contacts.consent_source, contacts.unsubscribed_at, blocked.reason as suppression_reason,
+            blocked.created_at as suppressed_at, {columns} from (select contacts.* from contacts where "
     ))
 }
 
 pub async fn describe(tx: &mut Tx, id: Uuid) -> Result<Detailed> {
     let mut query = details();
-    query.push("id = ").push_bind(id).push(") contacts");
+    query.push("id = ").push_bind(id).push(LISTED);
     Ok(query.build_query_as().fetch_one(&mut **tx).await?)
 }
 
@@ -353,14 +381,34 @@ pub async fn run(
     page: PageQuery,
     default_limit: i64,
     search: Search,
-) -> Result<Listing<Value>> {
+    include: Include,
+) -> Result<Found> {
     let page = input::page(page, default_limit)?;
     let mut tx = app.tenant(principal.tenant).await?;
     let mut query = details();
     search.push(&mut tx, &mut query).await?;
     search.push_page(&mut query, page.cursor, page.limit + 1);
-    query.push(") contacts");
+    query.push(LISTED);
     search.push_order(&mut query, page.cursor);
     let rows: Vec<Detailed> = query.build_query_as().fetch_all(&mut *tx).await?;
-    Ok(page.finish(rows).map(|contact| contact.summary()))
+    let total = if include.total {
+        let mut query = QueryBuilder::new("select count(*) from contacts where ");
+        search.push(&mut tx, &mut query).await?;
+        Some(query.build_query_scalar().fetch_one(&mut *tx).await?)
+    } else {
+        None
+    };
+    let definitions = if include.properties {
+        Some(Definitions::load(&mut tx).await?)
+    } else {
+        None
+    };
+    let listing = page.finish(rows).map(|contact| {
+        let mut value = contact.summary();
+        if let Some(definitions) = &definitions {
+            value["properties"] = definitions.describe(&contact.contact.properties);
+        }
+        value
+    });
+    Ok(Found { listing, total })
 }

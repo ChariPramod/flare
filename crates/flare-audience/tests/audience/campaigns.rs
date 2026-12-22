@@ -754,3 +754,76 @@ async fn templates_can_be_compared_described_and_rendered() {
         assert_eq!(status, 404, "{end}");
     }
 }
+
+#[tokio::test]
+async fn the_list_brings_the_numbers_of_each_report() {
+    let app = Audience::new().await;
+    let (news, first) = sent_to(&app, 4, json!({"name": "First"})).await;
+    mark(&app, first, "p0@example.org", "opened_at").await;
+    mark(&app, first, "p0@example.org", "clicked_at").await;
+    mark(&app, first, "p1@example.org", "opened_at").await;
+    mark(&app, first, "p2@example.org", "bounced_at").await;
+    mark(&app, first, "p3@example.org", "complained_at").await;
+    sqlx::query(
+        "update broadcast_recipients set unsubscribed_at = now()
+         where contact_id = (select id from contacts where email = 'p1@example.org')",
+    )
+    .execute(&app.app.db)
+    .await
+    .unwrap();
+    let planned = json!({"name": "Planned", "send": true, "scheduled_at": "in 2 hours",
+        "variants": [{"name": "A", "subject": "One", "html": "<p>secret</p>"}, {"name": "B", "subject": "Two"}]});
+    let planned = app.broadcast(news, planned).await;
+    let draft = app.broadcast(news, json!({"name": "Draft"})).await;
+    let plain = app.get("/broadcasts").await;
+    let rows = plain["data"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row.get("results").is_none()));
+    let listed = app.get("/broadcasts?include=results").await;
+    let row = |id: Uuid| {
+        let rows = listed["data"].as_array().unwrap();
+        rows.iter().find(|row| row["id"] == json!(id)).unwrap()
+    };
+    let results = &row(first)["results"];
+    for (name, count) in [
+        ("recipients", 4),
+        ("sent", 4),
+        ("opened", 2),
+        ("clicked", 1),
+        ("bounced", 1),
+        ("complained", 1),
+        ("unsubscribed", 1),
+        ("failed", 0),
+    ] {
+        assert_eq!(results[name], count, "{name}");
+    }
+    for (id, name) in [(first, "First"), (planned, "Planned")] {
+        let report = app.get(&format!("/broadcasts/{id}/statistics")).await;
+        for (key, value) in row(id)["results"].as_object().unwrap() {
+            assert_eq!(&report[key], value, "{name}: {key}");
+        }
+    }
+    assert_eq!(row(draft)["results"], Value::Null);
+    let shown = row(planned);
+    assert_eq!(
+        (&shown["started_at"], &shown["template_version"]),
+        (&Value::Null, &json!(1))
+    );
+    assert!(shown["updated_at"].is_string() && shown["template_id"].is_string());
+    assert_eq!(
+        shown["variants"],
+        json!([{"name": "A", "subject": "One", "weight": 1}, {"name": "B", "subject": "Two", "weight": 1}])
+    );
+    assert!(row(first)["started_at"].is_string());
+    assert_eq!(row(first)["variants"], json!([]));
+    app.request("GET", "/broadcasts?include=opens", None, 422)
+        .await;
+    let viewer = app.viewer().await;
+    let path = "/broadcasts?include=results";
+    assert_eq!(app.status_with(&viewer, "GET", path, None).await, 200);
+    let bearer = format!("Bearer {}", app.stranger().await);
+    let headers = [("authorization", bearer.as_str())];
+    let foreign = app
+        .call_with(&app.router, "GET", path, None, &headers)
+        .await;
+    assert_eq!(foreign.json["data"], json!([]));
+}

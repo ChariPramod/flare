@@ -130,8 +130,14 @@ async fn me(
     Extension(principal): Extension<Principal>,
 ) -> Result<Json<Value>> {
     let person = person(&principal)?;
+    let mut user = serde_json::to_value(user(&app.db, person.user_id).await?)?;
+    user["staff"] = app
+        .config
+        .operator_user_ids
+        .contains(&person.user_id)
+        .into();
     Ok(Json(json!({
-        "user": user(&app.db, person.user_id).await?,
+        "user": user,
         "principal": {
             "orgId": principal.tenant.org_id,
             "environmentId": principal.tenant.environment_id,

@@ -111,7 +111,8 @@ pub async fn log_requests(State(app): State<App>, mut request: Request, next: Ne
     };
     let mut response = next.run(request).await;
     let latency = started.elapsed();
-    prometheus::count_request(method.as_str(), &route, response.status().as_u16(), latency);
+    let status = response.status().as_u16();
+    prometheus::count_request(method.as_str(), &route, status, latency);
     if let Some(value) = header {
         response.headers_mut().insert(REQUEST_ID, value);
     }
@@ -126,7 +127,9 @@ pub async fn log_requests(State(app): State<App>, mut request: Request, next: Ne
         return response;
     }
     let (response, received) = match capture_response(response).await {
-        (response, _) if private => (response, Captured::Skipped(PRIVATE_IMPORT)),
+        (response, _) if private && !privacy::refused_unread(status) => {
+            (response, Captured::Skipped(PRIVATE_IMPORT))
+        }
         captured => captured,
     };
     let query: Map<String, Value> =
@@ -137,6 +140,7 @@ pub async fn log_requests(State(app): State<App>, mut request: Request, next: Ne
         let request = json!({"body": sent.value(), "query": query});
         let (request, response) = privacy::bodies(
             uri.path(),
+            status,
             &without_nul(&request),
             &without_nul(&received.value()),
         );

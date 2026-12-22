@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     audit,
-    broadcasts::{Broadcast, Metric, Variant, check_rendering, push_follow_up, stop},
+    broadcasts::{Broadcast, Metric, Utm, Variant, examine, push_follow_up, stop},
     input, segments,
     templates::{UNSUBSCRIBE_URLS, used, variables_in},
 };
@@ -14,6 +14,7 @@ use axum::{
     Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use chrono::{DateTime, Utc};
@@ -130,6 +131,8 @@ struct Input {
     #[serde(default = "default_rate")]
     rate_per_second: i32,
     design: Option<Map<String, Value>>,
+    #[serde(default, deserialize_with = "input::nullable")]
+    utm: Option<Option<Utm>>,
     #[serde(default, deserialize_with = "input::given")]
     variants: Option<Vec<Version>>,
     test_percent: Option<i32>,
@@ -153,6 +156,7 @@ struct Draft {
     topic_id: Option<Uuid>,
     rate_per_second: i32,
     design: Option<Map<String, Value>>,
+    utm: Option<Option<Utm>>,
     variants: Option<Vec<Variant>>,
     test_percent: Option<i32>,
     winner_metric: Option<Metric>,
@@ -182,6 +186,9 @@ impl Draft {
             return refuse("The `rate_per_second` must be between 1 and 50.");
         }
         check_design(input.design.as_ref())?;
+        if let Some(Some(utm)) = &input.utm {
+            utm.check().map_err(bad_request)?;
+        }
         let variants = input
             .variants
             .map(|versions| versions.into_iter().map(Version::checked).collect())
@@ -195,6 +202,7 @@ impl Draft {
             topic_id: input.topic_id,
             rate_per_second: input.rate_per_second,
             design: input.design,
+            utm: input.utm,
             variants,
             test_percent: input.test_percent,
             winner_metric: input.winner_metric,
@@ -379,6 +387,7 @@ struct Listed {
     decide_after_seconds: Option<i32>,
     decide_at: Option<DateTime<Utc>>,
     winner: Option<i16>,
+    utm: Option<Value>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -583,8 +592,8 @@ async fn create(
     let row = sqlx::query_as(
         "insert into broadcasts(id, org_id, environment_id, name, sender, template_id, template_version, list_id,
             segment_id, topic_id, rate_per_second, design, variants, test_percent, winner_metric, decide_after_seconds,
-            creation_key, creation_hash, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) returning *",
+            creation_key, creation_hash, created_by, utm)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) returning *",
     )
     .bind(id)
     .bind(tenant.org_id)
@@ -605,6 +614,7 @@ async fn create(
     .bind(key)
     .bind(&hash)
     .bind(principal.actor_id())
+    .bind(draft.utm.as_ref().and_then(Option::as_ref).map(Stored))
     .fetch_one(&mut *tx)
     .await?;
     outbox::emit(&mut tx, tenant, "broadcast.created", json!({"id": id})).await?;
@@ -649,7 +659,8 @@ async fn change(
             variants = case when $11 then $12 else variants end,
             test_percent = case when $11 then $13 else test_percent end,
             winner_metric = case when $11 then $14 else winner_metric end,
-            decide_after_seconds = case when $11 then $15 else decide_after_seconds end
+            decide_after_seconds = case when $11 then $15 else decide_after_seconds end,
+            utm = case when $16 then $17 else utm end
          where id = $1 returning *",
     )
     .bind(id)
@@ -667,6 +678,8 @@ async fn change(
     .bind(draft.test_percent)
     .bind(draft.winner_metric)
     .bind(draft.decide_after_seconds)
+    .bind(draft.utm.is_some())
+    .bind(draft.utm.as_ref().and_then(Option::as_ref).map(Stored))
     .fetch_one(&mut *tx)
     .await?;
     audit::record(&mut tx, &principal, "broadcast.updated", id, json!({})).await?;
@@ -794,6 +807,8 @@ async fn audience(
 struct Schedule {
     #[serde(default, deserialize_with = "input::given")]
     scheduled_at: Option<String>,
+    #[serde(default)]
+    allow_blocked: bool,
 }
 
 async fn schedule_one(
@@ -801,7 +816,7 @@ async fn schedule_one(
     principal: Principal,
     Id(id): Id,
     Body(body): Body<Schedule>,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<Response> {
     let wanted = body.scheduled_at.filter(|at| !at.is_empty());
     if wanted.as_ref().is_some_and(|at| plain::units(at) > 100) {
         return refuse("The `scheduled_at` can have at most 100 characters.");
@@ -859,17 +874,18 @@ async fn schedule_one(
         broadcast.topic_id,
     )
     .await?;
-    check_rendering(&mut tx, &broadcast).await?;
+    if !body.allow_blocked
+        && let Some(refusal) = examine(&app, &mut tx, &principal, broadcast.clone())
+            .await?
+            .refusal()
+    {
+        return Ok((StatusCode::CONFLICT, Json(refusal)).into_response());
+    }
     sqlx::query("delete from broadcast_recipients where broadcast_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
     crate::broadcasts::snapshot(&mut tx, tenant, &broadcast).await?;
-    if summary(&mut tx, &broadcast, true).await?.eligible == 0 {
-        return Err(ApiError::validation(
-            "This campaign has no eligible contacts. Review its list, preferences and suppressions.",
-        ));
-    }
     let due: DateTime<Utc> = sqlx::query_scalar(
         "update broadcasts set status = 'scheduled', scheduled_at = coalesce($2, now()),
             next_dispatch_at = coalesce($2, now()), audience_pending = false, error = null, updated_at = now()
@@ -890,7 +906,8 @@ async fn schedule_one(
     Ok((
         StatusCode::CREATED,
         Json(json!({"id": id, "status": "scheduled", "scheduled_at": due})),
-    ))
+    )
+        .into_response())
 }
 
 async fn cancel(
