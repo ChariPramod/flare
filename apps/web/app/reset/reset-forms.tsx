@@ -1,18 +1,29 @@
 'use client';
-import Link from 'next/link';
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { ChevronLeft, KeyRound, LinkIcon, Mail, MailCheck } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { Banner } from '../../components/ds/banner';
+import { Button } from '../../components/ds/button';
+import { Field, Input, PasswordInput } from '../../components/ds/text-field';
+import { EntryPage } from '../../components/public-entry';
+import entry from '../../components/public-entry.module.css';
 import { api, ApiError } from '../../lib/api';
-import { Button, ErrorBox, Field } from '../../components/ui';
-import styles from '../../components/public-entry.module.css';
 
 const requestSchema = z.object({ email: z.string().email() });
 const passwordSchema = z
   .object({ password: z.string().min(12).max(256), confirmation: z.string() })
   .refine((values) => values.password === values.confirmation, { path: ['confirmation'] });
+
+const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const signIn = (
+  <Button variant="ghost" size="sm" href="/login" leading={<ChevronLeft aria-hidden="true" />}>
+    Return to sign in
+  </Button>
+);
 
 export function RequestLink() {
   const [sent, setSent] = useState(false);
@@ -27,48 +38,58 @@ export function RequestLink() {
     try {
       await api('auth/password-reset', 'POST', values);
       setSent(true);
-    } catch (error) {
-      setError(error);
+    } catch (problem) {
+      setError(problem);
     }
   });
   return (
-    <>
-      <h1>{sent ? 'Check your email' : 'Forgot your password?'}</h1>
-      <div role="status">
-        {sent && (
-          <p className={styles.description}>
-            If an account uses this address, we sent a link. It works once, for one hour. If nothing
-            arrives, check your spam folder.
-          </p>
-        )}
-      </div>
+    <EntryPage
+      icon={sent ? <MailCheck size={18} /> : <KeyRound size={18} />}
+      title={sent ? 'Check your email' : 'Forgot your password?'}
+      description={
+        <span role="status">
+          {sent
+            ? 'If an account uses this address, we sent a link. It works once, for one hour. If nothing arrives, check your spam folder.'
+            : 'Enter the email address you sign in with. We will send you a link to choose a new password.'}
+        </span>
+      }
+      footnote={signIn}
+    >
       {!sent && (
-        <>
-          <p className={styles.description}>
-            Enter the email address you sign in with. We will send you a link to choose a new
-            password.
-          </p>
-          <form onSubmit={submit} noValidate aria-busy={isSubmitting || undefined}>
-            <Field
-              label="Work email"
-              error={errors.email ? 'Enter a valid email address.' : undefined}
-            >
-              <input
-                type="email"
-                autoComplete="username"
-                placeholder="you@company.com"
-                disabled={isSubmitting}
-                {...register('email')}
-              />
-            </Field>
-            <ErrorBox error={error} />
-            <Button type="submit" className="primary full" disabled={isSubmitting}>
-              {isSubmitting ? 'Sending…' : 'Send reset link'}
-            </Button>
-          </form>
-        </>
+        <form
+          method="post"
+          className={entry.form}
+          onSubmit={(event) => void submit(event)}
+          noValidate
+          aria-busy={isSubmitting || undefined}
+        >
+          <Field
+            label="Work email"
+            error={errors.email ? 'Enter a valid email address.' : undefined}
+          >
+            <Input
+              type="email"
+              size="lg"
+              leading={<Mail size={16} aria-hidden="true" />}
+              autoComplete="username"
+              placeholder="you@company.com"
+              readOnly={isSubmitting}
+              {...register('email')}
+            />
+          </Field>
+          {Boolean(error) && <Banner tone="red">{words(error)}</Banner>}
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className={entry.wide}
+            loading={isSubmitting}
+          >
+            Send reset link
+          </Button>
+        </form>
       )}
-    </>
+    </EntryPage>
   );
 }
 
@@ -85,38 +106,48 @@ export function NewPassword({ token }: { token: string }) {
     try {
       await api('auth/password-reset/confirm', 'POST', { token, password });
       router.replace('/login?reason=password-changed');
-    } catch (error) {
-      setError(error);
+    } catch (problem) {
+      setError(problem);
     }
   });
   if (error instanceof ApiError && error.status === 400)
     return (
-      <div role="alert">
-        <h1>This link no longer works</h1>
-        <p className={styles.description}>
-          A reset link works once, for one hour, and only the latest one you asked for is valid.
-        </p>
-        <Link className="button primary full" href="/reset">
-          Request a new link
-        </Link>
-      </div>
+      <EntryPage
+        icon={<LinkIcon size={18} />}
+        title={<span role="alert">This link no longer works</span>}
+        description="A reset link works once, for one hour, and only the latest one you asked for is valid."
+        footnote={signIn}
+      >
+        <div className={entry.form}>
+          <Button variant="primary" size="lg" className={entry.wide} href="/reset">
+            Request a new link
+          </Button>
+        </div>
+      </EntryPage>
     );
   return (
-    <>
-      <h1>Choose a new password</h1>
-      <p className={styles.description}>
-        You will be signed out everywhere, then you can sign in with the new password.
-      </p>
-      <form onSubmit={submit} noValidate aria-busy={isSubmitting || undefined}>
+    <EntryPage
+      icon={<KeyRound size={18} />}
+      title="Choose a new password"
+      description="You will be signed out everywhere, then you can sign in with the new password."
+      footnote={signIn}
+    >
+      <form
+        method="post"
+        className={entry.form}
+        onSubmit={(event) => void submit(event)}
+        noValidate
+        aria-busy={isSubmitting || undefined}
+      >
         <Field
           label="New password"
-          hint="At least 12 characters."
+          help="At least 12 characters."
           error={errors.password ? 'Use between 12 and 256 characters.' : undefined}
         >
-          <input
-            type="password"
+          <PasswordInput
+            size="lg"
             autoComplete="new-password"
-            disabled={isSubmitting}
+            readOnly={isSubmitting}
             {...register('password')}
           />
         </Field>
@@ -124,18 +155,24 @@ export function NewPassword({ token }: { token: string }) {
           label="Confirm new password"
           error={errors.confirmation ? 'The two passwords do not match.' : undefined}
         >
-          <input
-            type="password"
+          <PasswordInput
+            size="lg"
             autoComplete="new-password"
-            disabled={isSubmitting}
+            readOnly={isSubmitting}
             {...register('confirmation')}
           />
         </Field>
-        <ErrorBox error={error} />
-        <Button type="submit" className="primary full" disabled={isSubmitting}>
-          {isSubmitting ? 'Saving…' : 'Change password'}
+        {Boolean(error) && <Banner tone="red">{words(error)}</Banner>}
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          className={entry.wide}
+          loading={isSubmitting}
+        >
+          Change password
         </Button>
       </form>
-    </>
+    </EntryPage>
   );
 }

@@ -55,6 +55,8 @@ async function apiSerialized<T>(
   }
 }
 export const isMissing = (error: unknown) => error instanceof ApiError && error.status === 404;
+export const isUnknownItem = (error: unknown) =>
+  error instanceof ApiError && (error.status === 404 || error.status === 400);
 export function useApi<T>(path: string, interval?: number, keepPrevious = false) {
   return useQuery({
     queryKey: ['api', path],
@@ -142,6 +144,7 @@ export const date = (value: unknown) =>
         day: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
+        hourCycle: 'h23',
       })
     : '—';
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2);

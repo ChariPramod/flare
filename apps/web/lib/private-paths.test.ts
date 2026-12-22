@@ -13,8 +13,8 @@ const { cookieRead, redirect, notFound } = vi.hoisted(() => ({
 }));
 vi.mock('next/headers', () => ({ cookies: cookieRead }));
 vi.mock('next/navigation', () => ({ redirect, notFound }));
-vi.mock('../components/dashboard', () => ({ Dashboard: () => null }));
-import Page from '../app/[section]/[[...id]]/page';
+vi.mock('../components/workspace-page', () => ({ WorkspacePage: () => null }));
+import Page from '../app/(workspace)/[section]/[[...id]]/page';
 import { GET, POST, OPTIONS } from '../app/api/[...path]/route';
 
 beforeEach(() => {
