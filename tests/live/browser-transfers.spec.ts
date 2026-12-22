@@ -106,13 +106,16 @@ test('live large email survives a lost acceptance response without another logic
   expect(grants[0]).toEqual(grants[1]);
   const rows = await (await page.request.get('/api/emails')).json();
   expect(rows.filter((row: { subject: string }) => row.subject === subject)).toHaveLength(1);
-  await expect(page.locator('.page-heading .badge')).toHaveText(/^(Provider accepted|Delivered)$/, {
-    timeout: 60000,
-  });
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText(
+    /^(Provider accepted|Delivered)$/,
+    {
+      timeout: 60000,
+    },
+  );
   const sourceResponse = page.waitForResponse(
     (response) => new URL(response.url()).pathname === `/v1/emails/${acceptedId}/source`,
   );
-  await page.getByRole('button', { name: 'Raw MIME', exact: true }).click();
+  await page.getByRole('tab', { name: 'Raw MIME', exact: true }).click();
   expect((await sourceResponse).ok()).toBe(true);
   const source = page.locator('pre').filter({ hasText: 'DKIM-Signature:' });
   await expect(source).toBeVisible();
@@ -151,7 +154,7 @@ test('live large inbound body and exact original/attachment bytes bypass the pro
   const body = await bodyResponse;
   expect(body.ok()).toBe(true);
   expect((await body.body()).length).toBeGreaterThan(4.5 * 1024 * 1024);
-  await page.getByRole('button', { name: 'HTML preview', exact: true }).click();
+  await page.getByRole('tab', { name: 'HTML preview', exact: true }).click();
   await expect(
     page
       .frameLocator('iframe[title="Received HTML preview"]')
@@ -161,7 +164,9 @@ test('live large inbound body and exact original/attachment bytes bypass the pro
     'sandbox',
     '',
   );
-  await expect(page.getByRole('status')).toContainText('This preview is shortened');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'This preview is shortened' }),
+  ).toBeVisible();
   expect(
     await page
       .frameLocator('iframe[title="Received HTML preview"]')

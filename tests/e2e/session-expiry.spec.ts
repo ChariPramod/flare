@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl } from './origins';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -14,7 +15,7 @@ async function login(page: Page) {
 const expired = { status: 401, json: { message: 'Sign in to continue' } };
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('a rejected workspace query confirms expiry and returns to sign-in without a loop', async ({
@@ -29,7 +30,7 @@ test('a rejected workspace query confirms expiry and returns to sign-in without 
   await page.route('**/api/domains', (route) => route.fulfill(expired));
   await page.getByRole('button', { name: 'Refresh overview' }).click();
   await expect(page).toHaveURL(/\/login\?reason=session-expired$/);
-  await expect(page.getByRole('status')).toContainText('Your session has ended');
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Your session has ended');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   expect(confirmations).toBe(1);
   await page.unroute('**/api/session');
@@ -67,16 +68,14 @@ test('a direct workspace-switch mutation also confirms an expired session', asyn
   await page.route('**/api/session/switch', (route) => route.fulfill(expired));
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Production' });
   await expect(page).toHaveURL(/\/login\?reason=session-expired$/);
-  await expect(page.getByRole('status')).toContainText('Your session has ended');
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Your session has ended');
 });
 
 test('a rejected inbound download grant confirms expiry without starting a download', async ({
   page,
   request,
 }) => {
-  const fixture = await (
-    await request.post('http://127.0.0.1:4311/fixtures/large-transfers')
-  ).json();
+  const fixture = await (await request.post(`${fixtureUrl}/fixtures/large-transfers`)).json();
   await page.route('**/api/browser-transfer-config', (route) =>
     route.fulfill({ json: { enabled: true } }),
   );
@@ -102,7 +101,7 @@ test('a rejected inbound download grant confirms expiry without starting a downl
   });
   await page.getByRole('button', { name: 'Download original MIME', exact: true }).click();
   await expect(page).toHaveURL(/\/login\?reason=session-expired$/);
-  await expect(page.getByRole('status')).toContainText('Your session has ended');
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Your session has ended');
   expect(operations).toEqual(['inbound.raw']);
   expect(confirmations).toBe(1);
   expect(downloads).toBe(0);
@@ -129,4 +128,19 @@ test('a failed login shows its own error without an expiry notice or session pro
   await expect(page.getByText('Your session has ended', { exact: false })).toHaveCount(0);
   await expect(page).toHaveURL(/\/login$/);
   expect(probes).toBe(0);
+});
+
+test.describe('before the page has loaded its scripts', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('sign-in never puts the password in the address', async ({ page }) => {
+    await page.goto('/login');
+    await page.getByLabel('Work email').fill('tester@example.test');
+    await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
+    const sent = page.waitForRequest((request) => request.method() === 'POST');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    expect((await sent).url()).not.toContain('browser-test-password');
+    await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
+    expect(page.url()).not.toContain('browser-test-password');
+  });
 });

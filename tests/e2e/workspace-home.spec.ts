@@ -1,16 +1,19 @@
 import { test, expect, type Page } from '@playwright/test';
 import { openPageGroup } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 async function login(page: Page) {
   await page.goto('/login');
-  await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  await expect(page.getByLabel(/code/i)).toHaveCount(0);
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ }),
+  ).toBeVisible();
 }
 const post = (page: Page, path: string, data: unknown) =>
-  page.request.post(`/api/${path}`, { headers: { Origin: 'http://localhost:4310' }, data });
+  page.request.post(`/api/${path}`, { headers: { Origin: webUrl }, data });
 
 const results = {
   recipients: 100,
@@ -24,7 +27,7 @@ const results = {
 };
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('everyone starts in Campaigns, and the chosen view survives a reload', async ({ page }) => {
@@ -53,12 +56,17 @@ test('everyone starts in Campaigns, and the chosen view survives a reload', asyn
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await views.getByRole('button', { name: 'Campaigns' }).click();
-  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ }),
+  ).toBeVisible();
 });
 
-test('the checklist says what is done, what is next, and leaves when all is done', async ({
+test('the setup strip says what is done, what is next, and leaves when all is done', async ({
   page,
 }) => {
+  await page.route('**/api/platform/test-inbox?*', (route) =>
+    route.fulfill({ json: { data: [], has_more: false } }),
+  );
   await login(page);
   const steps = page.locator('ol li[data-done]');
   const done = () =>
@@ -67,7 +75,14 @@ test('the checklist says what is done, what is next, and leaves when all is done
     );
   await expect(steps).toHaveCount(4);
   expect(await done()).toEqual([false, false, false, false]);
-  await expect(page.getByText('The platform team is reviewing your workspace.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Sending', exact: true })).toContainText(
+    'Waiting for approval',
+  );
+  const setup = page.getByRole('region', { name: 'Finish setting up', exact: true });
+  await expect(setup.getByRole('link', { name: 'Create key', exact: true })).toHaveAttribute(
+    'href',
+    '/api-keys?create=1',
+  );
   await post(page, 'contacts', { email: 'first@example.test' });
   await page.reload();
   await expect(page.getByText('1 of 4 done', { exact: true })).toBeVisible();
@@ -85,6 +100,19 @@ test('the checklist says what is done, what is next, and leaves when all is done
   await page.route('**/api/domains', (route) =>
     route.fulfill({
       json: [{ id: 'one', name: 'example.test', status: 'verified', sending: true }],
+    }),
+  );
+  await page.route('**/api/api-keys', (route) =>
+    route.fulfill({ json: [{ id: 'one', name: 'Server', created_at: '2026-10-20T12:00:00Z' }] }),
+  );
+  await page.route('**/api/platform/test-inbox?*', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          { id: 'one', to: ['me@example.test'], subject: 'Hi', created_at: '2026-10-20T12:00:00Z' },
+        ],
+        has_more: false,
+      },
     }),
   );
   await page.route('**/api/broadcasts', (route) =>
@@ -110,12 +138,21 @@ test('the checklist says what is done, what is next, and leaves when all is done
     }),
   );
   await page.reload();
-  await expect(page.getByText('Ready to send', { exact: false }).first()).toBeVisible();
-  const launch = page.getByRole('link', { name: /Launch/ });
-  await expect(launch).toContainText('100 sent · 50% opened · 10% clicked');
+  const launch = page.getByRole('region', { name: 'Last campaign', exact: true });
+  await expect(launch).toContainText('Launch');
   await expect(launch).toContainText('Sent');
-  await expect(page.getByRole('link', { name: /Broken/ })).toContainText('Failed');
-  await expect(page.getByRole('heading', { name: 'Getting started' })).toHaveCount(0);
+  await expect(launch).toContainText(/Delivered\s*50%\s*50/);
+  await expect(launch).toContainText(/Opened\s*50%\s*25/);
+  await expect(launch).toContainText(/Clicked\s*10%\s*5/);
+  await expect(launch.getByRole('link', { name: 'See report' })).toHaveAttribute(
+    'href',
+    '/broadcasts/one',
+  );
+  await expect(
+    page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Broken' }) }),
+  ).toContainText('Failed');
+  await expect(page.getByRole('region', { name: 'Sending', exact: true })).toHaveCount(0);
+  await expect(setup).toHaveCount(0);
 });
 
 test('test mode is announced on Home with a way to change it', async ({ page }) => {
@@ -149,32 +186,58 @@ test('a marketer groups, filters and exports contacts without JSON', async ({ pa
   await page.getByRole('button', { name: 'Create segment', exact: true }).click();
   const builder = page.getByRole('dialog', { name: 'Create a segment' });
   await builder.getByLabel('Segment name').fill('In Abidjan');
-  await builder.getByLabel('Field of condition 1').selectOption({ label: 'city' });
-  await builder.getByLabel('Comparison of condition 1').selectOption({ label: 'is' });
-  await expect(builder.getByRole('button', { name: 'Save segment' })).toBeDisabled();
-  await builder.getByLabel('Value of condition 1').fill('Abidjan');
-  await expect(builder.getByText('2 contacts match')).toBeVisible();
-  await builder.getByRole('button', { name: 'Save segment' }).click();
-  await expect(page.getByText('city is “Abidjan”')).toBeVisible();
-  await page.getByRole('link', { name: 'In Abidjan', exact: true }).click();
-  await expect(page.getByText('1–2 of 2 contacts', { exact: true })).toBeVisible();
-  await page.getByLabel('Select every contact on this page').check();
-  const bulk = page.getByRole('region', { name: 'Selected contacts' });
-  await bulk.getByLabel('List to add to').selectOption({ label: 'Newsletter' });
+  await builder.getByRole('button', { name: 'Add condition', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'city', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await builder.getByRole('button', { name: /^Comparison of condition 1/ }).click();
+  await page.getByRole('menuitemradio', { name: 'is', exact: true }).click();
+  await builder.getByRole('button', { name: 'Save segment', exact: true }).click();
+  await expect(builder).toBeVisible();
+  expect(await (await page.request.get('/api/audience-segments')).json()).toHaveLength(0);
+  await builder.getByRole('button', { name: /^Value of condition 1/ }).click();
+  await page.getByRole('textbox', { name: 'Value of condition 1', exact: true }).fill('Abidjan');
+  await page.keyboard.press('Enter');
+  await expect(builder.getByRole('status', { name: 'Matching contacts' })).toContainText(
+    '2 contacts match',
+  );
+  await builder.getByRole('button', { name: 'Save segment', exact: true }).click();
+  await expect(builder).toHaveCount(0);
+  const segments = page.getByRole('table', { name: 'Segments', exact: true });
+  await expect(segments.getByText('city is “Abidjan”')).toBeVisible();
+  await segments.getByRole('link', { name: /^In Abidjan/ }).click();
+  await expect(page.getByText('1–2 of 2', { exact: true })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Select every row on this page', exact: true }).click();
+  const bulk = page.getByRole('group', { name: 'Selected rows', exact: true });
   await bulk.getByRole('button', { name: 'Add to list', exact: true }).click();
-  await expect(page.getByText('2 contacts added to Newsletter.')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Newsletter', exact: true }).click();
+  const toasts = page.getByRole('region', { name: 'Notifications' });
+  await expect(toasts.getByText('2 people added to Newsletter')).toBeVisible();
   await expect(bulk).toHaveCount(0);
-  await page.getByLabel('Select ada@example.test').check();
+  const contacts = page.getByRole('table', { name: 'Contacts', exact: true });
+  await contacts
+    .getByRole('row', { name: /ada@example\.test/ })
+    .getByRole('checkbox')
+    .click();
   await bulk.getByRole('button', { name: 'Unsubscribe', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.getByText('1 contact unsubscribed.')).toBeVisible();
-  await page.getByLabel('Contact segment').selectOption('');
-  await page.getByLabel('Subscription').selectOption('unsubscribed');
-  await expect(page.getByText('1–1 of 1 contact', { exact: true })).toBeVisible();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Unsubscribe', exact: true })
+    .click();
+  await expect(toasts.getByText('1 person unsubscribed')).toBeVisible();
+  await page
+    .getByRole('radiogroup', { name: 'Segments', exact: true })
+    .getByRole('radio', { name: /^Everyone/ })
+    .click();
+  await page.getByRole('button', { name: /^Add filter/ }).click();
+  await page.getByRole('menuitem', { name: 'Status', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Unsubscribed', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/[?&]status=unsubscribed/);
+  await expect(page.getByText('1–1 of 1', { exact: true })).toBeVisible();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
   expect((await download).suggestedFilename()).toBe('contacts.csv');
-  await page.getByRole('link', { name: 'ada@example.test', exact: true }).click();
+  await contacts.getByRole('link', { name: /ada@example\.test/ }).click();
   await expect(page.getByRole('heading', { name: 'Does not receive campaigns' })).toBeVisible();
   await expect(page.getByLabel('city')).toHaveValue('Abidjan');
 });
@@ -183,18 +246,29 @@ test('an import creates a custom field and can skip rows with problems', async (
   await login(page);
   await page.getByRole('link', { name: 'Import contacts' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Import contacts' });
-  await dialog.getByLabel('Contact file').setInputFiles({
+  await dialog.locator('input[type=file]').setInputFiles({
     name: 'Shop.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from('Email,City\nok@example.test,Abidjan\nbroken,Dakar\nshort@example.test\n'),
   });
-  await dialog.getByLabel('Map City').selectOption({ label: 'Create custom field “city”' });
-  await expect(dialog.getByLabel('Map City')).toHaveValue('properties.city');
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  const city = dialog.getByRole('combobox', { name: 'Map City', exact: true });
+  await city.click();
+  await page.getByRole('option', { name: 'Create custom field “city”', exact: true }).click();
+  await expect(city).toContainText('Custom field: city');
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog.getByRole('button', { name: 'Review import', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('2 rows have a problem');
   const submit = dialog.getByRole('button', { name: 'Import contacts', exact: true });
-  await expect(submit).toBeDisabled();
-  await dialog.getByLabel('Skip these rows and import the rest').check();
+  let sent = 0;
+  await page.route('**/api/contacts/import', (route) => {
+    sent += 1;
+    return route.continue();
+  });
+  await submit.click();
+  await expect(dialog.getByRole('heading', { name: 'Review before importing' })).toBeVisible();
+  expect(sent).toBe(0);
+  await dialog.getByRole('checkbox', { name: 'Skip these rows and import the rest' }).click();
   await submit.click();
   await expect(dialog.getByText('1 contact saved')).toBeVisible();
   await expect(dialog.getByText('2 rows with problems skipped')).toBeVisible();
@@ -204,14 +278,16 @@ test('an import keeps the opt-outs of the rows it skips', async ({ page }) => {
   await login(page);
   await page.getByRole('link', { name: 'Import contacts' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Import contacts' });
-  await dialog.getByLabel('Contact file').setInputFiles({
+  await dialog.locator('input[type=file]').setInputFiles({
     name: 'Left.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from('Email,First name,Unsubscribed\ngone@example.test,yes\n'),
   });
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog.getByRole('button', { name: 'Review import', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('1 opt-out is kept even if you skip');
-  await dialog.getByLabel('Skip this row and import the rest').check();
+  await dialog.getByRole('checkbox', { name: 'Skip this row and import the rest' }).click();
   await dialog.getByRole('button', { name: 'Import contacts', exact: true }).click();
   await expect(dialog.getByText('1 opt-out kept from skipped rows')).toBeVisible();
 });
@@ -220,7 +296,7 @@ test('a paused client reads why on Home and in Settings, and nothing else', asyn
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/sending-policy', { data: { viewer: true } });
+  await request.post(`${fixtureUrl}/fixtures/sending-policy`, { data: { viewer: true } });
   await login(page);
   const reason = 'Reason: Recipient feedback requires review';
   await expect(page.getByRole('region', { name: 'Sending', exact: true })).toContainText(reason);
@@ -230,7 +306,7 @@ test('a paused client reads why on Home and in Settings, and nothing else', asyn
 
 test('only a platform operator sees the way to the platform console', async ({ page }) => {
   await login(page);
-  await page.getByRole('button', { name: 'Account menu', exact: true }).click();
+  await page.getByRole('button', { name: /, Browser test workspace$/ }).click();
   await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Platform console', exact: true })).toHaveCount(
     0,
@@ -239,7 +315,7 @@ test('only a platform operator sees the way to the platform console', async ({ p
     route.fulfill({ json: { user: {}, step_up_required: true, verified_until: null } }),
   );
   await page.reload();
-  await page.getByRole('button', { name: 'Account menu', exact: true }).click();
+  await page.getByRole('button', { name: /, Browser test workspace$/ }).click();
   await page.getByRole('menuitem', { name: 'Platform console', exact: true }).click();
   await expect(page).toHaveURL(/\/operator$/);
 });

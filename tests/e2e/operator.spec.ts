@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { fixtureUrl } from './origins';
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
@@ -13,21 +14,25 @@ async function verify(page: Page) {
 }
 async function openTab(page: Page, name: 'Summary' | 'Sending policy' | 'Staff actions') {
   await page
-    .getByRole('group', { name: 'Organization details' })
-    .getByRole('button', { name, exact: true })
+    .getByRole('tablist', { name: 'Organization details' })
+    .getByRole('tab', { name, exact: true })
     .click();
+}
+async function choose(page: Page, field: string, option: string | RegExp) {
+  await page.getByRole('combobox', { name: field, exact: true }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
 }
 async function openPolicy(page: Page) {
   await page.getByRole('link', { name: 'Browser test workspace', exact: true }).click();
   await openTab(page, 'Sending policy');
 }
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 test('tenant owner cannot open platform policy controls', async ({ page }) => {
   await login(page);
   await page.goto('/operator');
-  await expect(page.locator('.error-box[role="alert"]')).toContainText(
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
     'Platform operator access is required',
   );
   await expect(page.getByRole('table')).toHaveCount(0);
@@ -37,7 +42,7 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
   page,
   request,
 }, testInfo) => {
-  const fixture = await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  const fixture = await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true },
   });
   expect(fixture.ok()).toBe(true);
@@ -48,15 +53,15 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
   await expect(page.getByRole('navigation', { name: 'Platform console' })).toHaveCount(0);
   await page.getByLabel('Operator authenticator or recovery code').fill('wrong');
   await page.getByRole('button', { name: 'Verify operator access' }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toContainText('fresh authenticator');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('fresh authenticator');
   await verify(page);
   await openPolicy(page);
-  await page.getByLabel('Sending state').selectOption('approved');
+  await choose(page, 'Sending state', 'Approved');
   await page
     .getByLabel('Policy change reason')
     .fill('Reviewed domain ownership and pilot recipients.');
   await page.getByRole('button', { name: 'Save sending policy' }).click();
-  await expect(page.getByText('Revision 1', { exact: false })).toBeVisible();
+  await expect(page.getByText('Revision 1', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('operator-policy.png'), fullPage: true });
   await openTab(page, 'Staff actions');
   const audit = page.getByRole('region', { name: 'Staff actions' });
@@ -65,7 +70,7 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
   await expect(audit).toContainText('Sending: Not approved → Approved');
   await expect(audit).toContainText('tester@example.test');
   await openTab(page, 'Sending policy');
-  await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true, stale: true },
   });
   await page.getByLabel('Daily recipient limit').fill('200');
@@ -73,7 +78,7 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
     .getByLabel('Policy change reason')
     .fill('Reviewed proposed increase to pilot capacity.');
   await page.getByRole('button', { name: 'Save sending policy' }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toContainText('revision changed');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('revision changed');
   await page.reload();
   await openTab(page, 'Sending policy');
   await expect(page.getByLabel('Daily recipient limit')).toHaveValue('100');
@@ -84,7 +89,7 @@ test('operator stepup gates policy edits, rejects stale changes and records rest
   await page.getByRole('button', { name: 'Restore suppression' }).click();
   await openTab(page, 'Staff actions');
   await expect(audit).toContainText('Restored a suppressed address');
-  await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true, expired: true },
   });
   await page.reload();
@@ -95,7 +100,7 @@ test('viewer can inspect sending restrictions and held email without operator co
   page,
   request,
 }) => {
-  const response = await request.post('http://127.0.0.1:4311/fixtures/sending-policy', {
+  const response = await request.post(`${fixtureUrl}/fixtures/sending-policy`, {
     data: { viewer: true },
   });
   const { id } = await response.json();
@@ -104,7 +109,8 @@ test('viewer can inspect sending restrictions and held email without operator co
   await expect(page.getByRole('region', { name: 'Organization sending access' })).toContainText(
     'Recipient feedback requires review',
   );
-  await expect(page.getByRole('button', { name: 'Send email', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Send email', exact: true })).toHaveCount(0);
+  await expect(page.getByText(/can read/)).toBeVisible();
   await expect(page.getByLabel('Authenticated sending feedback')).toContainText(
     '24-hour recipient cohort: 20',
   );
@@ -119,7 +125,7 @@ test('viewer can inspect sending restrictions and held email without operator co
   await expect(page.getByRole('region', { name: 'Email on hold' })).toContainText(
     'Next eligibility check',
   );
-  await expect(page.getByText('transactional', { exact: true })).toBeVisible();
+  await expect(page.getByText('Transactional', { exact: true })).toBeVisible();
   await expect(page.getByText(/Revision 2/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cancel email', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save sending policy', exact: true })).toHaveCount(
@@ -130,12 +136,12 @@ test('operator publishes and disables route revisions with explicit evidence', a
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true } });
   await login(page);
   await page.goto('/operator/routes');
   await verify(page);
   const registry = page.getByRole('region', { name: 'Provider route registry' });
-  await registry.getByText('Create or revise a provider route', { exact: true }).click();
+  await page.getByRole('button', { name: 'New route', exact: true }).click();
   await page.getByLabel('Provider route name', { exact: true }).fill('Pilot transactional route');
   await page.getByLabel('Named transport instance IDs').fill('fixture-postal');
   await page.getByLabel('Physical sending evidence reviewed').check();
@@ -143,7 +149,7 @@ test('operator publishes and disables route revisions with explicit evidence', a
     .getByLabel('Route change reason')
     .fill('Reviewed isolated provider configuration fixture.');
   await page.getByRole('button', { name: 'Publish route revision' }).click();
-  await expect(registry.locator('.error-box')).toContainText('physical IP evidence');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('physical IP evidence');
   await page.getByLabel('Physical sending IPs').fill('8.8.8.8');
   await page
     .getByLabel('Route proof reference')
@@ -166,16 +172,17 @@ test('owner can cancel an unsent held email without changing sending approval', 
   page,
   request,
 }) => {
-  const fixture = await request.post('http://127.0.0.1:4311/fixtures/sending-policy', {
+  const fixture = await request.post(`${fixtureUrl}/fixtures/sending-policy`, {
     data: { viewer: false },
   });
   const { id } = await fixture.json();
   await login(page);
   await page.goto(`/emails/${id}`);
   await page.getByRole('button', { name: 'Cancel email', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Cancel held email?');
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.locator('.page-heading .badge')).toHaveText('canceled');
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Cancel held email?');
+  await dialog.getByRole('button', { name: 'Cancel email', exact: true }).click();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Canceled');
   await expect(page.getByRole('region', { name: 'Organization sending access' })).toContainText(
     'Sending is paused',
   );
@@ -185,14 +192,14 @@ test('operator polling removes cached controls after session revocation', async 
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true } });
   await login(page);
   await page.goto('/operator');
   await verify(page);
   await expect(
     page.getByRole('link', { name: 'Browser test workspace', exact: true }),
   ).toBeVisible();
-  await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true, revoked: true },
   });
   await expect(page).toHaveURL(/\/login$/, { timeout: 25000 });
@@ -205,19 +212,18 @@ test('operator records and revokes domain evidence without bypassing readiness b
   page,
   request,
 }) => {
-  const fixture = await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true },
   });
-  const { domain_id } = await fixture.json();
   await login(page);
   await page.goto('/operator');
   await verify(page);
   await openPolicy(page);
   const panel = page.getByRole('region', { name: 'Domain transport evidence' });
-  await panel.getByLabel('Evidence domain', { exact: true }).selectOption(domain_id);
+  await choose(page, 'Evidence domain', /^example\.test/);
   await expect(panel).toContainText('transport evidence missing');
   await expect(panel).toContainText('operator attestations');
-  await panel.getByLabel('Evidence transport instance').selectOption('fixture-postal');
+  await choose(page, 'Evidence transport instance', /^fixture-postal/);
   await panel
     .getByLabel('Received evidence reference')
     .fill('Synthetic contract evidence, not production verification.');
@@ -236,7 +242,7 @@ test('operator records and revokes domain evidence without bypassing readiness b
   await panel.getByRole('button', { name: 'Record domain evidence' }).click();
   await expect(panel).toContainText('dns evidence stale');
   await expect(panel.getByText('Blocked', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Sending state')).toHaveValue('pending_review');
+  await expect(page.getByLabel('Sending state')).toContainText('Not approved');
   await panel.getByRole('button', { name: 'Revoke evidence for fixture-postal' }).click();
   await page
     .getByLabel('Evidence revocation reason')
@@ -250,21 +256,22 @@ test('viewer distinguishes verified domain ownership from blocked Production rea
   page,
   request,
 }) => {
-  const response = await request.post('http://127.0.0.1:4311/fixtures/domain-readiness', {
+  const response = await request.post(`${fixtureUrl}/fixtures/domain-readiness`, {
     data: {},
   });
   const { id } = await response.json();
   await login(page);
   await page.goto(`/domains/${id}`);
   const panel = page.getByRole('region', { name: 'Domain sending readiness' });
-  await expect(panel).toContainText('Domain ownership: verified');
+  const ownership = panel.getByRole('listitem').filter({ hasText: 'Domain ownership' });
+  await expect(ownership).toContainText('Verified');
   await expect(panel).toContainText('approved route unavailable');
   await expect(panel).toContainText('DNS evidence stale or future dated');
   await expect(panel).toContainText(
     'Production requires DNS and transport evidence less than 24 hours old',
   );
-  await expect(page.getByRole('button', { name: 'Verify DNS records' })).toBeDisabled();
-  await request.post('http://127.0.0.1:4311/fixtures/domain-readiness', {
+  await expect(page.getByRole('button', { name: 'Verify DNS records' })).toHaveCount(0);
+  await request.post(`${fixtureUrl}/fixtures/domain-readiness`, {
     data: { id, route: true },
   });
   await page.reload();
@@ -279,7 +286,7 @@ test('operator can suspend an organization while preserving its disabled route b
   page,
   request,
 }) => {
-  const fixture = await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  const fixture = await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true, disabled_binding: true },
   });
   const { org_id } = await fixture.json();
@@ -289,9 +296,9 @@ test('operator can suspend an organization while preserving its disabled route b
   await openPolicy(page);
   const route = page.getByLabel('Transactional route', { exact: true });
   await expect(route).toContainText('Previously approved route · revision 1 · not active');
-  const bound = await route.inputValue();
-  const [boundId] = bound.split('/');
-  await page.getByLabel('Sending state').selectOption('suspended');
+  const policy = await page.request.get(`/api/operator/sending-policies/${org_id}`);
+  const boundId = (await policy.json()).route_bindings.transactional.id;
+  await choose(page, 'Sending state', 'Suspended');
   await page
     .getByLabel('Policy change reason')
     .fill('Suspend this organization during provider review.');
@@ -309,23 +316,25 @@ test('operator can suspend an organization while preserving its disabled route b
     revision: 1,
     route_bindings: { transactional: { id: boundId, revision: 1 } },
   });
-  await expect(page.getByLabel('Sending state')).toHaveValue('suspended');
-  await expect(route).toHaveValue(bound);
+  await expect(page.getByLabel('Sending state')).toContainText('Suspended');
+  await expect(route).toContainText('Previously approved route · revision 1 · not active');
   expect(payload).toEqual({
     expected_revision: 0,
     reason: 'Suspend this organization during provider review.',
     state: 'suspended',
   });
-  await page.getByLabel('Trust tier').selectOption('pareto');
+  await choose(page, 'Trust tier', 'Pareto');
   await page
     .getByLabel('Policy change reason')
     .fill('Attempt to move the disabled route to another trust tier.');
   await page.getByRole('button', { name: 'Save sending policy' }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toContainText('active verified revision');
+  await expect(page.getByRole('region', { name: 'Why' }).getByRole('alert')).toContainText(
+    'active verified revision',
+  );
 });
 
 test('operator finds, sorts and opens organizations', async ({ page, request }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true } });
   await login(page);
   await page.goto('/operator');
   await verify(page);
@@ -350,7 +359,7 @@ test('operator onboards a client and sends the owner a new invitation', async ({
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true } });
   await login(page);
   await page.goto('/operator');
   await verify(page);
@@ -367,7 +376,7 @@ test('operator onboards a client and sends the owner a new invitation', async ({
   await expect(dialog.locator('code')).toContainText('/invite?token=');
   await page.keyboard.press('Escape');
   await create();
-  await expect(dialog.locator('.error-box')).toContainText('already exists');
+  await expect(dialog.getByRole('alert')).toContainText('already exists');
   await page.keyboard.press('Escape');
   await page.getByRole('link', { name: 'Harbour Books', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Open invitations' })).toContainText(
@@ -380,7 +389,7 @@ test('operator onboards a client and sends the owner a new invitation', async ({
 });
 
 test('operator suspends with a reason and resumes sending', async ({ page, request }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true, disabled_binding: true },
   });
   await login(page);
@@ -411,7 +420,7 @@ test('operator can still suspend after the policy changed elsewhere, and is told
   request,
 }) => {
   const elsewhere = (policy: object) =>
-    request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true, policy } });
+    request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true, policy } });
   await elsewhere({ state: 'approved' });
   await login(page);
   await page.goto('/operator');
@@ -448,22 +457,22 @@ test('operator can still suspend after the policy changed elsewhere, and is told
 
 test('operator pages through many organizations', async ({ page, request }) => {
   const clients = Array.from({ length: 30 }, (_, index) => `Client ${index + 1}`);
-  await request.post('http://127.0.0.1:4311/fixtures/operator', {
+  await request.post(`${fixtureUrl}/fixtures/operator`, {
     data: { allowed: true, clients },
   });
   await login(page);
   await page.goto('/operator');
   await verify(page);
-  await expect(page.getByText('1–25 of 31 organizations')).toBeVisible();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(page.getByText('26–31 of 31 organizations')).toBeVisible();
+  await expect(page.getByText('1–25 of 31', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next page', exact: true }).click();
+  await expect(page.getByText('26–31 of 31', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Client 30', exact: true })).toBeVisible();
   await page.getByPlaceholder('Search organizations…').fill('client 12');
-  await expect(page.getByText('1–1 of 1 organization', { exact: true })).toBeVisible();
+  await expect(page.getByText('1–1 of 1', { exact: true })).toBeVisible();
 });
 
 test('operator reads platform health', async ({ page, request }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/operator', { data: { allowed: true } });
+  await request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true } });
   await login(page);
   await page.goto('/operator/health');
   await verify(page);

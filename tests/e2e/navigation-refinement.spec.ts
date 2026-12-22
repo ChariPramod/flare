@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl } from './origins';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -11,7 +12,7 @@ async function login(page: Page) {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('page search includes all modules, announces selection and navigates using keywords', async ({
@@ -67,15 +68,16 @@ test('page search handles no matches, resets on reopen and returns keyboard focu
   const dialog = page.getByRole('dialog', { name: 'Search workspace', exact: true });
   const search = dialog.getByRole('combobox', { name: 'Search pages', exact: true });
   await search.fill('a-page-that-does-not-exist');
-  await expect(dialog.getByText('No matching pages', { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByText('No results for “a-page-that-does-not-exist”', { exact: true }),
+  ).toBeVisible();
   await expect(dialog.getByRole('option')).toHaveCount(0);
   await expect(search).not.toHaveAttribute('aria-activedescendant');
   await search.press('ArrowDown');
   await search.press('Enter');
   await expect(page).toHaveURL(/\/overview$/);
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Show all pages', exact: true }).click();
-  await expect(search).toHaveValue('');
+  await search.fill('');
   await expect(search).toBeFocused();
   await expect(dialog.getByRole('option')).toHaveCount(29);
   await search.fill('preferences');
@@ -122,7 +124,10 @@ test('sidebar preference survives navigation and reload without hiding mobile co
   const toggle = page.getByRole('button', { name: 'Toggle sidebar', exact: true });
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+  await page
+    .getByRole('complementary', { name: 'Workspace navigation', exact: true })
+    .getByRole('link', { name: 'Workflows', exact: true })
+    .click();
   await expect(page.getByRole('heading', { name: 'Workflows', exact: true })).toBeVisible();
   await page.reload();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -153,7 +158,9 @@ test('blocked browser preference storage does not break navigation or theme chan
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Toggle sidebar', exact: true })).toHaveAttribute(
     'aria-expanded',

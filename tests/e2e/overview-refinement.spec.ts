@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl } from './origins';
 
 const approvedPolicy = {
   state: 'approved',
@@ -39,7 +40,7 @@ function email(index: number, status: string) {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('overview separates recent outcomes, filters attention and keeps the fetched-list scope visible', async ({
@@ -80,7 +81,7 @@ test('overview separates recent outcomes, filters attention and keeps the fetche
   await expect(
     attention.getByRole('link', { name: 'View all emails', exact: true }),
   ).toHaveAttribute('href', '/emails');
-  await recent.getByRole('link', { name: /Message 10 / }).click();
+  await recent.getByRole('link', { name: 'Message 10', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/emails/${messages[9]!.id}$`));
 });
 
@@ -127,7 +128,7 @@ test('empty workspace gives an honest next step and viewer language stays read-o
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/sending-policy', {
+  await request.post(`${fixtureUrl}/fixtures/sending-policy`, {
     data: { viewer: true, state: 'approved' },
   });
   await page.route('**/api/emails', (route) => route.fulfill({ json: [] }));
@@ -171,7 +172,7 @@ test('policy suspension takes priority over ready domains and zero usage', async
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/sending-policy');
+  await request.post(`${fixtureUrl}/fixtures/sending-policy`);
   await page.route('**/api/domains', (route) => route.fulfill({ json: [readyDomain] }));
   await login(page);
   await expect(

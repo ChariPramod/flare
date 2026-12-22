@@ -1,9 +1,10 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
 import { openPage, startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -75,8 +76,8 @@ async function inboxFixture(page: Page, viewer = true, precedingNotifications = 
         subscriberId: id,
         subscriberHash: `fixture-not-a-credential-${state.accessRevision}`,
         applicationIdentifier: `fixture-app-${state.accessRevision}`,
-        backendUrl: 'http://localhost:4310/novu',
-        socketUrl: 'http://localhost:4310',
+        backendUrl: `${webUrl}/novu`,
+        socketUrl: webUrl,
         socketOptions: {
           socketType: 'self-hosted',
           transports: ['websocket'],
@@ -279,7 +280,7 @@ test('session revalidation removes the Inbox and closes its socket after revocat
   await expect.poll(() => fixture.state.opened).toBe(1);
   fixture.state.revoked = true;
   await expect(page).toHaveURL(/\/login\?reason=session-expired$/, { timeout: 20000 });
-  await expect(page.getByRole('status')).toContainText('Your session has ended');
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Your session has ended');
   await expect.poll(() => fixture.state.closed).toBe(1);
   await expect(page.getByText('Read-only fixture notification', { exact: true })).toHaveCount(0);
 });

@@ -70,10 +70,13 @@ test('live domain DNS screen → email → provider acceptance', async ({ page }
   await page.locator('textarea[name="body"]').fill('Flare live acceptance test.');
   await page.getByRole('dialog').getByRole('button', { name: 'Send email', exact: true }).click();
   await expect(page.getByRole('heading', { name: subject })).toBeVisible();
-  await expect(page.locator('.page-heading .badge')).toHaveText(/^(Provider accepted|Delivered)$/, {
-    timeout: 60000,
-  });
-  await page.getByRole('button', { name: 'Raw MIME' }).click();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText(
+    /^(Provider accepted|Delivered)$/,
+    {
+      timeout: 60000,
+    },
+  );
+  await page.getByRole('tab', { name: 'Raw MIME' }).click();
   await expect(page.locator('pre').filter({ hasText: 'DKIM-Signature:' })).toBeVisible();
 });
 
@@ -99,7 +102,7 @@ test('live inbound retrieval preserves envelope recipients and blocks remote HTM
     dialogs.push(dialog.message());
     await dialog.dismiss();
   });
-  await page.getByRole('button', { name: 'HTML preview', exact: true }).click();
+  await page.getByRole('tab', { name: 'HTML preview', exact: true }).click();
   await expect(
     page.frameLocator('iframe[title="Received HTML preview"]').getByText('Safe incoming body'),
   ).toBeVisible();

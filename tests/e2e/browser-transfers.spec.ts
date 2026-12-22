@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test, expect, type Download, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -14,7 +15,7 @@ async function login(page: Page) {
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 }
 async function compose(page: Page, subject: string) {
-  const headers = { Origin: 'http://localhost:4310' };
+  const headers = { Origin: webUrl };
   const created = await page.request.post('/api/domains', {
     headers,
     data: { name: 'transfers.example.test', region: 'us-east-1' },
@@ -40,7 +41,7 @@ async function downloadedBytes(download: Download) {
   return Buffer.concat(chunks);
 }
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('large email bypasses the small proxy, keeps the draft after expiry and retries the same logical submission', async ({
@@ -53,7 +54,7 @@ test('large email bypasses the small proxy, keeps the draft after expiry and ret
   await dialog
     .locator('input[type=file]')
     .setInputFiles({ name: 'large.bin', mimeType: 'application/octet-stream', buffer: bytes });
-  await request.post('http://127.0.0.1:4311/fixtures/transfer-behavior', {
+  await request.post(`${fixtureUrl}/fixtures/transfer-behavior`, {
     data: { expire_next: true },
   });
   const proxySubmissions: string[] = [];
@@ -72,7 +73,7 @@ test('large email bypasses the small proxy, keeps the draft after expiry and ret
     page.getByRole('heading', { name: 'Large direct attachment', exact: true }),
   ).toBeVisible();
   expect(proxySubmissions).toEqual([]);
-  const events = await (await request.get('http://127.0.0.1:4311/fixtures/transfer-events')).json();
+  const events = await (await request.get(`${fixtureUrl}/fixtures/transfer-events`)).json();
   const grants = events.filter(
     (event: { kind: string; operation: string }) =>
       event.kind === 'grant' && event.operation === 'email.send',
@@ -91,10 +92,10 @@ test('large email bypasses the small proxy, keeps the draft after expiry and ret
   expect(emails).toHaveLength(1);
   const source = page.waitForResponse(
     (response) =>
-      new URL(response.url()).origin === 'http://127.0.0.1:4311' &&
+      new URL(response.url()).origin === fixtureUrl &&
       new URL(response.url()).pathname.endsWith('/source'),
   );
-  await page.getByRole('button', { name: 'Raw MIME', exact: true }).click();
+  await page.getByRole('tab', { name: 'Raw MIME', exact: true }).click();
   expect((await source).ok()).toBe(true);
   const raw = page.locator('pre').filter({ hasText: 'Browser fixture MIME' });
   await expect(raw).toBeVisible();
@@ -114,16 +115,14 @@ test('large inbound body, raw MIME and attachment use authorized direct download
   request,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  const fixture = await (
-    await request.post('http://127.0.0.1:4311/fixtures/large-transfers')
-  ).json();
+  const fixture = await (await request.post(`${fixtureUrl}/fixtures/large-transfers`)).json();
   await login(page);
   const remote: string[] = [];
   const direct: string[] = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
     if (url.hostname === 'remote-image.invalid') remote.push(request.url());
-    if (url.origin === 'http://127.0.0.1:4311' && url.pathname.includes(`/inbound/${fixture.id}/`))
+    if (url.origin === fixtureUrl && url.pathname.includes(`/inbound/${fixture.id}/`))
       direct.push(url.pathname);
   });
   const fullBody = page.waitForResponse(
@@ -139,8 +138,10 @@ test('large inbound body, raw MIME and attachment use authorized direct download
   expect(await body.evaluate((node) => node.textContent?.length ?? 0)).toBeLessThanOrEqual(
     64 * 1024,
   );
-  await expect(page.getByRole('status')).toContainText('This preview is shortened');
-  await page.getByRole('button', { name: 'HTML preview', exact: true }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'This preview is shortened' }),
+  ).toBeVisible();
+  await page.getByRole('tab', { name: 'HTML preview', exact: true }).click();
   await expect(
     page
       .frameLocator('iframe[title="Received HTML preview"]')
@@ -153,7 +154,9 @@ test('large inbound body, raw MIME and attachment use authorized direct download
   expect(
     await page.evaluate(() => Object.prototype.hasOwnProperty.call(window, 'compromised')),
   ).toBe(false);
-  await expect(page.getByRole('status')).toContainText('This preview is shortened');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'This preview is shortened' }),
+  ).toBeVisible();
   expect(
     await page
       .frameLocator('iframe[title="Received HTML preview"]')
@@ -197,7 +200,7 @@ test('a truncated accepted response retains the draft and retries the same commi
   let truncate = true;
   let firstStatus: number | undefined;
   let acceptedId: string | undefined;
-  await page.route('http://127.0.0.1:4311/v1/emails', async (route) => {
+  await page.route(`${fixtureUrl}/v1/emails`, async (route) => {
     if (route.request().method() !== 'POST' || !truncate) return route.continue();
     truncate = false;
     const response = await route.fetch({ maxRetries: 0 });
@@ -216,7 +219,7 @@ test('a truncated accepted response retains the draft and retries the same commi
   await expect(
     page.getByRole('heading', { name: 'Truncated acceptance response', exact: true }),
   ).toBeVisible();
-  const events = await (await request.get('http://127.0.0.1:4311/fixtures/transfer-events')).json();
+  const events = await (await request.get(`${fixtureUrl}/fixtures/transfer-events`)).json();
   const grants = events.filter(
     (event: { kind: string; operation: string }) =>
       event.kind === 'grant' && event.operation === 'email.send',
