@@ -97,7 +97,7 @@ test('a campaign that is not ready lists what to fix and is only sent on purpose
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
   await post(page, 'contacts', { email: 'reader@example.test' });
-  const id = await campaign(page, 'Blocked letter', { blocked: true });
+  const id = await campaign(page, 'Blocked letter', { blocked: 'marketing_not_approved' });
   await page.goto(`/broadcasts/${id}`);
   const send = () => page.getByRole('button', { name: 'Review and send now' }).click();
   await send();
@@ -115,6 +115,93 @@ test('a campaign that is not ready lists what to fix and is only sent on purpose
   await dialog.getByRole('button', { name: 'Send anyway' }).click();
   expect((await request).postDataJSON()).toEqual({ allow_blocked: true });
   await expect(status(page)).toHaveText('Scheduled');
+});
+
+test('a planned campaign can be moved on purpose, but not past a check that never passes', async ({
+  page,
+}) => {
+  await login(page);
+  await post(page, 'contacts', { email: 'reader@example.test' });
+  const id = await campaign(page, 'Planned letter');
+  const at = new Date(Date.now() + 90_000_000).toISOString();
+  await post(page, `platform/broadcasts/${id}/send`, { scheduled_at: at });
+  const block = (blocked: string) =>
+    page.request.patch(`/api/platform/broadcasts/${id}`, { headers, data: { blocked } });
+  await block('marketing_not_approved');
+  await page.goto(`/broadcasts/${id}`);
+  const ask = async () => {
+    await page.getByRole('button', { name: 'Reschedule campaign' }).click();
+    await page.getByRole('button', { name: 'Schedule campaign', exact: true }).click();
+  };
+  await ask();
+  const dialog = page.getByRole('dialog', { name: 'This campaign is not ready' });
+  await dialog.getByRole('checkbox', { name: 'Schedule it anyway' }).click();
+  const request = page.waitForRequest((item) => item.url().endsWith('/schedule'));
+  await dialog.getByRole('button', { name: 'Schedule anyway' }).click();
+  expect((await request).postDataJSON()).toMatchObject({ allow_blocked: true });
+  await expect(dialog).toHaveCount(0);
+
+  await block('unverified_domain');
+  await ask();
+  await expect(dialog).toContainText('The sender domain is not verified.');
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Schedule anyway' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Fix it first' }).click();
+  await expect(status(page)).toHaveText('Scheduled');
+});
+
+test('the campaign list turns pages, filters on the server and shows the results', async ({
+  page,
+}) => {
+  await login(page);
+  for (let index = 1; index <= 27; index++) await campaign(page, `Letter ${index}`);
+  const id = await campaign(page, 'Sent letter', {
+    results: { recipients: 10, sent: 10, delivered: 9, opened: 3, clicked: 1 },
+  });
+  await page.request.patch(`/api/platform/broadcasts/${id}`, { headers, data: { status: 'sent' } });
+  await page.goto('/broadcasts');
+  const rows = page.getByRole('table', { name: 'Campaigns', exact: true }).locator('tbody tr');
+  await expect(rows).toHaveCount(25);
+  await expect(rows.first()).toContainText('90.0%');
+  await expect(rows.first()).toContainText('33.3%');
+  await page.getByRole('button', { name: 'Next page of campaigns' }).click();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.last()).toContainText('Letter 1');
+  await page.getByRole('radio', { name: 'Sent', exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(page).toHaveURL(/\?status=sent$/);
+  await page.getByRole('radio', { name: 'Cancelled', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Show every campaign' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show every campaign' }).click();
+  await page.getByRole('combobox', { name: 'Written by' }).click();
+  await page.getByRole('option').nth(1).click();
+  await expect(page).toHaveURL(/author=/);
+  await expect(rows).toHaveCount(25);
+});
+
+test('the contact list shows blocked people and custom fields from one answer', async ({
+  page,
+}) => {
+  await login(page);
+  await post(page, 'contact-properties', { name: 'city', type: 'string' });
+  await post(page, 'contacts', {
+    email: 'blocked@example.test',
+    blocked_reason: 'complaint',
+    properties: { city: 'Abidjan' },
+  });
+  await page.goto('/audience/contacts');
+  const row = page.getByRole('row').filter({ hasText: 'blocked@example.test' });
+  await expect(row).toContainText('Blocked');
+  const single: string[] = [];
+  page.on('request', (request) => {
+    if (/\/api\/(platform\/)?contacts\/[\da-f-]{36}/.test(request.url()))
+      single.push(request.url());
+  });
+  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'City' }).click();
+  await page.keyboard.press('Escape');
+  await expect(row).toContainText('Abidjan');
+  expect(single).toEqual([]);
 });
 
 test('a held back campaign says why it waits and when it goes on', async ({ page }) => {
@@ -153,8 +240,13 @@ test('link tags show a tagged link, are saved and can be taken off again', async
       'https://shop.test/offer?x=1&utm_source=my+news&utm_medium=email&utm_campaign=ete-sale',
     ),
   ).toBeVisible();
+  const saves: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH') saves.push(new URL(request.url()).pathname);
+  });
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(page.getByText('my news, email, ete-sale')).toBeVisible();
+  expect(saves).toEqual([`/api/broadcasts/${id}`]);
   expect((await root(page, id)).utm).toEqual({
     source: 'my news',
     medium: 'email',
@@ -253,8 +345,13 @@ test('a person shows what happened and can be erased with a list of what stays',
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
   const { id } = await post(page, 'contacts', { email: 'gone@example.test', unsubscribed: true });
+  const letter = await campaign(page, 'October campaign');
   await page.goto(`/audience/contacts/${id}`);
   await expect(page.getByRole('main')).toContainText('The October letter');
+  await expect(page.getByRole('link', { name: 'October campaign' })).toHaveAttribute(
+    'href',
+    `/broadcasts/${letter}`,
+  );
   await fits(page, 390);
   await page.getByRole('button', { name: /^More/ }).first().click();
   await page.getByRole('menuitem', { name: 'Erase personal data' }).click();

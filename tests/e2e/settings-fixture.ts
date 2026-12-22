@@ -7,7 +7,7 @@ type Key = Row & {
   id: string;
   expires_at: string | null;
   revoked_at: string | null;
-  replaced_by?: string;
+  replaced_by: string | null;
 };
 type Invite = Row & { id: string };
 type Change = Row & { id: string; action: string; created_at: string; actor: { id: string } };
@@ -83,8 +83,27 @@ function fill() {
       last_used_ip: '203.0.113.9',
       expires_at: ago(-3 * day),
       revoked_at: null,
+      replaced_by: null,
     },
   ];
+  keys.push(
+    {
+      ...keys[0]!,
+      id: id('722'),
+      name: 'Autumn import',
+      prefix: 'fl_autumnim',
+      expires_at: ago(4 * day),
+    },
+    {
+      ...keys[0]!,
+      id: id('723'),
+      name: 'Old shop server',
+      prefix: 'fl_oldshops',
+      expires_at: null,
+      revoked_at: ago(2 * day),
+      replaced_by: id('721'),
+    },
+  );
   invites = ['admin', 'viewer'].map((role, index) => ({
     id: id(`73${index}`),
     email: `${role}@example.test`,
@@ -154,7 +173,27 @@ function signedIn(path: string, method: string) {
   }
 }
 
-const rootKey = (row: Row) => without(row, 'allow_publish', 'revoked_at');
+const statusOf = ({ expires_at, revoked_at, replaced_by }: Key) => {
+  const over = expires_at !== null && Date.parse(expires_at) <= Date.now();
+  return revoked_at || (over && replaced_by) ? 'revoked' : over ? 'expired' : 'active';
+};
+const rootKey = (row: Key) => ({ object: 'api_key', ...row, status: statusOf(row) });
+const newKeyFields = [
+  'name',
+  'permission',
+  'domain_id',
+  'can_manage_keys',
+  'rate_limit',
+  'rate_burst',
+  'expires_at',
+  'allowed_ips',
+  'allow_publish',
+];
+const changedKeyFields = ['name', 'allowed_ips', 'rate_limit', 'rate_burst', 'expires_at'];
+const unknownField = (body: Row, known: string[]) => {
+  const name = Object.keys(body).find((field) => !known.includes(field));
+  return name && failure(422, 'validation_error', `Unknown field \`${name}\`.`);
+};
 function issue(row: Row) {
   const key: Key = {
     domain_id: null,
@@ -171,23 +210,28 @@ function issue(row: Row) {
     last_used_at: null,
     last_used_ip: null,
     revoked_at: null,
+    replaced_by: null,
   };
   keys.unshift(key);
-  return { ...rootKey(key), id: key.id, token: `fl_browser${keys.length - 1}_contract_key_only` };
+  return { ...rootKey(key), token: `fl_browser${keys.length - 1}_contract_key_only` };
 }
 
-function apiKeys(path: string, method: string, body: Row) {
-  if (path === 'api-keys')
-    return method === 'POST'
-      ? { status: 201, body: issue(body) }
-      : { body: keys.map((row) => without(row, 'expires_at', 'allowed_ips', 'last_used_ip')) };
-  if (path === '/api-keys')
-    return method === 'POST'
-      ? { status: 201, body: issue(body) }
-      : list(keys.filter(({ revoked_at }) => !revoked_at).map(rootKey));
+function apiKeys(path: string, method: string, body: Row, query: URLSearchParams) {
+  if (path === 'api-keys' && method === 'GET')
+    return { body: keys.map((row) => without(row, 'expires_at', 'allowed_ips', 'last_used_ip')) };
+  if (path === '/api-keys') {
+    if (method === 'POST')
+      return unknownField(body, newKeyFields) || { status: 201, body: issue(body) };
+    const status = query.get('status') ?? 'active';
+    return list(
+      keys
+        .filter((row) => status === 'all' || (statusOf(row) === 'active') === (status === 'active'))
+        .map(rootKey),
+    );
+  }
   if (!path.startsWith('/api-keys/')) return;
   const [, , one, action] = path.split('/');
-  const key = keys.find((row) => row.id === one && !row.revoked_at);
+  const key = keys.find((row) => row.id === one && statusOf(row) === 'active');
   if (!key) return missing('API key');
   if (action === 'usage')
     return {
@@ -215,7 +259,7 @@ function apiKeys(path: string, method: string, body: Row) {
   if (action === 'rotate') {
     if (key.replaced_by)
       return failure(409, 'api_key_already_rotated', 'This API key was already rotated.');
-    const created = issue(without(key, 'replaced_by'));
+    const created = issue(key);
     key.replaced_by = created.id;
     key.expires_at = ago(body.overlap === '0s' ? 0 : -day);
     return {
@@ -223,9 +267,13 @@ function apiKeys(path: string, method: string, body: Row) {
       body: { ...created, previous: { id: key.id, expires_at: key.expires_at } },
     };
   }
-  if (method === 'PATCH') Object.assign(key, body);
+  if (method === 'PATCH') {
+    const refused = unknownField(body, changedKeyFields);
+    if (refused) return refused;
+    Object.assign(key, body);
+  }
   if (method === 'DELETE') key.revoked_at = new Date().toISOString();
-  return { body: { object: 'api_key', ...rootKey(key) } };
+  return { body: rootKey(key) };
 }
 
 function invitations(path: string, method: string) {
@@ -289,7 +337,7 @@ export function settingsFixture(
   return (
     account(path, method, body, user, recovery) ??
     signedIn(path, method) ??
-    apiKeys(path, method, body) ??
+    apiKeys(path, method, body, query) ??
     invitations(path, method) ??
     audit(path, query)
   );

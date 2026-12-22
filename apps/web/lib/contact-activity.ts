@@ -6,10 +6,10 @@ export type ContactEvent = {
   email?: {
     id: string | null;
     subject?: string | null;
-    broadcast_id?: string;
     link?: string;
     reason?: string;
   };
+  broadcast?: Named;
   segment?: Named;
   topic?: Named;
   automation?: Named;

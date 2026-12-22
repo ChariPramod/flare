@@ -2,7 +2,7 @@
 
 import { CircleCheck, FlaskConical, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api, isMissing, pretty, useApi, type Session, type Workflow } from '../../lib/api';
+import { api, isMissing, pretty, useApi, type Workflow } from '../../lib/api';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ds/accordion';
 import { Banner } from '../ds/banner';
 import { Button } from '../ds/button';
@@ -29,6 +29,7 @@ import type { RunSummary } from './run-text';
 import { SimulatedSteps, type Simulation } from './simulated-steps';
 import { samplePayload } from './steps';
 import styles from './test-panel.module.css';
+import { useApiPlace } from '../send-samples';
 import { curlCode, sdkCode } from './trigger-code';
 
 type Mode = 'simulate' | 'send';
@@ -91,11 +92,10 @@ function StartedRun({
 }
 
 function CodeSection({ name, to, payload }: { name: string; to: string; payload: unknown }) {
-  const session = useApi<Session>('session');
+  const place = useApiPlace();
   const [language, setLanguage] = useState('TypeScript');
-  const environment = session.data?.principal.environmentId ?? '$FLARE_ENVIRONMENT_ID';
   const trigger = { name, to: to || 'subscriber-id', payload };
-  const code = language === 'cURL' ? curlCode(trigger, environment) : sdkCode(trigger, environment);
+  const code = language === 'cURL' ? curlCode(trigger, place) : sdkCode(trigger, place);
   return (
     <Accordion type="single" collapsible>
       <AccordionItem value="code">

@@ -6,11 +6,11 @@ import {
   type AbDraft,
   type BasicStats,
   type Counts,
+  type Progress,
   type SavedAbTest,
 } from '../lib/campaign-report';
 import type { Tone } from './ds/badge';
 import type { Utm } from '../lib/campaign-links';
-import type { Extra } from '../lib/campaign-root';
 import type { SavedDesign } from './email-builder/design';
 
 export type Named = { id: string; name: string };
@@ -22,30 +22,29 @@ export type Content = {
   variables: Record<string, unknown>;
   design?: SavedDesign | null;
 };
-export type Campaign = Partial<SavedAbTest> &
-  Extra & {
-    id: string;
-    name: string;
-    sender: string;
-    template_id: string;
-    template_version: number;
-    list_id?: string | null;
-    segment_id: string | null;
-    topic_id: string | null;
-    rate_per_second: number;
-    created_at?: string;
-    updated_at?: string;
-    status: string;
-    scheduled_at: string | null;
-    started_at?: string | null;
-    finished_at?: string | null;
-    decide_at?: string | null;
-    winner?: number | null;
-    error: string | null;
-    design?: SavedDesign | null;
-    results?: Counts | null;
-    stats: BasicStats;
-  };
+export type Campaign = Partial<SavedAbTest> & {
+  id: string;
+  name: string;
+  sender: string;
+  template_id: string;
+  template_version: number;
+  list_id?: string | null;
+  segment_id: string | null;
+  topic_id: string | null;
+  rate_per_second: number;
+  created_at?: string;
+  updated_at?: string;
+  status: string;
+  scheduled_at: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  decide_at?: string | null;
+  winner?: number | null;
+  error: string | null;
+  design?: SavedDesign | null;
+  results?: Counts | null;
+  stats: BasicStats;
+};
 export type Timing = 'draft' | 'now' | 'later';
 export type Delivery = { timing: Timing; at?: string };
 export type CampaignDraft = {
@@ -114,7 +113,7 @@ const tones: Record<string, Tone> = {
   Waiting: 'amber',
   Failed: 'red',
 };
-export function statusOf(campaign: Campaign) {
+export function statusOf(campaign: Progress) {
   const { label } = campaignStatus(campaign);
   return { label, tone: tones[label] ?? ('neutral' as const), live: label === 'Sending' };
 }

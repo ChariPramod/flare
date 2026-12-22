@@ -9,10 +9,9 @@ export type ContactRow = {
   blocked_reason?: string | null;
   created_at: string;
 };
-export type ContactLine = Pick<
-  ContactRow,
-  'id' | 'email' | 'first_name' | 'last_name' | 'unsubscribed' | 'created_at'
-> & {
+export type ContactLine = Omit<ContactRow, 'properties' | 'blocked_reason'> & {
+  properties: Record<string, { type: string; value: unknown }>;
+  suppression: { reason: string; created_at: string } | null;
   consent_source: string | null;
   segments: { id: string; name: string }[];
   opens: number;
@@ -43,10 +42,14 @@ export const sourceLabel = (source: string | null) =>
   source ? (sources[source]?.[0] ?? source) : 'Not recorded';
 export const sourceText = (source: string | null) =>
   (source && sources[source]?.[1]) || 'There is no record of how this person agreed.';
-export const contactStatus = (
-  contact: Pick<ContactRow, 'unsubscribed' | 'blocked_reason'>,
-): ContactStatus =>
-  contact.unsubscribed ? 'unsubscribed' : contact.blocked_reason ? 'blocked' : 'subscribed';
+export const contactStatus = ({
+  unsubscribed,
+  blocked_reason,
+  suppression,
+}: Pick<ContactRow, 'unsubscribed' | 'blocked_reason'> & {
+  suppression?: ContactLine['suppression'];
+}): ContactStatus =>
+  unsubscribed ? 'unsubscribed' : (blocked_reason ?? suppression) ? 'blocked' : 'subscribed';
 export const blockedText = (reason: string) => reasons[reason] ?? 'This address is blocked.';
 export const contactName = (contact: Pick<ContactRow, 'first_name' | 'last_name'>) =>
   [contact.first_name, contact.last_name].filter(Boolean).join(' ');

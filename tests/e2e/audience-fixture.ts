@@ -23,8 +23,8 @@ const failure = (
   body: { statusCode: status, name, message, ...more },
 });
 const missing = (what: string) => failure(404, 'not_found', `${what} not found`);
-const list = (data: unknown[], has_more = false): AudienceAnswer => ({
-  body: { object: 'list', has_more, data },
+const list = (data: unknown[], has_more = false, more: Row = {}): AudienceAnswer => ({
+  body: { object: 'list', has_more, data, ...more },
 });
 const now = () => new Date().toISOString();
 
@@ -33,13 +33,13 @@ export function resetAudienceFixture() {
   imports = [];
 }
 
-function page(rows: Row[], params: URLSearchParams): AudienceAnswer {
+function page(rows: Row[], params: URLSearchParams, more: Row = {}): AudienceAnswer {
   const size = Number(params.get('limit') ?? 20);
   const placeOf = (name: string) => rows.findIndex(({ id }) => id === params.get(name));
   const before = placeOf('before');
-  if (before >= 0) return list(rows.slice(Math.max(0, before - size), before), before > size);
+  if (before >= 0) return list(rows.slice(Math.max(0, before - size), before), before > size, more);
   const start = placeOf('after') + 1;
-  return list(rows.slice(start, start + size), rows.length > start + size);
+  return list(rows.slice(start, start + size), rows.length > start + size, more);
 }
 
 function contactsApi(
@@ -47,7 +47,7 @@ function contactsApi(
   method: string,
   body: Row,
   params: URLSearchParams,
-  { contacts, lists, statusOf, inSegment }: AudienceStores,
+  { contacts, broadcasts, lists, statusOf, inSegment }: AudienceStores,
 ): AudienceAnswer | undefined {
   const [id, action] = parts;
   const active = () => [...contacts.values()].filter((contact) => !contact.deleted_at);
@@ -61,6 +61,10 @@ function contactsApi(
     first_name: contact.first_name ?? null,
     last_name: contact.last_name ?? null,
     unsubscribed: contact.unsubscribed ?? false,
+    unsubscribed_at: contact.unsubscribed_at ?? null,
+    suppression: contact.blocked_reason
+      ? { reason: contact.blocked_reason, created_at: contact.created_at }
+      : null,
     created_at: contact.created_at,
     consent_source: contact.consent_source ?? 'dashboard',
     segments: segmentsOf(contact),
@@ -93,7 +97,21 @@ function contactsApi(
       })
       .map(({ row }) => row);
     if (id) return { csv: true, body: ['email', ...rows.map(({ email }) => email)].join('\r\n') };
-    return page(rows as Row[], params);
+    const include = (params.get('include') ?? '').split(',');
+    const typed = (contact: Row) =>
+      Object.fromEntries(
+        Object.entries((contact.properties ?? {}) as Row).map(([name, value]) => [
+          name,
+          { type: typeof value, value },
+        ]),
+      );
+    return page(
+      include.includes('properties')
+        ? rows.map((row) => ({ ...row, properties: typed(contacts.get(String(row.id))!) }))
+        : rows,
+      params,
+      include.includes('total') ? { total: rows.length } : {},
+    );
   }
   if (id === 'growth') {
     const subscribed = active().length;
@@ -165,16 +183,19 @@ function contactsApi(
   }
   const contact = contacts.get(id);
   if (!contact || contact.deleted_at) return missing('Contact');
-  if (action === 'activity')
+  if (action === 'activity') {
+    const sent = [...broadcasts.values()].at(-1);
     return list([
       {
         id: randomUUID(),
         type: 'email.opened',
         created_at: now(),
         email: { id: randomUUID(), subject: 'The October letter' },
+        ...(sent && { broadcast: { id: sent.id, name: sent.name } }),
       },
       { id: randomUUID(), type: 'contact.subscribed', created_at: contact.created_at },
     ]);
+  }
   if (action === 'erase') {
     contacts.delete(id);
     return {
@@ -193,6 +214,35 @@ function contactsApi(
     };
   }
   return { body: line(contact) };
+}
+
+export function notReady(row: Row, eligible: boolean): AudienceAnswer | undefined {
+  const reasons = {
+    empty_audience: [
+      'Nobody would receive this broadcast.',
+      'Add contacts to the segment or choose another one.',
+    ],
+    marketing_not_approved: [
+      'Marketing email is not approved for this organization.',
+      'Ask the operator of this server for approval.',
+    ],
+    unverified_domain: ['The sender domain is not verified.', 'Verify the domain before sending.'],
+  };
+  const found = [
+    ...(eligible ? [] : ['empty_audience' as const]),
+    ...(row.blocked ? [row.blocked as keyof typeof reasons] : []),
+  ];
+  if (!found.length) return undefined;
+  return failure(409, 'campaign_not_ready', 'This broadcast is not ready to send.', {
+    hint: 'Fix the `checks`, or send `allow_blocked: true` to send it anyway.',
+    checks: found.map((id) => ({
+      id,
+      severity: 'high',
+      title: reasons[id][0],
+      detail: reasons[id][0],
+      fix: reasons[id][1],
+    })),
+  });
 }
 
 function campaignsApi(
@@ -217,16 +267,43 @@ function campaignsApi(
     id: row.id,
     name: row.name,
     subject: subjectOf(row),
-    status: row.error ? 'waiting' : row.status,
+    status: row.error ? 'waiting' : row.status === 'sending' ? 'queued' : row.status,
     created_at: row.created_at ?? now(),
+    updated_at: row.updated_at ?? now(),
     scheduled_at: row.scheduled_at,
+    started_at: row.started_at ?? null,
     sent_at: null,
+    template_id: row.template_id,
+    template_version: row.template_version,
+    variants: row.variants ?? [],
     segment_id: row.list_id ?? row.segment_id,
     audience_id: row.list_id ?? row.segment_id,
     audience: { segment: lists.get(String(row.list_id)) ?? null, topic: null, size: null },
     waiting: waitingOf(row),
     created_by: { id: user.id, name: user.name, type: 'person' },
   });
+  const resultsOf = ({ status, results }: Row) => {
+    if (status === 'draft') return null;
+    const counts = {
+      recipients: 0,
+      pending: 0,
+      queued: 0,
+      failed: 0,
+      skipped: 0,
+      sent: 0,
+      delivered: 0,
+      opened: 0,
+      clicked: 0,
+      ...(results as Record<string, number> | undefined),
+    };
+    const rate = (part: number, whole: number) => (whole ? part / whole : null);
+    return {
+      ...counts,
+      delivery_rate: rate(counts.delivered, counts.sent),
+      open_rate: rate(counts.opened, counts.delivered),
+      click_rate: rate(counts.clicked, counts.delivered),
+    };
+  };
   const copy = (row: Row, over: Row = {}) => {
     const made: Row = {
       ...row,
@@ -249,8 +326,16 @@ function campaignsApi(
     return page(
       [...broadcasts.values()]
         .reverse()
-        .map(line)
-        .filter((row) => `${row.name} ${row.subject ?? ''}`.toLowerCase().includes(words)),
+        .map((row) => ({
+          ...line(row),
+          ...(params.get('include') === 'results' && { results: resultsOf(row) }),
+        }))
+        .filter(
+          (row) =>
+            `${row.name} ${row.subject ?? ''}`.toLowerCase().includes(words) &&
+            (!params.get('status') || row.status === params.get('status')) &&
+            (!params.get('created_by') || row.created_by.id === params.get('created_by')),
+        ),
       params,
     );
   }
@@ -298,20 +383,8 @@ function campaignsApi(
         !contact.unsubscribed &&
         (!row.list_id || lists.get(String(row.list_id))?.members.has(String(contact.id))),
     );
-    const blocked = row.blocked || !eligible;
-    if (blocked && !body.allow_blocked)
-      return failure(409, 'campaign_not_ready', 'This broadcast is not ready to send.', {
-        hint: 'Fix the `checks`, or send `allow_blocked: true` to send it anyway.',
-        checks: [
-          {
-            id: 'marketing_not_approved',
-            severity: 'high',
-            title: 'Marketing email is not approved for this organization.',
-            detail: 'Marketing email is not approved for this organization.',
-            fix: 'Ask the operator of this server for approval.',
-          },
-        ],
-      });
+    const refused = !body.allow_blocked && notReady(row, eligible);
+    if (refused) return refused;
     Object.assign(row, { status: 'scheduled', scheduled_at: body.scheduled_at ?? now() });
     return { body: { object: 'broadcast', id } };
   }

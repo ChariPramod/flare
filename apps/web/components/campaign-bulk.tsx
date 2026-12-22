@@ -4,7 +4,7 @@ import { CircleX, Copy } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { bulkTakes, runCampaignBulk, type CampaignBulk } from '../lib/campaign-root';
-import { useCampaignReload, type Campaign } from './campaign-model';
+import { useCampaignReload } from './campaign-model';
 import { ConfirmDialog } from './ds/dialog';
 import { toast } from './ds/toast';
 
@@ -63,7 +63,7 @@ export function useCampaignBulk(finished: () => void) {
     delete: undefined,
   }[action];
   return {
-    start(action: CampaignBulk, chosen: Campaign[]) {
+    start(action: CampaignBulk, chosen: { id: string; status: string }[]) {
       const ids = chosen.filter(({ status }) => bulkTakes(action, status)).map(({ id }) => id);
       setAsked({ action, ids, left: chosen.length - ids.length });
       setOpen(true);

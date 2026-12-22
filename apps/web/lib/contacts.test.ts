@@ -28,6 +28,8 @@ const contact = {
 it('puts the person’s own choice before a technical block', () => {
   expect(contactStatus(contact)).toBe('subscribed');
   expect(contactStatus({ ...contact, blocked_reason: 'complaint' })).toBe('blocked');
+  const suppression = { reason: 'complaint', created_at: '' };
+  expect(contactStatus({ ...contact, suppression })).toBe('blocked');
   expect(contactStatus({ ...contact, blocked_reason: 'manual', unsubscribed: true })).toBe(
     'unsubscribed',
   );

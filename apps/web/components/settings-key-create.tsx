@@ -127,8 +127,7 @@ function KeyForm({
   const [day, setDay] = useState<string | null>(null);
   const [dayProblem, setDayProblem] = useState('');
   const [addresses, setAddresses] = useState<string[]>([]);
-  const publishes = permission === 'full_access' && canPublish && publish;
-  const create = useAction<NewKey>(publishes ? 'api-keys' : 'platform/api-keys', 'POST', false, {
+  const create = useAction<NewKey>('platform/api-keys', 'POST', false, {
     successMessage: false,
   });
   const wrong = addresses.find((address) => addressProblem(address));
@@ -136,20 +135,18 @@ function KeyForm({
     event.preventDefault();
     if (create.isPending) return;
     if (!name.trim()) return setProblem('Name the application that will use this key.');
-    if (!publishes && wrong) return;
-    if (!publishes && lifetime === 'date' && !day)
-      return setDayProblem('Choose the last day of the key.');
+    if (wrong) return;
+    if (lifetime === 'date' && !day) return setDayProblem('Choose the last day of the key.');
     onBusy(true);
     create.mutate(
-      publishes
-        ? { name: name.trim(), permission, allow_publish: true }
-        : {
-            name: name.trim(),
-            permission,
-            ...(permission === 'sending_access' && domain !== everyDomain && { domain_id: domain }),
-            ...(addresses.length && { allowed_ips: addresses }),
-            ...(lifetime !== 'never' && { expires_at: expiryOf(lifetime, day, new Date()) }),
-          },
+      {
+        name: name.trim(),
+        permission,
+        ...(permission === 'sending_access' && domain !== everyDomain && { domain_id: domain }),
+        ...(permission === 'full_access' && canPublish && publish && { allow_publish: true }),
+        ...(addresses.length && { allowed_ips: addresses }),
+        ...(lifetime !== 'never' && { expires_at: expiryOf(lifetime, day, new Date()) }),
+      },
       { onSuccess: () => onCreated(true), onSettled: () => onBusy(false) },
     );
   };
@@ -214,40 +211,32 @@ function KeyForm({
               onCheckedChange={(checked) => setPublish(checked === true)}
             />
           )}
-          {publishes ? (
-            <p className={styles.quiet}>
-              A key that publishes does not expire. You can limit its addresses once it is created.
-            </p>
-          ) : (
-            <>
-              <Field label="Expires">
-                <Select value={lifetime} onValueChange={setLifetime}>
-                  {lifetimes.map(({ value, label }) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </Select>
-              </Field>
-              {lifetime === 'date' && (
-                <Field label="Last day" error={dayProblem}>
-                  <DatePicker
-                    min={addDays(localToday(), 1)}
-                    value={day}
-                    onValueChange={(next) => {
-                      setDay(next);
-                      setDayProblem('');
-                    }}
-                  />
-                </Field>
-              )}
-              <AddressField
-                values={addresses}
-                onValuesChange={setAddresses}
-                problem={wrong && `${wrong} is not valid. ${addressProblem(wrong)}`}
+          <Field label="Expires">
+            <Select value={lifetime} onValueChange={setLifetime}>
+              {lifetimes.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </Select>
+          </Field>
+          {lifetime === 'date' && (
+            <Field label="Last day" error={dayProblem}>
+              <DatePicker
+                min={addDays(localToday(), 1)}
+                value={day}
+                onValueChange={(next) => {
+                  setDay(next);
+                  setDayProblem('');
+                }}
               />
-            </>
+            </Field>
           )}
+          <AddressField
+            values={addresses}
+            onValuesChange={setAddresses}
+            problem={wrong && `${wrong} is not valid. ${addressProblem(wrong)}`}
+          />
           <ProblemBanner title="The key was not created" error={create.error} />
         </div>
       </DialogBody>

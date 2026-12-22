@@ -1,4 +1,4 @@
-type Sample = { name: string; code: string };
+type Sample = { name: string; language: string; code: string };
 
 const places = (address?: string) => ({
   node: address ? `'${address}'` : 'process.env.FLARE_API_URL',
@@ -27,11 +27,12 @@ export function firstRequest({
   environment: string;
   from: string;
   to: string;
-}): Sample[] {
+}): [Sample, ...Sample[]] {
   const place = places(address);
   return [
     {
       name: 'Node',
+      language: 'ts',
       code: `${client(place.node, environment)}
 
 await flare.sendEmail({
@@ -43,6 +44,7 @@ await flare.sendEmail({
     },
     {
       name: 'cURL',
+      language: 'bash',
       code: `curl "${place.curl}/v1/emails" \\
   -H "Authorization: Bearer $FLARE_API_KEY" \\
   -H "X-Environment-Id: ${environment}" \\
@@ -57,6 +59,7 @@ await flare.sendEmail({
     },
     {
       name: 'Python',
+      language: 'python',
       code: `import os, requests
 
 requests.post(
@@ -88,18 +91,21 @@ export function firstRead({
   return [
     {
       name: 'Node',
+      language: 'ts',
       code: `${client(place.node, environment)}
 
 console.log(await flare.request('get', '/v1/emails', {}));`,
     },
     {
       name: 'cURL',
+      language: 'bash',
       code: `curl "${place.curl}/v1/emails" \\
   -H "Authorization: Bearer $FLARE_API_KEY" \\
   -H "X-Environment-Id: ${environment}"`,
     },
     {
       name: 'Python',
+      language: 'python',
       code: `import os, requests
 
 answer = requests.get(

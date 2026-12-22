@@ -1,28 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  authorOf,
+  authorName,
   averagesOf,
   bulkTakes,
+  canPass,
   readChecks,
   runCampaignBulk,
   waitingText,
-  withRoot,
-  type RootLine,
 } from './campaign-root';
-
-const line = (id: string, over: Partial<RootLine> = {}): RootLine => ({
-  id,
-  name: id,
-  subject: `About ${id}`,
-  status: 'sent',
-  created_at: '2026-12-01T10:00:00Z',
-  scheduled_at: null,
-  sent_at: null,
-  audience: { segment: { id: 's', name: 'Newsletter' } },
-  waiting: null,
-  created_by: { id: 'u', name: 'Awa', type: 'person' },
-  ...over,
-});
 
 describe('waitingText', () => {
   const now = Date.parse('2026-12-01T10:00:00Z');
@@ -45,29 +30,10 @@ describe('waitingText', () => {
   });
 });
 
-describe('withRoot', () => {
-  it('adds what the first list does not know, and older campaigns after it', () => {
-    const rows = withRoot(
-      [
-        { id: 'a', status: 'sent' },
-        { id: 'new', status: 'draft' },
-      ],
-      [line('a'), line('old', { status: 'waiting' }), line('old', { status: 'waiting' })],
-      ({ id }, status) => ({ id, status }),
-    );
-    expect(rows.map(({ id, status }) => [id, status])).toEqual([
-      ['a', 'sent'],
-      ['new', 'draft'],
-      ['old', 'sending'],
-    ]);
-    expect(rows[0]).toMatchObject({ subject: 'About a', author: { name: 'Awa' } });
-    expect(rows[1]).toEqual({ id: 'new', status: 'draft' });
-  });
-  it('names an author who is gone', () => {
-    expect(authorOf({ id: 'u', name: null, type: 'person' })?.name).toBe('Someone who left');
-    expect(authorOf({ id: 'k', name: null, type: 'api_key' })?.name).toBe('An API key');
-    expect(authorOf(null)).toBeUndefined();
-  });
+it('names an author who is gone', () => {
+  expect(authorName({ id: 'u', name: 'Awa', type: 'person' })).toBe('Awa');
+  expect(authorName({ id: 'u', name: null, type: 'person' })).toBe('Someone who left');
+  expect(authorName({ id: 'k', name: null, type: 'api_key' })).toBe('An API key');
 });
 
 it('reads the checks only from a refusal', () => {
@@ -75,11 +41,20 @@ it('reads the checks only from a refusal', () => {
     { id: 'a', severity: 'high', title: 'Nobody gets this broadcast.', fix: 'Set `x`.' },
     { id: 'b', severity: 'low', title: 'Small', fix: '' },
   ];
-  expect(readChecks({ name: 'campaign_not_ready', checks })).toEqual([
+  expect(readChecks(409, { name: 'campaign_not_ready', checks })).toEqual([
     { id: 'a', severity: 'high', title: 'Nobody gets this campaign.', fix: 'Set x.' },
   ]);
-  expect(readChecks({ name: 'validation_error', checks })).toEqual([]);
-  expect(readChecks({ name: 'campaign_not_ready' })).toEqual([]);
+  expect(readChecks(409, { name: 'validation_error', checks })).toEqual([]);
+  expect(readChecks(409, { name: 'campaign_not_ready' })).toEqual([]);
+});
+it('offers to go on only when the server would let the campaign pass', () => {
+  const check = (id: string) => ({ id, severity: 'high', title: '', fix: '' });
+  expect(canPass([])).toBe(true);
+  expect(canPass([check('empty_audience'), check('marketing_not_approved')])).toBe(true);
+  expect(canPass([check('empty_audience'), check('unverified_domain')])).toBe(false);
+  const refused = readChecks(403, { message: 'This broadcast has no verified domain.' });
+  expect(refused[0]).toMatchObject({ title: 'This campaign has no verified domain.', fix: '' });
+  expect(canPass(refused)).toBe(false);
 });
 
 describe('bulk', () => {
@@ -87,7 +62,8 @@ describe('bulk', () => {
     expect(bulkTakes('duplicate', 'sent')).toBe(true);
     expect(bulkTakes('delete', 'draft')).toBe(true);
     expect(bulkTakes('delete', 'sent')).toBe(false);
-    expect(bulkTakes('cancel', 'scheduled')).toBe(true);
+    for (const status of ['scheduled', 'queued', 'waiting'])
+      expect(bulkTakes('cancel', status)).toBe(true);
     expect(bulkTakes('cancel', 'draft')).toBe(false);
   });
   it('works in steps of 100 and reports what failed', async () => {

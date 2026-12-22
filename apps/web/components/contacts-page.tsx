@@ -23,6 +23,7 @@ import {
   contactAddress,
   contactName,
   contactQuery,
+  contactStatus,
   filterQuery,
   firstPlace,
   matching,
@@ -35,7 +36,6 @@ import {
   type ContactFilters,
   type ContactLine,
   type ContactPlace,
-  type ContactRow,
   type ContactSort,
   type ContactStatus,
 } from '../lib/contacts';
@@ -137,12 +137,6 @@ function DayCell({ value, none }: { value: string | null; none: string }) {
       {day(value)}
     </time>
   );
-}
-
-function CustomCell({ id, name }: { id: string; name: string }) {
-  const { data, isPending } = useApi<ContactRow>(`contacts/${id}`);
-  if (isPending) return <Skeleton shape="text" width={56} />;
-  return showCustomValue(data?.properties[name]);
 }
 
 function SegmentPill({ id, name }: { id: string; name: string }) {
@@ -305,26 +299,17 @@ export function Contacts({ writable }: { writable: boolean }) {
   const bulk = useContactBulk(() => setSelection(noSelection));
   const reload = useAudienceReload();
 
-  const query = useApi<{ data: ContactLine[]; has_more: boolean }>(
-    `platform/contacts?limit=${pageSize}&${contactQuery(filters, sort, place)}`,
+  const query = useApi<{ data: ContactLine[]; total: number }>(
+    `platform/contacts?include=total,properties&limit=${pageSize}&${contactQuery(filters, sort, place)}`,
     undefined,
     true,
-  );
-  const counted = useApi<{ total: number }>(
-    `contacts?limit=1&page=1${filtered ? `&${filtered}` : ''}`,
-    undefined,
-    true,
-  );
-  const blocked = useApi<{ data: ContactLine[] }>(
-    `platform/contacts?limit=${pageSize}&${contactQuery({ ...filters, status: 'blocked' }, sort, place)}`,
   );
   const summary = useApi<ContactSummary>('contacts/summary');
   const segments = useApi<{ id: string; name: string }[]>('audience-segments');
   const lists = useApi<ContactList[]>('contact-lists');
   const custom = useApi<CustomFieldRow[]>('contact-properties');
   const rows = query.data?.data ?? [];
-  const total = Math.max(counted.data?.total ?? 0, (page - 1) * pageSize + rows.length);
-  const blockedIds = blocked.data && new Set(blocked.data.data.map(({ id }) => id));
+  const total = query.data?.total ?? 0;
   const list = lists.data?.find((item) => item.id === filters.list_id);
   const nobody =
     !filtered && page === 1 && query.isSuccess && !query.isPlaceholderData && !rows.length;
@@ -462,7 +447,7 @@ export function Contacts({ writable }: { writable: boolean }) {
       width: 96,
       usual: false,
       kind: type === 'number' ? ('number' as const) : ('text' as const),
-      cell: ({ id }: ContactLine) => <CustomCell id={id} name={name} />,
+      cell: ({ properties }: ContactLine) => showCustomValue(properties[name]?.value),
     })),
     {
       id: 'created_at',
@@ -481,22 +466,19 @@ export function Contacts({ writable }: { writable: boolean }) {
       sortable: true,
       cell: (contact) => {
         const name = contactName(contact);
-        const status = contact.unsubscribed
-          ? 'unsubscribed'
-          : blockedIds?.has(contact.id)
-            ? 'blocked'
-            : undefined;
+        const status = contactStatus(contact);
+        const stopped = status !== 'subscribed';
         return (
           <TableTitle
             leading={<Avatar name={name || contact.email} decorative />}
             title={name || contact.email}
             detail={
               <>
-                {status && <span className={styles.short}>{statusLabels[status]} · </span>}
+                {stopped && <span className={styles.short}>{statusLabels[status]} · </span>}
                 {name ? contact.email : 'No name'}
               </>
             }
-            badge={status && <ContactBadge status={status} className={styles.badge} />}
+            badge={stopped && <ContactBadge status={status} className={styles.badge} />}
           />
         );
       },

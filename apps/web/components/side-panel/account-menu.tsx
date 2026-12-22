@@ -19,7 +19,6 @@ import styles from './account-menu.module.css';
 export type AccountActions = {
   session: Session;
   switching: boolean;
-  operator: boolean;
   changeOrganization: (id: string) => void;
   open: (href: string) => void;
   signOut: () => void;
@@ -28,7 +27,6 @@ export type AccountActions = {
 export function AccountMenu({
   session,
   switching,
-  operator,
   changeOrganization,
   open,
   signOut,
@@ -78,7 +76,7 @@ export function AccountMenu({
         <MenuItem icon={<ThemeIcon strokeWidth={1.6} />} onSelect={toggleTheme}>
           {theme === 'light' ? 'Dark theme' : 'Light theme'}
         </MenuItem>
-        {operator && (
+        {session.user.staff && (
           <MenuItem icon={<ShieldCheck strokeWidth={1.6} />} onSelect={() => open('/operator')}>
             Platform console
           </MenuItem>

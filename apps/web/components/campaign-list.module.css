@@ -13,6 +13,9 @@
 .statuses > * {
   max-width: none;
 }
+.author {
+  width: 176px;
+}
 .date {
   color: var(--color-ink-soft);
   font-family: var(--font-mono);

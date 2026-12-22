@@ -77,7 +77,24 @@ export function ContactHistory({ id }: { id: string }) {
                           {after}
                         </>
                       }
-                      detail={detail && <span className={styles.event}>{detail}</span>}
+                      detail={
+                        (detail || event.broadcast?.name) && (
+                          <span className={styles.event}>
+                            {event.broadcast?.name && (
+                              <span>
+                                Campaign{' '}
+                                <TextLink
+                                  variant="quiet"
+                                  href={`/broadcasts/${event.broadcast.id}`}
+                                >
+                                  {event.broadcast.name}
+                                </TextLink>
+                              </span>
+                            )}
+                            {detail}
+                          </span>
+                        )
+                      }
                       time={day(event.created_at)}
                       dateTime={event.created_at}
                       exactTime={date(event.created_at)}

@@ -1,7 +1,7 @@
 'use client';
 import { useQueryClient } from '@tanstack/react-query';
 import { KeyRound } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, useAction, useApi, type Session } from '../lib/api';
 import { momentText } from './campaign-model';
 import { Badge } from './ds/badge';
@@ -30,7 +30,8 @@ import { AddressField, SaveKey } from './settings-key-create';
 import {
   accessName,
   addressProblem,
-  expiryState,
+  endName,
+  endsSoon,
   overlaps,
   type ApiKey,
   type NewKey,
@@ -56,11 +57,13 @@ type Usage = {
 export function KeyFace({
   item,
   domain,
+  replacement,
   session,
   onClose,
 }: {
   item: ApiKey;
   domain: string;
+  replacement: ReactNode;
   session: Session;
   onClose: () => void;
 }) {
@@ -69,19 +72,18 @@ export function KeyFace({
   const [rotating, setRotating] = useState(false);
   const [holding, setHolding] = useState(false);
   const [asking, setAsking] = useState(false);
-  const state = expiryState(item.expires_at, new Date());
-  const addresses = item.allowed_ips ?? [];
+  const active = item.status === 'active';
   return (
     <>
       <DrawerHeader title={item.name} description={`${item.prefix}…`} />
       <DrawerBody>
         <div className={styles.stack}>
-          {state === 'soon' && (
+          {active && endsSoon(item.expires_at, new Date()) && (
             <Banner tone="amber" title={`This key ends ${momentText(item.expires_at!)}`}>
               Applications that still use it are refused after that.
             </Banner>
           )}
-          {!item.revoked_at && <UsageFacts id={item.id} />}
+          {active && <UsageFacts id={item.id} />}
           <KeyValueList>
             <KeyValue label="Access">
               <span className={styles.badges}>
@@ -91,29 +93,31 @@ export function KeyFace({
               </span>
             </KeyValue>
             {item.permission === 'sending_access' && <KeyValue label="Domain">{domain}</KeyValue>}
-            {!item.revoked_at && (
+            {active ? (
               <>
-                <KeyValue label="Works from" mono={addresses.length > 0}>
-                  <span className={styles.value}>{addresses.join(', ') || 'Anywhere'}</span>
+                <KeyValue label="Works from" mono={item.allowed_ips.length > 0}>
+                  <span className={styles.value}>{item.allowed_ips.join(', ') || 'Anywhere'}</span>
                 </KeyValue>
                 <KeyValue label="Expires">
                   {item.expires_at ? <When at={item.expires_at} /> : 'Never'}
                 </KeyValue>
               </>
+            ) : (
+              <LastUsed {...item} />
             )}
-            {item.revoked_at && <LastUsed {...item} />}
             <KeyValue label="Created">
               <When at={item.created_at} />
             </KeyValue>
-            {item.revoked_at && (
-              <KeyValue label="Revoked">
+            {!active && (
+              <KeyValue label={endName(item.status)}>
                 <When at={item.revoked_at} />
               </KeyValue>
             )}
+            {replacement && <KeyValue label="Replaced by">{replacement}</KeyValue>}
           </KeyValueList>
         </div>
       </DrawerBody>
-      {!item.revoked_at && (
+      {active && (
         <DrawerFooter>
           <Button variant="danger-outline" onClick={() => setAsking(true)}>
             Revoke
@@ -181,7 +185,7 @@ function LastUsed({
   last_used_ip: address,
 }: {
   last_used_at: string | null;
-  last_used_ip?: string | null;
+  last_used_ip: string | null;
 }) {
   return (
     <KeyValue label="Last used">
@@ -229,8 +233,7 @@ function UsageFacts({ id }: { id: string }) {
                     {`${failure.status} on ${failure.method} ${failure.endpoint}`}
                   </TextLink>
                   <span className={styles.quiet}>
-                    {failure.message && `${failure.message} `}
-                    <When at={failure.created_at} />
+                    {failure.message ?? 'The reason was not kept.'} <When at={failure.created_at} />
                   </span>
                 </span>
               </KeyValue>
@@ -248,7 +251,7 @@ function EditKey({ item, onDone }: { item: ApiKey; onDone: () => void }) {
   });
   const [name, setName] = useState(item.name);
   const [problem, setProblem] = useState('');
-  const [addresses, setAddresses] = useState(item.allowed_ips ?? []);
+  const [addresses, setAddresses] = useState(item.allowed_ips);
   const wrong = addresses.find((address) => addressProblem(address));
   const submit = (event: FormEvent) => {
     event.preventDefault();

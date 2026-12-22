@@ -649,7 +649,13 @@ export function HomePage({ session }: { session: Session }) {
               failed={audit.error !== null && !audit.data}
               onRetry={() => void audit.refetch()}
             />
-            <SendFromCode keys={writable} className={styles.code} />
+            <SendFromCode
+              keys={writable}
+              domain={
+                domains.data?.find(({ status, sending }) => status === 'verified' && sending)?.name
+              }
+              className={styles.code}
+            />
           </div>
         </div>
       </SkeletonSwap>

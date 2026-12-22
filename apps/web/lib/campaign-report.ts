@@ -33,7 +33,7 @@ export type BasicStats = {
   messages: { status: string; count: number }[];
   events: { type: string; count: number }[];
 };
-type Progress = {
+export type Progress = {
   status: string;
   error?: string | null;
   results?: Counts | null;
@@ -53,6 +53,8 @@ export function campaignStatus(campaign: Progress) {
     draft: { label: 'Draft', tone: 'draft' },
     scheduled: { label: 'Scheduled', tone: 'scheduled' },
     sending: { label: 'Sending', tone: 'accepted' },
+    queued: { label: 'Sending', tone: 'accepted' },
+    waiting: { label: 'Waiting', tone: 'pending' },
     sent: { label: 'Sent', tone: 'sent' },
     canceled: { label: 'Cancelled', tone: 'canceled' },
   };

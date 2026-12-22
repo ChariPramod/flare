@@ -1,8 +1,9 @@
 'use client';
+import { useQuery } from '@tanstack/react-query';
 import { KeyRound, Plus } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { useApi, type Session } from '../lib/api';
+import { api, useApi, type Session } from '../lib/api';
 import { Badge, StatusPill } from './ds/badge';
 import { Button } from './ds/button';
 import { TableTitle } from './ds/data-table';
@@ -13,12 +14,13 @@ import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
 import { Segment, Segmented } from './ds/segmented';
 import { SkeletonText } from './ds/skeleton';
+import { TextLink } from './ds/text-link';
 import { useAddressItem } from './operations/address';
-import { ListTable, writeAddress, type ListColumn } from './sending-list';
+import { ListTable, writeAddress, type CursorPage, type ListColumn } from './sending-list';
 import { ReadOnly, When } from './sending-parts';
 import { CreateKey, type Domain } from './settings-key-create';
 import { KeyFace } from './settings-key-drawer';
-import { accessName, expiryState, worksFrom, type ApiKey } from './settings-key-parts';
+import { accessName, endName, endsSoon, worksFrom, type ApiKey } from './settings-key-parts';
 import styles from './settings.module.css';
 
 export function ApiKeys({
@@ -64,9 +66,23 @@ export function ApiKeys({
   );
 }
 
+async function everyKey(signal: AbortSignal, after = ''): Promise<ApiKey[]> {
+  const { data, has_more } = await api<CursorPage<ApiKey>>(
+    `platform/api-keys?status=all&limit=100${after && `&after=${after}`}`,
+    'GET',
+    undefined,
+    undefined,
+    signal,
+  );
+  return has_more ? [...data, ...(await everyKey(signal, data.at(-1)!.id))] : data;
+}
+
 function KeyList({ session, onCreate }: { session: Session; onCreate: () => void }) {
-  const current = useApi<{ data: ApiKey[] }>('platform/api-keys');
-  const every = useApi<ApiKey[]>('api-keys');
+  const query = useQuery({
+    queryKey: ['api', 'platform/api-keys', 'all'],
+    queryFn: ({ signal }) => everyKey(signal),
+    retry: false,
+  });
   const domains = useApi<Domain[]>('domains');
   const item = useAddressItem('key');
   const [shown, setShown] = useState('active');
@@ -74,16 +90,14 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
     domain_id
       ? (domains.data?.find(({ id }) => id === domain_id)?.name ?? 'One domain')
       : 'All domains';
-  const publishing = new Set(
-    every.data?.filter(({ allow_publish }) => allow_publish).map(({ id }) => id),
-  );
-  const active = current.data?.data.map((key) => ({
-    ...key,
-    allow_publish: publishing.has(key.id),
-  }));
-  const revoked = every.data?.filter(({ revoked_at }) => revoked_at) ?? [];
-  const rows = active && [...active, ...revoked];
+  const rows = query.data;
+  const active = rows?.filter(({ status }) => status === 'active').length ?? 0;
+  const ended = (rows?.length ?? 0) - active;
   const open = rows?.find(({ id }) => id === item.id);
+  const replacement = ({ replaced_by }: ApiKey) => {
+    const next = replaced_by && rows?.find(({ id }) => id === replaced_by);
+    return next && <TextLink href={`/api-keys?key=${next.id}`}>{next.prefix}…</TextLink>;
+  };
   const columns: ListColumn<ApiKey>[] = [
     {
       id: 'name',
@@ -120,13 +134,26 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
       read: ({ last_used_at }) => (last_used_at ? Date.parse(last_used_at) : 0),
       cell: ({ last_used_at }) => (last_used_at ? <When at={last_used_at} /> : 'Never'),
     },
-    ...(shown === 'revoked'
+    ...(shown === 'ended'
       ? [
           {
             id: 'revoked_at',
-            header: 'Revoked',
-            width: 132,
-            cell: ({ revoked_at }: ApiKey) => <When at={revoked_at} />,
+            header: 'Ended',
+            width: 200,
+            sortable: true,
+            read: ({ revoked_at }: ApiKey) => Date.parse(revoked_at!),
+            cell: ({ status, revoked_at }: ApiKey) => (
+              <span className={styles.badges}>
+                <StatusPill tone="neutral">{endName(status)}</StatusPill>
+                <When at={revoked_at} />
+              </span>
+            ),
+          },
+          {
+            id: 'replaced_by',
+            header: 'Replaced by',
+            width: 152,
+            cell: (key: ApiKey) => replacement(key) || '–',
           },
         ]
       : [
@@ -143,7 +170,16 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
             sortable: true,
             read: ({ expires_at }: ApiKey) =>
               expires_at ? Date.parse(expires_at) : Number.MAX_SAFE_INTEGER,
-            cell: ({ expires_at }: ApiKey) => <Expiry at={expires_at} />,
+            cell: ({ expires_at }: ApiKey) =>
+              endsSoon(expires_at, new Date()) ? (
+                <StatusPill tone="amber">
+                  <When at={expires_at} />
+                </StatusPill>
+              ) : expires_at ? (
+                <When at={expires_at} />
+              ) : (
+                'Never'
+              ),
           },
         ]),
   ];
@@ -153,7 +189,7 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
         label="API keys"
         noun="keys"
         lines={2}
-        query={current}
+        query={query}
         rows={rows}
         columns={columns}
         rowId={({ id }) => id}
@@ -161,21 +197,21 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
         onRowOpen={({ id }) => item.show(id)}
         searchLabel="Search API keys…"
         searchText={(key) =>
-          `${key.name} ${key.prefix} ${accessName(key.permission)} ${domainName(key)} ${key.allowed_ips?.join(' ') ?? ''}`
+          `${key.name} ${key.prefix} ${accessName(key.permission)} ${domainName(key)} ${key.allowed_ips.join(' ')}`
         }
         filters={
-          revoked.length > 0 && (
+          ended > 0 && (
             <Segmented label="Keys to show" size="sm" value={shown} onValueChange={setShown}>
-              <Segment value="active" count={active?.length ?? 0}>
+              <Segment value="active" count={active}>
                 Active
               </Segment>
-              <Segment value="revoked" count={revoked.length}>
-                Revoked
+              <Segment value="ended" count={ended}>
+                Ended
               </Segment>
             </Segmented>
           )
         }
-        keep={({ revoked_at }) => Boolean(revoked_at) === (shown === 'revoked')}
+        keep={({ status }) => (status === 'active') === (shown === 'active')}
         filtered
         onClearFilters={() => setShown('active')}
         empty={
@@ -199,6 +235,7 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
               key={open.id}
               item={open}
               domain={domainName(open)}
+              replacement={replacement(open)}
               session={session}
               onClose={item.close}
             />
@@ -206,7 +243,7 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
             <>
               <DrawerHeader title="API key" />
               <DrawerBody>
-                {current.isPending || every.isPending ? (
+                {query.isPending ? (
                   <SkeletonText lines={6} />
                 ) : (
                   <EmptyState size="compact" title="This key is not here">
@@ -219,18 +256,5 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
         </DrawerContent>
       </Drawer>
     </>
-  );
-}
-
-function Expiry({ at }: { at?: string | null }) {
-  const state = expiryState(at, new Date());
-  if (state === 'never') return 'Never';
-  if (state === 'expired') return <StatusPill tone="neutral">Expired</StatusPill>;
-  return state === 'soon' ? (
-    <StatusPill tone="amber">
-      <When at={at} />
-    </StatusPill>
-  ) : (
-    <When at={at} />
   );
 }

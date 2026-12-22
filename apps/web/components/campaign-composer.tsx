@@ -439,6 +439,7 @@ function CampaignForm({
         segment_id: value.audience === 'segment' ? value.segment_id : null,
         topic_id: value.topic_id || null,
         rate_per_second: value.rate_per_second,
+        utm: cleanUtm(value.utm),
         ...(sameTest ? {} : saveAbTest(value.ab, main)),
         ...(campaign ? { updated_at: value.updated_at } : {}),
         ...(value.mode === 'compose'
@@ -468,23 +469,11 @@ function CampaignForm({
         campaign ? undefined : request.key,
       );
       if (drafts.generation() !== generation) return;
-      const tags = cleanUtm(value.utm);
-      let updated_at = saved.updated_at;
-      if (JSON.stringify(tags) !== JSON.stringify(campaign ? cleanUtm(root?.utm) : null)) {
-        try {
-          await api(`platform/broadcasts/${saved.id}`, 'PATCH', { utm: tags });
-          if (campaign) updated_at = (await api<Campaign>(`broadcasts/${saved.id}`)).updated_at;
-        } catch (problem) {
-          if (campaign) draft.setValue({ ...submitted, updated_at });
-          throw new Error(
-            `The draft is saved, but its link tags are not. ${(problem as Error).message} Save again to finish.`,
-          );
-        }
-        if (drafts.generation() !== generation) return;
-      }
       draft.saved(
         submitted,
-        campaign ? { ...submitted, updated_at, timing: 'draft', day: '', time: '' } : initial,
+        campaign
+          ? { ...submitted, updated_at: saved.updated_at, timing: 'draft', day: '', time: '' }
+          : initial,
       );
       void client.invalidateQueries({ queryKey: ['api'] });
       complete(saved.id, {

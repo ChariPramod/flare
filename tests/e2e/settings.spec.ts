@@ -139,6 +139,43 @@ test('creates a read-only key with an expiry and addresses', async ({ page }) =>
   );
 });
 
+test('a publishing key keeps its expiry and addresses, in one request', async ({ page }) => {
+  const posts: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('api-keys'))
+      posts.push(new URL(request.url()).pathname);
+  });
+  await page.goto('/api-keys?create=1');
+  await page.getByLabel('Name', { exact: true }).fill('Deployment');
+  await page.getByRole('combobox', { name: /Permission/ }).click();
+  await page.getByRole('option', { name: 'Full access', exact: true }).click();
+  await page.getByRole('checkbox', { name: /Allow publication/ }).check();
+  await page.getByRole('combobox', { name: /Expires/ }).click();
+  await page.getByRole('option', { name: 'In 30 days', exact: true }).click();
+  const addresses = page.getByLabel('Works from');
+  await addresses.fill('203.0.113.0/24');
+  await addresses.press('Enter');
+  const sent = page.waitForRequest((request) => request.method() === 'POST');
+  await button(page, 'Create key').click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    allow_publish: true,
+    allowed_ips: ['203.0.113.0/24'],
+    expires_at: expect.any(String),
+  });
+  await expect(page.getByRole('heading', { name: 'Save your API key' })).toBeVisible();
+  expect(posts).toEqual(['/api/platform/api-keys']);
+});
+
+test('ended keys say how they ended and lead to the key that replaced them', async ({ page }) => {
+  await page.goto('/api-keys');
+  await page.getByRole('radio', { name: /^Ended/ }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Autumn import' })).toContainText('Expired');
+  const rotated = page.getByRole('row').filter({ hasText: 'Old shop server' });
+  await expect(rotated).toContainText('Revoked');
+  await rotated.getByRole('link', { name: /^fl_shopserv/ }).click();
+  await expect(page.getByRole('heading', { name: 'Shop server', exact: true })).toBeVisible();
+});
+
 test('shows the usage of a key, edits, rotates and revokes it', async ({ page }) => {
   await page.goto('/api-keys');
   await page.getByRole('row').filter({ hasText: 'Shop server' }).click();

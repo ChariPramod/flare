@@ -6,14 +6,16 @@ export type ApiKey = {
   prefix: string;
   permission: string;
   domain_id: string | null;
-  can_manage_keys?: boolean;
-  allow_publish?: boolean;
-  allowed_ips?: string[];
+  can_manage_keys: boolean;
+  allow_publish: boolean;
+  allowed_ips: string[];
   created_at: string;
   last_used_at: string | null;
-  last_used_ip?: string | null;
-  expires_at?: string | null;
-  revoked_at?: string | null;
+  last_used_ip: string | null;
+  expires_at: string | null;
+  status: 'active' | 'revoked' | 'expired';
+  revoked_at: string | null;
+  replaced_by: string | null;
 };
 export type NewKey = ApiKey & {
   token: string;
@@ -26,6 +28,7 @@ const access: Record<string, string> = {
   sending_access: 'Sending only',
 };
 export const accessName = (permission: string) => access[permission] ?? permission;
+export const endName = (status: string) => (status === 'expired' ? 'Expired' : 'Revoked');
 
 export const everyDomain = 'all';
 export const lifetimes = [
@@ -57,11 +60,8 @@ export function expiryOf(lifetime: string, day: string | null, now: Date) {
 }
 
 const soon = 7 * 24 * 60 * 60 * 1000;
-export function expiryState(expires: string | null | undefined, now: Date) {
-  if (!expires) return 'never';
-  const left = Date.parse(expires) - now.getTime();
-  return left <= 0 ? 'expired' : left <= soon ? 'soon' : 'later';
-}
+export const endsSoon = (expires: string | null, now: Date) =>
+  expires !== null && Date.parse(expires) - now.getTime() <= soon;
 
 const part = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
 const four = new RegExp(`^${part}(?:\\.${part}){3}$`);
@@ -83,7 +83,7 @@ export function addressProblem(value: string): string | null {
     : 'Use an address like 203.0.113.9 or a range like 203.0.113.0/24.';
 }
 
-export const worksFrom = (addresses: string[] = []) =>
+export const worksFrom = (addresses: string[]) =>
   addresses.length === 0
     ? 'Anywhere'
     : addresses.length === 1

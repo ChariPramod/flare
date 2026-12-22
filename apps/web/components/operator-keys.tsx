@@ -26,7 +26,7 @@ import type { Policy } from './operator-policy';
 import type { OrganizationKey } from './operator-types';
 import type { CursorPage } from './sending-list';
 import { message, ProblemBanner, words } from './sending-parts';
-import { accessName, expiryState } from './settings-key-parts';
+import { accessName } from './settings-key-parts';
 import styles from './operator.module.css';
 
 const ownDefault = 'default';
@@ -40,7 +40,7 @@ function Moment({ at }: { at: string }) {
 }
 
 function KeyState({ expires_at, revoked_at }: OrganizationKey) {
-  const expired = expiryState(expires_at, new Date()) === 'expired';
+  const expired = expires_at ? Date.parse(expires_at) <= Date.now() : false;
   const ended = revoked_at ?? expires_at;
   return (
     <span className={styles.lines}>

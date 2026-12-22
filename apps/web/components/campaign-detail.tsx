@@ -15,7 +15,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api, ApiError, isUnknownItem, useApi } from '../lib/api';
 import {
-  authorOf,
+  authorName,
+  canPass,
   readChecks,
   waitingText,
   type RootCampaign,
@@ -123,6 +124,7 @@ function SendDialog({
   const [checks, setChecks] = useState<SendCheck[]>([]);
   const [accepted, setAccepted] = useState(false);
   const refused = checks.length > 0;
+  const passable = canPass(checks);
   const reset = () => {
     setError('');
     setChecks([]);
@@ -136,7 +138,7 @@ function SendDialog({
       reset();
       onOpenChange(false);
     } catch (problem) {
-      const found = problem instanceof ApiError ? readChecks(problem.body) : [];
+      const found = problem instanceof ApiError ? readChecks(problem.status, problem.body) : [];
       if (found.length) setChecks(found);
       else setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
@@ -184,13 +186,15 @@ function SendDialog({
                     </li>
                   ))}
                 </ul>
-                <Checkbox
-                  label="Send it anyway"
-                  description="It can wait until this is fixed, or reach nobody."
-                  checked={accepted}
-                  disabled={busy}
-                  onCheckedChange={(next) => setAccepted(next === true)}
-                />
+                {passable && (
+                  <Checkbox
+                    label={at ? 'Schedule it anyway' : 'Send it anyway'}
+                    description="It can wait until this is fixed, or reach nobody."
+                    checked={accepted}
+                    disabled={busy}
+                    onCheckedChange={(next) => setAccepted(next === true)}
+                  />
+                )}
               </>
             ) : (
               <>
@@ -216,21 +220,23 @@ function SendDialog({
               {refused ? 'Fix it first' : 'Keep it'}
             </Button>
           </DialogClose>
-          <Button
-            variant={refused ? 'danger' : 'primary'}
-            loading={busy}
-            disabled={refused && !accepted}
-            leading={<Send size={16} aria-hidden="true" />}
-            onClick={() => void confirm()}
-          >
-            {refused
-              ? at
-                ? 'Schedule anyway'
-                : 'Send anyway'
-              : at
-                ? 'Schedule campaign'
-                : `Send to ${people(eligible)}`}
-          </Button>
+          {passable && (
+            <Button
+              variant={refused ? 'danger' : 'primary'}
+              loading={busy}
+              disabled={refused && !accepted}
+              leading={<Send size={16} aria-hidden="true" />}
+              onClick={() => void confirm()}
+            >
+              {refused
+                ? at
+                  ? 'Schedule anyway'
+                  : 'Send anyway'
+                : at
+                  ? 'Schedule campaign'
+                  : `Send to ${people(eligible)}`}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -331,13 +337,13 @@ function DeliveryCard({
         campaign={campaign}
         audience={audienceName}
         onConfirm={async (anyway) => {
-          const when = at ? { scheduled_at: at } : {};
-          if (planned) await api(`broadcasts/${campaign.id}/schedule`, 'POST', when);
-          else
-            await api(`platform/broadcasts/${campaign.id}/send`, 'POST', {
-              ...when,
-              ...(anyway && { allow_blocked: true }),
-            });
+          await api(
+            planned
+              ? `broadcasts/${campaign.id}/schedule`
+              : `platform/broadcasts/${campaign.id}/send`,
+            'POST',
+            { ...(at && { scheduled_at: at }), ...(anyway && { allow_blocked: true }) },
+          );
           await onSent(
             at
               ? `Scheduled for ${momentText(at).replace(/^on /, '')}. You can change the time or cancel before it starts.`
@@ -612,7 +618,7 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
 
   const status = statusOf(campaign);
   const held = root.data?.waiting && waitingText(root.data.waiting, momentText);
-  const author = authorOf(root.data?.created_by)?.name;
+  const author = root.data?.created_by && authorName(root.data.created_by);
   const tags = utmFields.flatMap(({ key }) => root.data?.utm?.[key] ?? []);
   const audienceName = nameOf(campaign);
   const topic = topics.data?.find((item) => item.id === campaign.topic_id);

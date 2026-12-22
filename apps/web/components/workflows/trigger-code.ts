@@ -4,12 +4,14 @@ export type Trigger = {
   payload: unknown;
 };
 
+type Place = { address?: string; environment: string };
+
 const indent = (text: string, by: number) => text.replaceAll('\n', `\n${' '.repeat(by)}`);
 const shellSafe = (text: string) => text.replaceAll("'", `'\\''`);
 
-export function curlCode({ name, to, payload }: Trigger, environment: string) {
+export function curlCode({ name, to, payload }: Trigger, { address, environment }: Place) {
   const body = JSON.stringify({ name, to, payload }, null, 2);
-  return `curl "$FLARE_API_URL/v1/events/trigger" \\
+  return `curl "${address ?? '$FLARE_API_URL'}/v1/events/trigger" \\
   -H "Authorization: Bearer $FLARE_API_KEY" \\
   -H "X-Environment-Id: ${environment}" \\
   -H "Idempotency-Key: $(uuidgen)" \\
@@ -17,11 +19,11 @@ export function curlCode({ name, to, payload }: Trigger, environment: string) {
   -d '${indent(shellSafe(body), 2)}'`;
 }
 
-export function sdkCode({ name, to, payload }: Trigger, environment: string) {
+export function sdkCode({ name, to, payload }: Trigger, { address, environment }: Place) {
   return `import { FlareClient } from '@pareto-labs/flare-sdk';
 
 const flare = new FlareClient({
-  baseUrl: process.env.FLARE_API_URL!,
+  baseUrl: ${address ? `'${address}'` : 'process.env.FLARE_API_URL!'},
   apiKey: process.env.FLARE_API_KEY!,
   environmentId: '${environment}',
 });

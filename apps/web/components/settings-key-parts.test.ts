@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { addressProblem, expiryOf, expiryState, worksFrom } from './settings-key-parts';
+import { addressProblem, endsSoon, expiryOf, worksFrom } from './settings-key-parts';
 
 const now = new Date(2026, 11, 22, 12, 0);
 
@@ -28,14 +28,13 @@ it('turns a lifetime into the end of the last day', () => {
 });
 
 it('warns in the last week of a key', () => {
-  expect(expiryState(null, now)).toBe('never');
-  expect(expiryState(new Date(2026, 11, 22, 11).toISOString(), now)).toBe('expired');
-  expect(expiryState(new Date(2026, 11, 28).toISOString(), now)).toBe('soon');
-  expect(expiryState(new Date(2027, 1, 1).toISOString(), now)).toBe('later');
+  expect(endsSoon(null, now)).toBe(false);
+  expect(endsSoon(new Date(2026, 11, 28).toISOString(), now)).toBe(true);
+  expect(endsSoon(new Date(2027, 1, 1).toISOString(), now)).toBe(false);
 });
 
 it('says where a key works', () => {
-  expect(worksFrom()).toBe('Anywhere');
+  expect(worksFrom([])).toBe('Anywhere');
   expect(worksFrom(['203.0.113.9'])).toBe('203.0.113.9');
   expect(worksFrom(['203.0.113.9', '::1'])).toBe('2 addresses');
 });

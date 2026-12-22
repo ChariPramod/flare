@@ -3,7 +3,7 @@
 import { Pencil, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { api, useApi, type Session } from '../../lib/api';
+import { api, useApi } from '../../lib/api';
 import { day, FormDialog, people } from '../audience-parts';
 import { BulkAction } from '../ds/bulk-bar';
 import { Button } from '../ds/button';
@@ -19,6 +19,7 @@ import { Field, Input } from '../ds/text-field';
 import { toast } from '../ds/toast';
 import { PageTrail } from '../page-trail';
 import { DetailSkeleton, NotFound, ReadOnly } from '../sending-parts';
+import { useApiPlace } from '../send-samples';
 import { curlCode } from '../workflows/trigger-code';
 import { changeMembers } from './change-members';
 import { MembershipText } from './membership-text';
@@ -238,22 +239,17 @@ export function TopicDetail({ id, writable }: { id: string; writable: boolean })
 }
 
 function Reach({ topic }: { topic: string }) {
-  const identity = useApi<{ api_url: string }>('platform/me');
-  const session = useApi<Session>('session');
-  if (!session.data) return null;
+  const place = useApiPlace();
   const code = curlCode(
     { name: 'your-workflow', to: { type: 'Topic', topicKey: topic }, payload: {} },
-    session.data.principal.environmentId,
+    place,
   );
   return (
     <SectionCard
       title="Reach this topic from your code"
       description="Send a context too, and only the people who joined with exactly that context are reached."
     >
-      <CodeBlock
-        language="cURL"
-        code={identity.data ? code.replace('$FLARE_API_URL', identity.data.api_url) : code}
-      />
+      <CodeBlock language="cURL" code={code} />
     </SectionCard>
   );
 }
