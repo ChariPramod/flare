@@ -103,11 +103,11 @@ const details: Record<string, { description: string; keywords: string }> = {
   },
   environments: {
     description: 'Configure Development and Production',
-    keywords: 'novu application settings',
+    keywords: 'application id settings',
   },
   bridge: {
     description: 'Configure the workflow engine connection',
-    keywords: 'endpoint url novu application',
+    keywords: 'endpoint url workflow code',
   },
   team: {
     description: 'Invite teammates and manage their roles',

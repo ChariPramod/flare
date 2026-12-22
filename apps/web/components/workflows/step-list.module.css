@@ -1,0 +1,41 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.trigger > svg {
+  flex: none;
+}
+.trigger > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.trigger code {
+  background: none;
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  letter-spacing: var(--tracking-mono);
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.between {
+  display: flex;
+  justify-content: center;
+}

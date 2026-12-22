@@ -57,22 +57,25 @@ test('live native progress exposes delayed work and confirms cancellation', asyn
     triggered = true;
     const run = (await trigger.json()).ids[0] as string;
     await page.goto(`/activity/${run}`);
-    await expect(page.getByRole('heading', { name: 'Native job progress' })).toBeVisible();
-    await expect(page.getByText('delay: delayed', { exact: true })).toBeVisible();
-    await expect(page.getByText('in_app: pending', { exact: true })).toBeVisible();
-    await expect(page.getByText(/Last checked:/)).toBeVisible();
-    await expect(page.getByText(/messages already sent cannot be recalled/)).toBeVisible();
+    const steps = page.getByRole('region', { name: 'What happened', exact: true });
+    await expect(steps.getByRole('listitem').filter({ hasText: 'Wait' })).toContainText(
+      'Continues',
+    );
+    await expect(steps.getByRole('listitem').filter({ hasText: 'Receipt' })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel trigger', exact: true }).click();
+    await expect(page.getByText(/Messages already sent cannot be taken back/)).toBeVisible();
     const cancelResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === `/api/events/trigger/${transactionId}` &&
         response.request().method() === 'DELETE',
     );
-    await page.getByRole('button', { name: 'Request cancellation', exact: true }).click();
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Cancel trigger', exact: true })
+      .click();
     expect((await cancelResponse).status(), 'Parent trigger cancellation').toBe(200);
-    await expect(page.getByText('Engine cancellation: confirmed', { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Request cancellation', exact: true }),
-    ).toBeHidden();
+    await expect(page.locator('[data-slot="page-status"]')).toHaveText('Cancelled');
+    await expect(page.getByRole('button', { name: 'Cancel trigger', exact: true })).toBeHidden();
     const state = await page.request.get(`/api/activity/${run}`);
     const details = await state.json();
     expect(details.status).toBe('canceled');

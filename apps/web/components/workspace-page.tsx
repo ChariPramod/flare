@@ -55,7 +55,7 @@ export function WorkspacePage({ section, id }: { section: string; id?: string })
     }
     case 'workflows':
       return id ? (
-        <WorkflowEditor id={id} editable={editable} />
+        <WorkflowEditor id={id} editable={editable} writable={writable} />
       ) : (
         <Workflows editable={editable} />
       );

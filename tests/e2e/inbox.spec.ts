@@ -1,377 +1,175 @@
-import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { openPage, startInDeveloperView } from './workspace-view';
-import { fixtureUrl, webUrl } from './origins';
+import { fixtureUrl } from './origins';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.beforeEach(async ({ request }) => {
   await request.post(`${fixtureUrl}/reset`);
 });
-async function login(page: Page) {
+
+const id = 'browser-inbox-reader';
+const title = 'Fixture notification';
+const inboxOf = (page: Page) => page.getByRole('region', { name: 'In-app inbox', exact: true });
+async function control(page: Page, body: Record<string, unknown> = {}) {
+  const answer = await page.request.post(`${fixtureUrl}/fixtures/inbox`, { data: body });
+  return (await answer.json()) as {
+    issued: number;
+    opened: number;
+    closed: number;
+    reads: number;
+    writes: number;
+    open: number;
+    waiting: boolean;
+  };
+}
+async function login(page: Page, viewer = false) {
+  const failures: string[] = [];
+  const session = { revoked: false };
+  page.on('pageerror', (error) => failures.push(error.message));
+  await page.route('**/api/session', async (route) => {
+    if (session.revoked) return route.fulfill({ status: 401, json: { message: 'Unavailable' } });
+    const response = await route.fetch();
+    const body = await response.json();
+    body.principal.role = viewer ? 'viewer' : 'owner';
+    body.principal.sessionId = 'b26f1450-619c-44da-9b31-6328b271fd83';
+    await route.fulfill({ response, json: body });
+  });
   await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
-}
-async function inboxFixture(page: Page, viewer = true, precedingNotifications = 0) {
-  const state = {
-    viewer,
-    revoked: false,
-    binding: true,
-    bootstraps: 0,
-    reads: 0,
-    mutations: 0,
-    readWrites: 0,
-    opened: 0,
-    closed: 0,
-    accessRevision: 0,
-    preferenceWrites: 0,
-    preferences: {} as Record<string, boolean>,
-    failures: [] as string[],
-    delayFeedOnce: undefined as Promise<void> | undefined,
-    delayedFeeds: 0,
-    delay: undefined as Promise<void> | undefined,
-  };
-  const sockets = new Set<WebSocketRoute>();
-  page.on('pageerror', (error) => state.failures.push(error.message));
-  const id = 'browser-inbox-reader';
-  const notification = {
-    id: 'notification-fixture',
-    transactionId: 'transaction-fixture',
-    subject: 'Read-only fixture notification',
-    body: '<img src="https://untrusted.invalid/image">This stays text.',
-    to: { subscriberId: id },
-    isRead: false,
-    isSeen: false,
-    isArchived: false,
-    isSnoozed: false,
-    createdAt: '2026-10-18T10:00:00Z',
-    channelType: 'in_app',
-    severity: 'none',
-    tags: [],
-    data: {},
-  };
-  await page.route('**/api/session', async (route) => {
-    if (state.revoked) return route.fulfill({ status: 401, json: { message: 'Unavailable' } });
-    const response = await route.fetch();
-    const body = await response.json();
-    body.principal.role = state.viewer ? 'viewer' : 'owner';
-    body.principal.sessionId = 'b26f1450-619c-44da-9b31-6328b271fd83';
-    await route.fulfill({ response, json: body });
-  });
-  await page.route(`**/api/subscribers/${id}`, (route) =>
-    route.fulfill({ json: { subscriber_id: id, profile: { email: 'reader@example.test' } } }),
-  );
-  await page.route(`**/api/subscribers/${id}/preferences`, (route) => {
-    if (route.request().method() === 'PUT') {
-      state.preferenceWrites++;
-      state.preferences = route.request().postDataJSON().channels;
-    }
-    return route.fulfill({ json: { global: state.preferences, workflows: [] } });
-  });
-  await page.route(`**/api/subscribers/${id}/inbox-token`, (route) =>
-    route.fulfill({
-      json: {
-        subscriberId: id,
-        subscriberHash: `fixture-not-a-credential-${state.accessRevision}`,
-        applicationIdentifier: `fixture-app-${state.accessRevision}`,
-        backendUrl: `${webUrl}/novu`,
-        socketUrl: webUrl,
-        socketOptions: {
-          socketType: 'self-hosted',
-          transports: ['websocket'],
-          auth: { flareSessionId: 'b26f1450-619c-44da-9b31-6328b271fd83' },
-          reconnectionAttempts: 5,
-          timeout: 5000,
-        },
-      },
-    }),
-  );
-  await page.route('**/novu/v1/inbox/**', async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (url.pathname.endsWith('/session')) {
-      state.bootstraps++;
-      if (state.delay) await state.delay;
-      state.binding = true;
-      return route.fulfill({
-        status: 201,
-        json: {
-          data: {
-            token: 'fixture.native.token',
-            unreadCount: {
-              total: precedingNotifications + 1,
-              severity: { high: 0, medium: 0, low: 0, none: precedingNotifications + 1 },
-            },
-          },
-        },
-      });
-    }
-    if (!state.binding)
-      return route.fulfill({ status: 401, json: { message: 'Private fixture detail is hidden' } });
-    if (request.method() !== 'GET') {
-      state.mutations++;
-      if (url.pathname.endsWith('/read')) {
-        state.readWrites++;
-        notification.isRead = true;
-      }
-      return route.fulfill({ json: { data: notification } });
-    }
-    state.reads++;
-    if (url.pathname.endsWith('/count')) {
-      const filters = JSON.parse(url.searchParams.get('filters') ?? '[{}]');
-      return route.fulfill({
-        json: {
-          data: filters.map((filter: Record<string, unknown>) => ({
-            count: precedingNotifications + 1,
-            filter,
-          })),
-        },
-      });
-    }
-    if (url.pathname.endsWith('/notifications')) {
-      if (state.delayFeedOnce) {
-        const delay = state.delayFeedOnce;
-        state.delayFeedOnce = undefined;
-        state.delayedFeeds++;
-        await delay;
-        return route.fulfill({ status: 401, json: { message: 'Retired fixture response' } });
-      }
-      return route.fulfill({
-        json: {
-          data: [
-            ...Array.from({ length: precedingNotifications }, (_, index) => ({
-              ...notification,
-              id: `newer-${index}`,
-              subject: 'Newer fixture notification',
-              body: `A newer update ${index + 1}`,
-              isRead: false,
-            })),
-            notification,
-          ],
-          hasMore: false,
-          filter: { archived: false, snoozed: false },
-        },
-      });
-    }
-    return route.fulfill({ json: { data: [] } });
-  });
-  await page.routeWebSocket('**/socket.io/**', (socket) => {
-    state.opened++;
-    sockets.add(socket);
-    socket.onClose(() => {
-      sockets.delete(socket);
-      state.closed++;
-    });
-    socket.onMessage((message) => {
-      if (String(message).startsWith('40')) socket.send('40{"sid":"fixture-socket"}');
-      if (message === '3') return;
-    });
-    socket.send(
-      '0{"sid":"fixture-engine","upgrades":[],"pingInterval":60000,"pingTimeout":20000,"maxPayload":16384}',
-    );
-  });
-  return { state, sockets, path: `/subscribers/${id}` };
+  return { failures, session };
 }
 
 for (const viewport of [
   { width: 1280, height: 720 },
   { width: 390, height: 430 },
-]) {
-  test(`native Inbox fits the ${viewport.width}×${viewport.height} viewport and accepts notification clicks`, async ({
+])
+  test(`the inbox fits the ${viewport.width}×${viewport.height} viewport and accepts clicks`, async ({
     page,
   }) => {
     await page.setViewportSize(viewport);
-    const fixture = await inboxFixture(page, false, 6);
-    await login(page);
-    await page.goto(fixture.path);
-    await page.getByRole('button', { name: 'Open notifications', exact: true }).click();
-    const popup = page.locator('.nv-inbox__popoverContent');
-    await expect(popup).toBeVisible();
-    await expect
-      .poll(async () => {
-        const bounds = await popup.boundingBox();
-        return (
-          !!bounds &&
-          bounds.x >= 0 &&
-          bounds.y >= 0 &&
-          bounds.x + bounds.width <= viewport.width + 1 &&
-          bounds.y + bounds.height <= viewport.height + 1
-        );
-      })
-      .toBe(true);
-    const body = popup.getByText(/This stays text\./);
-    await body.scrollIntoViewIfNeeded();
-    await expect(body).toBeInViewport();
-    await body.click();
-    await expect.poll(() => fixture.state.readWrites).toBe(1);
-    const resized = { width: viewport.width - 30, height: viewport.height + 80 };
-    await page.setViewportSize(resized);
-    await expect
-      .poll(async () => {
-        const bounds = await popup.boundingBox();
-        return (
-          !!bounds &&
-          bounds.x >= 0 &&
-          bounds.y >= 0 &&
-          bounds.x + bounds.width <= resized.width + 1 &&
-          bounds.y + bounds.height <= resized.height + 1
-        );
-      })
-      .toBe(true);
-    await expect(body).toBeVisible();
-    expect(fixture.state.bootstraps).toBe(1);
-    expect(fixture.state.failures).toEqual([]);
+    const { failures } = await login(page);
+    await control(page, {
+      messages: [
+        ...Array.from({ length: 6 }, (_, index) => ({ subject: `Newer message ${index + 1}` })),
+        { subject: title, body: `Unbroken${'x'.repeat(300)}` },
+      ],
+    });
+    await page.goto(`/subscribers/${id}`);
+    const inbox = inboxOf(page);
+    await expect(inbox.getByText('7 unread', { exact: true })).toBeVisible();
+    const row = inbox.getByRole('button', { name: new RegExp(`^${title}`) });
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport();
+    for (const width of [viewport.width, viewport.width - 30]) {
+      await page.setViewportSize({ width, height: viewport.height });
+      const bounds = (await inbox.boundingBox())!;
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+      ).toBeLessThanOrEqual(0);
+    }
+    await row.click();
+    await expect(inbox.getByText('6 unread', { exact: true })).toBeVisible();
+    expect((await control(page)).writes).toBe(1);
+    expect(failures).toEqual([]);
   });
-}
 
-test('viewer reads escaped notifications without marking them seen or read', async ({ page }) => {
-  const fixture = await inboxFixture(page);
-  await login(page);
-  await page.goto(fixture.path);
-  const inbox = page.getByRole('region', { name: 'In-app Inbox', exact: true });
-  await expect(inbox.getByText('Read-only fixture notification', { exact: true })).toBeVisible();
-  await expect(inbox.getByText('Read-only preview.', { exact: false })).toBeVisible();
+test('a viewer reads escaped messages and cannot change them', async ({ page }) => {
+  await login(page, true);
+  await control(page, {
+    messages: [
+      {
+        subject: title,
+        body: '<img src="https://untrusted.invalid/image">This stays text.',
+        primary_action: { label: 'Track it', redirect: null, completed_at: null },
+      },
+    ],
+  });
+  await page.goto(`/subscribers/${id}`);
+  const inbox = inboxOf(page);
+  await expect(inbox.getByText(title, { exact: true })).toBeVisible();
+  await expect(inbox.getByText('nothing you do here changes it', { exact: false })).toBeVisible();
   await expect(inbox.getByText('This stays text.', { exact: false })).toBeVisible();
+  await expect(inbox.getByText('Live', { exact: true })).toBeVisible();
   await expect(inbox.locator('img')).toHaveCount(0);
-  await expect(inbox.getByRole('button', { name: /read|seen|archive|preferences/i })).toHaveCount(
-    0,
-  );
-  await expect.poll(() => fixture.state.opened).toBe(1);
-  expect(fixture.state.mutations).toBe(0);
+  await expect(inbox.getByRole('button', { name: /mark|archive|track it/i })).toHaveCount(0);
+  await inbox.getByRole('button', { name: 'Preferences', exact: true }).click();
+  for (const choice of await inbox.getByRole('switch').all()) await expect(choice).toBeDisabled();
   await openPage(page, 'Notifications', 'Overview');
-  await expect.poll(() => fixture.state.closed).toBe(1);
-  expect(fixture.state.mutations).toBe(0);
+  await expect.poll(async () => (await control(page)).open).toBe(0);
+  expect((await control(page)).writes).toBe(0);
 });
 
-test('lost binding removes stale content and explicit reconnect repeats bootstrap', async ({
+test('ended access hides the messages, says so, and reconnecting asks for a new token', async ({
   page,
 }) => {
-  const fixture = await inboxFixture(page);
   await login(page);
-  await page.goto(fixture.path);
-  await expect(page.getByText('Read-only fixture notification', { exact: true })).toBeVisible();
-  await expect.poll(() => fixture.state.opened).toBe(1);
-  expect(fixture.state.bootstraps).toBe(1);
-  fixture.state.binding = false;
-  // The same visibility-resume path revalidates without advancing browser clocks.
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(
-    page.getByRole('region', { name: 'In-app Inbox', exact: true }).getByRole('alert'),
-  ).toContainText('Reconnect to check your access');
-  await expect(page.getByText('Read-only fixture notification', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('Private fixture detail is hidden')).toHaveCount(0);
-  await expect.poll(() => fixture.state.closed).toBe(1);
-  await page.getByRole('button', { name: 'Reconnect Inbox', exact: true }).click();
-  await expect(page.getByText('Read-only fixture notification', { exact: true })).toBeVisible();
-  expect(fixture.state.bootstraps).toBe(2);
-  await expect.poll(() => fixture.state.opened).toBe(2);
-  expect(fixture.state.mutations).toBe(0);
+  await control(page, { messages: [{ subject: title }] });
+  await page.goto(`/subscribers/${id}`);
+  const inbox = inboxOf(page);
+  await expect(inbox.getByText(title, { exact: true })).toBeVisible();
+  await expect(inbox.getByText('Live', { exact: true })).toBeVisible();
+  expect((await control(page)).issued).toBe(1);
+  await control(page, { expire: true });
+  await expect(inbox.getByText('Access to this inbox has ended')).toBeVisible({ timeout: 15000 });
+  await expect(inbox.getByText(title, { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Fixture token detail')).toHaveCount(0);
+  await inbox.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await expect(inbox.getByText(title, { exact: true })).toBeVisible();
+  await expect(inbox.getByText('Live', { exact: true })).toBeVisible();
+  expect(await control(page)).toMatchObject({ issued: 2, open: 1, writes: 0 });
 });
 
-test('session revalidation removes the Inbox and closes its socket after revocation', async ({
-  page,
-}) => {
-  const fixture = await inboxFixture(page);
-  await login(page);
-  await page.goto(fixture.path);
-  await expect(page.getByText('Read-only fixture notification', { exact: true })).toBeVisible();
-  await expect.poll(() => fixture.state.opened).toBe(1);
-  fixture.state.revoked = true;
+test('a revoked session removes the inbox and closes its stream', async ({ page }) => {
+  const { session } = await login(page);
+  await control(page, { messages: [{ subject: title }] });
+  await page.goto(`/subscribers/${id}`);
+  await expect(inboxOf(page).getByText(title, { exact: true })).toBeVisible();
+  await expect.poll(async () => (await control(page)).open).toBe(1);
+  session.revoked = true;
   await expect(page).toHaveURL(/\/login\?reason=session-expired$/, { timeout: 20000 });
-  await expect(page.getByRole('main').getByRole('status')).toContainText('Your session has ended');
-  await expect.poll(() => fixture.state.closed).toBe(1);
-  await expect(page.getByText('Read-only fixture notification', { exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await control(page)).open).toBe(0);
+  await expect(page.getByText(title, { exact: true })).toHaveCount(0);
 });
 
-test('late bootstrap cannot leave a socket connected after leaving the subscriber', async ({
-  page,
-}) => {
-  const fixture = await inboxFixture(page);
+test('a token that arrives after leaving the person opens no stream', async ({ page }) => {
+  await login(page);
   let release!: () => void;
-  fixture.state.delay = new Promise<void>((resolve) => {
+  const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await login(page);
-  await page.goto(fixture.path);
-  await expect.poll(() => fixture.state.bootstraps).toBe(1);
-  // The patched provider creates its SDK after commit. Wait for its consumers
-  // so this exercises cleanup of a committed reader with a pending bootstrap.
-  await expect(page.getByLabel('Read-only notifications')).toBeVisible();
+  let asked = 0;
+  await page.route('**/inbox-token', async (route) => {
+    asked++;
+    await held;
+    await route.continue().catch(() => {});
+  });
+  await page.goto(`/subscribers/${id}`);
+  await expect.poll(() => asked).toBe(1);
   await openPage(page, 'Notifications', 'Overview');
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   release();
-  await expect.poll(() => fixture.state.reads).toBeGreaterThan(0);
-  await expect.poll(() => fixture.sockets.size).toBe(0);
-  expect(fixture.state.opened).toBe(fixture.state.closed);
+  await page.waitForTimeout(500);
+  expect(await control(page)).toMatchObject({ open: 0, reads: 0 });
 });
 
-test('writer keeps the native Inbox and reconnect closes the prior socket', async ({ page }) => {
-  const fixture = await inboxFixture(page, false);
+test('a late answer for an old token cannot close the new inbox', async ({ page }) => {
   await login(page);
-  await page.goto(fixture.path);
-  const inbox = page.getByRole('region', { name: 'In-app Inbox', exact: true });
-  await expect(inbox.getByText('Opening or updating', { exact: false })).toBeVisible();
-  await expect.poll(() => fixture.state.opened).toBe(1);
-  await expect(inbox.getByLabel('Read-only notifications')).toHaveCount(0);
-  await expect(
-    inbox.getByRole('button', { name: 'Open notifications', exact: true }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Reconnect Inbox', exact: true }).click();
-  await expect.poll(() => fixture.state.bootstraps).toBe(2);
-  await expect.poll(() => fixture.state.closed).toBe(1);
-  await expect.poll(() => fixture.state.opened).toBe(2);
-  expect(fixture.state.failures).toEqual([]);
-});
-
-test('refreshed access replaces the SDK and closes its old socket without leaving the page', async ({
-  page,
-}) => {
-  const fixture = await inboxFixture(page, false);
-  await login(page);
-  await page.goto(fixture.path);
-  await expect.poll(() => fixture.state.opened).toBe(1);
-  fixture.state.accessRevision++;
-  // A normal preferences update invalidates access in the same session/scope.
-  // No reconnect/remount navigation is used to hide an in-place SDK leak.
-  await page.getByRole('checkbox', { name: 'Global email', exact: true }).click();
-  await expect.poll(() => fixture.state.preferenceWrites).toBe(1);
-  await expect(page.getByRole('checkbox', { name: 'Global email', exact: true })).not.toBeChecked();
-  await expect.poll(() => fixture.state.bootstraps).toBe(2);
-  await expect.poll(() => fixture.state.closed).toBe(1);
-  await expect.poll(() => fixture.state.opened).toBe(2);
-  await expect(page.getByRole('button', { name: 'Open notifications', exact: true })).toBeVisible();
-  await openPage(page, 'Notifications', 'Overview');
-  await expect.poll(() => fixture.state.closed).toBe(2);
-  expect(fixture.state.failures).toEqual([]);
-});
-
-test('a retired reader response cannot fail the newly connected Inbox', async ({ page }) => {
-  const fixture = await inboxFixture(page);
-  let release!: () => void;
-  fixture.state.delayFeedOnce = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await login(page);
-  await page.goto(fixture.path);
-  await expect.poll(() => fixture.state.delayedFeeds).toBe(1);
-  await expect.poll(() => fixture.state.opened).toBe(1);
-  await page.getByRole('button', { name: 'Reconnect Inbox', exact: true }).click();
-  const inbox = page.getByRole('region', { name: 'In-app Inbox', exact: true });
-  await expect(inbox.getByText('Read-only fixture notification', { exact: true })).toBeVisible();
-  await expect.poll(() => fixture.state.opened).toBe(2);
-  const retiredResponse = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/notifications') && response.status() === 401,
-  );
-  release();
-  await (await retiredResponse).finished();
-  // Let the queued SDK error and React render settle after the old response.
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  await expect(inbox.getByText('Read-only fixture notification', { exact: true })).toBeVisible();
-  await expect(inbox.getByRole('alert')).toHaveCount(0);
-  expect(fixture.state.bootstraps).toBe(2);
-  expect(fixture.sockets.size).toBe(1);
-  expect(fixture.state.mutations).toBe(0);
+  await control(page, { messages: [{ subject: title }], hold: true });
+  await page.goto(`/subscribers/${id}`);
+  await expect.poll(async () => (await control(page)).waiting).toBe(true);
+  await control(page, { expire: true });
+  const inbox = inboxOf(page);
+  await inbox.getByRole('button', { name: 'Reconnect', exact: true }).click({ timeout: 15000 });
+  await expect(inbox.getByText(title, { exact: true })).toBeVisible();
+  await control(page, { release: true });
+  await page.waitForTimeout(300);
+  await expect(inbox.getByText(title, { exact: true })).toBeVisible();
+  await expect(inbox.getByText('Access to this inbox has ended')).toHaveCount(0);
+  expect(await control(page)).toMatchObject({ issued: 2, open: 1 });
 });

@@ -12,7 +12,9 @@ import { testerId } from './workspace-view.js';
 import { automationSchema } from '../../packages/shared/src/automations.js';
 import { workflowSchema } from '../../packages/shared/src/workflows.js';
 import { platformFixture, platformIds } from './platform-fixture.js';
+import { editorFixture } from './editor-fixture.js';
 import { fixturePort, fixtureUrl, webUrl } from './origins.js';
+import { inboxFixture, resetWorkflowFixture, workflowFixture } from './workflow-fixture.js';
 const org = '00000000-0000-4000-8000-000000000001',
   dev = '00000000-0000-4000-8000-000000000002',
   prod = '00000000-0000-4000-8000-000000000003';
@@ -190,7 +192,9 @@ const publications = new Map<string, Record<string, unknown>>();
 const layouts = new Map<string, Record<string, unknown>>(),
   dictionaries = new Map<string, Record<string, string>>();
 const logId = '00000000-0000-4000-8000-000000000099';
+resetWorkflowFixture();
 const server = createServer(async (req, res) => {
+  if (await inboxFixture(req, res)) return;
   if (req.headers.origin === webUrl) {
     res.setHeader('Access-Control-Allow-Origin', webUrl);
     res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type,idempotency-key');
@@ -216,6 +220,7 @@ const server = createServer(async (req, res) => {
       operatorRevoked = false;
       fixtureRole = 'owner';
       platform = undefined;
+      resetWorkflowFixture();
       operatorUntil = 0;
       operatorAudit.length = 0;
       operatorClients.length = 0;
@@ -571,78 +576,49 @@ const server = createServer(async (req, res) => {
         status: 'queued',
         attempts: 1,
         cancellation_status: 'none',
-        engine: null,
-        engine_observation: { status: 'not_requested', checked_at: null },
         payload: { message: 'Queued child payload' },
         ...timestamps,
       });
       runs.set(accepted, {
         id: accepted,
-        workflow_id: 'engine-outage-fixture',
+        workflow_id: 'runs-outage-fixture',
         transaction_id: randomUUID(),
         status: 'accepted',
         attempts: 1,
         cancellation_status: 'none',
-        engine: null,
-        engine_observation: { status: 'unavailable', checked_at: timestamps.updated_at },
-        payload: { message: 'Saved payload survives engine outage' },
+        progress: 'unavailable',
+        payload: { message: 'Saved payload survives an outage' },
         ...timestamps,
       });
       const delayed = randomUUID(),
         completed = randomUUID(),
         missing = randomUUID(),
-        partial = randomUUID();
-      for (const [id, state, partialEvidence] of [
-        [delayed, 'pending', false],
-        [completed, 'completed', false],
-        [missing, 'not_found', false],
-        [partial, 'pending', true],
-      ] as const) {
+        failed = randomUUID();
+      for (const [id, progress] of [
+        [delayed, 'pending'],
+        [completed, 'completed'],
+        [missing, 'not_found'],
+        [failed, 'failed'],
+      ] as const)
         runs.set(id, {
           id,
-          workflow_id: 'native-progress-fixture',
+          workflow_id: 'progress-fixture',
           transaction_id: `${parent}-${id}`,
           parent_transaction_id: parent,
           status: 'accepted',
           attempts: 1,
           cancellation_status: 'none',
-          engine: [],
           payload: {},
+          progress,
           ...timestamps,
-          engine_observation: {
-            status: state === 'not_found' ? 'not_found' : 'available',
-            checked_at: timestamps.updated_at,
-            partial: partialEvidence,
-            notifications:
-              state === 'not_found'
-                ? []
-                : [
-                    {
-                      id: `native-${id}`,
-                      status: state,
-                      created_at: timestamps.created_at,
-                      updated_at: timestamps.updated_at,
-                      jobs: [
-                        {
-                          id: 'job',
-                          type: 'delay',
-                          status: state === 'pending' ? 'delayed' : 'completed',
-                          created_at: timestamps.created_at,
-                          updated_at: timestamps.updated_at,
-                        },
-                      ],
-                    },
-                  ],
-          },
           cancellation: {
-            eligible: state === 'pending' && !partialEvidence,
+            eligible: progress === 'pending',
             transaction_id: parent,
             scope: 'trigger',
-            reason: state === 'pending' && !partialEvidence ? 'pending_action' : 'unknown',
+            reason: progress === 'pending' ? 'pending_action' : 'unknown',
           },
         });
-      }
-      return reply({ queued, accepted, parent, delayed, completed, missing, partial });
+      return reply({ queued, accepted, parent, delayed, completed, missing, failed });
     }
     if (path === 'auth/config') return reply({ oidc_url: null });
     if (path === 'auth/login') {
@@ -1082,7 +1058,7 @@ const server = createServer(async (req, res) => {
                 id: '00000000-0000-4000-8000-000000000088',
                 kind: 'workflow',
                 status: 'failed',
-                error: 'Novu is not configured',
+                error: 'The provider is not configured',
                 attempts: 1,
                 created_at: new Date().toISOString(),
                 redrivable: true,
@@ -1204,11 +1180,15 @@ const server = createServer(async (req, res) => {
       return reply(
         organizations[0]!.environments.map((e) => ({
           ...e,
-          novu_configured: true,
-          novu_application_id: 'browser-test-app',
           bridge_url: null,
         })),
       );
+    const edited = editorFixture(method!, path, body, workflows, automations, automationRuns, runs);
+    if (edited) return reply(...edited);
+    const people = workflowFixture(method!, path, url.searchParams, body, [
+      ...runs.values(),
+    ] as Parameters<typeof workflowFixture>[4]);
+    if (people) return reply(...people);
     if (path === 'workflows' && method === 'POST') {
       if (production) return reply({ message: 'Production is read-only' }, 403);
       const definition = workflowSchema.parse(body),
@@ -1246,7 +1226,6 @@ const server = createServer(async (req, res) => {
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
         payload: body.payload,
-        engine: { fixture: true },
       });
       return reply({ ids: [id], transactionId, status: 'queued', recipients: 1 }, 201);
     }
@@ -1852,6 +1831,9 @@ const server = createServer(async (req, res) => {
           contact_id: body.contact_id,
           email: 'test@example.test',
           revision: a.revision,
+          definition,
+          error: null,
+          created_at: new Date().toISOString(),
           current_step: step.id,
           status: 'waiting',
           next_step_at: new Date(Date.now() + 60000).toISOString(),

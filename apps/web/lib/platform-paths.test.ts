@@ -9,6 +9,12 @@ it('maps the monitoring sections to the Rust API', () => {
     '/broadcasts/abc/statistics',
   );
   expect(platformPath(['platform', 'domains', 'a b'])).toBe('/domains/a%20b');
+  expect(platformPath(['platform', 'workflows', 'welcome', 'runs', 'abc', 'retry'])).toBe(
+    '/workflows/welcome/runs/abc/retry',
+  );
+  expect(platformPath(['platform', 'automations', 'abc', 'simulate'])).toBe(
+    '/automations/abc/simulate',
+  );
 });
 it('keeps service endpoints and unknown sections out of the dashboard', () => {
   for (const path of [

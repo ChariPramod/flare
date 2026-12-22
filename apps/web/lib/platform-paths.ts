@@ -1,16 +1,20 @@
 const sections = new Set([
   'activity',
   'alerts',
+  'automations',
   'broadcasts',
   'domains',
   'emails',
   'health',
+  'inbox',
   'logs',
   'metrics',
   'settings',
+  'subscribers',
   'test-inbox',
   'usage',
   'webhooks',
+  'workflows',
 ]);
 const servicePaths = new Set(['health', 'metrics']);
 

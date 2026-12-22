@@ -19,7 +19,6 @@ const { jar, values } = vi.hoisted(() => {
 });
 vi.mock('next/headers', () => ({ cookies: async () => jar }));
 import { GET as api } from '../app/api/[...path]/route';
-import { POST as inbox } from '../app/novu/[...path]/route';
 
 const secret = `fdp_${Buffer.alloc(32, 7).toString('base64')}`;
 const origin = 'https://dashboard.example.test';
@@ -197,38 +196,6 @@ it('rejects UTF-8 payloads above the Vercel byte limit even when the character c
   expect(response.status).toBe(413);
   expect(fetcher).not.toHaveBeenCalled();
 });
-it('preserves self-host Inbox bootstrap authorization and redirect rejection through the central helper', async () => {
-  vi.stubEnv('VERCEL', '');
-  vi.stubEnv('NOVU_API_URL', 'http://novu-api:3000');
-  fetcher.mockResolvedValueOnce(
-    Response.json({ subscriberHash: 'expected-hash', applicationIdentifier: 'app-id' }),
-  );
-  const body = JSON.stringify({
-    subscriber: { subscriberId: 'customer?x=1' },
-    subscriberHash: 'expected-hash',
-    applicationIdentifier: 'app-id',
-  });
-  const req = request('v1/inbox/session', 'POST', body, {
-    cookie: `flare_session=session-cookie; flare_org=${org}; flare_environment=${environment}`,
-  });
-  const response = await inbox(req, context('v1/inbox/session'));
-  expect(response.status).toBe(200);
-  expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(String(fetcher.mock.calls[0]![0])).toBe(
-    'https://api.example.test/v1/subscribers/customer%3Fx%3D1/inbox-token',
-  );
-  expect(fetcher.mock.calls[0]![1]).toMatchObject({
-    headers: {
-      Authorization: 'Bearer session-cookie',
-      'x-org-id': org,
-      'x-environment-id': environment,
-      'x-forwarded-for': '198.51.100.2',
-    },
-    redirect: 'error',
-  });
-  expect(fetcher.mock.calls[1]![1]!.redirect).toBe('error');
-});
-
 it.each(['session', 'emails'])(
   'retains valid cookies after a forwarding proof rejection on %s',
   async (path) => {

@@ -91,6 +91,7 @@ test('sign in, create and edit a workflow, trigger it, and inspect activity', as
     .getByRole('button', { name: /^Email / })
     .click();
   await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^All settings as JSON/ }).click();
   const editor = page.getByRole('textbox', { name: 'Editor content', exact: true });
   await editor.focus();
   await page.keyboard.press('ControlOrMeta+A');
@@ -107,76 +108,77 @@ test('sign in, create and edit a workflow, trigger it, and inspect activity', as
   await expect(page.getByText('Revision 2')).toBeVisible();
   await page.screenshot({ path: 'test-results/workflow-canvas.png', fullPage: true });
   await page.getByRole('button', { name: 'Test workflow' }).click();
+  await page.getByRole('radio', { name: /^Send a test/ }).click();
   await page.getByRole('button', { name: 'Run test' }).click();
   await expect(page.getByRole('heading', { name: 'Trigger accepted' })).toBeVisible();
-  await page.getByRole('link', { name: 'accepted · 1 attempts' }).click();
-  await expect(page.getByRole('heading', { name: 'Run timeline' })).toBeVisible();
-  await expect(page.getByText('accepted', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'See this trigger in Activity' }).click();
+  await expect(page.getByRole('heading', { name: 'What happened' })).toBeVisible();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Accepted');
   expect(redundantSwitches).toBe(0);
   expect(errors).toEqual([]);
 });
-test('activity retains saved state during engine outages and cancels a fanout parent', async ({
+test('activity keeps the saved trigger while its runs do not load, and cancels a fanout parent', async ({
   page,
   request,
 }) => {
   const fixture = await (await request.post(`${fixtureUrl}/fixtures/activity`)).json();
   await login(page);
   await page.goto(`/activity/${fixture.accepted}`);
-  await expect(page.getByRole('heading', { name: 'Run timeline' })).toBeVisible();
-  await expect(page.getByText('accepted', { exact: true })).toBeVisible();
-  await expect(
-    page.getByText('Engine details are temporarily unavailable.', { exact: false }),
-  ).toBeVisible();
-  await expect(page.locator('pre')).toContainText('Saved payload survives engine outage');
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Accepted');
+  await expect(page.getByText('The runs could not be loaded')).toBeVisible();
+  await expect(page.getByText('The runs are not available right now.')).toBeVisible();
+  await expect(page.locator('pre')).toContainText('Saved payload survives an outage');
   await expect(page.getByRole('button', { name: /^Cancel (run|trigger)$/ })).toHaveCount(0);
   await page.goto(`/activity/${fixture.queued}`);
-  await expect(page.getByText('Cancels all runs from this trigger.')).toBeVisible();
+  await expect(page.getByText('It has not started yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel trigger', exact: true }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('This cancels all runs from this trigger');
+  await expect(dialog).toContainText('Messages already sent cannot be taken back.');
   const canceled = page.waitForRequest(
     (req) =>
       req.method() === 'DELETE' && new URL(req.url()).pathname.startsWith('/api/events/trigger/'),
   );
-  await page.getByRole('button', { name: 'Cancel trigger', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Cancel trigger', exact: true }).click();
   expect(new URL((await canceled).url()).pathname).toBe(`/api/events/trigger/${fixture.parent}`);
-  await expect(page.getByText('canceled', { exact: true })).toBeVisible();
-  await expect(page.getByText('Engine cancellation: pending', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Cancelled');
+  await expect(page.getByText('The cancellation is on its way')).toBeVisible();
   await expect(page.locator('pre')).toContainText('Queued child payload');
   await expect(page.getByRole('button', { name: 'Cancel trigger', exact: true })).toHaveCount(0);
 });
-test('native delayed progress offers parent cancellation while completed and missing evidence do not', async ({
+test('a waiting run can be cancelled while completed, failed and missing runs cannot', async ({
   page,
   request,
 }) => {
   const fixture = await (await request.post(`${fixtureUrl}/fixtures/activity`)).json();
   await login(page);
   for (const [id, label] of [
-    [fixture.completed, 'Notification: completed'],
-    [fixture.missing, 'No native notifications were found.'],
-    [fixture.partial, 'Only part of the native progress is available.'],
+    [fixture.completed, 'Sent: Email.'],
+    [fixture.failed, 'Sent: Email. Not sent: In-app and SMS.'],
+    [fixture.missing, 'There is no run to show'],
   ]) {
     await page.goto(`/activity/${id}`);
-    await expect(page.getByText(label, { exact: false })).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Request cancellation', exact: true }),
-    ).toHaveCount(0);
-    await expect(page.getByText('accepted', { exact: true })).toBeVisible();
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+    await expect(page.locator('[data-slot="page-status"]')).toHaveText('Accepted');
+    await expect(page.getByRole('button', { name: 'Cancel trigger', exact: true })).toHaveCount(0);
   }
   await page.goto(`/activity/${fixture.delayed}`);
-  await expect(page.getByRole('heading', { name: 'Native job progress' })).toBeVisible();
-  await expect(page.getByText('delay: delayed', { exact: true })).toBeVisible();
-  await expect(
-    page.getByText('messages already sent cannot be recalled.', { exact: false }),
-  ).toBeVisible();
+  const steps = page.getByRole('region', { name: 'What happened', exact: true });
+  await expect(steps).toContainText('Wait two days');
+  await expect(steps).toContainText('Last call');
+  await page.getByRole('button', { name: 'Cancel trigger', exact: true }).click();
   const canceled = page.waitForRequest(
     (req) =>
       req.method() === 'DELETE' &&
       new URL(req.url()).pathname === `/api/events/trigger/${fixture.parent}`,
   );
-  await page.getByRole('button', { name: 'Request cancellation', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Cancel trigger', exact: true })
+    .click();
   await canceled;
-  await expect(page.getByText('Engine cancellation: pending', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Request cancellation', exact: true })).toHaveCount(
-    0,
-  );
+  await expect(page.getByText('The cancellation is on its way')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cancel trigger', exact: true })).toHaveCount(0);
 });
 test('domain DNS records, verification contract, email submission and raw source', async ({
   page,
@@ -214,21 +216,13 @@ test('production guard, origin validation, tenant switch denial, responsive shel
     page.getByRole('heading', { name: 'Workflows', exact: true, level: 1 }),
   ).toBeVisible();
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Production' });
-  await expect(page.getByRole('button', { name: 'Create workflow', exact: true })).toBeDisabled();
+  await expect(page.getByText('Workflows are read-only here.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create workflow', exact: true })).toHaveCount(0);
   const forbidden = await page.request.post('/api/emails', {
     headers: { Origin: 'https://untrusted.example' },
     data: {},
   });
   expect(forbidden.status()).toBe(403);
-  expect((await page.request.get('/novu/v1/workflows')).status()).toBe(404);
-  expect(
-    (
-      await page.request.post('/novu/v1/inbox/session', {
-        headers: { Origin: webUrl },
-        data: { applicationIdentifier: 'test', subscriber: { subscriberId: 'demo' } },
-      })
-    ).status(),
-  ).toBe(401);
   const wrongTenant = await page.request.post('/api/session/switch', {
     headers: { Origin: webUrl },
     data: {
@@ -405,27 +399,43 @@ test('automation sequence editor, test event, wait timeline and cancellation', a
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await login(page);
+  const contact = await page.request.post('/api/contacts', {
+    headers: { Origin: webUrl },
+    data: { email: 'test@example.test' },
+  });
+  expect(contact.ok()).toBe(true);
   await openPage(page, 'Campaigns', 'Automations');
   await page.getByRole('button', { name: 'Create automation', exact: true }).click();
   await page.getByLabel('Automation name', { exact: true }).fill('Welcome sequence');
   await page.getByLabel('Automation identifier', { exact: true }).fill('welcome-sequence');
-  await page.getByRole('button', { name: 'Create sequence', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Create automation', exact: true })
+    .click();
   await expect(page.getByRole('heading', { name: 'Welcome sequence' })).toBeVisible();
+  await page.getByRole('button', { name: /^Starts when a contact has/ }).click();
   await page.getByLabel('Trigger event', { exact: true }).fill('signed_up');
-  await page.getByLabel('Wait seconds', { exact: true }).fill('120');
-  await page.getByRole('checkbox', { name: 'Enable for new events' }).check();
-  await page.getByRole('button', { name: 'Save sequence', exact: true }).click();
-  await expect(page.getByText(/Revision 2 · running sequences/)).toBeVisible();
+  await page.locator('[data-step]:not([data-step="trigger:event"])').click();
+  await page.getByRole('combobox', { name: 'Unit of time' }).click();
+  await page.getByRole('option', { name: 'seconds', exact: true }).click();
+  await page.getByLabel('How long', { exact: true }).fill('120');
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Save and turn on', exact: true }).click();
+  await expect(page.getByText('Revision 2', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Active');
   await page.screenshot({ path: 'test-results/automation-editor.png', fullPage: true });
-  await page.getByRole('button', { name: 'Send test event', exact: true }).click();
-  await page.getByLabel('Contact ID', { exact: true }).fill('00000000-0000-4000-8000-000000000077');
+  await page.getByRole('button', { name: 'Test', exact: true }).click();
+  await page.getByRole('radio', { name: /^Send test event/ }).click();
   await page.getByRole('button', { name: 'Submit event', exact: true }).click();
-  await page.getByRole('link', { name: 'test@example.test', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Automation run', exact: true })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'waiting', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel run', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('canceled');
+  await page.getByRole('button', { name: 'Open the run', exact: true }).click();
+  const run = page.getByRole('dialog', { name: 'Automation run', exact: true });
+  await expect(run.getByText('Waiting', { exact: true })).toBeVisible();
+  await run.getByRole('button', { name: 'Cancel run', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Cancel the run', exact: true })
+    .click();
+  await expect(run.getByText('Cancelled', { exact: true })).toBeVisible();
   await page.goto('/workflows');
   await page.getByRole('button', { name: 'Publish changes', exact: true }).click();
   await page
@@ -547,7 +557,7 @@ test('inspects a failed operation and redrives it through the API', async ({ pag
   await openPage(page, 'Monitoring', 'Dead letters');
   await expect(page.getByRole('heading', { name: 'Dead letters', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'workflow · 00000000' }).click();
-  await expect(page.getByRole('dialog').getByText('Novu is not configured')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('The provider is not configured')).toBeVisible();
   await page.screenshot({ path: 'test-results/dead-letter-recovery.png', fullPage: true });
   await page.getByRole('button', { name: 'Redrive operation', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeHidden();

@@ -261,7 +261,9 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
     afterNavigation.current = next;
     setNavigationOpen(false);
   };
-  const editing = Boolean(id && section === 'workflows');
+  const editing = Boolean(
+    id && (section === 'workflows' || (section === 'automations' && !id.startsWith('runs/'))),
+  );
   return (
     <div
       className={`${styles.shell} ${editing ? styles.editorShell : ''}`}

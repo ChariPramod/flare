@@ -199,12 +199,16 @@ test('populated tables and the workflow content editor remain usable across scre
     await expect(
       page.getByRole('heading', { name: 'Customer welcome · Email and Inbox', exact: true }),
     ).toBeVisible();
+    if (width < 900) await page.getByRole('button', { name: /^Step 1.*personal welcome/ }).click();
     await page.getByRole('tab', { name: 'Content', exact: true }).click();
+    await page.getByRole('button', { name: /^All settings as JSON/ }).click();
     const editor = page.getByRole('textbox', { name: 'Editor content', exact: true });
     await expect(editor).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeVisible();
     await expectNoPageOverflow(page);
     await page.screenshot({ path: testInfo.outputPath(`workflow-${width}.png`), fullPage: true });
+    if (width < 900) await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeVisible();
+    await expectNoPageOverflow(page);
     if (width === 1440) {
       const theme = page.getByRole('button', { name: 'Toggle color theme', exact: true });
       await theme.click();

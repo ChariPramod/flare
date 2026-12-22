@@ -66,6 +66,11 @@ async function template(page: Page, identifier: string) {
   expect(response.ok()).toBe(true);
   return (await response.json()) as { id: string };
 }
+async function openStepJson(page: Page) {
+  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  const section = page.getByRole('button', { name: /^All settings as JSON/ });
+  if ((await section.getAttribute('aria-expanded')) === 'false') await section.click();
+}
 async function replaceMonaco(page: Page, text: string) {
   const editor = page.getByRole('textbox', { name: 'Editor content', exact: true });
   await editor.focus();
@@ -223,22 +228,25 @@ test('workflow raw JSON survives tabs, steps and history and still prevents savi
   await login(page);
   await workflow(page);
   await page.goto('/workflows/draft-workflow');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"unfinished":');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
   await page.getByRole('tab', { name: 'Configure', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('Saved Inbox');
-  await page.getByRole('button', { name: /STEP 1.*Welcome email/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 1.*Welcome email/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('unfinished');
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Back to workflows', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Breadcrumb' })
+    .getByRole('link', { name: 'Workflows', exact: true })
+    .click();
   await expect(page).toHaveURL(/\/workflows$/);
   await page.goBack();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('unfinished');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
   await replaceMonaco(page, '{"subject":"New subject","body":"<p>Valid draft</p>"}');
@@ -430,19 +438,22 @@ test('duplicate step identifiers cannot overwrite another step’s invalid JSON 
   await login(page);
   await workflow(page);
   await page.goto('/workflows/draft-workflow');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"firstDraft":');
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"secondDraft":');
-  await page.getByRole('button', { name: /STEP 1.*Welcome email/ }).click();
+  await page.getByRole('button', { name: /^Step 1.*Welcome email/ }).click();
+  await page.getByRole('tab', { name: 'Configure', exact: true }).click();
   await page.getByLabel('Step identifier', { exact: true }).fill('inbox');
   await expect(page.getByLabel('Step identifier', { exact: true })).toHaveValue('welcome');
-  await expect(page.locator('.error-box[role="alert"]')).toContainText('unique identifier');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await expect(
+    page.getByText('Each step needs a unique identifier. Your draft was kept.', { exact: true }),
+  ).toBeVisible();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('firstDraft');
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('secondDraft');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
 });
@@ -451,17 +462,17 @@ test('clearing and retyping a step identifier preserves its unfinished JSON', as
   await login(page);
   await workflow(page);
   await page.goto('/workflows/draft-workflow');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"renamedDraft":');
   await page.getByRole('tab', { name: 'Configure', exact: true }).click();
   await page.getByLabel('Step identifier', { exact: true }).fill('');
   await expect(page.getByLabel('Step identifier', { exact: true })).toHaveValue('');
   await page.getByLabel('Step identifier', { exact: true }).fill('renamed-step');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('renamedDraft');
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('button', { name: /STEP 1.*Welcome email/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await page.getByRole('button', { name: /^Step 1.*Welcome email/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('renamedDraft');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
 });

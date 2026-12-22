@@ -1,7 +1,6 @@
 'use client';
 import { useState, type FormEvent } from 'react';
 import { useAction, useApi } from '../lib/api';
-import { StatusPill } from './ds/badge';
 import { Button } from './ds/button';
 import {
   Dialog,
@@ -17,7 +16,7 @@ import { KeyValue, KeyValueList } from './ds/key-value-list';
 import { PageHeader } from './ds/page-header';
 import { PageBody, SectionCard } from './ds/page-layout';
 import { SkeletonCard, SkeletonSwap } from './ds/skeleton';
-import { Field, Input, PasswordInput } from './ds/text-field';
+import { Field, Input } from './ds/text-field';
 import { message, ProblemBanner, ReadOnly } from './sending-parts';
 import { focusFirstField } from './first-field';
 import styles from './settings.module.css';
@@ -25,8 +24,6 @@ import styles from './settings.module.css';
 type Environment = {
   id: string;
   name: string;
-  novu_configured: boolean;
-  novu_application_id: string | null;
   bridge_url: string | null;
 };
 
@@ -47,7 +44,7 @@ export function EnvironmentSettings({
         title={bridgeOnly ? 'Bridge' : 'Environments'}
         description={
           bridgeOnly
-            ? 'Connect externally managed workflow code to your environment.'
+            ? 'Where workflow code you host yourself answers.'
             : 'Keep development and production isolated. Publish only when you’re ready.'
         }
       />
@@ -100,11 +97,6 @@ export function EnvironmentSettings({
                 role="region"
                 aria-label={environment.name}
                 title={environment.name}
-                action={
-                  <StatusPill tone={environment.novu_configured ? 'sage' : 'amber'}>
-                    {environment.novu_configured ? 'Engine configured' : 'Setup required'}
-                  </StatusPill>
-                }
               >
                 <div className={styles.stack}>
                   <KeyValueList>
@@ -112,18 +104,11 @@ export function EnvironmentSettings({
                       {environment.id}
                     </KeyValue>
                     <KeyValue
-                      label="Application ID"
-                      mono={Boolean(environment.novu_application_id)}
-                      copy={environment.novu_application_id ?? undefined}
-                    >
-                      {environment.novu_application_id ?? 'Not configured'}
-                    </KeyValue>
-                    <KeyValue
                       label="Bridge URL"
                       mono={Boolean(environment.bridge_url)}
                       copy={environment.bridge_url ?? undefined}
                     >
-                      {environment.bridge_url ?? 'Not configured'}
+                      {environment.bridge_url ?? 'None'}
                     </KeyValue>
                   </KeyValueList>
                   {canManage && (
@@ -158,66 +143,27 @@ function Configure({ environment, onDone }: { environment: Environment; onDone: 
   const save = useAction(`environments/${environment.id}`, 'PATCH', false, {
     successMessage: `${environment.name} configured`,
   });
-  const saved = {
-    key: '',
-    secret: '',
-    application: environment.novu_application_id ?? '',
-    bridge: environment.bridge_url ?? '',
-  };
-  const [draft, setDraft] = useState(saved);
-  const set = (part: Partial<typeof saved>) => setDraft((now) => ({ ...now, ...part }));
-  const body = {
-    ...(draft.secret && { novu_webhook_secret: draft.secret }),
-    ...(draft.key && { novu_api_key: draft.key }),
-    ...(draft.application && { novu_application_id: draft.application }),
-    ...(draft.bridge !== saved.bridge && { bridge_url: draft.bridge || null }),
-  };
+  const saved = environment.bridge_url ?? '';
+  const [bridge, setBridge] = useState(saved);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    save.mutate(body, { onSuccess: onDone });
+    if (bridge.trim() === saved) return onDone();
+    save.mutate({ bridge_url: bridge.trim() || null }, { onSuccess: onDone });
   };
   return (
     <form noValidate className={styles.dialogForm} onSubmit={submit}>
       <DialogHeader
         title={`Configure ${environment.name}`}
-        description="Keys are encrypted and never shown again. Leave a key empty to keep the saved one."
+        description="Workflows you make in Flare run inside Flare and need no bridge."
         closeDisabled={save.isPending}
       />
       <DialogBody>
         <div className={styles.fields}>
-          <Field label="Novu API key">
-            <PasswordInput
-              autoComplete="off"
-              value={draft.key}
-              placeholder={environment.novu_configured ? 'Saved' : 'Paste the environment’s key'}
-              onChange={(event) => set({ key: event.target.value })}
-            />
-          </Field>
-          <Field
-            label="Novu webhook signing secret"
-            optional
-            help="Lets Flare check that callbacks really come from the engine."
-          >
-            <PasswordInput
-              autoComplete="new-password"
-              value={draft.secret}
-              placeholder="whsec_…"
-              onChange={(event) => set({ secret: event.target.value })}
-            />
-          </Field>
-          <Field label="Novu application identifier">
-            <Input
-              mono
-              autoComplete="off"
-              value={draft.application}
-              onChange={(event) => set({ application: event.target.value })}
-            />
-          </Field>
           <Field
             label="Bridge URL"
             optional
             help={
-              saved.bridge && !draft.bridge
+              saved && !bridge
                 ? 'Saving disconnects the bridge: workflows it runs stop getting their content.'
                 : 'Where your own workflow code answers.'
             }
@@ -226,9 +172,9 @@ function Configure({ environment, onDone }: { environment: Environment; onDone: 
               mono
               type="url"
               autoComplete="off"
-              value={draft.bridge}
-              placeholder="https://bridge.example.com/api/novu"
-              onChange={(event) => set({ bridge: event.target.value })}
+              value={bridge}
+              placeholder="https://workflows.example.com/api/flare"
+              onChange={(event) => setBridge(event.target.value)}
             />
           </Field>
           <ProblemBanner title="The configuration was not saved" error={save.error} />

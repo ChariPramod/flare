@@ -271,7 +271,7 @@ export function MetricsPage() {
                 skeletonRows={4}
                 empty={{
                   title: 'No engine events in these days',
-                  text: 'They need a Novu callback signing secret in Integrations.',
+                  text: 'They show up once a workflow has run.',
                 }}
                 columns={[
                   { id: 'type', header: 'Event', cell: ({ type }) => type },
