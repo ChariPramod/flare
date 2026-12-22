@@ -1,5 +1,15 @@
-import { Coming } from '../specimen';
+import { DisplayCards } from './display-cards';
+import { DisplayInUse } from './display-in-use';
+import { DisplayLists } from './display-lists';
+import { DisplayMarks } from './display-marks';
 
 export default function Display() {
-  return <Coming>Coming: badge, avatar, card, shortcut key and announcement card.</Coming>;
+  return (
+    <>
+      <DisplayInUse />
+      <DisplayMarks />
+      <DisplayCards />
+      <DisplayLists />
+    </>
+  );
 }
