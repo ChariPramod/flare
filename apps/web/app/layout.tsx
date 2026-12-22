@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import localFont from 'next/font/local';
 import './globals.css';
+import { MotionProvider } from '../components/ds/motion';
 import { Providers } from '../components/providers';
 const sans = localFont({
   src: './fonts/geist-variable.woff2',
@@ -31,7 +32,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script src="/theme.js" />
       </head>
       <body>
-        <Providers>{children}</Providers>
+        <MotionProvider>
+          <Providers>{children}</Providers>
+        </MotionProvider>
       </body>
     </html>
   );

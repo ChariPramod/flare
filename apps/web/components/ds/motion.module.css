@@ -1,0 +1,122 @@
+.highlight {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.number {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.count {
+  display: inline-block;
+}
+.change {
+  --shift: 0.6em;
+  position: relative;
+  display: inline-block;
+}
+.change > span {
+  display: inline-block;
+}
+.change > .changeIn {
+  animation: change-in var(--duration-3) var(--ease-out) backwards;
+}
+.change > .changeOut {
+  position: absolute;
+  top: 0;
+  right: 0;
+  animation: change-out var(--duration-3) var(--ease-out) both;
+}
+@keyframes change-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--shift));
+  }
+}
+@keyframes change-out {
+  to {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--shift)));
+  }
+}
+.swap {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.swap > span {
+  display: grid;
+  grid-area: 1 / 1;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.8);
+  filter: blur(2px);
+  transition:
+    opacity var(--duration-2) var(--ease-out),
+    transform var(--duration-2) var(--ease-out),
+    filter var(--duration-2) var(--ease-out);
+}
+.swap > span[data-shown] {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+.magnetic {
+  display: inline-flex;
+}
+.magnetic :global([data-magnetic-label]) {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+.stagger > * {
+  --rise: 4px;
+  --stagger-index: 7;
+  animation: rise var(--duration-3) var(--ease-out) backwards;
+  animation-delay: calc(var(--stagger-index) * var(--stagger-gap) * var(--motion-scale));
+}
+.stagger > :nth-child(1) {
+  --stagger-index: 0;
+}
+.stagger > :nth-child(2) {
+  --stagger-index: 1;
+}
+.stagger > :nth-child(3) {
+  --stagger-index: 2;
+}
+.stagger > :nth-child(4) {
+  --stagger-index: 3;
+}
+.stagger > :nth-child(5) {
+  --stagger-index: 4;
+}
+.stagger > :nth-child(6) {
+  --stagger-index: 5;
+}
+.stagger > :nth-child(7) {
+  --stagger-index: 6;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .change {
+    --shift: 0em;
+  }
+  .stagger > * {
+    --rise: 0px;
+  }
+  .swap > span,
+  .swap > span[data-shown] {
+    transform: none;
+    filter: none;
+  }
+}
