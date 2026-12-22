@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Breaking:** Flare's backend is now one Rust program, `flare-server`. The TypeScript API, worker and SMTP relay, Novu, MongoDB and Redis are removed. PostgreSQL is the only database and also the queue. Postal is optional and off by default. SMTP with an API key moved from port 2525 to 2587; port 2525 now receives mail from the internet. A missing template variable now fails the workflow step. Follow [the upgrade steps](docs/operations/deployment.md#upgrade-from-the-typescript-version).
+- `FLARE_REGION` says where an installation is. New domains show that place, and a request for another region is refused with 422. Without it nothing changes for the API. The dashboard no longer offers regions that made no difference to where mail was sent from.
+- The code samples in the dashboard run as they are pasted: plain `fetch`, cURL and Python against `/emails`, with the command to run them, instead of a package that is not published. A test runs them. They no longer share one idempotency key, which made the first send of a second teammate fail.
+- A logged `/v1` request no longer shows a query that nobody sent.
 - `GET /v1/environments` and the Environments page say how each environment delivers, and how many verified domains and active API keys it has. The page to connect a Novu Bridge is gone.
 - Workflows, automations, people, the in-app inbox viewer and all other pages of the dashboard use the design system. The old components and their styles are removed.
 - New pages: an image library, team inboxes with replies, labels, teammates and an assistant, the people your workflows reach, and workflow topics with their members. The staff console gains a lookup for API keys, the clients a mail route serves before you disable it, and platform health.

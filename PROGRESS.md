@@ -2,7 +2,13 @@
 
 Updated: 2026-12-22, America/Chicago.
 
-## Current work — one Rust backend
+## Current work — a true location and samples that run
+
+- Branch **`claude/true-region`**, stacked on `claude/rust-only`. Corrections only, no new feature. An installation can say where it is with `FLARE_REGION`, and the first samples a developer sees run as they are pasted.
+- Two first-time walks through the dashboard on a local installation found the broken samples: the Node one needed a package that is not published, and both used the same idempotency key.
+- **Local verification:** tests of the three changed crates, clippy and fmt; the dashboard unit tests, lint, types and docs checks; and the browser tests of the changed pages.
+
+## Previous work — one Rust backend
 
 - Branch **`claude/rust-only`**, stacked on `claude/workflow-pages`. The TypeScript API, worker and SMTP relay, their four packages, the Node command line and MCP server, Novu, MongoDB and Redis are gone. `flare-server` is the whole backend and PostgreSQL its only database. See [the decision](docs/architecture/adr/0002-one-rust-backend.md).
 - TypeScript stays for the dashboard, the SDK and the email components. The migrations moved to `migrations/`, unchanged.
@@ -11,7 +17,7 @@ Updated: 2026-12-22, America/Chicago.
 - **Local verification:** 1,043 Rust tests, clippy and fmt pass on all 14 crates; 869 other unit tests and 284 browser tests pass, with 2 screenshot comparisons skipped outside Linux. A copy of a local installation was upgraded and 160 addresses were read on the old and the new server: no data was lost. Migrate, seed and a full demo work on an empty database.
 - **CI on the Docker images:** 11 acceptance steps, 10 live browser tests, and an encrypted backup with an isolated restore pass.
 - **Not verified:** an upgrade of a real production installation, real mailboxes, SES, SNS and Postal accounts, real DNS checks, a real single sign-on provider, and real SMS, push and chat providers.
-- **Next:** review and merge pull requests 7, 8, 9 and 10 in order, then 12 into the branch of 11, then 11. The pages in 11 need the Rust server that 12 makes the default.
+- **Next:** review and merge pull requests 7, 8, 9 and 10 in order, then `claude/true-region` into the branch of 12, then 12 into the branch of 11, then 11. The pages in 11 need the Rust server that 12 makes the default.
 
 ## Previous work — dashboard pages for the new backend
 
