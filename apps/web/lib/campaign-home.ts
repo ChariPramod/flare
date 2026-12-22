@@ -1,4 +1,4 @@
-import { campaignStatus, percent, type Counts } from './campaign-report';
+import { percent, type Counts } from './campaign-report';
 
 export type SendingPolicy = {
   state: 'pending_review' | 'approved' | 'suspended';
@@ -25,79 +25,11 @@ export type ContactSummary = {
   added_30d: number;
   unsubscribed_30d: number;
 };
-export type Step = {
-  id: string;
-  title: string;
-  help: string;
-  done: boolean;
-  href?: string;
-  action?: string;
-};
-
 const started = new Set(['sending', 'sent']);
 export const wasSent = (campaign: HomeCampaign) => started.has(campaign.status);
-const wentOut = (campaign: HomeCampaign) =>
-  wasSent(campaign) && campaignStatus(campaign).label !== 'Failed';
 const verified = (domain: HomeDomain) => domain.sending && domain.status === 'verified';
 const canCampaign = (policy: SendingPolicy) =>
   policy.state === 'approved' && policy.marketing_enabled;
-
-export function checklist(
-  policy: SendingPolicy,
-  domains: HomeDomain[],
-  contacts: ContactSummary,
-  campaigns: HomeCampaign[],
-): Step[] {
-  const pendingDomain = domains.find((domain) => domain.sending && !verified(domain));
-  return [
-    {
-      id: 'approval',
-      title: 'Get approved to send',
-      help: canCampaign(policy)
-        ? 'The platform team approved your workspace for campaigns.'
-        : policy.state === 'suspended'
-          ? 'Sending is paused. Contact the platform team to resume.'
-          : policy.state === 'approved'
-            ? 'You can send one-to-one email. Ask the platform team to approve campaigns too.'
-            : 'The platform team is reviewing your workspace. You can prepare everything else now.',
-      done: canCampaign(policy),
-    },
-    {
-      id: 'domain',
-      title: 'Verify your sending domain',
-      help: domains.some(verified)
-        ? 'Your emails can come from your own address.'
-        : pendingDomain
-          ? `Finish the setup of ${pendingDomain.name}: add its DNS records, then check them.`
-          : 'Add the domain your emails come from, such as yourcompany.com.',
-      done: domains.some(verified),
-      href: pendingDomain ? `/domains/${pendingDomain.id}` : '/domains',
-      action: pendingDomain ? 'Finish setup' : 'Add a domain',
-    },
-    {
-      id: 'contacts',
-      title: 'Add your contacts',
-      help: contacts.total
-        ? `${contacts.total.toLocaleString()} ${contacts.total === 1 ? 'contact' : 'contacts'} in your audience.`
-        : 'Import a spreadsheet or a CSV file, or add people one by one.',
-      done: contacts.total > 0,
-      href: '/audience/contacts?import=1',
-      action: 'Import contacts',
-    },
-    {
-      id: 'campaign',
-      title: 'Send your first campaign',
-      help: campaigns.some(wentOut)
-        ? 'Your first campaign is out.'
-        : campaigns.length
-          ? 'You have a draft. Open it, send yourself a test, then send it for real.'
-          : 'Write an email, choose who gets it, and send yourself a test first.',
-      done: campaigns.some(wentOut),
-      href: campaigns.length ? '/broadcasts' : '/broadcasts?create=1',
-      action: campaigns.length ? 'Open campaigns' : 'Create a campaign',
-    },
-  ];
-}
 
 export function suspensionReason(reason?: string | null) {
   if (reason === 'complaint_threshold') return 'Too many recipients reported mail as spam.';

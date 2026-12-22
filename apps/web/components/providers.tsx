@@ -2,23 +2,18 @@
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { AUTHENTICATION_REQUIRED } from '../lib/api';
+import { Toaster, toast } from './ds/toast';
 import { TooltipProvider } from './ds/tooltip';
 import { ThemeProvider } from './theme-provider';
 import { DraftProvider } from './drafts';
 export function Providers({ children }: { children: React.ReactNode }) {
-  const [notice, setNotice] = useState('');
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(''), 4000);
-    return () => clearTimeout(timer);
-  }, [notice]);
   const [client] = useState(
     () =>
       new QueryClient({
         mutationCache: new MutationCache({
           onSuccess: (_data, _variables, _context, mutation) => {
             const message = mutation.meta?.successMessage;
-            if (typeof message === 'string' && message) setNotice(message);
+            if (typeof message === 'string' && message) toast.success(message);
           },
         }),
         defaultOptions: { queries: { staleTime: 10000, refetchOnWindowFocus: false } },
@@ -40,16 +35,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ThemeProvider>
         <TooltipProvider>
           <DraftProvider>{children}</DraftProvider>
+          <Toaster />
         </TooltipProvider>
       </ThemeProvider>
-      {notice && (
-        <div className="toast" role="status">
-          ✓ {notice}
-          <button aria-label="Dismiss notification" onClick={() => setNotice('')}>
-            ×
-          </button>
-        </div>
-      )}
     </QueryClientProvider>
   );
 }

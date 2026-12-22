@@ -1,19 +1,23 @@
 'use client';
-import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useTheme } from './theme-provider';
-import { useDrafts } from './drafts';
-import { ArrowUpRight, ChevronRight, Menu as MenuIcon, Moon, Search, Sun, X } from 'lucide-react';
-import { api, useApi } from '../lib/api';
-import type { Session } from '../lib/api';
-import { Button, ErrorBox, Loading } from './ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowUpRight, Menu as MenuIcon, Moon, Search, Sun, X } from 'lucide-react';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, useApi, type Session } from '../lib/api';
+import { BrandMark } from './brand-mark';
 import { CommandPalette } from './command-palette';
+import { useDrafts } from './drafts';
 import { Avatar } from './ds/avatar';
-import { Button as DsButton, IconButton } from './ds/button';
+import { Banner } from './ds/banner';
+import { Breadcrumb } from './ds/breadcrumb';
+import { Button, IconButton } from './ds/button';
+import { useDelayed } from './ds/delayed';
 import { Drawer, DrawerClose, DrawerContent, DrawerTrigger } from './ds/drawer';
+import { EmptyState } from './ds/empty-state';
+import { IconSwap } from './ds/motion';
+import { Spinner } from './ds/spinner';
+import { Tooltip } from './ds/tooltip';
 import {
   landingPage,
   pageTitle,
@@ -23,66 +27,56 @@ import {
   type WorkspaceView,
 } from './navigation';
 import { PageTrailProvider, usePageTrail } from './page-trail';
+import { PublicationPanel } from './publication-panel';
+import { ShellSkeleton } from './shell-skeleton';
 import { AccountMenu } from './side-panel/account-menu';
 import { setCollapsed, useCollapsed } from './side-panel/collapsed';
 import { SidePanel } from './side-panel/side-panel';
-import navigationStyles from './command-palette.module.css';
+import { useTheme } from './theme-provider';
+import { WorkspaceSession } from './workspace-page';
 import styles from './dashboard.module.css';
-import {
-  Workflows,
-  Subscribers,
-  ActivityPage,
-  Domains,
-  Emails,
-  SettingsPages,
-  Topics,
-  Integrations,
-  Suppressions,
-} from './pages';
-import { DeadLettersPage } from './dead-letters-page';
-import { WebhooksPage, LogsPage, MetricsPage } from './operations-pages';
-import { AudiencePage, TemplatesPage, BroadcastsPage } from './audience-pages';
-import { PublicationPanel } from './publication-panel';
-import { LayoutsPage, TranslationsPage } from './content-pages';
-import { InboundPage } from './inbound-pages';
-import { AutomationsPage } from './automation-pages';
-import { WorkflowEditor } from './workflow-editor';
-import { OverviewPage } from './overview-page';
-import { HomePage } from './home-page';
-import { MonitoringPage } from './monitoring-page';
-import { TestInboxPage } from './test-inbox-page';
-import { AlertsPage } from './alerts-page';
-export function Dashboard(props: { section?: string; id?: string }) {
+
+const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export function Dashboard({ children }: { children: ReactNode }) {
   const [signedOut, setSignedOut] = useState(false);
-  if (signedOut) return <Loading />;
+  const collapsed = useCollapsed();
+  if (signedOut) return <ShellSkeleton collapsed={collapsed} visible={false} />;
   return (
     <PageTrailProvider>
-      <Shell {...props} setSignedOut={setSignedOut} />
+      <Shell onSignedOut={() => setSignedOut(true)}>{children}</Shell>
     </PageTrailProvider>
   );
 }
-function Shell({
-  section,
-  id,
-  setSignedOut,
-}: {
-  section?: string;
-  id?: string;
-  setSignedOut: (value: boolean) => void;
-}) {
+
+function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: ReactNode }) {
+  const { section, id: rest } = useParams<{ section?: string; id?: string[] }>();
+  const path = usePathname();
+  const address = `${path}?${useSearchParams()}`;
+  const id = rest?.join('/');
   const session = useApi<Session>('session');
   const operator = useApi<unknown>('operator/session');
   const [chosenView, setChosenView] = useState<WorkspaceView>();
   const view = chosenView ?? (session.data ? savedView(session.data.user.id) : 'campaigns');
-  const router = useRouter(),
-    client = useQueryClient(),
-    creating = useSearchParams().get('create');
-  const [search, setSearch] = useState(false),
-    [publishing, setPublishing] = useState(false),
-    [shortcut, setShortcut] = useState('Ctrl K'),
-    [navigationOpen, setNavigationOpen] = useState(false),
-    [switching, setSwitching] = useState(false),
-    [error, setError] = useState<unknown>();
+  const router = useRouter();
+  const client = useQueryClient();
+  const [search, setSearch] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [shortcut, setShortcut] = useState('Ctrl+K');
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const [seen, setSeen] = useState({ address, path, moved: false });
+  if (seen.address !== address) {
+    const moved = seen.path !== path;
+    setSeen({ address, path, moved: seen.moved || moved });
+    setNavigationOpen(false);
+    if (moved) {
+      setError(undefined);
+      setSearch(false);
+      setPublishing(false);
+    }
+  }
   const collapsed = useCollapsed();
   const { theme, toggleTheme } = useTheme();
   const trail = usePageTrail();
@@ -91,22 +85,21 @@ function Shell({
   const mainAction = useRef<HTMLAnchorElement>(null);
   const navigationTrigger = useRef<HTMLButtonElement>(null);
   const afterNavigation = useRef<() => void>(undefined);
-  const publicationReturnTarget = useRef<HTMLElement | null>(null);
-  const searchReturnTarget = useRef<HTMLElement | null>(null);
   const sessionRejected = Boolean(
     session.error && 'status' in session.error && session.error.status === 401,
   );
+  const failed = !session.data && !session.isPending && !sessionRejected;
+  const waiting = !failed && (!session.data || sessionRejected || !section);
+  const waitingShown = useDelayed(waiting);
+  const switchingShown = useDelayed(switching);
   useEffect(() => {
-    setShortcut(/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K');
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut('⌘K');
   }, []);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !event.repeat) {
-        // Keep another dialog's draft and focus scope intact.
         if (!search && document.querySelector('[role="dialog"]')) return;
         event.preventDefault();
-        if (!search && document.activeElement instanceof HTMLElement)
-          searchReturnTarget.current = document.activeElement;
         setSearch((value) => !value);
       }
     };
@@ -118,9 +111,9 @@ function Shell({
       clearAll();
       client.clear();
       router.replace('/login?reason=session-expired');
-      setSignedOut(true);
+      onSignedOut();
     }
-  }, [sessionRejected, client, router, clearAll, setSignedOut]);
+  }, [sessionRejected, client, router, clearAll, onSignedOut]);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if (
@@ -148,22 +141,49 @@ function Shell({
   useEffect(() => {
     if (landing) router.replace(landing);
   }, [landing, router]);
-  if (session.isPending || sessionRejected) return <Loading />;
-  if (!session.data)
+  if (failed)
     return (
-      <main className="page">
-        <ErrorBox error={session.error} />
-        <Link href="/login">Return to sign in</Link>
+      <main className={styles.failure}>
+        <EmptyState
+          kind="failure"
+          title="We could not open your workspace"
+          headingLevel={2}
+          action={
+            <Button
+              variant="primary"
+              loading={session.isFetching}
+              onClick={() => void session.refetch()}
+            >
+              Try again
+            </Button>
+          }
+          secondary={
+            <Button variant="ghost" href="/login">
+              Return to sign in
+            </Button>
+          }
+        >
+          {words(session.error)}
+        </EmptyState>
+        {children}
       </main>
     );
-  if (!section) return <Loading />;
-  const developer = view === 'developer';
-  const data = session.data,
-    organization = data.organizations.find((v) => v.id === data.principal.orgId),
-    environment = organization?.environments.find((v) => v.id === data.principal.environmentId);
+  if (!session.data || !section || waiting || waitingShown)
+    return (
+      <ShellSkeleton collapsed={collapsed} visible={waitingShown}>
+        {children}
+      </ShellSkeleton>
+    );
+  const data = session.data;
+  const organization = data.organizations.find((value) => value.id === data.principal.orgId);
+  const environment = organization?.environments.find(
+    (value) => value.id === data.principal.environmentId,
+  );
   const writable = data.principal.role !== 'viewer';
   const canPublish =
-    developer && ['owner', 'admin'].includes(data.principal.role) && !data.principal.production;
+    view === 'developer' &&
+    ['owner', 'admin'].includes(data.principal.role) &&
+    !data.principal.production;
   const change = async (orgId: string, environmentId: string) => {
     if (
       switchingRef.current ||
@@ -176,12 +196,14 @@ function Shell({
     setError(undefined);
     try {
       await api('session/switch', 'POST', { orgId, environmentId });
+      const next = await api<Session>('session').catch(() => undefined);
       clearAll();
       client.clear();
+      if (next) client.setQueryData(['api', 'session'], next);
       router.push(`/${section}`);
       router.refresh();
-    } catch (e) {
-      setError(e);
+    } catch (problem) {
+      setError(problem);
     } finally {
       switchingRef.current = false;
       setSwitching(false);
@@ -196,60 +218,8 @@ function Shell({
     if (leaving) router.push(`/${landingPage(next)}`);
   };
   const title = pageTitle(view, section);
-  let content: React.ReactNode;
-  if (section === 'home') content = <HomePage session={data} />;
-  else if (section === 'overview')
-    content = (
-      <OverviewPage
-        session={data}
-        environmentName={environment?.name ?? 'Environment unavailable'}
-      />
-    );
-  else if (section === 'workflows')
-    content = id ? (
-      <WorkflowEditor
-        key={`${data.principal.environmentId}/${id}`}
-        id={id}
-        editable={writable && !data.principal.production}
-      />
-    ) : (
-      <Workflows editable={writable && !data.principal.production} />
-    );
-  else if (section === 'subscribers') content = <Subscribers id={id} writable={writable} />;
-  else if (section === 'activity') content = <ActivityPage id={id} writable={writable} />;
-  else if (section === 'domains') content = <Domains id={id} writable={writable} />;
-  else if (section === 'emails') content = <Emails id={id} writable={writable} />;
-  else if (section === 'audience') content = <AudiencePage id={id} writable={writable} />;
-  else if (section === 'templates')
-    content = <TemplatesPage id={id} editable={writable && !data.principal.production} />;
-  else if (section === 'layouts')
-    content = <LayoutsPage id={id} editable={writable && !data.principal.production} />;
-  else if (section === 'translations')
-    content = <TranslationsPage editable={writable && !data.principal.production} />;
-  else if (section === 'inbound') content = <InboundPage id={id} writable={writable} />;
-  else if (section === 'automations')
-    content = (
-      <AutomationsPage
-        id={id}
-        editable={writable && !data.principal.production}
-        writable={writable}
-      />
-    );
-  else if (section === 'broadcasts')
-    content = <BroadcastsPage key={creating} id={id} writable={writable} />;
-  else if (section === 'topics') content = <Topics writable={writable} />;
-  else if (section === 'integrations') content = <Integrations writable={writable} />;
-  else if (section === 'webhooks') content = <WebhooksPage id={id} writable={writable} />;
-  else if (section === 'logs') content = <LogsPage id={id} />;
-  else if (section === 'dead-letters') content = <DeadLettersPage writable={writable} />;
-  else if (section === 'metrics' || section === 'analytics') content = <MetricsPage />;
-  else if (section === 'suppressions') content = <Suppressions writable={writable} />;
-  else if (section === 'monitoring') content = <MonitoringPage />;
-  else if (section === 'test-inbox') content = <TestInboxPage id={id} writable={writable} />;
-  else if (section === 'alerts') content = <AlertsPage writable={writable} />;
-  else content = <SettingsPages section={section} session={data} />;
   const openSearch = (trigger: HTMLElement | null) => {
-    searchReturnTarget.current = trigger;
+    trigger?.focus({ preventScroll: true });
     setSearch(true);
   };
   const account = {
@@ -272,6 +242,7 @@ function Shell({
           clearAll();
           client.clear();
           router.replace('/login');
+          onSignedOut();
         })
         .catch(setError);
     },
@@ -305,7 +276,7 @@ function Shell({
           collapsed={collapsed}
           onToggle={() => setCollapsed(!collapsed)}
           onSearch={openSearch}
-          searchShortcut={shortcut.replace(' ', shortcut.startsWith('⌘') ? '' : '+')}
+          searchShortcut={shortcut}
           mainAction={mainAction}
         />
       </aside>
@@ -313,13 +284,13 @@ function Shell({
         <header className={styles.topbar}>
           <Drawer open={navigationOpen} onOpenChange={setNavigationOpen}>
             <DrawerTrigger asChild>
-              <button
+              <IconButton
                 ref={navigationTrigger}
-                className={`${styles.iconButton} ${styles.mobileToggle}`}
-                aria-label="Open navigation"
+                label="Open navigation"
+                className={`${styles.action} ${styles.phoneOnly}`}
               >
-                <MenuIcon size={20} strokeWidth={1.6} aria-hidden="true" />
-              </button>
+                <MenuIcon aria-hidden="true" />
+              </IconButton>
             </DrawerTrigger>
             <DrawerContent
               side="left"
@@ -354,141 +325,134 @@ function Shell({
                 close={
                   <DrawerClose asChild>
                     <IconButton label="Close navigation" size="sm">
-                      <X size={16} strokeWidth={1.6} aria-hidden="true" />
+                      <X aria-hidden="true" />
                     </IconButton>
                   </DrawerClose>
                 }
                 publish={
                   canPublish && (
-                    <DsButton
+                    <Button
                       variant="outline"
                       block
                       size="lg"
                       className={styles.drawerPublish}
-                      leading={<ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />}
-                      onClick={() => {
-                        publicationReturnTarget.current = navigationTrigger.current;
-                        leaveNavigation(() => setPublishing(true));
-                      }}
+                      leading={<ArrowUpRight aria-hidden="true" />}
+                      onClick={() => leaveNavigation(() => setPublishing(true))}
                     >
                       Publish changes
-                    </DsButton>
+                    </Button>
                   )
                 }
               />
             </DrawerContent>
           </Drawer>
-          <div className={styles.mobileContext}>
-            <strong>{title}</strong>
-            <span>
-              <i data-production={data.principal.production} aria-hidden="true" />
-              <span>{environment?.name ?? 'Environment unavailable'}</span>
+          <div className={styles.phoneTitle}>
+            <span className={styles.mark} aria-hidden="true">
+              <BrandMark />
+            </span>
+            <span className={styles.phoneWords}>
+              <strong>{title}</strong>
+              {!data.principal.production && (
+                <span>{environment?.name ?? 'Environment unavailable'}</span>
+              )}
             </span>
           </div>
-          <div className={styles.breadcrumb}>
-            <span>{organization?.name ?? 'Workspace'}</span>
-            <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span data-current={!(trail.length || (id && developer)) || undefined}>{title}</span>
-            {trail.map((crumb, index) => (
-              <Fragment key={`${index}/${crumb.label}`}>
-                <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
-                {crumb.href && index < trail.length - 1 ? (
-                  <Link href={crumb.href}>{crumb.label}</Link>
-                ) : (
-                  <span data-current={index === trail.length - 1 || undefined}>{crumb.label}</span>
-                )}
-              </Fragment>
-            ))}
-            {!trail.length && id && developer && (
-              <>
-                <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
-                <span className={styles.breadcrumbId} data-current>
-                  {id}
-                </span>
-              </>
-            )}
-          </div>
+          <Breadcrumb
+            className={styles.breadcrumb}
+            items={[
+              { label: organization?.name ?? 'Workspace' },
+              { label: title, href: `/${section}` },
+              ...trail,
+            ]}
+          />
           {switching && (
-            <span className={styles.switchStatus} role="status">
+            <span className={styles.switching} role="status">
+              {switchingShown && <Spinner size={14} label={null} />}
               Switching workspace…
             </span>
           )}
-          <div className={styles.topActions}>
-            <button
-              className={navigationStyles.searchTrigger}
-              aria-label="Search pages"
-              aria-haspopup="dialog"
-              aria-expanded={search}
-              title={`Search pages (${shortcut})`}
-              onClick={(event) => openSearch(event.currentTarget)}
-            >
-              <Search size={18} strokeWidth={1.6} aria-hidden="true" />
-              <span>Search pages</span>
-              <kbd aria-hidden="true">{shortcut}</kbd>
-            </button>
+          <div className={styles.actions}>
             {canPublish && (
               <Button
-                className={`compact ${styles.publish}`}
+                variant="outline"
+                size="sm"
+                className={styles.publish}
+                trailing={<ArrowUpRight aria-hidden="true" />}
                 onClick={(event) => {
-                  publicationReturnTarget.current = event.currentTarget;
+                  event.currentTarget.focus({ preventScroll: true });
                   setPublishing(true);
                 }}
               >
                 Publish changes
-                <ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />
               </Button>
             )}
-            <button
-              className={styles.iconButton}
-              aria-label="Toggle color theme"
-              onClick={toggleTheme}
-            >
-              {theme === 'light' ? (
-                <Moon size={18} strokeWidth={1.6} aria-hidden="true" />
-              ) : (
-                <Sun size={18} strokeWidth={1.6} aria-hidden="true" />
-              )}
-            </button>
+            <Tooltip label="Search pages" shortcut={shortcut} side="bottom">
+              <IconButton
+                label="Search pages"
+                className={styles.action}
+                aria-haspopup="dialog"
+                aria-expanded={search}
+                onClick={(event) => openSearch(event.currentTarget)}
+              >
+                <Search aria-hidden="true" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip label={theme === 'light' ? 'Dark theme' : 'Light theme'} side="bottom">
+              <IconButton
+                label="Toggle color theme"
+                className={styles.action}
+                onClick={toggleTheme}
+              >
+                <IconSwap
+                  active={theme === 'dark'}
+                  icon={<Moon aria-hidden="true" />}
+                  activeIcon={<Sun aria-hidden="true" />}
+                />
+              </IconButton>
+            </Tooltip>
             <AccountMenu {...account} side="bottom" align="end">
-              <button type="button" className={styles.avatar} aria-label="Account menu">
+              <IconButton
+                label="Account menu"
+                className={`${styles.action} ${styles.phoneOnly} ${styles.account}`}
+              >
                 <Avatar name={data.user.name} tone="sage" decorative />
-              </button>
+              </IconButton>
             </AccountMenu>
           </div>
         </header>
-        <ErrorBox error={error} />
+        {Boolean(error) && (
+          <div className={styles.problem}>
+            <Banner key={words(error)} tone="red" onDismiss={() => setError(undefined)}>
+              {words(error)}
+            </Banner>
+          </div>
+        )}
         <div
           className={styles.content}
           key={`${data.principal.environmentId}/${section}/${id ?? ''}`}
         >
-          <main id="main-content" tabIndex={-1} className={editing ? 'editor-main' : 'page'}>
-            {content}
+          <main
+            id="main-content"
+            tabIndex={-1}
+            data-arriving={seen.moved || undefined}
+            className={editing ? 'editor-main' : 'page'}
+          >
+            <WorkspaceSession value={data}>{children}</WorkspaceSession>
           </main>
         </div>
       </div>
-      {search && (
-        <CommandPalette
-          groups={searchGroups(view)}
-          section={section}
-          returnTarget={searchReturnTarget.current}
-          onClose={() => setSearch(false)}
-          onNavigate={(href) => {
-            if (!confirmNavigation()) return;
-            router.push(href);
-            setSearch(false);
-          }}
-        />
-      )}
-      {publishing && (
-        <PublicationPanel
-          open={publishing}
-          close={() => setPublishing(false)}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            publicationReturnTarget.current?.focus();
-          }}
-        />
-      )}
+      <CommandPalette
+        open={search}
+        onOpenChange={setSearch}
+        groups={searchGroups(view)}
+        section={section}
+        onNavigate={(href) => {
+          if (!confirmNavigation()) return;
+          router.push(href);
+          setSearch(false);
+        }}
+      />
+      <PublicationPanel open={publishing} close={() => setPublishing(false)} />
     </div>
   );
 }

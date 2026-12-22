@@ -352,7 +352,7 @@ export function SidePanel({
             )}
           </ScrollBody>
           <div className={styles.footer}>
-            {whole && setupShown && (
+            {whole && setupShown && section !== 'home' && (
               <div data-fades className={styles.setup} inert={collapsed}>
                 <AnnouncementCard
                   key={setup.next.id}
