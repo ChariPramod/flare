@@ -2,8 +2,10 @@ use crate::{
     client::Flare,
     error::Result,
     page::{Deleted, List, Page},
+    path::segment,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct NewDomain {
@@ -104,8 +106,77 @@ pub struct DnsRecord {
     pub value: String,
     #[serde(default)]
     pub priority: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
     #[serde(default)]
     pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DnsProvider {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub nameservers: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DomainDns {
+    pub domain: String,
+    pub zone: String,
+    pub provider: DnsProvider,
+    pub zone_file: String,
+    pub records: Vec<DnsRecord>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DmarcSummary {
+    pub reports: u64,
+    pub messages: u64,
+    pub pass: u64,
+    pub fail: u64,
+    pub dkim_pass: u64,
+    pub spf_pass: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DmarcSource {
+    pub ip: String,
+    pub messages: u64,
+    pub pass: u64,
+    pub fail: u64,
+    pub dkim_pass: u64,
+    pub spf_pass: u64,
+    pub quarantined: u64,
+    pub rejected: u64,
+    pub dkim_domains: Vec<String>,
+    pub spf_domains: Vec<String>,
+    pub reporters: Vec<String>,
+    pub last_reported_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DmarcIntake {
+    pub address: String,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DomainDmarc {
+    pub domain: String,
+    pub intake: DmarcIntake,
+    pub from: String,
+    pub to: String,
+    pub summary: DmarcSummary,
+    pub sources: Vec<DmarcSource>,
+    #[serde(default)]
+    pub has_more_sources: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -132,7 +203,10 @@ impl Domains<'_> {
     }
 
     pub async fn get(&self, id: &str) -> Result<Domain> {
-        self.0.get(format!("/domains/{id}")).send().await
+        self.0
+            .get(format!("/domains/{}", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn list(&self, list: List) -> Result<Page<Domain>> {
@@ -141,17 +215,45 @@ impl Domains<'_> {
 
     pub async fn update(&self, id: &str, update: DomainUpdate) -> Result<Domain> {
         self.0
-            .patch(format!("/domains/{id}"))
+            .patch(format!("/domains/{}", segment(id)?))
             .json(&update)?
             .send()
             .await
     }
 
+    pub async fn dns(&self, id: &str) -> Result<DomainDns> {
+        self.0
+            .get(format!("/domains/{}/dns", segment(id)?))
+            .send()
+            .await
+    }
+
+    pub async fn zone_file(&self, id: &str) -> Result<String> {
+        self.0
+            .get(format!("/domains/{}/zone-file", segment(id)?))
+            .text()
+            .await
+    }
+
+    pub async fn dmarc(&self, id: &str, days: u32) -> Result<DomainDmarc> {
+        self.0
+            .get(format!("/domains/{}/dmarc", segment(id)?))
+            .query(&json!({"days": days}))?
+            .send()
+            .await
+    }
+
     pub async fn verify(&self, id: &str) -> Result<Domain> {
-        self.0.post(format!("/domains/{id}/verify")).send().await
+        self.0
+            .post(format!("/domains/{}/verify", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn delete(&self, id: &str) -> Result<Deleted> {
-        self.0.delete(format!("/domains/{id}")).send().await
+        self.0
+            .delete(format!("/domains/{}", segment(id)?))
+            .send()
+            .await
     }
 }

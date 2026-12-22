@@ -5,6 +5,7 @@ use bytes::Bytes;
 use flare_core::{
     ApiError, App, Result,
     auth::{Authenticated, authenticate_token},
+    cause::{self, caused_by},
 };
 use flare_delivery::Submission;
 use flare_mail::{
@@ -96,7 +97,11 @@ impl SubmissionHandler {
             idempotency_key,
             ..Submission::default()
         };
-        let outcome = flare_delivery::submit(&self.app, &principal, requests, submission).await?;
+        let outcome = caused_by(
+            cause::of(&principal),
+            flare_delivery::submit(&self.app, &principal, requests, submission),
+        )
+        .await?;
         let ids: Vec<String> = outcome
             .data
             .iter()

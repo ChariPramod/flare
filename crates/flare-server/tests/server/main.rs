@@ -1,7 +1,10 @@
 mod contract;
 mod dev;
 mod engine;
+mod identity;
+mod install;
 mod journey;
+mod operator;
 mod proxy;
 mod reference;
 mod routing;

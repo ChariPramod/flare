@@ -2,7 +2,7 @@ use super::{Paging, get, list, post};
 use crate::output::{Output, listing, table, text, time};
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use flare_sdk::{Flare, List, NewDomain};
+use flare_sdk::{Flare, List, Method, NewDomain, segment};
 use serde_json::{Value, json};
 
 #[derive(Subcommand)]
@@ -15,9 +15,17 @@ pub enum Domains {
     Verify { domain: String },
     #[command(about = "Show what a domain needs in DNS and what is there now")]
     Dns { domain: String },
+    #[command(about = "Print the DNS records as a zone file you can import")]
+    Zone { domain: String },
+    #[command(about = "Show who sends mail in the name of a domain, from DMARC reports")]
+    Dmarc {
+        domain: String,
+        #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u32).range(1..=90))]
+        days: u32,
+    },
 }
 
-async fn find(flare: &Flare, domain: String) -> Result<String> {
+pub async fn find(flare: &Flare, domain: String) -> Result<String> {
     if !domain.contains('.') {
         return Ok(domain);
     }
@@ -75,6 +83,74 @@ fn records(domain: &Value) -> String {
     format!("{table}\n\n{}", problems.join("\n"))
 }
 
+fn changes(dns: &Value) -> Vec<String> {
+    let records = dns["records"].as_array().into_iter().flatten();
+    records
+        .filter_map(|record| {
+            let place = format!(
+                "{} record at {}",
+                text(&record["type"]),
+                text(&record["host"])
+            );
+            let mut value = match record["expected"].as_str() {
+                Some(_) => text(&record["expected"]),
+                None => text(&record["value"]),
+            };
+            if record["priority"].is_number() {
+                value.push_str(&format!(" with priority {}", text(&record["priority"])));
+            }
+            match record["change"].as_str()? {
+                "add" => Some(format!("Add this {place}: {value}")),
+                "replace" => Some(format!(
+                    "Replace the {place}: {} becomes {value}",
+                    text(&record["found"])
+                )),
+                "remove_others" => Some(format!("Keep one {place} and remove the others: {value}")),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn dmarc(report: &Value) -> String {
+    let summary = &report["summary"];
+    let mut lines = vec![format!(
+        "{} messages in {} reports: {} passed, {} failed",
+        text(&summary["messages"]),
+        text(&summary["reports"]),
+        text(&summary["pass"]),
+        text(&summary["fail"])
+    )];
+    if report["intake"]["active"] != true {
+        lines.push(format!(
+            "Flare receives no reports for this domain yet. Add this to its DMARC record: rua=mailto:{}",
+            text(&report["intake"]["address"])
+        ));
+    }
+    let sources: Vec<Vec<String>> = report["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|source| {
+            [
+                "ip",
+                "messages",
+                "pass",
+                "fail",
+                "dkim_domains",
+                "spf_domains",
+            ]
+            .map(|name| text(&source[name]))
+            .to_vec()
+        })
+        .collect();
+    if !sources.is_empty() {
+        let headers = ["SOURCE", "MESSAGES", "PASS", "FAIL", "DKIM", "SPF"];
+        lines.push(format!("\n{}", table(&headers, sources)));
+    }
+    lines.join("\n")
+}
+
 pub async fn run(flare: &Flare, output: Output, command: Domains) -> Result<()> {
     match command {
         Domains::Add { name } => {
@@ -108,7 +184,12 @@ pub async fn run(flare: &Flare, output: Output, command: Domains) -> Result<()> 
         }
         Domains::Verify { domain } => {
             let id = find(flare, domain).await?;
-            let domain = post(flare, format!("/domains/{id}/verify"), &json!({})).await?;
+            let domain = post(
+                flare,
+                format!("/domains/{}/verify", segment(&id)?),
+                &json!({}),
+            )
+            .await?;
             output.show(&domain, |domain| {
                 format!(
                     "{} is {}\n\n{}",
@@ -120,19 +201,34 @@ pub async fn run(flare: &Flare, output: Output, command: Domains) -> Result<()> 
         }
         Domains::Dns { domain } => {
             let id = find(flare, domain).await?;
-            let dns = get(flare, format!("/domains/{id}/dns")).await?;
+            let dns = get(flare, format!("/domains/{}/dns", segment(&id)?)).await?;
             output.show(&dns, |dns| {
                 let provider = &dns["provider"];
-                match (provider["name"].as_str(), provider["url"].as_str()) {
-                    (Some(_), Some(_)) => format!(
-                        "{}\n\nEdit them at {}: {}",
-                        records(dns),
+                let mut parts = vec![records(dns)];
+                let changes = changes(dns);
+                if !changes.is_empty() {
+                    parts.push(format!("What to change:\n{}", changes.join("\n")));
+                }
+                if provider["name"].is_string() && provider["url"].is_string() {
+                    parts.push(format!(
+                        "Edit them at {}: {}",
                         text(&provider["name"]),
                         text(&provider["url"])
-                    ),
-                    _ => records(dns),
+                    ));
                 }
+                parts.join("\n\n")
             });
+        }
+        Domains::Zone { domain } => {
+            let id = find(flare, domain).await?;
+            let zone = flare.domains().zone_file(&id).await?;
+            output.show(&json!({"zone_file": zone}), |_| zone.trim_end().to_owned());
+        }
+        Domains::Dmarc { domain, days } => {
+            let id = find(flare, domain).await?;
+            let request = flare.request(Method::GET, format!("/domains/{}/dmarc", segment(&id)?));
+            let report: Value = request.query(&json!({"days": days}))?.send().await?;
+            output.show(&report, dmarc);
         }
     }
     Ok(())

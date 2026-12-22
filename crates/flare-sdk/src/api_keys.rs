@@ -2,6 +2,7 @@ use crate::{
     client::Flare,
     error::Result,
     page::{List, Page},
+    path::segment,
 };
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +71,10 @@ impl ApiKeys<'_> {
     }
 
     pub async fn delete(&self, id: &str) -> Result<()> {
-        self.0.delete(format!("/api-keys/{id}")).response().await?;
+        self.0
+            .delete(format!("/api-keys/{}", segment(id)?))
+            .response()
+            .await?;
         Ok(())
     }
 }

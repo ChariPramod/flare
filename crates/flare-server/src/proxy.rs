@@ -20,6 +20,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 const ROOTS: &[&str] = &["/v1", "/socket.io", "/health", "/ready", "/internal"];
 const PREFIXES: &[&str] = &["/docs", "/novu"];
+const OWN: &[&str] = &["/v1/auth/", "/v1/operator/"];
 const HOP_BY_HOP: &[&str] = &[
     "connection",
     "keep-alive",
@@ -44,6 +45,10 @@ pub struct Proxy {
 }
 
 pub fn serves(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if OWN.iter().any(|own| lower.starts_with(own)) {
+        return false;
+    }
     PREFIXES.iter().any(|prefix| path.starts_with(prefix))
         || ROOTS.iter().any(|root| {
             path.strip_prefix(root)
@@ -239,7 +244,15 @@ mod tests {
         ] {
             assert!(serves(path), "{path}");
         }
-        for path in ["/", "/v10/emails", "/healthz", "/emailz", "/socket.iox"] {
+        for path in [
+            "/",
+            "/v10/emails",
+            "/healthz",
+            "/emailz",
+            "/socket.iox",
+            "/v1/auth/login",
+            "/V1/Auth/login/",
+        ] {
             assert!(!serves(path), "{path}");
         }
     }

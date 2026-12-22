@@ -3,6 +3,7 @@ use crate::{
     emails::SentEmail,
     error::Result,
     page::{Created, Deleted, List, Page},
+    path::segment,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -142,7 +143,10 @@ impl Broadcasts<'_> {
     }
 
     pub async fn get(&self, id: &str) -> Result<Broadcast> {
-        self.0.get(format!("/broadcasts/{id}")).send().await
+        self.0
+            .get(format!("/broadcasts/{}", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn list(&self, list: List) -> Result<Page<Broadcast>> {
@@ -151,7 +155,7 @@ impl Broadcasts<'_> {
 
     pub async fn update(&self, id: &str, broadcast: BroadcastDraft) -> Result<Created> {
         self.0
-            .patch(format!("/broadcasts/{id}"))
+            .patch(format!("/broadcasts/{}", segment(id)?))
             .json(&broadcast)?
             .send()
             .await
@@ -160,7 +164,7 @@ impl Broadcasts<'_> {
     pub async fn send_test(&self, id: &str, to: &[&str]) -> Result<Vec<SentEmail>> {
         let tests: Tests = self
             .0
-            .post(format!("/broadcasts/{id}/test"))
+            .post(format!("/broadcasts/{}/test", segment(id)?))
             .json(&json!({"to": to}))?
             .send()
             .await?;
@@ -176,23 +180,29 @@ impl Broadcasts<'_> {
     }
 
     pub async fn cancel(&self, id: &str) -> Result<Created> {
-        self.0.post(format!("/broadcasts/{id}/cancel")).send().await
+        self.0
+            .post(format!("/broadcasts/{}/cancel", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn statistics(&self, id: &str) -> Result<BroadcastStatistics> {
         self.0
-            .get(format!("/broadcasts/{id}/statistics"))
+            .get(format!("/broadcasts/{}/statistics", segment(id)?))
             .send()
             .await
     }
 
     pub async fn delete(&self, id: &str) -> Result<Deleted> {
-        self.0.delete(format!("/broadcasts/{id}")).send().await
+        self.0
+            .delete(format!("/broadcasts/{}", segment(id)?))
+            .send()
+            .await
     }
 
     async fn launch(&self, id: &str, options: &Value) -> Result<Created> {
         self.0
-            .post(format!("/broadcasts/{id}/send"))
+            .post(format!("/broadcasts/{}/send", segment(id)?))
             .json(options)?
             .send()
             .await

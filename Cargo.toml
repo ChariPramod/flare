@@ -30,6 +30,7 @@ calamine = { version = "0.40", features = ["chrono"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
 csv = "1"
 dashmap = "6"
 flate2 = "1"
@@ -61,8 +62,10 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 quick-xml = { version = "0.42", features = ["serialize"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2", "query", "form"] }
+rmcp = { version = "3", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
 rpassword = "7"
 rsa = { version = "0.9", features = ["pem"] }
+rustix = { version = "1", features = ["fs", "process"] }
 rustls = "0.23"
 rustls-pki-types = { version = "1", features = ["std"] }
 scrypt = { version = "0.12", default-features = false }

@@ -70,7 +70,7 @@ async fn requests_stream_both_ways_with_safe_headers() {
     let server = Running::start(&[("FLARE_UPSTREAM_URL", &upstream)]).await;
     let http = Client::new();
     let echoed: Value = http
-        .post(server.url("/v1/emails?q='x'&y=%27"))
+        .post(server.url("/v1/elsewhere?q='x'&y=%27"))
         .header("x-forwarded-for", "6.6.6.6")
         .header("authorization", "Bearer token")
         .body(vec![7; 3_000_000])
@@ -80,7 +80,7 @@ async fn requests_stream_both_ways_with_safe_headers() {
         .json()
         .await
         .unwrap();
-    assert_eq!(echoed["uri"], "/v1/emails?q=%27x%27&y=%27");
+    assert_eq!(echoed["uri"], "/v1/elsewhere?q=%27x%27&y=%27");
     assert_eq!(echoed["size"], 3_000_000);
     assert_eq!(echoed["headers"]["x-forwarded-for"], "127.0.0.1");
     assert_eq!(
@@ -118,7 +118,7 @@ async fn websockets_pass_through() {
 async fn an_unreachable_upstream_is_a_clear_error() {
     let server = Running::start(&[("FLARE_UPSTREAM_URL", "http://127.0.0.1:1")]).await;
     let response = Client::new()
-        .get(server.url("/v1/emails"))
+        .get(server.url("/v1/elsewhere"))
         .send()
         .await
         .unwrap();

@@ -1,104 +1,28 @@
+mod changes;
+mod doctor;
+mod mcp;
+mod sdk;
+mod support;
+mod templates;
+mod workflows;
+
 use axum::{Router, body::Bytes, extract::State, http::HeaderMap, routing::post};
-use flare_core::testing::TestApp;
 use flare_sdk::Verifier;
-use flare_server::{Options, Server, startup};
 use serde_json::{Value, json};
-use std::{net::Ipv4Addr, path::PathBuf, process::Stdio, time::Duration};
+use std::time::Duration;
+use support::{PATIENCE, Terminal};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, BufReader},
     net::TcpListener,
-    process::Command,
     sync::mpsc::{UnboundedSender, unbounded_channel},
     time::timeout,
 };
-use tokio_util::sync::CancellationToken;
 
 const SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
-const PATIENCE: Duration = Duration::from_secs(20);
-
-struct Terminal {
-    test: TestApp,
-    url: String,
-    config: PathBuf,
-}
-
-impl Terminal {
-    async fn start() -> Self {
-        startup::install_crypto();
-        let test = TestApp::with_env(&[("PORT", "0")]).await;
-        let options = Options {
-            host: Ipv4Addr::LOCALHOST,
-            api: true,
-            worker: true,
-        };
-        let server = Server::bind(test.app.clone(), options).await.unwrap();
-        let url = format!("http://{}", server.http_address().unwrap());
-        tokio::spawn(server.run(CancellationToken::new()));
-        let name = format!("flare-cli-{}.json", test.org_id);
-        Self {
-            test,
-            url,
-            config: std::env::temp_dir().join(name),
-        }
-    }
-
-    fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_flare"));
-        command
-            .args(arguments)
-            .env_clear()
-            .env("FLARE_CONFIG", &self.config)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        command
-    }
-
-    async fn run(&self, arguments: &[&str], input: &str) -> (bool, String, String) {
-        let mut child = self.command(arguments).spawn().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).await.unwrap();
-        drop(stdin);
-        let output = timeout(PATIENCE, child.wait_with_output())
-            .await
-            .unwrap()
-            .unwrap();
-        (
-            output.status.success(),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
-    }
-
-    async fn json(&self, arguments: &[&str]) -> Value {
-        let arguments = [arguments, &["--json"]].concat();
-        let (success, output, problem) = self.run(&arguments, "").await;
-        assert!(success, "{problem}");
-        serde_json::from_str(&output).unwrap()
-    }
-
-    async fn login(&self) {
-        let (success, output, problem) = self
-            .run(
-                &["login", "--api-url", &self.url],
-                &format!("{}\n", self.test.key),
-            )
-            .await;
-        assert!(success, "{problem}");
-        assert!(!output.contains(&self.test.key));
-    }
-}
-
-impl Drop for Terminal {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.config);
-    }
-}
 
 #[tokio::test]
 async fn signing_in_sending_and_reading_back() {
-    let terminal = Terminal::start().await;
+    let terminal = Terminal::signed_out().await;
     let (success, _, problem) = terminal.run(&["emails", "list"], "").await;
     assert!(!success);
     assert!(problem.contains("flare login"), "{problem}");
@@ -142,7 +66,6 @@ async fn signing_in_sending_and_reading_back() {
 #[tokio::test]
 async fn domains_checks_and_metrics_are_readable() {
     let terminal = Terminal::start().await;
-    terminal.login().await;
     let (_, dns, _) = terminal.run(&["domains", "dns", "example.com"], "").await;
     let needed = |record: &str| {
         let line = dns.lines().find(|line| line.starts_with(record));
@@ -172,6 +95,10 @@ async fn domains_checks_and_metrics_are_readable() {
         .json(&[&send[..], &["--subject", "Hi", "--text", "Hi"]].concat())
         .await;
     terminal.json(&["test-inbox", "wait"]).await;
+    let counted = |metrics: &Value| metrics["totals"]["sent"] == 1;
+    terminal
+        .wait_for(&["metrics", "--include-test"], counted)
+        .await;
     let shown = ["metrics", "--include-test", "--by", "domain"];
     let (_, metrics, _) = terminal.run(&shown, "").await;
     assert!(metrics.contains("delivery rate"), "{metrics}");
@@ -190,7 +117,6 @@ async fn keep(
 #[tokio::test]
 async fn listening_forwards_signed_events() {
     let terminal = Terminal::start().await;
-    terminal.login().await;
     let (sender, mut hooks) = unbounded_channel();
     let router = Router::new().route("/hook", post(keep)).with_state(sender);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -1,3 +1,4 @@
+use crate::redact;
 use serde_json::Value;
 use std::io::Write;
 
@@ -10,6 +11,7 @@ pub struct Output {
 
 impl Output {
     pub fn show(self, value: &Value, describe: impl FnOnce(&Value) -> String) {
+        let value = &redact::value(value);
         if self.json {
             line(&format!("{value:#}"));
         } else {
@@ -18,6 +20,7 @@ impl Output {
     }
 
     pub fn event(self, value: &Value, describe: impl FnOnce(&Value) -> String) {
+        let value = &redact::value(value);
         if self.json {
             line(&value.to_string());
         } else {
@@ -58,6 +61,14 @@ pub fn time(value: &Value) -> String {
     match text.get(..19) {
         Some(start) if start.is_ascii() => start.replace('T', " "),
         _ => text,
+    }
+}
+
+pub fn count(number: u64, noun: &str) -> String {
+    if number == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{number} {noun}s")
     }
 }
 

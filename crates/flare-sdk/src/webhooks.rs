@@ -4,6 +4,7 @@ use crate::{
     client::Flare,
     error::Result,
     page::{Created, Deleted, List, Page},
+    path::segment,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -110,7 +111,10 @@ impl Webhooks<'_> {
     }
 
     pub async fn get(&self, id: &str) -> Result<Webhook> {
-        self.0.get(format!("/webhooks/{id}")).send().await
+        self.0
+            .get(format!("/webhooks/{}", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn list(&self, list: List) -> Result<Page<Webhook>> {
@@ -119,19 +123,22 @@ impl Webhooks<'_> {
 
     pub async fn update(&self, id: &str, update: WebhookUpdate) -> Result<Created> {
         self.0
-            .patch(format!("/webhooks/{id}"))
+            .patch(format!("/webhooks/{}", segment(id)?))
             .json(&update)?
             .send()
             .await
     }
 
     pub async fn delete(&self, id: &str) -> Result<Deleted> {
-        self.0.delete(format!("/webhooks/{id}")).send().await
+        self.0
+            .delete(format!("/webhooks/{}", segment(id)?))
+            .send()
+            .await
     }
 
     pub async fn test(&self, id: &str, event: &str) -> Result<WebhookTest> {
         self.0
-            .post(format!("/webhooks/{id}/test"))
+            .post(format!("/webhooks/{}/test", segment(id)?))
             .json(&json!({"type": event}))?
             .send()
             .await

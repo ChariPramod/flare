@@ -7,7 +7,7 @@ pub enum Error {
     #[error("{0}")]
     Api(Box<ErrorResponse>),
     #[error("could not reach the Flare API: {}", root_cause(.0))]
-    Network(#[source] reqwest::Error),
+    Network(#[from] reqwest::Error),
     #[error("the Flare API sent an unexpected response: {0}")]
     Decode(#[source] serde_json::Error),
     #[error("{0}")]
