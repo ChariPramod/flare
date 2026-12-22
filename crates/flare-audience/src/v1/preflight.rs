@@ -1,5 +1,5 @@
 use super::{
-    broadcasts::{Audience, LINK, header_key, summary},
+    broadcasts::{Audience, LINK, has_link, header_key, summary},
     plain, refuse,
     templates::{Content, Preview},
 };
@@ -28,6 +28,7 @@ use flare_delivery::{
     prepare, routes,
 };
 use flare_mail::address::Mailbox;
+use futures::future::try_join_all;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -143,11 +144,11 @@ impl Saved {
     }
 }
 
-fn sample_email(content: &Content, definitions: &Definitions, email: &str) -> Result<Preview> {
+async fn sample_email(content: Content, definitions: &Definitions, email: &str) -> Result<Preview> {
     content
         .check()
         .map_err(|_| ApiError::validation("Pinned email content is invalid"))?;
-    if !content.html.contains(LINK) {
+    if !has_link(&content.html) {
         return Err(ApiError::validation(format!(
             "Campaign HTML must include {LINK}"
         )));
@@ -166,9 +167,7 @@ fn sample_email(content: &Content, definitions: &Definitions, email: &str) -> Re
         &person,
         TEST_LINK,
     );
-    content
-        .preview(&values)
-        .map_err(|_| ApiError::validation("Pinned email content could not be rendered"))
+    content.preview(values).await
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -295,12 +294,11 @@ async fn content_check(tx: &mut Tx, saved: &Saved) -> Result<Check> {
     let broadcast = &saved.broadcast;
     let template = format!("/templates/{}", broadcast.template_id);
     let definitions = Definitions::load(tx).await?;
-    let previews: Result<Vec<Preview>> = saved
+    let samples = saved
         .versions()
-        .iter()
-        .map(|(_, content)| sample_email(content, &definitions, "test@example.test"))
-        .collect();
-    let rendered = match previews {
+        .into_iter()
+        .map(|(_, content)| sample_email(content, &definitions, "test@example.test"));
+    let rendered = match try_join_all(samples).await {
         Ok(previews) => check_rendering(tx, broadcast).await.map(|()| previews),
         Err(error) => Err(error),
     };
@@ -684,7 +682,7 @@ pub async fn test(
     let mut prepared = Vec::new();
     for (address, contact) in body.recipients.iter().zip(&contacts) {
         for (version, content) in saved.versions() {
-            let email = sample_email(&content, &definitions, address)?;
+            let email = sample_email(content, &definitions, address).await?;
             let submission = Submission {
                 campaign: contact.map(|contact_id| Campaign {
                     broadcast_id: None,

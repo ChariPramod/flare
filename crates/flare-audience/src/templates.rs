@@ -1,4 +1,4 @@
-mod inspect;
+pub mod inspect;
 mod list;
 mod trial;
 mod usage;
@@ -35,6 +35,11 @@ const MAX_NOTE: usize = 200;
 pub const MAX_SUBJECT: usize = 998;
 pub const MAX_HTML: usize = template::MAX_SOURCE;
 pub const MAX_TEXT: usize = template::MAX_SOURCE;
+pub const UNSUBSCRIBE_URLS: [&str; 3] = [
+    "FLARE_UNSUBSCRIBE_URL",
+    "RESEND_UNSUBSCRIBE_URL",
+    "UNSUBSCRIBE_URL",
+];
 const RESERVED: &[&str] = &[
     "FIRST_NAME",
     "LAST_NAME",
@@ -135,17 +140,23 @@ impl Content {
             .collect()
     }
 
-    fn used(&self) -> Result<BTreeSet<String>> {
-        let mut used = BTreeSet::new();
-        for (part, source) in [
-            ("subject", self.subject.as_deref()),
-            ("html", Some(self.html.as_str())),
-            ("text", self.text.as_deref()),
-        ] {
-            used.extend(variables_in(part, source.unwrap_or_default())?);
-        }
-        Ok(used)
+    fn parts(&self) -> Parts<'_> {
+        [
+            ("subject", self.subject.as_deref().unwrap_or_default()),
+            ("html", self.html.as_str()),
+            ("text", self.text.as_deref().unwrap_or_default()),
+        ]
     }
+}
+
+pub type Parts<'a> = [(&'static str, &'a str); 3];
+
+pub fn used(parts: Parts<'_>) -> Result<BTreeSet<String>> {
+    let mut used = BTreeSet::new();
+    for (part, source) in parts {
+        used.extend(variables_in(part, source)?);
+    }
+    Ok(used)
 }
 
 pub fn variables_in(part: &str, source: &str) -> Result<Vec<String>> {
@@ -442,7 +453,7 @@ impl Input {
         if let Some(variables) = self.variables {
             content.variables = define(variables, &content.variables)?;
         }
-        content.used()?;
+        used(content.parts())?;
         Ok(())
     }
 }
@@ -779,7 +790,7 @@ async fn preview(
     let template = find(&mut tx, &template).await?;
     let content = content_of(&mut tx, &template, body.version).await?;
     drop(tx);
-    let used = content.used()?;
+    let used = used(content.parts())?;
     let mut variables = content.fallbacks();
     variables.extend(body.variables);
     let missing: Vec<&String> = used

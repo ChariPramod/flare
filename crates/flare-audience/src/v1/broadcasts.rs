@@ -8,6 +8,7 @@ use crate::{
     audit,
     broadcasts::{Broadcast, Metric, Variant, check_rendering, push_follow_up, stop},
     input, segments,
+    templates::{UNSUBSCRIBE_URLS, used, variables_in},
 };
 use axum::{
     Json, Router,
@@ -47,6 +48,14 @@ const COUNTING: Duration = Duration::from_secs(1);
 const SAMPLED: i64 = 5;
 const TIMED_OUT: &str = "57014";
 pub const LINK: &str = "{{{FLARE_UNSUBSCRIBE_URL}}}";
+
+pub fn has_link(html: &str) -> bool {
+    variables_in("html", html).is_ok_and(|names| {
+        names
+            .iter()
+            .any(|name| UNSUBSCRIBE_URLS.contains(&name.as_str()))
+    })
+}
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -245,10 +254,10 @@ impl Draft {
 
     fn check_versions(&self) -> Result<()> {
         for version in self.versions() {
-            plain::check([
-                version.subject.as_str(),
-                version.html.as_deref().unwrap_or_default(),
-                version.text.as_deref().unwrap_or_default(),
+            used([
+                ("subject", &version.subject),
+                ("html", version.html.as_deref().unwrap_or_default()),
+                ("text", version.text.as_deref().unwrap_or_default()),
             ])
             .map_err(|error| {
                 ApiError::validation(format!("Version {}: {}", version.name, error.message))
@@ -808,17 +817,13 @@ async fn schedule_one(
             "Only draft or scheduled broadcasts can be scheduled",
         ));
     }
-    if !broadcast.html.contains(LINK) {
+    if !has_link(&broadcast.html) {
         return Err(ApiError::validation(format!(
             "Broadcast HTML must include {LINK}"
         )));
     }
     for variant in broadcast.variants.iter() {
-        if variant
-            .html
-            .as_ref()
-            .is_some_and(|html| !html.contains(LINK))
-        {
+        if variant.html.as_ref().is_some_and(|html| !has_link(html)) {
             return Err(ApiError::validation(format!(
                 "Version {} must include {LINK}",
                 variant.name

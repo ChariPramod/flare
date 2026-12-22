@@ -235,6 +235,17 @@ async fn a_preview_uses_the_contact_or_samples_and_names_what_is_missing() {
         "Ada &lt;pro&gt;  https://example.test/preferences/preview"
     );
     assert_eq!(shown["missing_variables"], json!(["gone"]));
+    let source = json!({"subject": "{{ first_name|upper }}", "html": format!("{{% if plan %}}Plan {{{{ plan }}}}{{% endif %}} {{{{{{gone|you}}}}}} {LINK}")});
+    let shown = json!({"content": source, "contact_id": ada});
+    let shown = app
+        .request("POST", "/v1/template-preview", Some(shown), 201)
+        .await;
+    assert_eq!(shown["subject"], "ADA");
+    assert_eq!(
+        shown["html"],
+        "Plan &lt;pro&gt; you https://example.test/preferences/preview"
+    );
+    assert_eq!(shown["missing_variables"], json!([]));
     let mut both = body;
     both["variables"] = json!({"a": 1});
     app.request("POST", "/v1/template-preview", Some(both), 400)
@@ -563,8 +574,14 @@ async fn the_preflight_names_every_blocking_problem() {
     assert!(checks(json!({"list_id": news})).await.is_empty());
     let bare = json!({"content": {"subject": "x", "html": "<p>x</p>"}});
     assert_eq!(ids(checks(bare).await), ["content"]);
-    let broken = json!({"content": {"subject": "x", "html": format!("{{% if a %}} {LINK}")}});
-    let found = checks(broken).await;
+    let with = |html: String| json!({"content": {"subject": "x", "html": html}});
+    let open = draft(with(format!("{{% if a %}} {LINK}")));
+    app.request("POST", "/v1/broadcasts", Some(open), 422).await;
+    let resend = "{{ first_name|upper }} {{{RESEND_UNSUBSCRIBE_URL}}}";
+    let mut good = with(resend.into());
+    good["list_id"] = json!(news);
+    assert!(checks(good).await.is_empty());
+    let found = checks(with(format!("{{{{ email|times(2) }}}} {LINK}"))).await;
     assert!(found["content"].contains("rendering failed"), "{found:?}");
     assert_eq!(
         ids(checks(json!({"sender": "a@unknown.test"})).await),

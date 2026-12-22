@@ -75,7 +75,7 @@ pub async fn send(
     let reply_to = content.reply_to.clone();
     let mut values = content.fallbacks();
     values.extend(input.variables);
-    let missing = missing(&content, &values)?;
+    let missing = missing(content.parts(), &values)?;
     let (subject, html, text) = spawn_blocking(move || {
         render_parts(
             content.subject.as_deref().unwrap_or_default(),

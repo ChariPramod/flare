@@ -418,6 +418,26 @@ async fn draft(
     })
 }
 
+pub async fn check_sender(app: &App, tx: &mut Tx, tenant: Tenant, request: &Value) -> Result<()> {
+    let request = EmailRequest::parse(request.clone())?;
+    let sender = request.sender()?;
+    request.envelope()?;
+    let settings = EnvironmentSettings::load(app, tx, tenant).await?;
+    if settings.delivery_mode == DeliveryMode::Capture {
+        return Ok(());
+    }
+    let ready: Option<bool> =
+        sqlx::query_scalar("select status = 'verified' and sending from domains where name = $1")
+            .bind(sender.domain())
+            .fetch_optional(&mut **tx)
+            .await?;
+    if ready == Some(true) {
+        Ok(())
+    } else {
+        Err(unverified(sender.domain()))
+    }
+}
+
 fn unverified(domain: &str) -> ApiError {
     ApiError::forbidden(
         "validation_error",
