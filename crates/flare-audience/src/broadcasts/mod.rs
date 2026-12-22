@@ -8,16 +8,17 @@ mod list;
 mod model;
 mod preflight;
 mod report;
+mod search;
 mod utm;
 
 pub use audience::{push_follow_up, snapshot};
 pub use compose::{Person, recipient_values};
 pub use engine::run;
-pub use model::{Broadcast, Metric, Variant};
+pub use model::{Broadcast, FollowUp, Metric, Variant, When};
 pub use preflight::{check_rendering, examine};
 pub use utm::Utm;
 
-use crate::{audit, authors::Authors};
+use crate::{audit, authors::Authors, templates::remove_unused};
 use axum::{
     Json, Router,
     extract::State,
@@ -264,6 +265,7 @@ async fn delete_draft(tx: &mut Tx, principal: &Principal, id: Uuid) -> Result<()
         .bind(id)
         .execute(&mut **tx)
         .await?;
+    remove_unused(tx, id, broadcast.template_id).await?;
     audit::record(
         tx,
         principal,

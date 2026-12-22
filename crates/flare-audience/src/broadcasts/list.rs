@@ -2,88 +2,20 @@ use super::{
     audience::{push_follow_up, push_segment, refusal},
     model::{When, public_status, waiting},
     report,
+    search::{Filter, Search},
 };
 use crate::{authors::Authors, input, segments};
 use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
-use flare_core::{ApiError, App, Listing, Params, Principal, Result, db::Tx, page::PageQuery};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use flare_core::{App, Listing, Params, Principal, Result, db::Tx, page::PageQuery};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
 use sqlx::{FromRow, Postgres, QueryBuilder, postgres::PgRow};
 use std::collections::HashMap;
 use uuid::Uuid;
 
 const COUNTING: &str = "2s";
 const TIMED_OUT: &str = "57014";
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Status {
-    Draft,
-    Scheduled,
-    Queued,
-    Waiting,
-    Sent,
-    Canceled,
-}
-
-impl Status {
-    fn condition(self) -> &'static str {
-        match self {
-            Self::Draft => "broadcasts.status = 'draft'",
-            Self::Scheduled => {
-                "broadcasts.status = 'scheduled' and broadcasts.scheduled_at > now() and broadcasts.error is null"
-            }
-            Self::Queued => {
-                "(broadcasts.status = 'sending' or broadcasts.status = 'scheduled' and broadcasts.scheduled_at <= now())
-                    and broadcasts.error is null"
-            }
-            Self::Waiting => {
-                "broadcasts.status in ('scheduled', 'sending') and broadcasts.error is not null"
-            }
-            Self::Sent => "broadcasts.status = 'sent'",
-            Self::Canceled => "broadcasts.status = 'canceled'",
-        }
-    }
-}
-
-#[derive(Deserialize)]
-pub struct Filter {
-    status: Option<Status>,
-    q: Option<String>,
-    created_after: Option<DateTime<Utc>>,
-    created_before: Option<DateTime<Utc>>,
-    created_by: Option<Uuid>,
-    include: Option<String>,
-}
-
-impl Filter {
-    fn push(&self, query: &mut QueryBuilder<Postgres>) {
-        if let Some(status) = self.status {
-            query.push(" and ").push(status.condition());
-        }
-        if let Some(text) = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-            let pattern = input::pattern(text);
-            query
-                .push(" and (broadcasts.name ilike ")
-                .push_bind(pattern.clone())
-                .push(" or v.subject ilike ")
-                .push_bind(pattern)
-                .push(")");
-        }
-        if let Some(at) = self.created_after {
-            query.push(" and broadcasts.created_at >= ").push_bind(at);
-        }
-        if let Some(at) = self.created_before {
-            query.push(" and broadcasts.created_at < ").push_bind(at);
-        }
-        if let Some(author) = self.created_by {
-            query
-                .push(" and broadcasts.created_by = ")
-                .push_bind(author);
-        }
-    }
-}
 
 #[derive(sqlx::FromRow)]
 struct Summary {
@@ -202,55 +134,52 @@ async fn sizes(tx: &mut Tx, rows: &[Summary]) -> Result<HashMap<Uuid, i64>> {
     Ok(counted.unwrap_or_default().into_iter().collect())
 }
 
+const COLUMNS: &str = "broadcasts.id, broadcasts.name, v.subject, coalesce(broadcasts.list_id, broadcasts.segment_id) as audience,
+    coalesce(l.name, s.name) as segment_name, broadcasts.topic_id, t.name as topic_name,
+    broadcasts.follow_up_of, broadcasts.follow_up_when, broadcasts.audience_pending, broadcasts.status,
+    broadcasts.error, broadcasts.created_by, broadcasts.created_at, broadcasts.scheduled_at,
+    broadcasts.next_dispatch_at, broadcasts.started_at, broadcasts.finished_at, broadcasts.updated_at,
+    broadcasts.template_id, broadcasts.template_version,
+    (select coalesce(jsonb_agg(version - 'html' - 'text' order by position), '[]')
+        from jsonb_array_elements(broadcasts.variants) with ordinality as versions(version, position)) as variants";
+const NAMES: &str = "left join contact_lists l on l.id = broadcasts.list_id
+    left join audience_segments s on s.id = broadcasts.segment_id
+    left join audience_topics t on t.id = broadcasts.topic_id";
+
+#[derive(Serialize)]
+pub struct Found {
+    #[serde(flatten)]
+    listing: Listing<Value>,
+    #[serde(flatten)]
+    numbers: Map<String, Value>,
+}
+
 pub async fn list(
     State(app): State<App>,
     principal: Principal,
     Params(query): Params<PageQuery>,
     Params(filter): Params<Filter>,
-) -> Result<Json<Listing<Value>>> {
+) -> Result<Json<Found>> {
     let page = input::page(query, 100)?;
-    let with_results = !input::included(filter.include.as_deref(), &["results"])?.is_empty();
-    if let (Some(after), Some(before)) = (filter.created_after, filter.created_before)
-        && after >= before
-    {
-        return Err(ApiError::validation(
-            "`created_after` must be before `created_before`.",
-        ));
-    }
+    let search = Search::try_from(filter)?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let mut query = QueryBuilder::new(
-        "select broadcasts.id, broadcasts.name, v.subject, coalesce(broadcasts.list_id, broadcasts.segment_id) as audience,
-            coalesce(l.name, s.name) as segment_name, broadcasts.topic_id, t.name as topic_name,
-            broadcasts.follow_up_of, broadcasts.follow_up_when, broadcasts.audience_pending, broadcasts.status,
-            broadcasts.error, broadcasts.created_by, broadcasts.created_at, broadcasts.scheduled_at,
-            broadcasts.next_dispatch_at, broadcasts.started_at, broadcasts.finished_at, broadcasts.updated_at,
-            broadcasts.template_id, broadcasts.template_version,
-            (select coalesce(jsonb_agg(version - 'html' - 'text' order by position), '[]')
-                from jsonb_array_elements(broadcasts.variants) with ordinality as versions(version, position)) as variants
-         from broadcasts
-         join template_versions v on v.template_id = broadcasts.template_id and v.version = broadcasts.template_version
-         left join contact_lists l on l.id = broadcasts.list_id
-         left join audience_segments s on s.id = broadcasts.segment_id
-         left join audience_topics t on t.id = broadcasts.topic_id
-         where true",
-    );
-    filter.push(&mut query);
-    page.push(&mut query, "broadcasts");
-    let rows: Vec<Summary> = query.build_query_as().fetch_all(&mut *tx).await?;
+    let rows: Vec<Summary> = search.page(&mut tx, page, COLUMNS, NAMES).await?;
+    let numbers = search.numbers(&mut tx).await?;
     let sizes = sizes(&mut tx, &rows).await?;
     let started: Vec<Uuid> = rows
         .iter()
-        .filter(|row| with_results && row.status != "draft")
+        .filter(|row| search.with_results && row.status != "draft")
         .map(|row| row.id)
         .collect();
     let mut results = report::results(&mut tx, &started).await?;
     let ids = rows.iter().filter_map(|row| row.created_by).collect();
     let authors = Authors::load(&app, tx, ids).await?;
-    Ok(Json(page.finish(rows).map(|row| {
+    let listing = page.finish(rows).map(|row| {
         let mut value = row.json(&authors, &sizes);
-        if with_results {
+        if search.with_results {
             value["results"] = results.remove(&row.id).into();
         }
         value
-    })))
+    });
+    Ok(Json(Found { listing, numbers }))
 }

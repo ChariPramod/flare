@@ -4,7 +4,7 @@ use crate::{
     broadcasts::recipient_values,
     input,
     properties::{Definitions, is_key, is_scalar},
-    templates::{Parts, inspect, used},
+    templates::{Parts, hidden, inspect, used},
 };
 use anyhow::Context;
 use axum::{
@@ -169,10 +169,13 @@ fn require_development(principal: &Principal) -> Result<()> {
 
 async fn list(State(app): State<App>, principal: Principal) -> Result<Json<Vec<Row>>> {
     let mut tx = app.tenant(principal.tenant).await?;
-    let rows =
-        sqlx::query_as("select * from email_templates where not archived order by updated_at desc")
-            .fetch_all(&mut *tx)
-            .await?;
+    let rows = sqlx::query_as(concat!(
+        "select * from email_templates where not archived and identifier !~ ",
+        hidden!(),
+        " order by updated_at desc"
+    ))
+    .fetch_all(&mut *tx)
+    .await?;
     Ok(Json(rows))
 }
 

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     audit,
-    broadcasts::{Broadcast, Metric, Utm, Variant, examine, push_follow_up, stop},
+    broadcasts::{Broadcast, FollowUp, Metric, Utm, Variant, When, examine, push_follow_up, stop},
     input, segments,
     templates::{UNSUBSCRIBE_URLS, used, variables_in},
 };
@@ -362,6 +362,22 @@ impl Draft {
     }
 }
 
+#[derive(Clone, Copy, Serialize, sqlx::FromRow)]
+#[serde(into = "Option<FollowUp>")]
+struct Followed {
+    follow_up_of: Option<Uuid>,
+    follow_up_when: Option<When>,
+}
+
+impl From<Followed> for Option<FollowUp> {
+    fn from(followed: Followed) -> Self {
+        Some(FollowUp {
+            broadcast_id: followed.follow_up_of?,
+            when: followed.follow_up_when?,
+        })
+    }
+}
+
 #[derive(Serialize, sqlx::FromRow)]
 struct Listed {
     id: Uuid,
@@ -388,6 +404,8 @@ struct Listed {
     decide_at: Option<DateTime<Utc>>,
     winner: Option<i16>,
     utm: Option<Value>,
+    #[sqlx(flatten)]
+    follow_up: Followed,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }

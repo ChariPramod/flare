@@ -37,7 +37,7 @@ pub async fn usage(
          from api_keys k cross join lateral (
             select count(*) as requests, count(*) filter (where r.status >= 400) as errors
             from request_logs r where r.org_id = k.org_id and r.environment_id = k.environment_id and r.key_id = k.id
-         ) l where k.id = $1 and k.revoked_at is null",
+         ) l where k.id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)

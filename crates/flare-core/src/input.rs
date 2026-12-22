@@ -34,6 +34,14 @@ pub fn included<'a>(value: Option<&'a str>, known: &[&str]) -> Answer<Vec<&'a st
     }
 }
 
+pub fn pattern(value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
 pub fn duration(value: &str) -> Option<Duration> {
     let value = value.trim().to_ascii_lowercase();
     let split = value.find(|c: char| !c.is_ascii_digit())?;
@@ -51,6 +59,11 @@ pub fn duration(value: &str) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patterns_match_literally() {
+        assert_eq!(pattern(r"50%_\"), r"%50\%\_\\%");
+    }
 
     #[test]
     fn durations_read_like_resend() {

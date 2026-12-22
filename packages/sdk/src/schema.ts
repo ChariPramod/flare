@@ -428,7 +428,7 @@ export interface paths {
         };
         /**
          * templates (read)
-         * @description Validated inputs may have additional semantic constraints documented in the resource guide.
+         * @description The templates people can pick, last changed first. An email that was written for one campaign only is not in the list: read it with its id.
          */
         get: operations["AudienceController_templates"];
         put?: never;
@@ -536,7 +536,7 @@ export interface paths {
         };
         /**
          * broadcast (read)
-         * @description Validated inputs may have additional semantic constraints documented in the resource guide.
+         * @description A campaign with its numbers. `follow_up` says which earlier campaign it follows, and is null when it follows none.
          */
         get: operations["AudienceController_broadcast"];
         put?: never;
@@ -7942,6 +7942,13 @@ export interface operations {
                             term?: string;
                             content?: string;
                         } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
+                        } | null;
                     } & {
                         [key: string]: unknown;
                     })[];
@@ -8146,6 +8153,13 @@ export interface operations {
                             term?: string;
                             content?: string;
                         } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
+                        } | null;
                     } & {
                         [key: string]: unknown;
                     };
@@ -8280,6 +8294,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "audience_pending": false,
+                     *       "created_at": "2026-12-22T11:55:08.216346Z",
+                     *       "creation_hash": null,
+                     *       "creation_key": null,
+                     *       "decide_after_seconds": null,
+                     *       "decide_at": null,
+                     *       "design": null,
+                     *       "environment_id": "5aa3efa9-768c-44ae-8436-83e2bc85132e",
+                     *       "error": null,
+                     *       "finished_at": null,
+                     *       "follow_up": {
+                     *         "broadcast_id": "c1fd1a36-6a48-4193-810f-019309a414e4",
+                     *         "when": "not_clicked"
+                     *       },
+                     *       "id": "0e8541ea-f122-474c-99a1-51d0bf3bca92",
+                     *       "list_id": "00876375-51ed-4e16-b0f1-fbe3d80ce593",
+                     *       "name": "First (follow-up)",
+                     *       "next_dispatch_at": null,
+                     *       "org_id": "ce7ac8a0-f99a-4557-83de-c04407828adc",
+                     *       "preview_text": null,
+                     *       "rate_per_second": 50,
+                     *       "reply_to": [],
+                     *       "scheduled_at": null,
+                     *       "segment_id": null,
+                     *       "sender": "Acme <news@example.com>",
+                     *       "started_at": null,
+                     *       "stats": {
+                     *         "events": [],
+                     *         "messages": [],
+                     *         "recipients": []
+                     *       },
+                     *       "status": "draft",
+                     *       "template_id": "5456bf87-d5db-4a79-9e7f-322ff420d76d",
+                     *       "template_version": 1,
+                     *       "test_percent": null,
+                     *       "topic_id": null,
+                     *       "updated_at": "2026-12-22T11:55:08.216346Z",
+                     *       "utm": null,
+                     *       "variants": [],
+                     *       "winner": null,
+                     *       "winner_metric": null
+                     *     }
+                     */
                     "application/json": {
                         /**
                          * @description Campaign parameters added to every web link
@@ -8295,6 +8354,13 @@ export interface operations {
                             campaign?: string;
                             term?: string;
                             content?: string;
+                        } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
                         } | null;
                     } & {
                         [key: string]: unknown;
@@ -8501,6 +8567,13 @@ export interface operations {
                             campaign?: string;
                             term?: string;
                             content?: string;
+                        } | null;
+                        /** @description Set on a campaign that only goes to people who ignored an earlier one */
+                        follow_up?: {
+                            /** Format: uuid */
+                            broadcast_id: string;
+                            /** @enum {string} */
+                            when: "not_opened" | "not_clicked";
                         } | null;
                     } & {
                         [key: string]: unknown;

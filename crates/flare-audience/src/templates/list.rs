@@ -1,4 +1,4 @@
-use super::Template;
+use super::{Template, hidden};
 use crate::{authors::Authors, input};
 use axum::{Json, extract::State};
 use flare_core::{
@@ -159,12 +159,13 @@ pub async fn list(
             (select count(*) from template_versions where template_id = email_templates.id) as versions,
             case when ",
     );
-    query.push_bind(with_html).push(
+    query.push_bind(with_html).push(concat!(
         " then coalesce(v.html, draft ->> 'html') end as html
          from email_templates left join template_versions v
             on v.template_id = email_templates.id and v.version = email_templates.current_version
-         where identifier !~ '^campaign-[0-9a-f-]{36}$'",
-    );
+         where identifier !~ ",
+        hidden!()
+    ));
     filter.push(&mut query)?;
     filter.push_page(&mut query, page);
     let mut tx = app.tenant(principal.tenant).await?;

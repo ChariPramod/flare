@@ -1464,6 +1464,7 @@
       "get": {
         "tags": ["API keys"],
         "summary": "Retrieve an API key",
+        "description": "Also answers for a key that was revoked or expired: `status` and `revoked_at` say so.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "responses": {
           "200": {
@@ -1478,6 +1479,7 @@
       "patch": {
         "tags": ["API keys"],
         "summary": "Update an API key",
+        "description": "A key that was revoked or expired answers 404.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "requestBody": {
           "required": true,
@@ -1513,6 +1515,7 @@
       "delete": {
         "tags": ["API keys"],
         "summary": "Revoke an API key",
+        "description": "A key that was already revoked or expired answers 404.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "responses": {
           "200": {
@@ -1641,6 +1644,7 @@
       "get": {
         "tags": ["API keys"],
         "summary": "See how an API key is used",
+        "description": "Also answers for a key that was revoked or expired.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "responses": {
           "200": {
@@ -9201,6 +9205,7 @@
       "get": {
         "tags": ["Broadcasts"],
         "summary": "List broadcasts",
+        "description": "Newest first unless `sort` says otherwise. Every sort pages with `after` and `before`. A sort by `recipients`, `delivery_rate`, `open_rate` or `click_rate` counts every broadcast the filters let through: when that takes too long it answers 503 `sort_unavailable`. Broadcasts without results come last in both directions.",
         "parameters": [
           { "$ref": "#/components/parameters/Limit" },
           { "$ref": "#/components/parameters/After" },
@@ -9208,9 +9213,19 @@
           {
             "name": "status",
             "in": "query",
+            "description": "One or more of `draft`, `scheduled`, `queued`, `waiting`, `sent`, `canceled` and `failed`, separated by commas. `failed` is a finished broadcast of which no email went out and at least one failed. Its own `status` stays `sent`, so `sent` lists it too",
+            "schema": { "type": "string" },
+            "example": "sent,failed"
+          },
+          {
+            "name": "segment_id",
+            "in": "query",
+            "description": "Id of the segment the broadcast goes to, or `all` for the broadcasts to everybody",
             "schema": {
-              "type": "string",
-              "enum": ["draft", "scheduled", "queued", "waiting", "sent", "canceled"]
+              "anyOf": [
+                { "type": "string", "format": "uuid" },
+                { "type": "string", "const": "all" }
+              ]
             }
           },
           {
@@ -9238,8 +9253,33 @@
           {
             "name": "include",
             "in": "query",
-            "description": "`results` adds the numbers of the report to each broadcast",
-            "schema": { "type": "string", "enum": ["results"] }
+            "description": "One or more of these, separated by commas. `results` adds the numbers of the report to each broadcast. `total` adds how many broadcasts the filters let through. `statuses` adds how many there are per status under every filter except `status`",
+            "schema": { "type": "string" },
+            "example": "results,total,statuses"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`date` is when sending started, else when it is planned, else the last change",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "name",
+                "date",
+                "recipients",
+                "delivery_rate",
+                "open_rate",
+                "click_rate"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "`name` starts at A, the others with the newest or the highest",
+            "schema": { "type": "string", "enum": ["asc", "desc"] }
           }
         ],
         "responses": {
@@ -9252,6 +9292,32 @@
                   "properties": {
                     "object": { "type": "string", "const": "list" },
                     "has_more": { "type": "boolean" },
+                    "total": {
+                      "type": ["integer", "null"],
+                      "description": "Only with `include=total`. Null when counting takes too long"
+                    },
+                    "statuses": {
+                      "type": ["object", "null"],
+                      "description": "Only with `include=statuses`. Null when counting takes too long. A broadcast in `failed` is also counted in `sent`",
+                      "properties": {
+                        "draft": { "type": "integer" },
+                        "scheduled": { "type": "integer" },
+                        "queued": { "type": "integer" },
+                        "waiting": { "type": "integer" },
+                        "sent": { "type": "integer" },
+                        "canceled": { "type": "integer" },
+                        "failed": { "type": "integer" }
+                      },
+                      "required": [
+                        "draft",
+                        "scheduled",
+                        "queued",
+                        "waiting",
+                        "sent",
+                        "canceled",
+                        "failed"
+                      ]
+                    },
                     "data": {
                       "type": "array",
                       "items": { "$ref": "#/components/schemas/BroadcastSummary" }
@@ -9262,6 +9328,16 @@
                 "example": {
                   "object": "list",
                   "has_more": false,
+                  "total": 1,
+                  "statuses": {
+                    "draft": 2,
+                    "scheduled": 1,
+                    "queued": 0,
+                    "waiting": 0,
+                    "sent": 1,
+                    "canceled": 0,
+                    "failed": 0
+                  },
                   "data": [
                     {
                       "id": "3d5c8c1e-0f0b-4a43-9d5e-7b0a6f3b2c18",
@@ -9314,6 +9390,20 @@
                       }
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The sort counts too much to answer in time",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": {
+                  "statusCode": 503,
+                  "name": "sort_unavailable",
+                  "message": "Counting the results of every broadcast takes too long right now.",
+                  "hint": "Sort by `created_at`, `name` or `date`, or narrow the list with `status`, `segment_id`, `created_after` or `q`."
                 }
               }
             }
@@ -9453,6 +9543,7 @@
       "delete": {
         "tags": ["Broadcasts"],
         "summary": "Delete a draft",
+        "description": "Also deletes the email that was written for this draft only. A template that anything else uses stays.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "responses": {
           "200": {
@@ -10600,6 +10691,12 @@
             "in": "query",
             "schema": { "type": "string" },
             "description": "Comma-separated"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Text in the address of the contact"
           }
         ],
         "responses": {
@@ -10618,6 +10715,26 @@
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "b91de079-081b-4d28-97cd-ca6f77205c9a",
+                      "status": "running",
+                      "started_at": "2026-12-22T11:55:39.200637Z",
+                      "completed_at": null,
+                      "created_at": "2026-12-22T11:55:39.200637Z",
+                      "contact": {
+                        "email": "ada@example.org",
+                        "id": "c942bf3e-d4c6-4c79-ac22-ebe70fc6c83e"
+                      },
+                      "current_step": "pause",
+                      "next_step_at": "2026-12-23T11:55:39.292401Z",
+                      "error": null
+                    }
+                  ]
                 }
               }
             }
@@ -18883,9 +19000,29 @@
               "email": { "type": "string" }
             },
             "required": ["id", "email"]
-          }
+          },
+          "current_step": {
+            "type": ["string", "null"],
+            "description": "Key of the step the run is at, or stopped at. Null once it completed"
+          },
+          "next_step_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the run goes on. Null once it ended"
+          },
+          "error": { "type": ["string", "null"], "description": "Why the last try did not work" }
         },
-        "required": ["id", "status", "started_at", "completed_at", "created_at", "contact"]
+        "required": [
+          "id",
+          "status",
+          "started_at",
+          "completed_at",
+          "created_at",
+          "contact",
+          "current_step",
+          "next_step_at",
+          "error"
+        ]
       },
       "AutomationRun": {
         "type": "object",
@@ -18916,8 +19053,16 @@
           },
           "revision": { "type": "integer" },
           "retry_of": { "type": ["string", "null"], "format": "uuid" },
-          "error": { "type": ["string", "null"] },
-          "next_step_at": { "type": ["string", "null"], "format": "date-time" },
+          "current_step": {
+            "type": ["string", "null"],
+            "description": "Key of the step the run is at, or stopped at. Null once it completed"
+          },
+          "next_step_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the run goes on. Null once it ended"
+          },
+          "error": { "type": ["string", "null"], "description": "Why the last try did not work" },
           "steps": {
             "type": "array",
             "items": {
@@ -18963,6 +19108,8 @@
           "event",
           "revision",
           "retry_of",
+          "current_step",
+          "next_step_at",
           "error",
           "steps"
         ]
