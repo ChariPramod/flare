@@ -17,7 +17,7 @@ Updated: 2026-12-22, America/Chicago.
 - Branch **`claude/workflow-pages`**, stacked on `claude/rust-backend`. Every page now uses the design system, and the new root routes have a page: image library, team inboxes, people and topics of workflows, DMARC reports, template comparison, campaign follow-ups, request replay, and the staff tools for keys and mail routes.
 - The old interface kit is gone. `globals.css` went from 2,295 to 669 lines.
 - **Local verification:** 283 browser tests pass in Chrome and the 2 screenshot comparisons are skipped outside Linux; 626 dashboard unit tests, lint, types and docs checks pass. 90 pictures of all pages were compared before and after the old kit was removed. A campaign to 43 people was sent from the page and arrived in the local test mailbox.
-- **Not verified:** Safari, Firefox, a real phone and a real screen reader. The Linux screenshot references are from the old look and have to be replaced from the CI artifact after review.
+- **Not verified:** Safari, Firefox, a real phone and a real screen reader. The Linux screenshot references of the workflow pages were replaced from the CI artifact after review.
 - **Next:** remove the TypeScript services and Novu.
 
 ## Previous work — the whole backend in Rust

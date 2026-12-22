@@ -102,13 +102,20 @@ impl Audience {
     pub async fn drain(&self) {
         for _ in 0..200 {
             self.run("broadcasts").await;
-            let due = sqlx::query(
+            sqlx::query(
                 "update broadcasts set next_dispatch_at = now() where status = 'sending' and error is null",
             )
             .execute(&self.app.db)
             .await
             .unwrap();
-            if due.rows_affected() == 0 {
+            let due: bool = sqlx::query_scalar(
+                "select exists(select 1 from broadcasts
+                 where status in ('scheduled', 'sending') and next_dispatch_at <= now() and error is null)",
+            )
+            .fetch_one(&self.app.db)
+            .await
+            .unwrap();
+            if !due {
                 return;
             }
         }
