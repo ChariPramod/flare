@@ -1,3 +1,5 @@
+mod files;
+
 use crate::audit;
 use axum::{
     Json, Router,
@@ -34,6 +36,8 @@ pub fn router() -> Router<App> {
         .route("/suppressions", post(create).get(list))
         .route("/suppressions/batch/add", post(batch_add))
         .route("/suppressions/batch/remove", post(batch_remove))
+        .route("/suppressions/export", get(files::export))
+        .route("/suppressions/import", post(files::import))
         .route("/suppressions/{suppression}", get(retrieve).delete(remove))
 }
 
@@ -102,7 +106,7 @@ impl From<Row> for Suppression {
 }
 
 #[derive(Clone, Debug)]
-enum Selector {
+pub enum Selector {
     Id(Uuid),
     Email(String),
 }
@@ -133,7 +137,7 @@ async fn find(tx: &mut Tx, selector: &Selector) -> Result<Option<Row>> {
     Ok(query.build_query_as().fetch_optional(&mut **tx).await?)
 }
 
-async fn lock(tx: &mut Tx, principal: &Principal, address: &str) -> sqlx::Result<()> {
+pub async fn lock(tx: &mut Tx, principal: &Principal, address: &str) -> sqlx::Result<()> {
     advisory_lock(
         tx,
         &format!("{}/{address}/suppression", principal.tenant.org_id),
@@ -141,7 +145,7 @@ async fn lock(tx: &mut Tx, principal: &Principal, address: &str) -> sqlx::Result
     .await
 }
 
-async fn add(tx: &mut Tx, principal: &Principal, address: &str) -> Result<Uuid> {
+pub async fn add(tx: &mut Tx, principal: &Principal, address: &str) -> Result<Uuid> {
     lock(tx, principal, address).await?;
     if let Some(existing) = find(tx, &Selector::Email(address.to_owned())).await? {
         return Ok(existing.id);
@@ -179,7 +183,7 @@ async fn add(tx: &mut Tx, principal: &Principal, address: &str) -> Result<Uuid> 
     Ok(id)
 }
 
-async fn take(tx: &mut Tx, principal: &Principal, selector: &Selector) -> Result<Uuid> {
+pub async fn take(tx: &mut Tx, principal: &Principal, selector: &Selector) -> Result<Uuid> {
     let missing = || ApiError::not_found("Suppression");
     let found = find(tx, selector).await?.ok_or_else(missing)?;
     lock(tx, principal, &found.address).await?;

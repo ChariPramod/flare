@@ -26,11 +26,13 @@ async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 base64 = "0.22"
 bytes = "1"
+calamine = { version = "0.40", features = ["chrono"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 csv = "1"
 dashmap = "6"
+flate2 = "1"
 futures = "0.3"
 hex = "0.4"
 hickory-resolver = "0.26"
@@ -40,6 +42,8 @@ hyper = "1"
 hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 include_dir = "0.7"
+indexmap = { version = "2", features = ["serde"] }
+ipnet = "2"
 interim = { version = "0.2", features = ["chrono_0_4"] }
 idna = "1"
 jsonschema = { version = "0.66", default-features = false }
@@ -54,17 +58,22 @@ object_store = { version = "0.14", default-features = false, features = ["aws", 
 psl = "2"
 rand = "0.9"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+quick-xml = { version = "0.42", features = ["serialize"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2", "query", "form"] }
 rpassword = "7"
 rsa = { version = "0.9", features = ["pem"] }
 rustls = "0.23"
 rustls-pki-types = { version = "1", features = ["std"] }
+scrypt = { version = "0.12", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"
-sha2 = "0.10"
+sha1 = { version = "0.10", features = ["oid"] }
+similar = "3"
+sha2 = { version = "0.10", features = ["oid"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "derive"] }
+subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-rustls = "0.26"
@@ -77,6 +86,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 webpki-roots = "1"
+x509-parser = "0.18"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 
 [profile.dev]
 debug = "line-tables-only"
@@ -85,6 +96,12 @@ debug = "line-tables-only"
 opt-level = 3
 
 [profile.dev.package.rsa]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3
+
+[profile.dev.package.scrypt]
 opt-level = 3
 
 [profile.dev.package.sha2]

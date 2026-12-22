@@ -19,11 +19,13 @@ mod reply_text;
 mod resolver;
 mod retry;
 mod routing;
+mod rule_test;
 mod rules;
 mod simulate;
 mod thread_emails;
 mod threading;
 mod threads;
+mod v1;
 mod workers;
 
 use axum::{
@@ -37,6 +39,7 @@ pub fn router() -> Router<App> {
     Router::new()
         .merge(receiving())
         .nest("/inboxes", inbox_routes())
+        .merge(v1::router())
 }
 
 fn receiving() -> Router<App> {
@@ -51,6 +54,7 @@ fn receiving() -> Router<App> {
             "/emails/receiving/rules/{id}",
             get(rules::get).patch(rules::update).delete(rules::remove),
         )
+        .route("/emails/receiving/rules/{id}/test", post(rule_test::test))
         .route("/emails/receiving/{id}", get(received::get))
         .route(
             "/emails/receiving/{id}/reply",
@@ -123,7 +127,9 @@ fn inbox_routes() -> Router<App> {
 }
 
 pub fn public_router() -> Router<App> {
-    Router::new().route("/inbound/files/{token}", get(files::download))
+    Router::new()
+        .route("/inbound/files/{token}", get(files::download))
+        .merge(v1::public_router())
 }
 
 pub fn jobs(_app: &App) -> Vec<Job> {

@@ -1,18 +1,23 @@
 use crate::{
     accept::{self, Arrival, Place, Target, is_known, places},
     limits::Limits,
-    message::header_size,
+    message::{self, header_size},
 };
 use async_trait::async_trait;
 use bytes::Bytes;
 use flare_core::{App, Tenant, config::Config};
-use flare_delivery::feedback;
+use flare_delivery::{
+    dmarc::{self, Destination},
+    feedback,
+};
 use flare_mail::{
     address::Mailbox,
     smtp_server::{Handler, Reply, Session},
 };
 use std::convert::Infallible;
 use uuid::Uuid;
+
+const MAX_REPORTS: usize = 5;
 
 struct Receiver(App);
 
@@ -83,6 +88,34 @@ impl Receiver {
         })
     }
 
+    async fn reports(&self, address: &str) -> Result<Vec<Destination>, Reply> {
+        dmarc::destinations(&self.0, address)
+            .await
+            .map_err(|error| try_again(&error.into()))
+    }
+
+    async fn store_reports(&self, domains: &[Destination], raw: &Bytes) -> Result<(), Reply> {
+        let limits = Limits::load(&self.0.config);
+        let copy = raw.clone();
+        let files = tokio::task::spawn_blocking(move || message::parse(&copy, &limits))
+            .await
+            .map_err(|error| try_again(&error.into()))?
+            .map(|incoming| incoming.attachments)
+            .unwrap_or_default();
+        for file in files.into_iter().take(MAX_REPORTS) {
+            for domain in domains {
+                match dmarc::receive(&self.0, domain, file.content.clone()).await {
+                    Ok(_) => {}
+                    Err(error) if error.is_internal() => return Err(try_again(&error.into())),
+                    Err(error) => {
+                        tracing::info!(domain_id = %domain.domain_id, reason = error.message, "a DMARC report was refused");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn is_absorbed_complaint(&self, raw: &Bytes) -> Result<bool, Reply> {
         let headers = String::from_utf8_lossy(&raw[..header_size(raw)]).to_ascii_lowercase();
         if !headers.contains("feedback-report") {
@@ -116,7 +149,9 @@ impl Handler for Receiver {
         to: &str,
     ) -> Result<(), Reply> {
         let address = recipient_address(to)?;
-        if feedback::parse_return_path(&self.0, &address).is_some() {
+        if feedback::parse_return_path(&self.0, &address).is_some()
+            || !self.reports(&address).await?.is_empty()
+        {
             return Ok(());
         }
         let places = self.destinations(&address).await?;
@@ -138,13 +173,21 @@ impl Handler for Receiver {
         }
         let mut deliveries: Vec<(Tenant, Vec<Target>)> = Vec::new();
         let mut bounces = Vec::new();
+        let mut reported = Vec::new();
         for recipient in to {
             let address = recipient_address(recipient)?;
             if feedback::parse_return_path(&self.0, &address).is_some() {
                 bounces.push(address);
                 continue;
             }
-            for place in self.destinations(&address).await? {
+            let domains = self.reports(&address).await?;
+            let is_report = !domains.is_empty();
+            reported.extend(domains);
+            let places = match self.destinations(&address).await {
+                Err(_) if is_report => continue,
+                places => places?,
+            };
+            for place in places {
                 let target = Target {
                     domain_id: place.domain_id,
                     recipient: address.clone(),
@@ -162,6 +205,9 @@ impl Handler for Receiver {
             feedback::from_return_path(&self.0, address, &raw)
                 .await
                 .map_err(|error| try_again(&error.into()))?;
+        }
+        if !reported.is_empty() {
+            self.store_reports(&reported, &raw).await?;
         }
         if deliveries.is_empty() || self.is_absorbed_complaint(&raw).await? {
             return Ok(Uuid::new_v4().to_string());

@@ -1,7 +1,10 @@
 mod attachments;
+mod bulk;
 mod content;
+mod export;
+mod filter;
 mod model;
-mod send;
+pub mod send;
 mod share;
 mod timeline;
 
@@ -11,24 +14,24 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{DateTime, Utc};
-use flare_core::{
-    ApiError, App, Body, Id, Listing, Page, Params, Principal, Result, page::PageQuery,
-};
+use flare_core::{App, Body, Id, Listing, Page, Params, Principal, Result, page::PageQuery};
 use flare_delivery::submit::change_schedule;
-use flare_mail::address::Mailbox;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::QueryBuilder;
-use uuid::Uuid;
 
 pub use attachments::describe;
-pub use model::{Row, SUMMARY, Stored, Summary, find};
+use filter::Filter;
+pub use filter::address;
+pub use model::{Row, SUMMARY, Stored, Summary, find, load};
 
 pub fn router() -> Router<App> {
     Router::new()
         .route("/emails", post(send::send).get(list))
         .route("/emails/batch", post(send::batch))
         .route("/emails/check", post(send::check))
+        .route("/emails/cancel", post(bulk::cancel))
+        .route("/emails/resend", post(bulk::resend))
+        .route("/emails/export", get(export::export))
         .route("/emails/{id}", get(retrieve).patch(reschedule))
         .route("/emails/{id}/cancel", post(cancel))
         .route("/emails/{id}/resend", post(send::resend))
@@ -49,100 +52,14 @@ pub fn public_router() -> Router<App> {
         .route("/shared/{token}/content", get(share::body))
 }
 
-#[derive(Deserialize)]
-struct Filter {
-    limit: Option<i64>,
-    after: Option<Uuid>,
-    before: Option<Uuid>,
-    status: Option<String>,
-    to: Option<String>,
-    from: Option<String>,
-    subject: Option<String>,
-    tag: Option<String>,
-    domain_id: Option<Uuid>,
-    created_after: Option<DateTime<Utc>>,
-    created_before: Option<DateTime<Utc>>,
-    q: Option<String>,
-}
-
-pub fn address(field: &str, value: &str) -> Result<String> {
-    Mailbox::parse(value)
-        .map(|mailbox| mailbox.address)
-        .map_err(|error| ApiError::validation(format!("Invalid `{field}` filter. {error}")))
-}
-
-fn tag_filter(tag: &str) -> Value {
-    match tag.split_once(':') {
-        Some((name, value)) => json!([{"name": name, "value": value}]),
-        None => json!([{"name": tag}]),
-    }
-}
-
 async fn list(
     State(app): State<App>,
     principal: Principal,
+    Params(page): Params<PageQuery>,
     Params(filter): Params<Filter>,
 ) -> Result<Json<Listing<Summary>>> {
-    let page = Page::try_from(PageQuery {
-        limit: filter.limit,
-        after: filter.after,
-        before: filter.before,
-    })?;
-    let mut query = QueryBuilder::new(model::SUMMARY);
-    for domain_id in [principal.domain_id, filter.domain_id]
-        .into_iter()
-        .flatten()
-    {
-        query
-            .push(" and messages.domain_id = ")
-            .push_bind(domain_id);
-    }
-    if let Some(status) = &filter.status {
-        query
-            .push(" and ")
-            .push_bind(status.clone())
-            .push(" in (messages.status, messages.last_event)");
-    }
-    if let Some(to) = &filter.to {
-        query
-            .push(" and exists (select 1 from message_recipients r where r.org_id = messages.org_id and r.environment_id = messages.environment_id and r.message_id = messages.id and r.address = ")
-            .push_bind(address("to", to)?)
-            .push(")");
-    }
-    if let Some(from) = &filter.from {
-        query
-            .push(" and messages.envelope_from = ")
-            .push_bind(address("from", from)?);
-    }
-    if let Some(subject) = &filter.subject {
-        query
-            .push(" and coalesce(messages.subject, messages.request->>'subject') ilike ")
-            .push_bind(crate::input::pattern(subject));
-    }
-    if let Some(tag) = &filter.tag {
-        query
-            .push(" and messages.request->'tags' @> ")
-            .push_bind(tag_filter(tag));
-    }
-    if let Some(at) = filter.created_after {
-        query.push(" and messages.created_at >= ").push_bind(at);
-    }
-    if let Some(at) = filter.created_before {
-        query.push(" and messages.created_at < ").push_bind(at);
-    }
-    if let Some(text) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-        let pattern = crate::input::pattern(text);
-        query
-            .push(" and (coalesce(messages.subject, messages.request->>'subject') ilike ")
-            .push_bind(pattern.clone())
-            .push(" or messages.request->>'from' ilike ")
-            .push_bind(pattern.clone())
-            .push(" or messages.id::text = ")
-            .push_bind(text.to_ascii_lowercase())
-            .push(" or exists (select 1 from message_recipients r where r.org_id = messages.org_id and r.environment_id = messages.environment_id and r.message_id = messages.id and r.address ilike ")
-            .push_bind(pattern)
-            .push("))");
-    }
+    let page = Page::try_from(page)?;
+    let mut query = filter.select(&principal)?;
     page.push(&mut query, "messages");
     let mut tx = app.tenant(principal.tenant).await?;
     let rows: Vec<Row> = query.build_query_as().fetch_all(&mut *tx).await?;
@@ -189,7 +106,6 @@ async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> R
         "traffic_class": email.traffic_class,
         "sandbox": email.sandbox,
         "size_bytes": email.size_bytes,
-        "hold_reason": email.hold_reason,
         "error": email.error,
         "updated_at": email.updated_at,
         "recipients": recipients,

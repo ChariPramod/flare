@@ -3,9 +3,9 @@ use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use flare_core::crypto::{hmac_sha256, sha256_hex};
-use flare_mail::smtp::Verdict;
+use flare_mail::{address::domain_name, smtp::Verdict};
 use reqwest::{Method, RequestBuilder};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const SEND_PATH: &str = "/v2/email/outbound-emails";
 
@@ -128,6 +128,52 @@ pub async fn requires_tls(
     Ok(answer.body["DeliveryOptions"]["TlsPolicy"] == "REQUIRE")
 }
 
+pub async fn identity(
+    client: &reqwest::Client,
+    endpoint: &str,
+    instance: &Instance,
+    ses: &Ses,
+    name: &str,
+) -> Result<Option<Value>> {
+    let path = format!("/v2/email/identities/{}", domain_name(name)?);
+    let request = request(
+        client,
+        endpoint,
+        instance,
+        ses,
+        Method::GET,
+        &path,
+        Vec::new(),
+    );
+    let answer = http::exchange(request)
+        .await
+        .map_err(|(_, reply)| anyhow::anyhow!(reply))?;
+    ensure!(
+        answer.status.is_success(),
+        "SES answered with {}",
+        answer.status
+    );
+    Ok(observed(&answer.body, Utc::now()))
+}
+
+fn observed(body: &Value, now: DateTime<Utc>) -> Option<Value> {
+    let mail_from = &body["MailFromAttributes"];
+    let one_of = |field: &str, known: &[&str]| {
+        mail_from[field]
+            .as_str()
+            .filter(|value| known.contains(value))
+    };
+    let statuses = ["PENDING", "SUCCESS", "FAILED", "TEMPORARY_FAILURE"];
+    Some(json!({
+        "identity_verified": body["VerifiedForSendingStatus"] == true,
+        "mail_from_domain": domain_name(mail_from["MailFromDomain"].as_str()?).ok()?,
+        "status": one_of("MailFromDomainStatus", &statuses)?,
+        "behavior_on_mx_failure":
+            one_of("BehaviorOnMxFailure", &["USE_DEFAULT_VALUE", "REJECT_MESSAGE"])?,
+        "checked_at": now,
+    }))
+}
+
 pub async fn send(
     client: &reqwest::Client,
     endpoint: &str,
@@ -186,8 +232,12 @@ pub async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Json, Router, http::HeaderMap, routing::post};
-    use serde_json::Value;
+    use axum::{
+        Json, Router,
+        extract::Path,
+        http::HeaderMap,
+        routing::{get, post},
+    };
     use tokio::net::TcpListener;
     use tokio_util::sync::CancellationToken;
 
@@ -238,5 +288,36 @@ mod tests {
         let report = send(&client, &endpoint, &instance, &ses, &envelope).await;
         assert_eq!(report.recipients[0].verdict, Verdict::Accepted);
         assert_eq!(report.ids["a@example.org"], "0100");
+    }
+
+    #[tokio::test]
+    async fn an_identity_is_read_with_the_credentials_of_the_transport() {
+        let answer = |Path(name): Path<String>, headers: HeaderMap| async move {
+            let signed = headers["authorization"].to_str().unwrap();
+            assert!(signed.contains("Credential=AKID/"));
+            match name.as_str() {
+                "example.com" => Ok(Json(json!({
+                    "VerifiedForSendingStatus": true,
+                    "MailFromAttributes": {"MailFromDomain": "Bounce.example.com",
+                        "MailFromDomainStatus": "SUCCESS", "BehaviorOnMxFailure": "REJECT_MESSAGE"},
+                }))),
+                "plain.example" => Ok(Json(json!({"VerifiedForSendingStatus": true}))),
+                _ => Err(axum::http::StatusCode::NOT_FOUND),
+            }
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().route("/v2/email/identities/{name}", get(answer));
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let (instance, ses) = crate::transports::config::sample_ses();
+        let client = reqwest::Client::new();
+        let ask = async |name: &str| identity(&client, &endpoint, &instance, &ses, name).await;
+        let found = ask("example.com").await.unwrap().unwrap();
+        assert_eq!(found["identity_verified"], true);
+        assert_eq!(found["mail_from_domain"], "bounce.example.com");
+        assert_eq!(found["behavior_on_mx_failure"], "REJECT_MESSAGE");
+        assert_eq!(ask("plain.example").await.unwrap(), None);
+        assert!(ask("gone.example").await.is_err());
+        assert!(ask("../configuration-sets").await.is_err());
     }
 }

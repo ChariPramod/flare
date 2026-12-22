@@ -1,3 +1,4 @@
+use crate::dmarc;
 use anyhow::Result;
 use flare_core::App;
 use uuid::Uuid;
@@ -6,7 +7,7 @@ const PURGE_BATCH: i64 = 200;
 const SWEEP_BATCH: i64 = 100;
 const CAPTURED_DAYS: i32 = 30;
 
-pub(crate) async fn purge(app: &App, ids: &[Uuid]) -> Result<u64> {
+pub async fn purge(app: &App, ids: &[Uuid]) -> Result<u64> {
     let mut tx = app.db.begin().await?;
     let purged: Vec<(Option<String>, Vec<String>)> = sqlx::query_as(
         "with doomed as (
@@ -134,6 +135,7 @@ pub(crate) async fn sweep_uploads(app: &App) -> Result<u64> {
 }
 
 pub(crate) async fn forget_old_usage(app: &App) -> Result<u64> {
+    dmarc::forget_old(app).await?;
     sqlx::query("delete from sending_usage where minute < now() - interval '2 days'")
         .execute(&app.db)
         .await?;

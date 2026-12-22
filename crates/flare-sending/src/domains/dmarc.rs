@@ -1,4 +1,4 @@
-use super::records::{self, Record, Status};
+use super::records::{self, Change, Record, Status};
 use chrono::{DateTime, SecondsFormat, Utc};
 use flare_core::dns::Dns;
 use regex::Regex;
@@ -188,9 +188,17 @@ impl Evidence {
                 )),
             ),
         };
+        let change = match self.error {
+            None | Some("dns_unavailable") => None,
+            Some("multiple_records") => Some(Change::RemoveOthers),
+            Some("malformed") => Some(Change::Replace),
+            Some(_) => Some(Change::Add),
+        };
         Record {
             status,
             problem,
+            change,
+            expected: None,
             found: if self.inherited {
                 Vec::new()
             } else {

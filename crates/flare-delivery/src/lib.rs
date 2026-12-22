@@ -1,21 +1,26 @@
 pub mod approval;
+pub mod callbacks;
 mod dispatch;
+pub mod dmarc;
 pub mod events;
 pub mod feedback;
 pub mod policy;
-mod readiness;
+pub mod readiness;
 pub mod request;
 mod retention;
 pub mod routes;
 pub mod settings;
 mod spf;
 mod state;
+mod strict;
 pub mod submit;
 mod suppression;
 mod tracking;
 pub mod transports;
+pub mod visitor;
 
 pub use request::{Attachment, EmailRequest, TemplateRef};
+pub use retention::purge;
 pub use settings::EnvironmentSettings;
 pub use submit::{
     Accepted, Campaign, ItemError, Outcome, Prepared, Submission, commit, prepare, submit,
@@ -28,7 +33,7 @@ use flare_core::{App, Job};
 use std::{sync::Arc, time::Duration};
 
 pub fn public_router() -> Router<App> {
-    tracking::router()
+    tracking::router().merge(callbacks::router())
 }
 
 pub fn jobs(app: &App) -> Vec<Job> {

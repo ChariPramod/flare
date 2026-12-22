@@ -2,7 +2,7 @@ use crate::{
     feedback::EMAILED_SOURCES,
     policy::{evaluate_feedback, lock_policy},
     state::{State, summarize},
-    suppression,
+    suppression, visitor,
 };
 use chrono::{DateTime, Utc};
 use flare_core::{ApiError, App, Result, Tenant, db::Tx};
@@ -269,6 +269,7 @@ pub(crate) async fn apply(
                 "The event recipient does not belong to this email.",
             ));
         }
+        visitor::annotate(&mut change.data);
         if let Some(classification) = suppression::classify(change) {
             change.data["classification"] = classification.into();
         }

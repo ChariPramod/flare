@@ -26,7 +26,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>> {
         .transpose()
 }
 
-fn submission(headers: &HeaderMap) -> Result<Submission> {
+pub fn submission(headers: &HeaderMap) -> Result<Submission> {
     Ok(Submission {
         idempotency_key: header(headers, "idempotency-key")?.map(str::to_owned),
         request_id: header(headers, "x-request-id")?.map(str::to_owned),
@@ -170,6 +170,11 @@ pub async fn resend(
     let mut tx = app.tenant(principal.tenant).await?;
     let email = model::load(&mut tx, &principal, id).await?;
     tx.commit().await?;
+    let request = again(&app, &email, input.to).await?;
+    deliver(&app, &principal, request, submission(&headers)?).await
+}
+
+pub async fn again(app: &App, email: &model::Stored, to: Option<Value>) -> Result<Value> {
     if email.content_purged_at.is_some() {
         return Err(attachments::purged());
     }
@@ -198,23 +203,17 @@ pub async fn resend(
     .filter(|field| !stored[field].is_null())
     .map(|field| (field.to_owned(), stored[field].clone()))
     .collect();
-    if let Some(to) = input.to {
+    if let Some(to) = to {
         request.insert("to".into(), to);
         request.remove("cc");
         request.remove("bcc");
     }
     let mut files = Vec::new();
-    for file in attachments::files(&email) {
-        files.push(load(&app, file).await?);
+    for file in attachments::files(email) {
+        files.push(load(app, file).await?);
     }
     request.insert("attachments".into(), files.into());
-    deliver(
-        &app,
-        &principal,
-        Value::Object(request),
-        submission(&headers)?,
-    )
-    .await
+    Ok(Value::Object(request))
 }
 
 async fn load(app: &App, file: File) -> Result<Value> {

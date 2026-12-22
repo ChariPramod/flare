@@ -1,7 +1,7 @@
 use crate::transports::{Instance, Settings};
 use chrono::{DateTime, Duration, Utc};
 use flare_core::{Tenant, config::Config, db::Tx, dns::Dns};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -171,6 +171,14 @@ impl Sender {
         }))
     }
 
+    pub fn new(domain: Domain, production: bool, proofs: Vec<Proof>) -> Self {
+        Self {
+            domain,
+            production,
+            proofs,
+        }
+    }
+
     pub fn blocker(
         &self,
         config: &Config,
@@ -180,167 +188,231 @@ impl Sender {
         if !self.domain.is_usable() {
             return Some("domain_unverified");
         }
-        if !self.production || matches!(instance.settings, Settings::Direct(_)) {
-            return None;
+        self.assess(config, instance, now).blockers.first().copied()
+    }
+
+    pub fn assess(&self, config: &Config, instance: &Instance, now: DateTime<Utc>) -> Assessment {
+        let mut found = Assessment::default();
+        found.block(self.domain.status != "verified", "domain_unverified");
+        found.block(!self.domain.sending, "sending_disabled");
+        if self.production && !matches!(instance.settings, Settings::Direct(_)) {
+            let identity = &instance.identity;
+            let proof = self
+                .proofs
+                .iter()
+                .find(|proof| proof.transport_instance == identity.id);
+            found.check_provider(
+                config,
+                &self.domain,
+                &identity.kind,
+                (&identity.id, &identity.config_fingerprint),
+                proof,
+                now,
+            );
         }
-        let identity = &instance.identity;
-        let proof = self
-            .proofs
-            .iter()
-            .find(|proof| proof.transport_instance == identity.id);
-        provider_blocker(
-            config,
-            &self.domain,
-            &identity.kind,
-            (&identity.id, &identity.config_fingerprint),
-            proof,
-            now,
-        )
+        found.ready = found.blockers.is_empty();
+        found
+    }
+
+    pub fn assess_unavailable(
+        &self,
+        config: &Config,
+        proof: &Proof,
+        now: DateTime<Utc>,
+    ) -> Assessment {
+        let mut found = Assessment::default();
+        found.block(self.domain.status != "verified", "domain_unverified");
+        found.block(!self.domain.sending, "sending_disabled");
+        let identity = (
+            proof.transport_instance.as_str(),
+            proof.config_fingerprint.as_str(),
+        );
+        found.check_provider(config, &self.domain, "unknown", identity, Some(proof), now);
+        found.block(true, "transport_unavailable");
+        found
     }
 }
 
-fn provider_blocker(
-    config: &Config,
-    domain: &Domain,
-    kind: &str,
-    identity: (&str, &str),
-    proof: Option<&Proof>,
-    now: DateTime<Utc>,
-) -> Option<&'static str> {
-    let (instance, fingerprint) = identity;
-    if !domain.checked_at.is_some_and(|at| is_fresh(at, now)) {
-        return Some("dns_evidence_stale");
-    }
-    if !domain.has_verified("dkim") {
-        return Some("dkim_dns_unverified");
-    }
-    let Some(dmarc) = serde_json::from_value::<Dmarc>(domain.dmarc_evidence.clone())
-        .ok()
-        .filter(|dmarc| dmarc.status == "verified" && dmarc.policy.is_some())
-    else {
-        return Some("dmarc_unverified");
-    };
-    if !is_fresh(dmarc.checked_at, now) {
-        return Some("dmarc_evidence_stale");
-    }
-    let expected = if dmarc.inherited {
-        organization(&domain.name)
-    } else {
-        Some(normal(&domain.name))
-    };
-    if Some(normal(&dmarc.record_domain)) != expected {
-        return Some("dmarc_evidence_mismatch");
-    }
-    let Some(proof) = proof else {
-        return Some("transport_evidence_missing");
-    };
-    if proof.revoked_at.is_some() {
-        return Some("transport_evidence_revoked");
-    }
-    if proof.config_fingerprint != fingerprint {
-        return Some("transport_evidence_configuration_changed");
-    }
-    let Some(evidence) = serde_json::from_value::<Evidence>(proof.evidence.clone())
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Assessment {
+    pub ready: bool,
+    pub blockers: Vec<&'static str>,
+    pub dkim_aligned: Option<bool>,
+    pub spf_aligned: Option<bool>,
+}
+
+fn attested(proof: &Proof) -> Option<Evidence> {
+    serde_json::from_value::<Evidence>(proof.evidence.clone())
         .ok()
         .filter(|evidence| {
             evidence.kind == "received_headers"
                 && evidence.provenance == "operator_attested_receiver_headers"
                 && !evidence.proof_reference.is_empty()
         })
-    else {
-        return Some("transport_evidence_missing");
-    };
-    header_blocker(domain, &dmarc, &evidence, instance, now)
-        .or_else(|| provider_dns_blocker(config, domain, kind, &evidence, now))
 }
 
-fn header_blocker(
-    domain: &Domain,
-    dmarc: &Dmarc,
-    evidence: &Evidence,
-    instance: &str,
-    now: DateTime<Utc>,
-) -> Option<&'static str> {
-    let mode = |mode: Option<Alignment>| mode.unwrap_or(Alignment::Relaxed);
-    let dkim_aligned = aligned(&domain.name, &evidence.dkim_domain, mode(dmarc.adkim));
-    let spf_aligned = aligned(&domain.name, &evidence.mail_from_domain, mode(dmarc.aspf));
-    [
-        (
+impl Assessment {
+    fn block(&mut self, failed: bool, blocker: &'static str) {
+        if failed {
+            self.blockers.push(blocker);
+        }
+    }
+
+    fn check_provider(
+        &mut self,
+        config: &Config,
+        domain: &Domain,
+        kind: &str,
+        identity: (&str, &str),
+        proof: Option<&Proof>,
+        now: DateTime<Utc>,
+    ) {
+        let (instance, fingerprint) = identity;
+        self.block(
+            !domain.checked_at.is_some_and(|at| is_fresh(at, now)),
+            "dns_evidence_stale",
+        );
+        self.block(!domain.has_verified("dkim"), "dkim_dns_unverified");
+        let dmarc = self.check_dmarc(domain, now);
+        let Some(proof) = proof else {
+            self.block(true, "transport_evidence_missing");
+            self.block(true, "transport_evidence_configuration_changed");
+            return;
+        };
+        self.block(proof.revoked_at.is_some(), "transport_evidence_revoked");
+        self.block(
+            proof.config_fingerprint != fingerprint,
+            "transport_evidence_configuration_changed",
+        );
+        let Some(evidence) = attested(proof) else {
+            self.block(true, "transport_evidence_missing");
+            return;
+        };
+        self.check_headers(domain, dmarc.as_ref(), &evidence, instance, now);
+        self.check_provider_dns(config, domain, kind, &evidence, now);
+    }
+
+    fn check_dmarc(&mut self, domain: &Domain, now: DateTime<Utc>) -> Option<Dmarc> {
+        let dmarc = serde_json::from_value::<Dmarc>(domain.dmarc_evidence.clone())
+            .ok()
+            .filter(|dmarc| dmarc.status == "verified" && dmarc.policy.is_some());
+        let Some(dmarc) = dmarc else {
+            self.block(true, "dmarc_unverified");
+            return None;
+        };
+        self.block(!is_fresh(dmarc.checked_at, now), "dmarc_evidence_stale");
+        let expected = if dmarc.inherited {
+            organization(&domain.name)
+        } else {
+            Some(normal(&domain.name))
+        };
+        self.block(
+            Some(normal(&dmarc.record_domain)) != expected,
+            "dmarc_evidence_mismatch",
+        );
+        Some(dmarc)
+    }
+
+    fn check_headers(
+        &mut self,
+        domain: &Domain,
+        dmarc: Option<&Dmarc>,
+        evidence: &Evidence,
+        instance: &str,
+        now: DateTime<Utc>,
+    ) {
+        self.block(
             evidence.transport_instance != instance,
             "transport_evidence_mismatch",
-        ),
-        (
+        );
+        self.block(
             !is_fresh(evidence.checked_at, now),
             "transport_evidence_stale",
-        ),
-        (
+        );
+        self.block(
             normal(&evidence.header_from_domain) != normal(&domain.name),
             "sender_evidence_mismatch",
-        ),
-        (!evidence.dkim_pass, "dkim_not_passing"),
-        (!evidence.spf_pass, "spf_not_passing"),
-        (!evidence.dmarc_pass, "dmarc_not_passing"),
-        (!dkim_aligned && !spf_aligned, "dmarc_unaligned"),
-    ]
-    .into_iter()
-    .find_map(|(failed, blocker)| failed.then_some(blocker))
-}
+        );
+        self.block(!evidence.dkim_pass, "dkim_not_passing");
+        self.block(!evidence.spf_pass, "spf_not_passing");
+        self.block(!evidence.dmarc_pass, "dmarc_not_passing");
+        let Some(dmarc) = dmarc else {
+            return;
+        };
+        let covers = |passed: bool, authenticated: &str, mode: Option<Alignment>| {
+            let mode = mode.unwrap_or(Alignment::Relaxed);
+            passed && aligned(&domain.name, authenticated, mode)
+        };
+        let dkim = covers(evidence.dkim_pass, &evidence.dkim_domain, dmarc.adkim);
+        let spf = covers(evidence.spf_pass, &evidence.mail_from_domain, dmarc.aspf);
+        self.block(!dkim && !spf, "dmarc_unaligned");
+        self.dkim_aligned = Some(dkim);
+        self.spf_aligned = Some(spf);
+    }
 
-fn provider_dns_blocker(
-    config: &Config,
-    domain: &Domain,
-    kind: &str,
-    evidence: &Evidence,
-    now: DateTime<Utc>,
-) -> Option<&'static str> {
-    let name = normal(&domain.name);
-    let setting = |names: &[&str], default: &str| {
-        names
-            .iter()
-            .find_map(|name| config.env.get(*name).filter(|value| !value.is_empty()))
-            .map_or_else(|| default.to_owned(), |value| normal(value))
-    };
-    match kind {
-        "postal" => {
-            let expected = format!("{}.{name}", setting(&["POSTAL_RETURN_PATH_PREFIX"], "psrp"));
-            let target = setting(
-                &["POSTAL_RETURN_PATH", "POSTAL_HOSTNAME"],
-                "postal.localhost",
-            );
-            let text =
-                |record: &Value, field: &str| normal(record[field].as_str().unwrap_or_default());
-            if !domain
-                .has_record(|record| record["purpose"] == "spf" && text(record, "name") == name)
-            {
-                return Some("postal_spf_unverified");
-            }
-            if normal(&evidence.mail_from_domain) != expected {
-                return Some("postal_return_path_mismatch");
-            }
-            let return_path = domain.has_record(|record| {
+    fn check_provider_dns(
+        &mut self,
+        config: &Config,
+        domain: &Domain,
+        kind: &str,
+        evidence: &Evidence,
+        now: DateTime<Utc>,
+    ) {
+        match kind {
+            "postal" => self.check_postal(config, domain, evidence),
+            "ses" => self.check_ses(domain, evidence, now),
+            "smtp" => {}
+            _ => self.block(true, "transport_unsupported"),
+        }
+    }
+
+    fn check_postal(&mut self, config: &Config, domain: &Domain, evidence: &Evidence) {
+        let name = normal(&domain.name);
+        let setting = |names: &[&str], default: &str| {
+            names
+                .iter()
+                .find_map(|name| config.env.get(*name).filter(|value| !value.is_empty()))
+                .map_or_else(|| default.to_owned(), |value| normal(value))
+        };
+        let expected = format!("{}.{name}", setting(&["POSTAL_RETURN_PATH_PREFIX"], "psrp"));
+        let target = setting(
+            &["POSTAL_RETURN_PATH", "POSTAL_HOSTNAME"],
+            "postal.localhost",
+        );
+        let text = |record: &Value, field: &str| normal(record[field].as_str().unwrap_or_default());
+        self.block(
+            !domain.has_record(|record| record["purpose"] == "spf" && text(record, "name") == name),
+            "postal_spf_unverified",
+        );
+        self.block(
+            normal(&evidence.mail_from_domain) != expected,
+            "postal_return_path_mismatch",
+        );
+        self.block(
+            !domain.has_record(|record| {
                 record["purpose"] == "return_path"
                     && record["type"] == "CNAME"
                     && text(record, "name") == expected
                     && text(record, "value") == target
-            });
-            (!return_path).then_some("postal_return_path_unverified")
-        }
-        "ses" => {
-            let verified = evidence.ses.as_ref().is_some_and(|ses| {
-                ses.identity_verified
-                    && ses.status == "SUCCESS"
-                    && ses.behavior_on_mx_failure == "REJECT_MESSAGE"
-                    && ses.mail_from_domain == evidence.mail_from_domain
-                    && is_fresh(ses.checked_at, now)
-            });
-            if !verified {
-                return Some("ses_mail_from_unverified");
-            }
-            let inside = normal(&evidence.mail_from_domain).ends_with(&format!(".{name}"));
-            (!inside).then_some("ses_mail_from_mismatch")
-        }
-        "smtp" => None,
-        _ => Some("transport_unsupported"),
+            }),
+            "postal_return_path_unverified",
+        );
+    }
+
+    fn check_ses(&mut self, domain: &Domain, evidence: &Evidence, now: DateTime<Utc>) {
+        let verified = evidence.ses.as_ref().is_some_and(|ses| {
+            ses.identity_verified
+                && ses.status == "SUCCESS"
+                && ses.behavior_on_mx_failure == "REJECT_MESSAGE"
+                && ses.mail_from_domain == evidence.mail_from_domain
+                && is_fresh(ses.checked_at, now)
+        });
+        self.block(!verified, "ses_mail_from_unverified");
+        let parent = format!(".{}", normal(&domain.name));
+        self.block(
+            !normal(&evidence.mail_from_domain).ends_with(&parent),
+            "ses_mail_from_mismatch",
+        );
     }
 }
 
@@ -390,4 +462,162 @@ async fn has_dmarc(dns: &dyn Dns, name: &str) -> anyhow::Result<bool> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const POSTAL: (&str, &str) = ("postal-route-v1", "fingerprint");
+
+    fn config() -> Config {
+        let env = [
+            ("DATABASE_URL", "postgres://localhost/flare"),
+            ("JWT_SECRET", "01234567890123456789012345678901"),
+            ("FLARE_STORAGE_DIR", "/tmp/flare"),
+            (
+                "FLARE_ENCRYPTION_KEY",
+                "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+            ),
+            ("POSTAL_RETURN_PATH", "rp.postal.example.net"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        Config::from_map(env.into_iter().collect()).unwrap()
+    }
+
+    struct Case {
+        domain: Domain,
+        proof: Option<Proof>,
+        now: DateTime<Utc>,
+    }
+
+    impl Case {
+        fn new() -> Self {
+            let now = Utc::now();
+            let checked_at = now - Duration::hours(1);
+            Self {
+                domain: Domain {
+                    name: "example.com".into(),
+                    status: "verified".into(),
+                    sending: true,
+                    enforce_tls: false,
+                    checked_at: Some(checked_at),
+                    records: json!([
+                        {"purpose": "dkim", "status": "verified"},
+                        {"purpose": "spf", "name": "example.com", "status": "verified"},
+                        {"purpose": "return_path", "type": "CNAME", "name": "psrp.example.com",
+                         "value": "rp.postal.example.net", "status": "verified"},
+                    ]),
+                    dmarc_evidence: json!({"status": "verified", "record_domain": "example.com", "policy": "none",
+                        "adkim": "s", "aspf": "s", "checked_at": checked_at, "inherited": false}),
+                    dkim_selector: "flare".into(),
+                    dkim_public: String::new(),
+                    dkim_private_cipher: String::new(),
+                    return_path: None,
+                },
+                proof: Some(Proof {
+                    transport_instance: POSTAL.0.into(),
+                    config_fingerprint: POSTAL.1.into(),
+                    revoked_at: None,
+                    evidence: json!({"kind": "received_headers", "provenance": "operator_attested_receiver_headers",
+                        "transport_instance": POSTAL.0, "proof_reference": "secure-evidence:receipt-123",
+                        "checked_at": checked_at, "header_from_domain": "example.com", "dkim_domain": "example.com",
+                        "dkim_pass": true, "mail_from_domain": "psrp.example.com", "spf_pass": true, "dmarc_pass": true}),
+                }),
+                now,
+            }
+        }
+
+        fn assess(&self) -> Assessment {
+            let mut found = Assessment::default();
+            found.check_provider(
+                &config(),
+                &self.domain,
+                "postal",
+                POSTAL,
+                self.proof.as_ref(),
+                self.now,
+            );
+            found
+        }
+
+        fn evidence(&mut self, field: &str, value: impl Into<Value>) {
+            self.proof.as_mut().unwrap().evidence[field] = value.into();
+        }
+    }
+
+    #[test]
+    fn exact_dkim_carries_dmarc_when_strict_spf_is_unaligned() {
+        let found = Case::new().assess();
+        assert_eq!(found.blockers, Vec::<&str>::new());
+        assert_eq!(found.dkim_aligned, Some(true));
+        assert_eq!(found.spf_aligned, Some(false));
+    }
+
+    #[test]
+    fn dns_ownership_alone_never_makes_a_transport_ready() {
+        let mut case = Case::new();
+        case.proof.as_mut().unwrap().evidence = json!({});
+        assert_eq!(case.assess().blockers, ["transport_evidence_missing"]);
+    }
+
+    #[test]
+    fn old_future_revoked_and_moved_evidence_blocks() {
+        let mut case = Case::new();
+        for at in [
+            case.now - Duration::hours(24),
+            case.now + Duration::seconds(1),
+        ] {
+            case.domain.checked_at = Some(at);
+            assert!(case.assess().blockers.contains(&"dns_evidence_stale"));
+        }
+        let mut case = Case::new();
+        case.evidence("transport_instance", "another-route");
+        case.evidence("checked_at", json!(case.now - Duration::hours(24)));
+        case.proof.as_mut().unwrap().revoked_at = Some(case.now);
+        case.proof.as_mut().unwrap().config_fingerprint = "changed".into();
+        case.domain.dmarc_evidence["status"] = "missing".into();
+        let found = case.assess();
+        for blocker in [
+            "transport_evidence_revoked",
+            "transport_evidence_configuration_changed",
+            "transport_evidence_mismatch",
+            "transport_evidence_stale",
+            "dmarc_unverified",
+        ] {
+            assert!(found.blockers.contains(&blocker), "{blocker}");
+        }
+        assert_eq!(found.dkim_aligned, None);
+    }
+
+    #[test]
+    fn a_transport_that_is_gone_is_never_ready() {
+        let case = Case::new();
+        let proof = case.proof.clone().unwrap();
+        let config = config();
+        let sender = Sender::new(case.domain, true, Vec::new());
+        let found = sender.assess_unavailable(&config, &proof, case.now);
+        assert!(!found.ready);
+        assert_eq!(
+            found.blockers,
+            ["transport_unsupported", "transport_unavailable"]
+        );
+    }
+
+    #[test]
+    fn headers_of_another_sender_or_return_path_block() {
+        let mut case = Case::new();
+        case.evidence("header_from_domain", "evil.example");
+        case.evidence("dkim_domain", "evil.example");
+        case.evidence("mail_from_domain", "rp.postal.example.net");
+        let blockers = case.assess().blockers;
+        for blocker in [
+            "sender_evidence_mismatch",
+            "dmarc_unaligned",
+            "postal_return_path_mismatch",
+        ] {
+            assert!(blockers.contains(&blocker), "{blocker}");
+        }
+    }
 }

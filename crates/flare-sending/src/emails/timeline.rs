@@ -2,6 +2,7 @@ use super::model;
 use axum::{Json, extract::State};
 use chrono::{DateTime, Duration, Utc};
 use flare_core::{App, Id, Principal, Result, db::Tx};
+use flare_delivery::visitor;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -41,7 +42,7 @@ pub async fn timeline(
     entries.extend(exchanges(&mut tx, id).await?);
     entries.extend(webhooks(&mut tx, id).await?);
     tx.commit().await?;
-    if let Some(reason) = &email.hold_reason {
+    if let Some(reason) = &email.row.hold_reason {
         entries.push(Entry {
             at: email.updated_at,
             kind: "email.held".into(),
@@ -74,6 +75,20 @@ fn describe_captured(kind: &str) -> Option<&'static str> {
     }
 }
 
+fn visited(visit: &Value) -> String {
+    let place = match (visit["client"].as_str(), visit["os"].as_str()) {
+        (Some(client), Some(os)) => format!(" in {client} on {os}"),
+        (Some(client), None) => format!(" in {client}"),
+        (None, Some(os)) => format!(" on {os}"),
+        (None, None) => String::new(),
+    };
+    if visit["actor"] == "machine" {
+        format!(" by a machine, not a person{place}")
+    } else {
+        place
+    }
+}
+
 fn describe(kind: &str, data: &Value) -> String {
     let detail = |pointer: &str| data.pointer(pointer).and_then(Value::as_str);
     let with = |text: &str, detail: Option<&str>| match detail {
@@ -97,8 +112,11 @@ fn describe(kind: &str, data: &Value) -> String {
         ),
         "email.complained" => "Reported as spam by the recipient".into(),
         "email.failed" => with("Failed", detail("/failed/reason").or(detail("/reason"))),
-        "email.opened" => "Opened".into(),
-        "email.clicked" => with("Link clicked", detail("/click/link").or(detail("/url"))),
+        "email.opened" => format!("Opened{}", visited(&data["open"])),
+        "email.clicked" => with(
+            &format!("Link clicked{}", visited(&data["click"])),
+            detail("/click/link").or(detail("/url")),
+        ),
         other => other.to_owned(),
     }
 }
@@ -114,8 +132,9 @@ async fn deliveries(tx: &mut Tx, id: Uuid) -> Result<Vec<Entry>> {
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(kind, recipient, data, at)| {
+        .map(|(kind, recipient, mut data, at)| {
             let kind = format!("email.{kind}");
+            visitor::annotate(&mut data);
             Entry {
                 at,
                 summary: describe(&kind, &data),

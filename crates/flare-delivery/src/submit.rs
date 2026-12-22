@@ -3,6 +3,7 @@ use crate::{
     request::{EmailRequest, Recipient, is_test_address},
     routes,
     settings::EnvironmentSettings,
+    strict,
 };
 use anyhow::Context;
 use axum::http::StatusCode;
@@ -53,6 +54,7 @@ pub struct Submission {
     pub campaign: Option<Campaign>,
     pub forwarded_id: Option<Uuid>,
     pub request_id: Option<String>,
+    pub strict: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -283,6 +285,9 @@ async fn prepare_one(
     now: DateTime<Utc>,
     new_domains: &mut usize,
 ) -> Result<Item> {
+    if submission.strict {
+        strict::check(&request)?;
+    }
     let request = EmailRequest::parse(request)?;
     let draft = draft(app, principal, request, now, new_domains).await?;
     let files = load_files(app, &draft.request).await?;
@@ -418,6 +423,7 @@ fn unverified(domain: &str) -> ApiError {
         "validation_error",
         format!("The `{domain}` domain is not verified."),
     )
+    .code("domain_unverified")
     .hint("Add the domain with POST /domains, publish its DNS records, then POST /domains/{id}/verify. To test without a domain, set the environment's delivery mode to `capture`.")
 }
 

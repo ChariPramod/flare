@@ -384,6 +384,42 @@ async fn the_timeline_merges_every_source_in_order() {
 }
 
 #[tokio::test]
+async fn the_timeline_names_who_opened_and_with_what() {
+    let api = Api::new().await;
+    let id = api.send(json!({})).await;
+    let phone =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
+    sqlx::query(
+        "insert into delivery_events(org_id, environment_id, message_id, source, source_id, type, recipient, data)
+         select org_id, environment_id, id, 'tracking', kind || $2, kind, 'ada@example.org', data
+         from messages, (values
+            ('opened', jsonb_build_object('open', jsonb_build_object('userAgent', $3::text))),
+            ('clicked', '{\"click\": {\"userAgent\": \"curl/8\", \"link\": \"https://acme.com\"}, \"automated\": true}')
+         ) as event(kind, data) where id = $1",
+    )
+    .bind(id)
+    .bind(id.to_string())
+    .bind(phone)
+    .execute(&api.test.app.db)
+    .await
+    .unwrap();
+    let timeline = api.get(&format!("/emails/{id}/timeline")).await;
+    let entry = |kind: &str| {
+        let entries = timeline["data"].as_array().unwrap();
+        entries.iter().find(|entry| entry["type"] == kind).unwrap()
+    };
+    let opened = entry("email.opened");
+    assert_eq!(opened["summary"], "Opened in Apple Mail on iOS");
+    assert_eq!(opened["data"]["open"]["device"], "mobile");
+    assert_eq!(opened["data"]["open"]["actor"], "person");
+    let clicked = entry("email.clicked");
+    assert_eq!(
+        clicked["summary"],
+        "Link clicked by a machine, not a person: https://acme.com"
+    );
+}
+
+#[tokio::test]
 async fn the_timeline_says_that_captured_mail_never_left() {
     let api = Api::new().await;
     let id = api.send(json!({})).await;
@@ -520,4 +556,18 @@ async fn emails_canceled_by_the_existing_engine_are_reported_and_finished() {
         api.get(&format!("/emails/{id}")).await["last_event"],
         "failed"
     );
+}
+
+#[tokio::test]
+async fn a_held_email_says_why_in_the_list() {
+    let api = Api::new().await;
+    let id = api.send(json!({})).await.to_string();
+    assert!(api.get("/emails").await["data"][0]["hold_reason"].is_null());
+    api.execute("update messages set status = 'held', hold_reason = 'capacity'")
+        .await;
+    let listed = api.get("/emails").await["data"][0].clone();
+    assert_eq!(listed["status"], "held");
+    assert_eq!(listed["hold_reason"], "capacity");
+    let email = api.get(&format!("/emails/{id}")).await;
+    assert_eq!(email["hold_reason"], "capacity");
 }

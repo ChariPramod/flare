@@ -1,11 +1,29 @@
-use super::records::{self, Kind, Purpose, Record, Status};
+use super::records::{self, Change, Kind, Purpose, Record, Status};
 use anyhow::Result;
 use flare_core::dns::{Dns, Mx};
 use std::collections::BTreeMap;
 
 const TXT_PART: usize = 255;
 
+struct Problem {
+    text: String,
+    change: Change,
+    expected: Option<String>,
+}
+
+impl Problem {
+    fn new(change: Change, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            change,
+            expected: None,
+        }
+    }
+}
+
 pub async fn check(dns: &dyn Dns, domain: &str, mut record: Record) -> Record {
+    record.change = None;
+    record.expected = None;
     let examined = match record.kind {
         Kind::Txt => examine_txt(dns, domain, &record).await,
         Kind::Mx => examine_mx(dns, domain, &record).await,
@@ -13,7 +31,11 @@ pub async fn check(dns: &dyn Dns, domain: &str, mut record: Record) -> Record {
     };
     let (status, found, problem) = match examined {
         Ok((found, None)) => (Status::Verified, found, None),
-        Ok((found, Some(problem))) => (Status::Failed, found, Some(problem)),
+        Ok((found, Some(problem))) => {
+            record.change = Some(problem.change);
+            record.expected = problem.expected;
+            (Status::Failed, found, Some(problem.text))
+        }
         Err(error) => {
             tracing::warn!(host = record.name, error = %format!("{error:#}"), "DNS lookup failed");
             (
@@ -32,9 +54,9 @@ pub async fn check(dns: &dyn Dns, domain: &str, mut record: Record) -> Record {
     record
 }
 
-type Examined = Result<(Vec<String>, Option<String>)>;
+type Examined = Result<(Vec<String>, Option<Problem>)>;
 
-async fn missing(dns: &dyn Dns, domain: &str, record: &Record) -> Result<String> {
+async fn missing(dns: &dyn Dns, domain: &str, record: &Record) -> Result<Problem> {
     let zone = records::zone(domain);
     let doubled = format!("{}.{zone}", record.name);
     let misplaced = match record.kind {
@@ -43,7 +65,7 @@ async fn missing(dns: &dyn Dns, domain: &str, record: &Record) -> Result<String>
         Kind::Cname => dns.cname(&doubled).await?.is_some(),
     };
     let relative = records::relative(&record.name, zone);
-    Ok(if misplaced {
+    let text = if misplaced {
         format!(
             "The host was entered twice, as {doubled}. Your DNS provider adds {zone} itself, so enter `{relative}` as the host."
         )
@@ -57,7 +79,8 @@ async fn missing(dns: &dyn Dns, domain: &str, record: &Record) -> Result<String>
             },
             record.name
         )
-    })
+    };
+    Ok(Problem::new(Change::Add, text))
 }
 
 async fn examine_txt(dns: &dyn Dns, domain: &str, record: &Record) -> Examined {
@@ -81,11 +104,14 @@ fn tags(value: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn dkim_problem(expected: &str, values: &[String]) -> Option<String> {
+fn dkim_problem(expected: &str, values: &[String]) -> Option<Problem> {
     let [value] = values else {
-        return Some(format!(
-            "{} TXT records exist at this host. Keep only the one shown here and delete the others.",
-            values.len()
+        return Some(Problem::new(
+            Change::RemoveOthers,
+            format!(
+                "{} TXT records exist at this host. Keep only the one shown here and delete the others.",
+                values.len()
+            ),
         ));
     };
     let wanted = tags(expected).remove("p").unwrap_or_default();
@@ -94,14 +120,17 @@ fn dkim_problem(expected: &str, values: &[String]) -> Option<String> {
     if key == wanted {
         let standard = |tag: &str, wanted: &str| found.get(tag).is_none_or(|value| value == wanted);
         return (!standard("v", "DKIM1") || !standard("k", "rsa")).then(|| {
-            "The key is right, but the value must start with `v=DKIM1; k=rsa;`. Copy the whole value again.".into()
+            Problem::new(
+                Change::Replace,
+                "The key is right, but the value must start with `v=DKIM1; k=rsa;`. Copy the whole value again.",
+            )
         });
     }
     let unquoted: String = value
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '"' && *c != '\\')
         .collect();
-    Some(if unquoted.ends_with(&format!("p={wanted}")) {
+    let text: String = if unquoted.ends_with(&format!("p={wanted}")) {
         "The value contains quotation marks or backslashes. Paste it without them.".into()
     } else if !found.contains_key("p") {
         "This TXT record is not a DKIM key. Replace its value with the one shown here.".into()
@@ -119,7 +148,8 @@ fn dkim_problem(expected: &str, values: &[String]) -> Option<String> {
         }
     } else {
         "The DKIM record holds a different key. Replace its value with the one shown here.".into()
-    })
+    };
+    Some(Problem::new(Change::Replace, text))
 }
 
 fn with_mechanisms(record: &str, missing: &[&str]) -> String {
@@ -149,7 +179,7 @@ fn mechanisms(record: &str) -> Vec<&str> {
         .collect()
 }
 
-fn spf_problem(expected: &str, values: &[String]) -> Option<String> {
+fn spf_problem(expected: &str, values: &[String]) -> Option<Problem> {
     let is_spf = |value: &&String| {
         value
             .split_whitespace()
@@ -159,10 +189,14 @@ fn spf_problem(expected: &str, values: &[String]) -> Option<String> {
     let records: Vec<&String> = values.iter().filter(is_spf).collect();
     let wanted = mechanisms(expected);
     match records[..] {
-        [] if values.iter().any(|value| value.contains("v=spf1")) => {
-            Some("The SPF value contains quotation marks or extra text before `v=spf1`. Paste it exactly as shown.".into())
-        }
-        [] => Some("A TXT record exists here, but none is an SPF record. Add the value shown here as another TXT record.".into()),
+        [] if values.iter().any(|value| value.contains("v=spf1")) => Some(Problem::new(
+            Change::Replace,
+            "The SPF value contains quotation marks or extra text before `v=spf1`. Paste it exactly as shown.",
+        )),
+        [] => Some(Problem::new(
+            Change::Add,
+            "A TXT record exists here, but none is an SPF record. Add the value shown here as another TXT record.",
+        )),
         [record] => {
             let present = mechanisms(record);
             let missing: Vec<&str> = wanted
@@ -170,34 +204,54 @@ fn spf_problem(expected: &str, values: &[String]) -> Option<String> {
                 .filter(|term| !present.iter().any(|known| known.eq_ignore_ascii_case(term)))
                 .collect();
             (!missing.is_empty()).then(|| {
-                format!(
-                    "The SPF record does not allow our servers. Change it to `{}`.",
-                    with_mechanisms(record, &missing)
-                )
+                let merged = with_mechanisms(record, &missing);
+                Problem {
+                    text: format!(
+                        "The SPF record does not allow our servers. Change it to `{merged}`."
+                    ),
+                    change: Change::Replace,
+                    expected: Some(merged),
+                }
             })
         }
         [first, ref others @ ..] => {
             let mut missing: Vec<&str> = Vec::new();
             let present = mechanisms(first);
-            for term in others.iter().flat_map(|other| mechanisms(other)).chain(wanted) {
+            for term in others
+                .iter()
+                .flat_map(|other| mechanisms(other))
+                .chain(wanted)
+            {
                 if !present.contains(&term) && !missing.contains(&term) {
                     missing.push(term);
                 }
             }
-            let count = if others.len() == 1 { "Two".into() } else { records.len().to_string() };
-            Some(format!(
-                "{count} SPF records exist at this host, and receivers reject that. Replace them with one: `{}`.",
-                with_mechanisms(first, &missing)
-            ))
+            let count = if others.len() == 1 {
+                "Two".into()
+            } else {
+                records.len().to_string()
+            };
+            let merged = with_mechanisms(first, &missing);
+            Some(Problem {
+                text: format!(
+                    "{count} SPF records exist at this host, and receivers reject that. Replace them with one: `{merged}`."
+                ),
+                change: Change::RemoveOthers,
+                expected: Some(merged),
+            })
         }
     }
 }
 
-fn appended(expected: &str, found: &str) -> Option<String> {
+fn appended(expected: &str, found: &str) -> Option<Problem> {
     found.strip_prefix(expected)?.strip_prefix('.')?;
-    Some(format!(
-        "The value was saved as {found} because your DNS provider added your domain to it. Enter it with a dot at the end: `{expected}.`"
-    ))
+    Some(Problem {
+        text: format!(
+            "The value was saved as {found} because your DNS provider added your domain to it. Enter it with a dot at the end: `{expected}.`"
+        ),
+        change: Change::Replace,
+        expected: Some(format!("{expected}.")),
+    })
 }
 
 async fn examine_mx(dns: &dyn Dns, domain: &str, record: &Record) -> Examined {
@@ -214,7 +268,7 @@ async fn examine_mx(dns: &dyn Dns, domain: &str, record: &Record) -> Examined {
     Ok((found, problem))
 }
 
-fn mx_problem(record: &Record, hosts: &[Mx]) -> Option<String> {
+fn mx_problem(record: &Record, hosts: &[Mx]) -> Option<Problem> {
     let expected = record.value.trim_end_matches('.').to_ascii_lowercase();
     let Some(ours) = hosts.iter().find(|mx| mx.host == expected) else {
         if let Some(problem) = hosts.iter().find_map(|mx| appended(&expected, &mx.host)) {
@@ -225,21 +279,25 @@ fn mx_problem(record: &Record, hosts: &[Mx]) -> Option<String> {
             .map(|mx| mx.host.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        return Some(if record.purpose == Purpose::Receiving {
+        let text = if record.purpose == Purpose::Receiving {
             format!(
                 "Mail for {name} goes to {others}. Replace these MX records only if you want to receive here instead; to keep your current mailboxes, receive on a subdomain such as inbound.{name}.",
                 name = record.name
             )
         } else {
             format!("The MX record points to {others} instead of {expected}.")
-        });
+        };
+        return Some(Problem::new(Change::Replace, text));
     };
     let stronger = hosts
         .iter()
         .find(|mx| mx.host != expected && mx.preference <= ours.preference)?;
-    Some(format!(
-        "{} has priority {} and takes mail before or instead of ours ({}). Remove it, or give ours a lower number.",
-        stronger.host, stronger.preference, ours.preference
+    Some(Problem::new(
+        Change::RemoveOthers,
+        format!(
+            "{} has priority {} and takes mail before or instead of ours ({}). Remove it, or give ours a lower number.",
+            stronger.host, stronger.preference, ours.preference
+        ),
     ))
 }
 
@@ -248,8 +306,12 @@ async fn examine_cname(dns: &dyn Dns, domain: &str, record: &Record) -> Examined
     match dns.cname(&record.name).await? {
         Some(target) if target == expected => Ok((vec![target], None)),
         Some(target) => {
-            let problem = appended(&expected, &target)
-                .unwrap_or_else(|| format!("The CNAME points to {target} instead of {expected}."));
+            let problem = appended(&expected, &target).unwrap_or_else(|| {
+                Problem::new(
+                    Change::Replace,
+                    format!("The CNAME points to {target} instead of {expected}."),
+                )
+            });
             Ok((vec![target], Some(problem)))
         }
         None => {
@@ -262,7 +324,10 @@ async fn examine_cname(dns: &dyn Dns, domain: &str, record: &Record) -> Examined
             let problem = if addresses.is_empty() {
                 missing(dns, domain, record).await?
             } else {
-                "The host answers with an address instead of a CNAME. On Cloudflare, switch the record from Proxied to DNS only; elsewhere, replace the A or AAAA record with the CNAME.".into()
+                Problem::new(
+                    Change::Replace,
+                    "The host answers with an address instead of a CNAME. On Cloudflare, switch the record from Proxied to DNS only; elsewhere, replace the A or AAAA record with the CNAME.",
+                )
             };
             Ok((addresses, Some(problem)))
         }
@@ -279,7 +344,9 @@ mod tests {
 
     fn dkim(values_found: &[&str]) -> String {
         let expected = format!("v=DKIM1; k=rsa; p={}", "Ab1+".repeat(98));
-        dkim_problem(&expected, &values(values_found)).unwrap_or_default()
+        dkim_problem(&expected, &values(values_found))
+            .map(|problem| problem.text)
+            .unwrap_or_default()
     }
 
     #[test]
@@ -298,7 +365,9 @@ mod tests {
     #[test]
     fn spf_mistakes_come_with_the_corrected_record() {
         let problem = |found: &[&str]| {
-            spf_problem("v=spf1 include:mail.flare.test ~all", &values(found)).unwrap_or_default()
+            spf_problem("v=spf1 include:mail.flare.test ~all", &values(found))
+                .map(|problem| problem.text)
+                .unwrap_or_default()
         };
         assert_eq!(problem(&["v=spf1 include:mail.flare.test -all"]), "");
         assert!(
@@ -310,6 +379,16 @@ mod tests {
         assert!(
             two.contains("`v=spf1 include:a.test include:b.test include:mail.flare.test ~all`")
         );
+        let merged = spf_problem(
+            "v=spf1 include:mail.flare.test ~all",
+            &values(&["v=spf1 mx -all"]),
+        )
+        .unwrap();
+        assert_eq!(
+            merged.expected.as_deref(),
+            Some("v=spf1 mx include:mail.flare.test -all")
+        );
+        assert_eq!(merged.change, Change::Replace);
         assert!(problem(&["google-site-verification=x"]).contains("none is an SPF record"));
     }
 }

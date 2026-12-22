@@ -240,6 +240,25 @@ async fn every_mistake_in_dns_is_explained() {
         let problem = record(&checked, label, kind)["problem"].as_str().unwrap();
         assert!(problem.contains(expected), "{label} {kind}: {problem}");
     }
+    for (label, kind, change, expected) in [
+        ("DKIM", "TXT", "replace", value),
+        ("SPF", "MX", "add", "mx.flare.test"),
+        ("Receiving", "MX", "replace", "mx.flare.test"),
+        ("Tracking", "CNAME", "replace", &format!("{tracking}.")),
+        ("DMARC", "TXT", "replace", "v=DMARC1; p=none"),
+    ] {
+        let wrong = record(&checked, label, kind);
+        assert_eq!(wrong["change"], change, "{wrong}");
+        assert_eq!(wrong["expected"], expected, "{wrong}");
+    }
+    let spf = record(&checked, "SPF", "TXT");
+    assert_eq!(spf["change"], "remove_others");
+    assert!(
+        spf["expected"]
+            .as_str()
+            .unwrap()
+            .starts_with("v=spf1 a mx ")
+    );
     assert_eq!(
         record(&checked, "DKIM", "TXT")["found"],
         json!([&value[..255]])
@@ -554,6 +573,19 @@ async fn the_zone_file_holds_only_what_is_safe_to_import() {
         "_dmarc.mail.acme.com. 3600 IN TXT \"v=DMARC1; p=reject\""
     );
     assert!(line("; mail.acme.com:").contains("mx.google.com"), "{file}");
+    let path = format!("{}/zone-file", path(&domain));
+    let plain = api.call("GET", &path, None).await;
+    assert_eq!(plain.status, 200);
+    assert_eq!(plain.headers["content-type"], "text/dns; charset=utf-8");
+    assert_eq!(
+        plain.headers["content-disposition"],
+        "attachment; filename=\"mail.acme.com.zone\""
+    );
+    let text = String::from_utf8(plain.bytes.to_vec()).unwrap();
+    assert_eq!(text, format!("$ORIGIN acme.com.\n$TTL 3600\n{file}"));
+    let stranger = api.stranger_key().await;
+    let foreign = api.call_as(&stranger, "GET", &path, None).await;
+    assert_eq!(foreign.status, 404);
 }
 
 #[tokio::test]
