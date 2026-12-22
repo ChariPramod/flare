@@ -2,7 +2,17 @@
 
 Updated: 2026-12-22, America/Chicago.
 
-## Current work — dashboard pages for the new backend
+## Current work — one Rust backend
+
+- Branch **`claude/rust-only`**, stacked on `claude/workflow-pages`. The TypeScript API, worker and SMTP relay, their four packages, the Node command line and MCP server, Novu, MongoDB and Redis are gone. `flare-server` is the whole backend and PostgreSQL its only database. See [the decision](docs/architecture/adr/0002-one-rust-backend.md).
+- TypeScript stays for the dashboard, the SDK and the email components. The migrations moved to `migrations/`, unchanged.
+- The tests of the old services were moved to the Rust server first. They found six mistakes in it, which are fixed.
+- **Upgrade:** follow [Upgrade from the TypeScript version](docs/operations/deployment.md#upgrade-from-the-typescript-version). Novu's history is not carried over.
+- **Local verification:** 1,043 Rust tests, clippy and fmt pass on all 14 crates; 867 other unit tests and 284 browser tests pass, with 2 screenshot comparisons skipped outside Linux. A copy of a local installation was upgraded and 160 addresses were read on the old and the new server: no data was lost. Migrate, seed and a full demo work on an empty database.
+- **Not verified:** an upgrade of a real production installation, the backup tool on real volumes, real mailboxes, SES, SNS and Postal accounts, real DNS checks, a real single sign-on provider, and real SMS, push and chat providers.
+- **Next:** review and merge pull requests 7 to 12 in order.
+
+## Previous work — dashboard pages for the new backend
 
 - Branch **`claude/workflow-pages`**, stacked on `claude/rust-backend`. Every page now uses the design system, and the new root routes have a page: image library, team inboxes, people and topics of workflows, DMARC reports, template comparison, campaign follow-ups, request replay, and the staff tools for keys and mail routes.
 - The old interface kit is gone. `globals.css` went from 2,295 to 669 lines.
