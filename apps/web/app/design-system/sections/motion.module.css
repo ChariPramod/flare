@@ -277,9 +277,6 @@
   font-size: var(--text-lg);
   font-weight: var(--font-weight-medium);
 }
-.iconButton {
-  --press-scale: 0.95;
-}
 .field {
   display: flex;
   padding: var(--spacing-5) 56px;

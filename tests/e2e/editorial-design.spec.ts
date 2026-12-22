@@ -134,7 +134,7 @@ test('every sidebar module renders in both themes without overflow on desktop an
         .evaluateAll((links) => links.map((link) => link.getAttribute('href')!))),
     );
   }
-  expect(pages).toHaveLength(28);
+  expect(pages).toHaveLength(30);
   expect(new Set(pages).size).toBe(pages.length);
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => localStorage.setItem('flare-theme', value), theme);

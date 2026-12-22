@@ -230,7 +230,6 @@ test('templates retain raw JSON and field edits across version selection and fai
   await page.goto(`/templates/${id}`);
   await page.getByLabel('Subject', { exact: true }).fill('Unsaved template subject');
   await page.getByLabel('Variable fallbacks (JSON)', { exact: true }).fill('{"unfinished":');
-  acceptNextDialog(page);
   await openVersion(page, 1);
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Saved subject');
   await page.getByRole('button', { name: 'Back to the draft', exact: true }).click();
@@ -312,7 +311,7 @@ test('failed environment switch preserves draft and a successful switch clears i
   await expect(
     page.getByLabel('Environment', { exact: true }).locator('option:checked'),
   ).toHaveText('Development');
-  await page.getByRole('link', { name: 'Draft layout', exact: true }).click();
+  await page.getByRole('link', { name: 'Draft layout draft-layout', exact: true }).click();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(
     '<main>{{{body}}}</main>',
   );

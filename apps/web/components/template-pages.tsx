@@ -244,7 +244,6 @@ function TemplateEditor({
   const client = useQueryClient();
   const reload = useReload('templates');
   const drafts = useDrafts();
-  const { confirmNavigation } = drafts;
   const mounted = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const [version, setVersion] = useState('');
@@ -320,7 +319,7 @@ function TemplateEditor({
     else history.replaceState(null, '', url);
   };
   const choose = (next: string) => {
-    if (next !== version && confirmNavigation()) goTo(next, 'push');
+    if (next !== version) goTo(next, 'push');
   };
   const watchEditor = () => {
     const submittedLocation = location.href;

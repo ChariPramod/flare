@@ -175,7 +175,7 @@ test('layouts restore an old version and refuse a delete while a workflow uses t
   await workflow(page, 'news', { layoutIdentifier: 'company-frame', layoutVersion: 1 });
   await page.goto('/layouts');
   await expect(page.getByRole('row', { name: /Company frame/ })).toContainText('1 workflow');
-  await page.getByRole('link', { name: 'Company frame', exact: true }).click();
+  await page.getByRole('link', { name: 'Company frame company-frame', exact: true }).click();
   await expect(page.getByText('Still uses version 1', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Open version 1', exact: true }).click();
   const old = page.getByRole('dialog', { name: 'Version 1' });

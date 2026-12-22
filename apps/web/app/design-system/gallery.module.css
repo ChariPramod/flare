@@ -151,11 +151,6 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.theme {
-  --press-scale: 0.95;
-  width: 36px;
-  height: 36px;
-}
 .content {
   flex: 1;
   min-height: 0;
