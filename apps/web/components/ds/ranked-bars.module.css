@@ -1,0 +1,101 @@
+.list {
+  container-type: inline-size;
+  display: grid;
+  min-width: 0;
+  margin: 0 calc(-1 * var(--spacing-2));
+  padding: 0;
+  list-style: none;
+}
+.list li {
+  display: grid;
+  grid-template:
+    'rank name share value' 18px
+    '. bar bar bar' 4px / 2ch minmax(0, 1fr) auto calc(var(--chars) * 1ch);
+  gap: var(--spacing-1-5) var(--spacing-2);
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+  letter-spacing: 0;
+}
+.list span {
+  grid-area: rank;
+  color: var(--color-muted);
+}
+.list strong {
+  grid-area: name;
+  overflow: hidden;
+  font-family: var(--font-sans), Arial, sans-serif;
+  font-weight: var(--font-weight-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list em {
+  grid-area: share;
+  color: var(--color-muted);
+  font-style: normal;
+  opacity: 0;
+}
+.list b {
+  grid-area: value;
+  font-weight: var(--font-weight-regular);
+  text-align: right;
+}
+.list i {
+  grid-area: bar;
+  align-self: center;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-line);
+}
+.list u {
+  display: block;
+  height: 100%;
+  background: var(--color-faint);
+  clip-path: inset(0 var(--left) 0 0 round var(--radius-full));
+  transition: clip-path var(--duration-snap) var(--spring-snap);
+}
+.list li:first-child u {
+  background: var(--color-sage);
+}
+.list li:first-child strong,
+.list li:first-child b {
+  font-weight: var(--font-weight-medium);
+}
+.list[data-draw='drawing'] u {
+  transition-delay: calc(var(--i) * var(--stagger) * var(--motion-scale));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .list[data-draw='waiting'] u {
+    clip-path: inset(0 100% 0 0 round var(--radius-full));
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .list li:hover {
+    background: var(--color-subtle);
+  }
+  .list li:hover em {
+    opacity: 1;
+  }
+  .list:has(li:hover) li:not(:hover) u {
+    opacity: 0.3;
+  }
+}
+@media (hover: none) {
+  .list em {
+    display: none;
+  }
+}
+@container (min-width: 520px) {
+  .list li {
+    grid-template:
+      'rank name bar share value' 20px / 2ch minmax(0, 14fr) minmax(0, 11fr) 6ch
+      calc(var(--chars) * 1ch);
+    align-items: center;
+    column-gap: var(--spacing-3);
+  }
+  .list em {
+    text-align: right;
+  }
+}
