@@ -133,7 +133,7 @@ test('creates a read-only key with an expiry and addresses', async ({ page }) =>
   expect(days).toBeLessThan(31.1);
   await expect(page.getByRole('heading', { name: 'Save your API key' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Read your emails' })).toBeVisible();
-  await expect(page.getByRole('tabpanel')).toContainText(`baseUrl: '${fixtureUrl}'`);
+  await expect(page.getByRole('tabpanel')).toContainText(`fetch('${fixtureUrl}/emails'`);
   expect(page.url()).not.toContain('fl_');
   await button(page, 'I’ve saved my key').click();
   await expect(page.getByRole('row').filter({ hasText: 'Reports' })).toContainText(

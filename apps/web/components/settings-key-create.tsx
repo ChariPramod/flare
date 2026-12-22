@@ -276,10 +276,9 @@ export function SaveKey({
     domains.data?.find(({ id }) => id === created.domain_id) ??
     domains.data?.find(({ status, sending }) => status === 'verified' && sending !== false);
   const samples = reads
-    ? firstRead({ address, environment })
+    ? firstRead({ address })
     : firstRequest({
         address,
-        environment,
         from: `hello@${domain?.name ?? 'yourcompany.com'}`,
         to: session.user.email,
       });

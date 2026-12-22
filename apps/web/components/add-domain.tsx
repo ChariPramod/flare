@@ -13,16 +13,9 @@ import {
   DialogFooter,
   DialogHeader,
 } from './ds/dialog';
-import { Select, SelectItem } from './ds/select';
 import { Field, Input } from './ds/text-field';
 import { ProblemBanner } from './sending-parts';
 import styles from './sending.module.css';
-
-export const regions: Record<string, string> = {
-  'us-east-1': 'US East (N. Virginia)',
-  'eu-west-1': 'Europe (Ireland)',
-  'ap-south-1': 'Asia Pacific (Mumbai)',
-};
 
 export function AddDomain({
   open,
@@ -40,7 +33,6 @@ export function AddDomain({
   const held = create.error instanceof ApiError && create.error.status === 403;
   const router = useRouter();
   const [name, setName] = useState('');
-  const [region, setRegion] = useState('us-east-1');
   const [problem, setProblem] = useState('');
   const change = (next: boolean) => {
     if (create.isPending || claim.isPending) return;
@@ -57,7 +49,7 @@ export function AddDomain({
     event.preventDefault();
     if (!name.trim()) return setProblem('Enter the domain you want to send from.');
     create.mutate(
-      { name: name.trim(), region },
+      { name: name.trim() },
       {
         onSuccess: ({ id }) => show(id),
       },
@@ -90,15 +82,6 @@ export function AddDomain({
                   }}
                 />
               </Field>
-              <Field label="Region">
-                <Select value={region} onValueChange={setRegion}>
-                  {Object.entries(regions).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </Select>
-              </Field>
               {held ? (
                 <Banner tone="amber" title="Another organization already uses this domain">
                   If {name.trim()} is yours, you can take it over. You prove it with one DNS record.
@@ -121,7 +104,7 @@ export function AddDomain({
                 loading={claim.isPending}
                 onClick={() =>
                   claim.mutate(
-                    { name: name.trim(), region },
+                    { name: name.trim() },
                     { onSuccess: ({ domain_id }) => show(domain_id) },
                   )
                 }

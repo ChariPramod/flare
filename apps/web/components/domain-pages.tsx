@@ -2,7 +2,7 @@
 import { Globe, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { date, useAction, useApi } from '../lib/api';
-import { AddDomain, regions } from './add-domain';
+import { AddDomain } from './add-domain';
 import { DomainClaim } from './domain-claim';
 import {
   DomainHealth,
@@ -114,8 +114,8 @@ const columns: ListColumn<Domain>[] = [
     header: 'Region',
     width: 200,
     sortable: true,
-    read: (domain) => regions[domain.region] ?? domain.region,
-    cell: (domain) => regions[domain.region] ?? domain.region,
+    read: (domain) => domain.region,
+    cell: (domain) => domain.region,
   },
   {
     id: 'created_at',
@@ -172,9 +172,7 @@ function DomainList({ writable }: { writable: boolean }) {
         rowHref={(domain) => `/domains/${domain.id}`}
         arrived={arrived}
         searchLabel="Search domains…"
-        searchText={(domain) =>
-          `${domain.name} ${words(domain.status)} ${domain.region} ${regions[domain.region] ?? ''}`
-        }
+        searchText={(domain) => `${domain.name} ${words(domain.status)} ${domain.region}`}
         empty={
           <EmptyState
             picture={<EmptyPicture name="domains" />}

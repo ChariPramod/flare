@@ -679,3 +679,31 @@ async fn another_tenant_cannot_touch_a_domain() {
         .await
         .expect(404);
 }
+
+#[tokio::test]
+async fn an_installation_with_a_region_tells_the_truth_about_it() {
+    let api = Api::with_env(&[("FLARE_REGION", "eu-london")]).await;
+    let silent = api
+        .post("/domains", json!({"name": "one.example.com"}), 201)
+        .await;
+    assert_eq!(silent["region"], "eu-london");
+    let same = api
+        .post(
+            "/domains",
+            json!({"name": "two.example.com", "region": "eu-london"}),
+            201,
+        )
+        .await;
+    assert_eq!(same["region"], "eu-london");
+    let elsewhere = api
+        .post(
+            "/domains",
+            json!({"name": "three.example.com", "region": "eu-west-1"}),
+            422,
+        )
+        .await;
+    assert_eq!(
+        elsewhere["message"],
+        "Mail is sent from `eu-london` here. Use that `region`, or leave it out."
+    );
+}

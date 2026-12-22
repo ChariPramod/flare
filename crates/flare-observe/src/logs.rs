@@ -165,7 +165,11 @@ async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> R
     let mut body = serde_json::to_value(Log::from(row))?;
     body["object"] = "log".into();
     body["request_body"] = request["body"].clone();
-    body["query"] = request["query"].clone();
+    body["query"] = request["query"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .into();
     body["response_body"] = response.unwrap_or_default();
     Ok(Json(body))
 }

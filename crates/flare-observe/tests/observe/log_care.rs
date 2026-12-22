@@ -274,6 +274,7 @@ async fn a_request_refused_before_its_handler_keeps_the_reason() {
             "{path}"
         );
         assert_eq!(log["response_body"]["name"], name);
+        assert_eq!(log["query"], json!({}), "{path}");
         assert!(!log.to_string().contains("private"), "{log}");
         reasons.push(refused["message"].clone());
     }
