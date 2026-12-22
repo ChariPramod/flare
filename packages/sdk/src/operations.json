@@ -4609,6 +4609,25 @@
     }
   },
   {
+    "id": "IdentityController_invites",
+    "method": "GET",
+    "path": "/v1/team/invites",
+    "access": "manage_team",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "IdentityController_invite",
     "method": "POST",
     "path": "/v1/team/invites",
@@ -7009,6 +7028,25 @@
     }
   },
   {
+    "id": "MailController_suppressionTotals",
+    "method": "GET",
+    "path": "/v1/suppressions/summary",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "MailController_suppress",
     "method": "POST",
     "path": "/v1/suppressions",
@@ -7536,6 +7574,25 @@
           "required": [],
           "additionalProperties": false
         },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "OperationsController_logTotals",
+    "method": "GET",
+    "path": "/v1/logs/summary",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
         "idempotencyKey": {
           "type": "string",
           "maxLength": 256

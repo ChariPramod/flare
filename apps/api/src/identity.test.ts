@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { connectDatabase } from '@flare/db';
 import type { Sql } from '@flare/db';
 import { listSendingPolicyAudit } from '@flare/mail';
+import { can } from '@flare/shared';
 import type { AuthRequest } from './context.js';
 
 const state = vi.hoisted(() => ({
@@ -121,4 +122,17 @@ it('limits invitations for the whole organization', async () => {
   await expect(invite('one-more@acme.test')).rejects.toMatchObject({ status: 429 });
   expect(await sql`select id from invites`).toHaveLength(50);
   expect(state.send).toHaveBeenCalledTimes(50);
+});
+
+it('lists open invitations without their token, for people who manage the team only', async () => {
+  await invite('ben@acme.test');
+  await sql`insert into organizations(id,name,slug) values(${randomUUID()},'Other','other')`;
+  const [row, ...rest] = await controller.invites(request('admin'));
+  expect(rest).toEqual([]);
+  expect(row).toMatchObject({ email: 'ben@acme.test', role: 'viewer' });
+  expect(Object.keys(row!).sort()).toEqual(['email', 'expires_at', 'id', 'role']);
+  expect(Reflect.getMetadata('access', IdentityController.prototype.invites)).toBe('manage_team');
+  expect(can(request('viewer').principal, 'manage_team')).toBe(false);
+  await sql`update invites set expires_at=now()-interval '1 minute'`;
+  expect(await controller.invites(request('admin'))).toEqual([]);
 });
