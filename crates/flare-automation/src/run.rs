@@ -186,7 +186,7 @@ async fn park(
          values ($1, $2, $3, $4, $5, 'waiting', $6, $7)
          on conflict (org_id, environment_id, run_id, step_id) do update set status = 'waiting',
             wake_at = excluded.wake_at, finished_at = null, error = null, error_code = null,
-            started_at = case when automation_steps.status = 'waiting' then automation_steps.started_at else excluded.started_at end",
+            started_at = case when automation_steps.wake_at is null then excluded.started_at else automation_steps.started_at end",
     )
     .bind(run.tenant.org_id)
     .bind(run.tenant.environment_id)

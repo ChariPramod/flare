@@ -114,6 +114,10 @@ async fn run(command: Command) -> Result<()> {
 async fn serve(api: bool, worker: bool) -> Result<()> {
     let config = Config::from_env()?;
     startup::init_logs(config.production);
+    let retired = startup::retired_settings(&config);
+    if !retired.is_empty() {
+        tracing::warn!(settings = %retired.join(", "), "these settings no longer exist and are ignored");
+    }
     let stop = startup::stop_on_signals()?;
     let app = App::connect(config).await?;
     let pending = db::pending_migrations(&app.db).await?;

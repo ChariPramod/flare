@@ -283,7 +283,9 @@ pub(crate) async fn sweep_feedback(app: &App) -> anyhow::Result<u64> {
     .fetch_all(&app.db)
     .await?;
     for org_id in organizations {
-        evaluate_feedback(app, org_id).await?;
+        if let Err(error) = evaluate_feedback(app, org_id).await {
+            tracing::error!(%org_id, error = %error.message, "could not evaluate feedback");
+        }
     }
     Ok(0)
 }

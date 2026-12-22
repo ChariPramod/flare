@@ -4,6 +4,7 @@ mod health;
 mod log_care;
 mod logs;
 mod metrics;
+mod operational;
 mod stream;
 mod support;
 mod v1;

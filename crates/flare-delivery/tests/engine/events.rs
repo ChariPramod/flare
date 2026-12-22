@@ -279,3 +279,71 @@ async fn the_hard_bounce_rate_suspends_only_past_its_minimum_volume() {
         ("suspended".into(), Some("hard_bounce_threshold".into()))
     );
 }
+
+#[tokio::test]
+async fn one_organization_that_cannot_be_checked_does_not_hide_the_others() {
+    let test = TestApp::new().await;
+    for number in 1..=3 {
+        let slug = format!("customer-{number}");
+        sqlx::query(
+            "with customer as (insert into organizations(name, slug) values ('Customer', $1) returning id),
+             place as (insert into environments(org_id, name) select id, 'Production' from customer returning id, org_id),
+             source as (insert into domains(org_id, environment_id, name, status, dkim_selector, dkim_public, dkim_private_cipher)
+                select org_id, id, $1 || '.example', 'verified', 'x', 'x', 'x' from place returning id, org_id, environment_id),
+             email as (insert into messages(id, org_id, environment_id, domain_id, request, envelope_from, status)
+                select gen_random_uuid(), org_id, environment_id, id, '{}', 'hi@example.com', 'complained' from source
+                returning id, org_id, environment_id)
+             insert into delivery_events(org_id, environment_id, message_id, source, source_id, type, recipient)
+                select org_id, environment_id, id, 'postal', $1, 'complained', 'ada@example.org' from email",
+        )
+        .bind(slug)
+        .execute(&test.app.db)
+        .await
+        .unwrap();
+    }
+    sqlx::raw_sql(
+        "update sending_policies set state = 'approved', complaint_threshold = 1;
+         create function refuse() returns trigger language plpgsql as $$ begin
+            if (select slug from organizations where id = new.org_id) = 'customer-1' then raise 'broken'; end if;
+            return new; end $$;
+         create trigger refuse before update on sending_policies for each row execute function refuse();",
+    )
+    .execute(&test.app.db)
+    .await
+    .unwrap();
+    let jobs = flare_delivery::jobs(&test.app);
+    let sweep = jobs.iter().find(|job| job.name == "mail-feedback").unwrap();
+    sweep.run_once(&test.app).await.unwrap();
+    let states: Vec<(String, String)> = sqlx::query_as(
+        "select o.slug, p.state from sending_policies p join organizations o on o.id = p.org_id
+         where o.slug like 'customer-%' order by o.slug",
+    )
+    .fetch_all(&test.app.db)
+    .await
+    .unwrap();
+    let states: Vec<&str> = states.iter().map(|(_, state)| state.as_str()).collect();
+    assert_eq!(states, ["approved", "suspended", "suspended"]);
+}
+
+#[tokio::test]
+async fn sandbox_unknown_and_late_feedback_never_suspends() {
+    let test = TestApp::new().await;
+    sqlx::query("update sending_policies set hard_bounce_min = 1, hard_bounce_rate = 0.05, complaint_threshold = 1")
+        .execute(&test.app.db)
+        .await
+        .unwrap();
+    let captured = send(&test, &["a@x.org"]).await;
+    hit(&test, captured, EventKind::Complained, "1", json!({})).await;
+    let unclear = started(&test, &["b@x.org"]).await;
+    consume(&test, unclear, "b@x.org", Utc::now()).await;
+    let unknown = bounce("Undetermined");
+    hit(&test, unclear, EventKind::Bounced, "2", unknown).await;
+    let late = started(&test, &["c@x.org"]).await;
+    consume(&test, late, "c@x.org", Utc::now() - Duration::hours(25)).await;
+    hit(&test, late, EventKind::Bounced, "3", bounce("Permanent")).await;
+    assert_eq!(policy_state(&test).await, ("approved".into(), None));
+    let recent = started(&test, &["d@x.org"]).await;
+    consume(&test, recent, "d@x.org", Utc::now()).await;
+    hit(&test, recent, EventKind::Bounced, "4", bounce("Permanent")).await;
+    assert_eq!(policy_state(&test).await.0, "suspended");
+}

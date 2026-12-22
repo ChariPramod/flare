@@ -1,8 +1,4 @@
-use crate::{
-    health,
-    proxy::{Proxy, serves},
-    reference,
-};
+use crate::{health, reference};
 use anyhow::{Context, Result};
 use axum::{
     Extension, Router,
@@ -20,7 +16,6 @@ use flare_identity::{
 use futures::StreamExt;
 use std::{
     any::Any,
-    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -47,7 +42,7 @@ const QUIET: &[&str] = &[
 ];
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
-fn authenticated(config: &Config) -> Router<App> {
+fn authenticated() -> Router<App> {
     flare_sending::router()
         .merge(flare_audience::router())
         .merge(flare_observe::router())
@@ -55,7 +50,7 @@ fn authenticated(config: &Config) -> Router<App> {
         .merge(flare_inbox::router())
         .merge(flare_identity::router())
         .merge(flare_operator::router())
-        .merge(flare_notify::router(config))
+        .merge(flare_notify::router())
 }
 
 fn public(app: &App) -> Router<App> {
@@ -67,7 +62,7 @@ fn public(app: &App) -> Router<App> {
         .merge(flare_inbox::public_router())
         .merge(flare_identity::public_router(app))
         .merge(flare_operator::public_router(app))
-        .merge(flare_notify::public_router(&app.config))
+        .merge(flare_notify::public_router())
 }
 
 pub fn guarded(router: Router<App>, stop: &CancellationToken) -> Router<App> {
@@ -77,15 +72,8 @@ pub fn guarded(router: Router<App>, stop: &CancellationToken) -> Router<App> {
 }
 
 pub fn router(app: App, stop: CancellationToken) -> Result<Router> {
-    let proxy = app
-        .config
-        .upstream_url
-        .as_deref()
-        .map(|upstream| Proxy::new(upstream, app.config.trust_forwarded_for))
-        .transpose()?
-        .map(Arc::new);
     let forwarding = Forwarding::new(app.clone())?;
-    let api = guarded(authenticated(&app.config), &stop)
+    let api = guarded(authenticated(), &stop)
         .layer(from_fn_with_state(app.clone(), auth::middleware))
         .layer(from_fn_with_state(app.clone(), flare_observe::log_requests));
     let replay = flare_observe::Replay(api.clone().with_state(app.clone()));
@@ -102,7 +90,7 @@ pub fn router(app: App, stop: CancellationToken) -> Result<Router> {
         .layer(DefaultBodyLimit::max(app.config.body_limit_bytes))
         .layer(CompressionLayer::new())
         .layer(cors(&app.config)?)
-        .fallback(move |request: Request| unmatched(proxy.clone(), request))
+        .fallback(not_found)
         .layer(from_fn_with_state(app.clone(), transfers::cors))
         .layer(from_fn(flare_notify::inbox_cors))
         .layer(CatchPanicLayer::custom(panicked))
@@ -147,13 +135,6 @@ fn cors(config: &Config) -> Result<CorsLayer> {
             HeaderName::from_static("ratelimit-reset"),
         ])
         .max_age(PREFLIGHT_AGE))
-}
-
-async fn unmatched(proxy: Option<Arc<Proxy>>, request: Request) -> Response {
-    match proxy.filter(|_| serves(request.uri().path())) {
-        Some(proxy) => proxy.forward(request).await,
-        None => not_found().await.into_response(),
-    }
 }
 
 async fn not_found() -> ApiError {

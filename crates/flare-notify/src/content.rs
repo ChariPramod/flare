@@ -301,5 +301,9 @@ mod tests {
         assert_eq!(resolved["html_hi"], "&lt;Salut&gt; l&#39;ami");
         let missing = resolve(&found, &Entries::new(), &entries("x")).unwrap_err();
         assert_eq!(missing.message, "Missing en_US translation: hi");
+        let untranslated = resolve(&found, &entries("Hello"), &Entries::new()).unwrap();
+        assert_eq!(untranslated["text_hi"], "Hello");
+        let blank = resolve(&found, &entries("Hello"), &entries("")).unwrap();
+        assert_eq!(blank["html_hi"], "");
     }
 }

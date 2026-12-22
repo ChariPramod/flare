@@ -1,4 +1,4 @@
-use crate::{proxy::upstream, support::Running};
+use crate::support::Running;
 use reqwest::{Client, Method, Response};
 use serde_json::Value;
 
@@ -16,9 +16,8 @@ async fn preflight(server: &Running, path: &str, method: &str) -> Response {
 }
 
 #[tokio::test]
-async fn sign_in_never_leaves_this_server() {
-    let upstream = upstream().await;
-    let server = Running::start(&[("FLARE_UPSTREAM_URL", &upstream)]).await;
+async fn sign_in_answers_only_its_own_paths() {
+    let server = Running::start(&[]).await;
     let http = Client::new();
     for path in ["/v1/auth/unknown", "/v1/AUTH/login", "/v1/Auth/login"] {
         let answer = http.post(server.url(path)).send().await.unwrap();
@@ -32,14 +31,10 @@ async fn sign_in_never_leaves_this_server() {
 
 #[tokio::test]
 async fn proofs_are_checked_where_the_request_is_answered() {
-    let upstream = upstream().await;
-    let server = Running::start(&[
-        ("FLARE_UPSTREAM_URL", &upstream),
-        (
-            "FLARE_DASHBOARD_PROXY_SECRET",
-            "fdp_BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-        ),
-    ])
+    let server = Running::start(&[(
+        "FLARE_DASHBOARD_PROXY_SECRET",
+        "fdp_BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    )])
     .await;
     let call = async |path: &str| {
         Client::new()
@@ -55,15 +50,13 @@ async fn proofs_are_checked_where_the_request_is_answered() {
         assert_eq!(refused.status(), 401, "{path}");
         assert_eq!(refused.headers()["x-flare-proxy-error"], "invalid-proof");
     }
-    let forwarded: Value = call("/v1/not-moved").await.json().await.unwrap();
-    assert_eq!(forwarded["headers"]["x-flare-proxy-version"], "1");
+    assert_eq!(call("/v1/elsewhere").await.status(), 404);
     server.stop().await;
 }
 
 #[tokio::test]
 async fn transfers_have_their_own_preflight() {
-    let upstream = upstream().await;
-    let server = Running::start(&[("FLARE_UPSTREAM_URL", &upstream)]).await;
+    let server = Running::start(&[]).await;
     for path in ["/v1/browser-transfers", "/v1/emails"] {
         let answer = preflight(&server, path, "POST").await;
         assert_eq!(answer.status(), 204);
@@ -79,17 +72,12 @@ async fn transfers_have_their_own_preflight() {
         ordinary.headers()["access-control-allow-credentials"],
         "true"
     );
-    let send = async |path: &str| {
-        Client::new()
-            .post(server.url(path))
-            .bearer_auth("fbt_token")
-            .send()
-            .await
-            .unwrap()
-    };
-    let refused = send("/v1/browser-transfers").await;
+    let refused = Client::new()
+        .post(server.url("/v1/browser-transfers"))
+        .bearer_auth("fbt_token")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(refused.status(), 401);
-    let forwarded: Value = send("/v1/not-moved").await.json().await.unwrap();
-    assert_eq!(forwarded["headers"]["authorization"], "Bearer fbt_token");
     server.stop().await;
 }

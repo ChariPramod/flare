@@ -294,3 +294,53 @@ pub async fn middleware(
         .insert(VerifiedAddress(proof.address.to_canonical()));
     next.run(Request::from_parts(parts, Body::from(body))).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_proof_of_the_dashboard_is_accepted() {
+        let headers: HeaderMap = [
+            ("authorization", "Bearer session-fixture"),
+            ("x-org-id", "org-fixture"),
+            ("x-environment-id", "env-fixture"),
+            ("idempotency-key", "submission-fixture"),
+            ("content-type", "application/json"),
+            (
+                "traceparent",
+                "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+            ),
+            (INBOX_AUTHORIZATION, "Bearer inbox-fixture"),
+            (VERSION, "1"),
+            (TIMESTAMP, "1800000000"),
+            (NONCE, "0123456789abcdef0123456789abcdef"),
+            (CLIENT_IP, "2001:db8::25"),
+            (SIGNATURE, "u183rV61C5EXk3jzNzIwXssT02tAlsQ6ihFPG8b4J7M"),
+        ]
+        .into_iter()
+        .map(|(name, value)| {
+            (
+                HeaderName::from_static(name),
+                HeaderValue::from_static(value),
+            )
+        })
+        .collect();
+        let accepted = |at| {
+            verify(
+                &[7; 32],
+                &Method::POST,
+                "/v1/email?cursor=a%2Fb&limit=20",
+                &headers,
+                &Bytes::from("{ \"subject\": \"Bonjour 🌅\" }"),
+                at,
+            )
+        };
+        let proof = accepted(1_800_000_000).unwrap();
+        assert_eq!(proof.address, "2001:db8::25".parse::<IpAddr>().unwrap());
+        assert_eq!(proof.lifetime, 61);
+        assert_eq!(accepted(1_800_000_060).unwrap().lifetime, 1);
+        assert_eq!(accepted(1_799_999_940).unwrap().lifetime, 121);
+        assert!(accepted(1_800_000_061).is_err() && accepted(1_799_999_939).is_err());
+    }
+}

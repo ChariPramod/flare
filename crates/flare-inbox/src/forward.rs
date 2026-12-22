@@ -205,14 +205,12 @@ fn bodies(body: &received::Content) -> Map<String, Value> {
 }
 
 fn pause(error: &ApiError) -> Option<u64> {
-    let paused = matches!(error.name, "sending_not_approved" | "route_required")
-        || error.status == StatusCode::TOO_MANY_REQUESTS;
-    let default = if error.status == StatusCode::TOO_MANY_REQUESTS {
-        60
-    } else {
-        300
+    let default = match error.status {
+        StatusCode::TOO_MANY_REQUESTS => 60,
+        StatusCode::FORBIDDEN if error.name != "validation_error" => 300,
+        _ => return None,
     };
-    paused.then(|| error.retry_after.unwrap_or(default).clamp(60, 3600))
+    Some(error.retry_after.unwrap_or(default).clamp(60, 3600))
 }
 
 async fn record_failure(app: &App, row: &Waiting, error: &ApiError) -> anyhow::Result<()> {

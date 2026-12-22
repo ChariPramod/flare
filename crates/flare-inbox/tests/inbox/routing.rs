@@ -104,6 +104,29 @@ async fn forwarding_keeps_the_email_and_stops_loops() {
     fixture.call("GET", &path, None).await.expect(404);
 }
 
+async fn waits(fixture: &Fixture, why: &str) {
+    let (status, attempts, error): (String, i32, String) =
+        sqlx::query_as("select status, attempts, error from inbound_forwards")
+            .fetch_one(&fixture.test.app.db)
+            .await
+            .unwrap();
+    assert_eq!((status.as_str(), attempts), ("pending", 0), "{error}");
+    assert!(error.starts_with(why), "{error}");
+}
+
+async fn again(fixture: &Fixture, change: &'static str) {
+    for change in [
+        change,
+        "update inbound_forwards set next_attempt_at = now()",
+    ] {
+        sqlx::raw_sql(change)
+            .execute(&fixture.test.app.db)
+            .await
+            .unwrap();
+    }
+    fixture.run_jobs().await;
+}
+
 #[tokio::test]
 async fn a_paused_account_keeps_forwards_waiting() {
     let fixture = Fixture::with_env(&[("MAIL_DEFAULT_DELIVERY_MODE", "live")]).await;
@@ -132,13 +155,32 @@ async fn a_paused_account_keeps_forwards_waiting() {
     fixture
         .receive("ada@example.org", "any@live.com", &raw)
         .await;
-    let (status, attempts, error): (String, i32, Option<String>) =
-        sqlx::query_as("select status, attempts, error from inbound_forwards")
+    waits(&fixture, "Sending is paused for this organization.").await;
+
+    again(
+        &fixture,
+        "update sending_policies set state = 'approved', default_traffic_class = null",
+    )
+    .await;
+    waits(&fixture, "An approved traffic classification is required.").await;
+
+    again(
+        &fixture,
+        "update sending_policies set default_traffic_class = 'transactional';
+         update domains set status = 'failed' where name = 'live.com'",
+    )
+    .await;
+    let (status, error): (String, String) =
+        sqlx::query_as("select status, error from inbound_forwards")
             .fetch_one(&fixture.test.app.db)
             .await
             .unwrap();
-    assert_eq!((status.as_str(), attempts), ("pending", 0), "{error:?}");
-    assert!(error.is_some());
+    assert_eq!(status, "failed", "{error}");
+    let sent: i64 = sqlx::query_scalar("select count(*) from messages")
+        .fetch_one(&fixture.test.app.db)
+        .await
+        .unwrap();
+    assert_eq!(sent, 0);
 }
 
 #[tokio::test]

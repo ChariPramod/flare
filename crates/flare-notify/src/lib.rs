@@ -30,22 +30,12 @@ pub use crate::model::Workflow;
 pub use crate::runs::{RETRY_DAYS, requeue as requeue_run};
 use crate::steps::throttle;
 use axum::Router;
-use flare_core::{App, Job, config::Config};
+use flare_core::{App, Job};
 use std::time::Duration;
 
 const ENDED_WINDOWS: Duration = Duration::from_secs(600);
 
-pub fn is_native(config: &Config) -> bool {
-    config
-        .env
-        .get("FLARE_NOTIFY_ENGINE")
-        .is_none_or(|engine| engine != "novu")
-}
-
-pub fn router(config: &Config) -> Router<App> {
-    if !is_native(config) {
-        return Router::new();
-    }
+pub fn router() -> Router<App> {
     Router::new()
         .merge(v1::router())
         .merge(runs::router())
@@ -55,17 +45,11 @@ pub fn router(config: &Config) -> Router<App> {
         .merge(simulate::router())
 }
 
-pub fn public_router(config: &Config) -> Router<App> {
-    if !is_native(config) {
-        return Router::new();
-    }
+pub fn public_router() -> Router<App> {
     inbox::router()
 }
 
 pub fn jobs(app: &App) -> Vec<Job> {
-    if !is_native(&app.config) {
-        return Vec::new();
-    }
     let ready = || app.events_ready.clone();
     vec![
         Job::until_stopped("workflow-runs", engine::POLL, engine::advance_executions)

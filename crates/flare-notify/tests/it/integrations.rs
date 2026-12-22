@@ -86,7 +86,7 @@ async fn wrong_integrations_are_refused() {
     let app = Fixture::new().await;
     app.post("/v1/integrations", twilio("sms-main")).await;
     let inbox =
-        json!({"identifier": "inbox", "name": "Inbox", "provider": "novu", "channel": "in_app"});
+        json!({"identifier": "inbox", "name": "Inbox", "provider": "flare", "channel": "in_app"});
     app.post("/v1/integrations", inbox.clone()).await;
     let mut other_inbox = inbox;
     other_inbox["identifier"] = json!("inbox-two");

@@ -11,8 +11,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "seed": "node dist/seed.js"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.922.0",
@@ -28,7 +27,6 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@types/nodemailer": "^7.0.3",
-    "mailauth": "7.3.0"
+    "@types/nodemailer": "^7.0.3"
   }
 }

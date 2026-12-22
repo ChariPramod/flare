@@ -16,14 +16,25 @@ async fn unknown_paths_and_methods_answer_in_json() {
         missing.json::<Value>().await.unwrap(),
         json!({"statusCode": 404, "name": "not_found", "message": "The requested endpoint does not exist."})
     );
-    assert_eq!(
-        http.get(server.url("/v1/elsewhere"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        404
-    );
+    for path in [
+        "/v1",
+        "/v1/elsewhere",
+        "/V1/emails",
+        "/v10/emails",
+        "/socket.io/",
+        "/docs",
+        "/internal/elsewhere",
+    ] {
+        let missing = http.post(server.url(path)).bearer_auth(&server.test.key);
+        let missing = missing.send().await.unwrap();
+        assert_eq!(missing.status(), 404, "{path}");
+        assert!(missing.headers().contains_key("x-request-id"), "{path}");
+        assert_eq!(
+            missing.json::<Value>().await.unwrap(),
+            json!({"statusCode": 404, "name": "not_found", "message": "The requested endpoint does not exist."}),
+            "{path}"
+        );
+    }
     let wrong = http.delete(server.url("/livez")).send().await.unwrap();
     assert_eq!(wrong.status(), 405);
     assert_eq!(

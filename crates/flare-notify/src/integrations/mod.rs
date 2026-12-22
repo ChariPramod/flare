@@ -248,7 +248,7 @@ impl NewIntegration {
                 "Workflow email must use the Flare SMTP relay",
             )),
             Channel::Email => Ok(()),
-            Channel::InApp if matches!(self.provider.as_str(), "flare" | "novu") => Ok(()),
+            Channel::InApp if self.provider == "flare" => Ok(()),
             channel => self.check_provider(channel),
         }
     }

@@ -383,6 +383,12 @@ mod tests {
     }
 
     #[test]
+    fn the_last_moment_is_thirty_days_ahead() {
+        assert!(parse("2027-01-15T10:00:00.000Z", wednesday()).is_some());
+        assert!(parse("2027-01-15T10:00:00.001Z", wednesday()).is_none());
+    }
+
+    #[test]
     fn anything_unclear_past_or_too_far_is_refused() {
         for value in [
             "",

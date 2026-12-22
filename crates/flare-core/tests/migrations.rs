@@ -170,3 +170,96 @@ async fn two_migrators_at_once_apply_each_file_once() {
     assert_eq!(left.unwrap().len() + right.unwrap().len(), 2);
     scratch.remove().await;
 }
+
+fn files(chosen: impl Fn(&str) -> bool) -> Vec<(String, &'static str)> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations");
+    let mut found: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == "sql"))
+        .map(|path| {
+            let sql: &'static str = std::fs::read_to_string(&path).unwrap().leak();
+            (path.file_name().unwrap().to_str().unwrap().to_owned(), sql)
+        })
+        .filter(|(name, _)| chosen(name))
+        .collect();
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn an_old_installation_keeps_its_mail_and_gains_no_permission() {
+    let scratch = Scratch::new().await;
+    let old = files(|name| name < "0015");
+    db::apply_migrations(&scratch.pool, &old).await.unwrap();
+    scratch
+        .run(
+            "insert into organizations(name, slug) values ('Upgrade', 'upgrade');
+             insert into environments(org_id, name) select id, 'Production' from organizations;
+             insert into domains(org_id, environment_id, name, status, dkim_selector, dkim_public, dkim_private_cipher,
+                checked_at, verified_at, next_check_at)
+                select org_id, id, 'example.com', 'verified', 'old-selector', 'old-public', 'old-cipher', now(), now(),
+                    now() + interval '1 day' from environments;
+             insert into api_keys(org_id, environment_id, name, token_hash, prefix, permission, domain_id)
+                select org_id, environment_id, 'Existing key', 'hash', 'fl_x', 'sending_access', id from domains;
+             insert into messages(id, org_id, environment_id, domain_id, request, mime_key, envelope_from, status, scheduled_at,
+                delivery_started_at, delivery_finished_at, claim_id, lease_until)
+                select gen_random_uuid(), org_id, environment_id, id, '{}', 'kept/' || kind, 'sender@example.com', state,
+                    now() + interval '1 hour', started, finished, claim, lease
+                from domains, (values ('queued', 'queued', null::timestamptz, null::timestamptz, null::uuid, null::timestamptz),
+                    ('scheduled', 'scheduled', null, null, null, null), ('sent', 'delivered', now(), now(), null, null),
+                    ('active', 'queued', now(), null, gen_random_uuid(), now() + interval '2 minutes'))
+                    as m(kind, state, started, finished, claim, lease);
+             insert into message_recipients(org_id, environment_id, message_id, address, kind)
+                select org_id, environment_id, id, 'reader@example.net', 'to' from messages;
+             insert into transport_attempts(org_id, environment_id, message_id, provider, ordinal, status, provider_ids, recipients)
+                select org_id, environment_id, id, 'postal', 1, 'accepted', '{\"reader@example.net\": \"token\"}',
+                    '[\"reader@example.net\"]' from messages where mime_key = 'kept/sent';
+             insert into suppressions(org_id, address, reason)
+                select id, 'reader@example.net', 'complaint' from organizations;",
+        )
+        .await;
+    let new = files(|name| name >= "0015");
+    let applied = db::apply_migrations(&scratch.pool, &new).await.unwrap();
+    assert_eq!(applied.len(), new.len());
+    let rows = async |query: &'static str| -> Vec<String> {
+        sqlx::query_scalar(query)
+            .fetch_all(&scratch.pool)
+            .await
+            .unwrap()
+    };
+    let policy = "select concat_ws(' ', state, daily_limit, per_minute_limit, route_bindings) from sending_policies";
+    assert_eq!(rows(policy).await, ["pending_review 100 10 {}"]);
+    let messages =
+        "select concat_ws(' ', mime_key, status, hold_reason) from messages order by mime_key";
+    assert_eq!(
+        rows(messages).await,
+        [
+            "kept/active queued",
+            "kept/queued held classification_required",
+            "kept/scheduled held classification_required",
+            "kept/sent delivered"
+        ]
+    );
+    let attempts = "select instance_id || ' ' || (provider_ids->>'reader@example.net') from transport_attempts";
+    assert_eq!(rows(attempts).await, ["postal token"]);
+    let domains = "select concat_ws(' ', status, dkim_selector, dkim_private_cipher, dmarc_evidence, next_check_at <= now())
+        from domains";
+    assert_eq!(
+        rows(domains).await,
+        ["verified old-selector old-cipher {} t"]
+    );
+    let keys = "select concat_ws(' ', name, mail_traffic_class, critical_sending, domain_id is not null) from api_keys";
+    assert_eq!(rows(keys).await, ["Existing key f t"]);
+    let protected = "select protected::text from suppressions";
+    assert_eq!(rows(protected).await, ["true"]);
+    for table in ["domain_transport_readiness", "sending_quota"] {
+        let count = AssertSqlSafe(format!("select count(*) from {table}"));
+        let count: i64 = sqlx::query_scalar(count)
+            .fetch_one(&scratch.pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+    scratch.remove().await;
+}

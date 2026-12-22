@@ -152,7 +152,7 @@ async fn mail_that_keeps_stopping_the_server_is_given_up_early() {
 }
 
 #[tokio::test]
-async fn waiting_mail_stays_visible_to_the_typescript_worker() {
+async fn mail_that_could_not_be_parsed_waits_before_the_next_try() {
     let fixture = Fixture::new().await;
     let due = "select count(*) from inbound_messages where status = 'pending' and next_attempt_at <= now()";
     let soon = "select count(*) from inbound_messages

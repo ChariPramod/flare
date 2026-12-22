@@ -313,6 +313,86 @@ async fn logs_are_searched_summed_and_exported() {
 }
 
 #[tokio::test]
+async fn logs_stored_before_the_privacy_rules_are_cleaned_when_read() {
+    let bench = Bench::new(&[]).await;
+    let hash = "c5".repeat(32);
+    let copied = json!({"subscriberHash": hash, "proof": hash}).to_string();
+    let inbox = "[INBOX CREDENTIAL REDACTED]";
+    let logs = "[LOG CONTENT REDACTED]";
+    let nested =
+        json!({"data": [{"path": "/v1/logs/:id", "response_body": {"response_body": copied}}]});
+    let cases = [
+        (
+            "/v1/subscribers/:id/inbox-token",
+            json!(copied),
+            Some(inbox),
+        ),
+        (
+            "/V1/SUBSCRIBERS/customer-17/INBOX-TOKEN/",
+            json!(copied),
+            Some(inbox),
+        ),
+        ("/v1/logs", nested.clone(), Some(logs)),
+        ("/V1/LOGS/:id/", nested, Some(logs)),
+        (
+            "/v1/subscribers/:id",
+            json!({"subscriberId": "customer-17", "nested": [{"SUBSCRIBER-HASH": hash}],
+                "diagnostic": format!("https://inbox.example.test/s?subscriberHash={hash}&page=2")}),
+            None,
+        ),
+    ];
+    for (path, response, marker) in cases {
+        let id = stored(&bench, path, 200, 1).await;
+        let query =
+            json!({"body": {"subscriberId": "customer-17"}, "query": {"subscriber_hash": hash}});
+        sqlx::query("update request_logs set request_body = $2, response_body = $3 where id = $1")
+            .bind(id)
+            .bind(query)
+            .bind(&response)
+            .execute(&bench.test.app.db)
+            .await
+            .unwrap();
+        let one = bench.get(&format!("/v1/logs/{id}")).await;
+        let list = bench.get("/v1/logs?limit=100").await;
+        let rows = list["data"].as_array().unwrap();
+        let listed = rows.iter().find(|row| row["id"] == json!(id)).unwrap();
+        for row in [&one, listed] {
+            assert!(!row.to_string().contains(&hash), "{path}: {row}");
+            assert_eq!(row["path"], path);
+            assert_eq!(row["latency_ms"], 12);
+            match marker {
+                Some(marker) => {
+                    assert_eq!(
+                        row["request_body"],
+                        json!({"body": marker, "query": marker})
+                    );
+                    assert_eq!(row["response_body"], marker);
+                }
+                None => {
+                    let request = json!({"body": {"subscriberId": "customer-17"},
+                        "query": {"subscriber_hash": "[REDACTED]"}});
+                    assert_eq!(row["request_body"], request);
+                    assert_eq!(row["response_body"]["subscriberId"], "customer-17");
+                    assert!(
+                        row["response_body"]["diagnostic"]
+                            .as_str()
+                            .unwrap()
+                            .ends_with("page=2")
+                    );
+                }
+            }
+        }
+        let kept: Value =
+            sqlx::query_scalar("select response_body from request_logs where id = $1")
+                .bind(id)
+                .fetch_one(&bench.test.app.db)
+                .await
+                .unwrap();
+        assert_eq!(kept, response);
+    }
+}
+
+#[tokio::test]
 async fn metrics_count_messages_and_recipients() {
     let bench = Bench::new(&[]).await;
     let email = bench
@@ -490,7 +570,7 @@ async fn failed_execution(bench: &Bench, days: i32) -> Uuid {
 }
 
 #[tokio::test]
-async fn failed_workflow_runs_of_the_native_engine_restart() {
+async fn failed_workflow_runs_restart() {
     let bench = Bench::new(&[]).await;
     let recent = failed_execution(&bench, 1).await;
     let old = failed_execution(&bench, 40).await;
@@ -512,27 +592,6 @@ async fn failed_workflow_runs_of_the_native_engine_restart() {
     let requeued = "select count(*) from workflow_executions
         where status = 'queued' and attempts = 0 and step_index = 1 and error is null";
     assert_eq!(bench.count(requeued).await, 1);
-}
-
-#[tokio::test]
-async fn old_novu_runs_restart_only_with_that_engine() {
-    let bench = Bench::new(&[("FLARE_NOTIFY_ENGINE", "novu")]).await;
-    failed_execution(&bench, 1).await;
-    bench
-        .sql("update workflow_runs set status = 'failed'")
-        .await;
-    let rows = bench.get("/v1/dead-letters").await["data"].clone();
-    assert_eq!(rows.as_array().unwrap().len(), 1);
-    let id = rows[0]["id"].as_str().unwrap();
-    bench
-        .ok(
-            "POST",
-            &format!("/v1/dead-letters/workflow/{id}/redrive"),
-            json!({}),
-        )
-        .await;
-    let restarted = "select count(*) from workflow_runs where status = 'queued' and redrives = 1";
-    assert_eq!(bench.count(restarted).await, 1);
 }
 
 #[tokio::test]

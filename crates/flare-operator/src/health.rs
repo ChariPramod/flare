@@ -8,7 +8,7 @@ use sqlx::{FromRow, types::Json as Stored};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
-const ENGINE_LEASE_SECONDS: f64 = 30.0;
+const HEARTBEAT_LASTS_SECONDS: f64 = 30.0;
 
 pub fn router() -> Router<App> {
     Router::new().route("/v1/operator/health", get(health))
@@ -194,7 +194,7 @@ async fn health(State(app): State<App>) -> Result<Json<Health>> {
         "select engine, renewed_at, renewed_at > now() - make_interval(secs => $1) as active
          from mail_engine where id = 1",
     )
-    .bind(ENGINE_LEASE_SECONDS)
+    .bind(HEARTBEAT_LASTS_SECONDS)
     .fetch_optional(&mut *tx)
     .await?;
     let mail = sqlx::query_as(

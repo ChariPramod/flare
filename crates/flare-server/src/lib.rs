@@ -1,6 +1,5 @@
 pub mod dev;
 pub mod health;
-pub mod proxy;
 pub mod reference;
 pub mod router;
 pub mod seed;

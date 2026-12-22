@@ -24,6 +24,10 @@ fn routes() -> Router<App> {
     Router::new()
         .route("/emails", post(async move || Json(answer)))
         .route(
+            "/slow/{id}",
+            get(async || std::future::pending::<()>().await),
+        )
+        .route(
             "/endless",
             get(async || Body::from_stream(stream::pending::<Result<String, std::io::Error>>())),
         )
@@ -153,4 +157,25 @@ async fn streams_pass_through_and_anonymous_requests_are_not_stored() {
         .await
         .unwrap();
     assert_eq!(rows, [("/endless".into(), json!("[NOT STORED: not JSON]"))]);
+}
+
+#[tokio::test]
+async fn a_request_the_client_gave_up_on_is_counted_once_as_499() {
+    let token = "metrics-token-that-is-long-enough-000";
+    let bench = Bench::new(&[("METRICS_TOKEN", token)]).await;
+    let api = logged(&bench).await;
+    let request = bench.test.call(&api, "GET", "/slow/private-id", None);
+    let gave_up = tokio::time::timeout(Duration::from_millis(500), request).await;
+    assert!(gave_up.is_err());
+    let public = flare_observe::public_router().with_state(bench.test.app.clone());
+    let authorization = format!("Bearer {token}");
+    let headers = [("authorization", authorization.as_str())];
+    let page = bench
+        .test
+        .call_with(&public, "GET", "/internal/metrics", None, &headers)
+        .await;
+    let text = String::from_utf8(page.bytes.to_vec()).unwrap();
+    let line = "flare_http_seconds_count{method=\"GET\",route=\"/slow/{id}\",status=\"499\",service=\"flare\"} 1";
+    assert!(text.contains(line), "{text}");
+    assert!(!text.contains("private-id"));
 }

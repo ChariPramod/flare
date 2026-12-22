@@ -74,6 +74,15 @@ async fn the_description_lists_exactly_the_routes_of_the_server() {
         .filter(|route| !contract.contains(&unnamed(route)))
         .collect();
     assert!(extra.is_empty(), "not in docs/api/openapi.json: {extra:?}");
+    let answered: BTreeSet<_> = dashboard
+        .union(&served)
+        .map(|route| unnamed(route))
+        .collect();
+    let gone: Vec<_> = contract.difference(&answered).collect();
+    assert!(
+        gone.is_empty(),
+        "in docs/api/openapi.json but not served: {gone:?}"
+    );
     assert!(served.contains("POST /emails"));
     let missing: Vec<_> = served.difference(&documented).collect();
     let unknown: Vec<_> = documented.difference(&served).collect();

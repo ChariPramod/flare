@@ -1,4 +1,4 @@
-use crate::{proxy::upstream, support::Running};
+use crate::support::Running;
 use flare_core::testing::TestApp;
 use reqwest::{Client, Method, Response};
 use serde_json::{Value, json};
@@ -14,14 +14,9 @@ struct Staffed {
 
 impl Staffed {
     async fn start() -> Self {
-        let upstream = upstream().await;
         let staff = Uuid::new_v4();
         let allowed = staff.to_string();
-        let mut server = Running::start(&[
-            ("FLARE_OPERATOR_USER_IDS", &allowed),
-            ("FLARE_UPSTREAM_URL", &upstream),
-        ])
-        .await;
+        let mut server = Running::start(&[("FLARE_OPERATOR_USER_IDS", &allowed)]).await;
         let token = sign_in(&mut server.test, staff).await;
         Self {
             server,
@@ -135,7 +130,7 @@ async fn organization_headers_never_choose_a_tenant() {
 }
 
 #[tokio::test]
-async fn operator_paths_never_leave_this_server() {
+async fn unknown_operator_paths_are_not_found() {
     let staffed = Staffed::start().await;
     for path in [
         "/v1/operator/unknown",

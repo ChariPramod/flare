@@ -23,8 +23,6 @@ base64.workspace = true
 bytes.workspace = true
 clap.workspace = true
 futures.workspace = true
-hyper.workspace = true
-hyper-rustls.workspace = true
 hyper-util.workspace = true
 mail-parser.workspace = true
 rcgen.workspace = true
@@ -40,10 +38,8 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-axum = { workspace = true, features = ["ws"] }
 flare-core = { workspace = true, features = ["testing"] }
 flare-sdk = { path = "../flare-sdk" }
 jsonschema.workspace = true
 reqwest.workspace = true
 tokio-rustls.workspace = true
-tokio-tungstenite.workspace = true

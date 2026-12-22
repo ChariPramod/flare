@@ -12,15 +12,11 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "turbo run typecheck",
     "test": "vitest run",
-    "test:evals": "vitest run --config vitest.evals.config.ts",
-    "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:e2e": "playwright test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "docs:check": "node scripts/docs.mjs --check",
     "docs:generate": "node scripts/docs.mjs --write",
-    "db:migrate": "pnpm --filter @flare/db migrate",
-    "seed": "pnpm --filter @flare/db seed && pnpm --filter @flare/mail seed",
     "checkpoint": "bash scripts/checkpoint.sh",
     "test:e2e:live": "playwright test --config playwright.live.config.ts",
     "openapi:generate": "node scripts/openapi.mjs",
@@ -37,13 +33,11 @@
     "eslint-config-prettier": "^10.1.8",
     "openapi-typescript": "^7.13.0",
     "prettier": "^3.6.2",
-    "svix": "^2.8.0",
     "tsx": "^4.20.6",
     "turbo": "^2.6.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "8.46.0",
     "vitest": "^3.2.4",
-    "yaml": "^2.8.1",
-    "zod-to-json-schema": "^3.25.2"
+    "yaml": "^2.8.1"
   }
 }

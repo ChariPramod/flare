@@ -199,3 +199,33 @@ async fn guessing_a_code_stops_even_from_many_addresses() {
         .await;
     assert_eq!(sign_in(&api, Some(&recovery[1])).await, 201);
 }
+
+#[tokio::test]
+async fn a_sign_in_that_meets_an_enrollment_needs_the_second_factor() {
+    let api = Api::with_password().await;
+    let mut enrolling = api.test.app.db.begin().await.unwrap();
+    let scope = format!("mfa:{}", api.test.user_id);
+    let secret = api
+        .test
+        .app
+        .cipher
+        .encrypt("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", &scope)
+        .unwrap();
+    sqlx::query("update users set mfa_secret = $2 where id = $1")
+        .bind(api.test.user_id)
+        .bind(secret)
+        .execute(&mut *enrolling)
+        .await
+        .unwrap();
+    let (status, ()) = tokio::join!(sign_in(&api, None), async {
+        let waiting = "select count(*) from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'";
+        while api.value::<i64>(waiting).await == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        enrolling.commit().await.unwrap();
+    });
+    assert_eq!(status, 401);
+    let sessions: i64 = api.value("select count(*) from sessions").await;
+    assert_eq!(sessions, 1);
+}

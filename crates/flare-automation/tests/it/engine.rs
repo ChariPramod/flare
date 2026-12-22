@@ -653,3 +653,104 @@ pub async fn emit(app: &Fixture, kind: &str, data: Value) {
     outbox::emit(&mut tx, tenant, kind, data).await.unwrap();
     tx.commit().await.unwrap();
 }
+
+async fn waiting_run(app: &Fixture) -> Uuid {
+    let automation = app
+        .simple(vec![
+            trigger("go"),
+            wait("paid", "order.paid"),
+            email("mail"),
+        ])
+        .await;
+    app.send("go", "ada@example.org", json!({})).await;
+    app.settle().await;
+    automation
+}
+
+async fn change(app: &Fixture, statement: &'static str) {
+    sqlx::raw_sql(statement).execute(&app.app.db).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_wait_takes_only_events_inside_its_window_to_the_microsecond() {
+    for (events, received) in [
+        (["00.123454", "00.123458"].as_slice(), false),
+        (&["00.123454", "00.123456", "00.123458"], true),
+    ] {
+        let app = Fixture::new().await;
+        let automation = waiting_run(&app).await;
+        change(
+            &app,
+            "update automation_steps set started_at = '2026-01-01T00:00:00.123455Z',
+                wake_at = '2026-01-01T00:00:00.123457Z';
+             update automation_runs set next_step_at = now()",
+        )
+        .await;
+        for second in events {
+            sqlx::query(
+                "insert into automation_events(org_id, environment_id, contact_id, name, external_id, data, created_at)
+                 select org_id, environment_id, id, 'order.paid', $1, '{}', ('2026-01-01T00:00:' || $1 || 'Z')::timestamptz
+                 from contacts",
+            )
+            .bind(second)
+            .execute(&app.app.db)
+            .await
+            .unwrap();
+        }
+        app.settle().await;
+        let run = app.run(automation).await;
+        assert_eq!(step(&run, "paid")["output"]["received"], received);
+        let matched = "select count(*) from automation_steps s join automation_events e on e.id = s.matched_event_id
+            where e.external_id = '00.123456'";
+        assert_eq!(app.count(matched).await, i64::from(received));
+    }
+}
+
+#[tokio::test]
+async fn a_restarted_wait_keeps_its_window() {
+    let app = Fixture::new().await;
+    let automation = waiting_run(&app).await;
+    let window = "select coalesce(extract(epoch from started_at) * 1000000 + extract(epoch from wake_at), 0)::bigint
+        from automation_steps where step_id = 'paid'";
+    let before = app.count(window).await;
+    change(
+        &app,
+        "update automation_steps set status = 'failed', error = 'x', finished_at = now() where step_id = 'paid';
+         update automation_runs set status = 'queued', attempts = 0, waiting_for = null, next_step_at = now()",
+    )
+    .await;
+    app.settle().await;
+    let run = app.run(automation).await;
+    assert_eq!(step(&run, "paid")["status"], "waiting");
+    assert_eq!(step(&run, "paid")["error"], Value::Null);
+    assert_eq!(app.count(window).await, before);
+    app.send("order.paid", "ada@example.org", json!({})).await;
+    app.settle().await;
+    assert_eq!(app.run(automation).await["status"], "completed");
+}
+
+#[tokio::test]
+async fn a_wait_that_never_began_ignores_what_came_before_its_restart() {
+    let app = Fixture::new().await;
+    let automation = waiting_run(&app).await;
+    change(
+        &app,
+        "update automation_steps set status = 'failed', error = 'x', wake_at = null,
+            started_at = now() - interval '1 hour' where step_id = 'paid';
+         update automation_runs set status = 'failed', waiting_for = null",
+    )
+    .await;
+    app.send("order.paid", "ada@example.org", json!({})).await;
+    app.settle().await;
+    change(
+        &app,
+        "update automation_runs set status = 'queued', attempts = 0, next_step_at = now()",
+    )
+    .await;
+    app.settle().await;
+    let run = app.run(automation).await;
+    assert_eq!(step(&run, "paid")["status"], "waiting");
+    app.send("order.paid", "ada@example.org", json!({})).await;
+    app.settle().await;
+    assert_eq!(app.run(automation).await["status"], "completed");
+}

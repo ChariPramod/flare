@@ -1,12 +1,10 @@
 use crate::{
-    proxy::upstream,
     smtp::Client,
     support::{EVERYTHING, Running},
 };
 use axum::{Router, body::Bytes, extract::State, http::HeaderMap, routing::post};
 use flare_mail::smtp::Verdict;
 use flare_sdk::{Email, Method, NewWebhook, Verifier, WaitFor};
-use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 use tokio::{
@@ -14,7 +12,6 @@ use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::timeout,
 };
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 pub type Hook = (HeaderMap, Bytes);
 
@@ -34,12 +31,7 @@ pub async fn receiver() -> (String, UnboundedReceiver<Hook>) {
 #[tokio::test]
 async fn an_email_travels_through_the_whole_server() {
     let (origin, mut hooks) = receiver().await;
-    let upstream = upstream().await;
-    let server = Running::start(&[
-        ("WEBHOOK_ALLOWED_ORIGINS", &origin),
-        ("FLARE_UPSTREAM_URL", &upstream),
-    ])
-    .await;
+    let server = Running::start(&[("WEBHOOK_ALLOWED_ORIGINS", &origin)]).await;
     let flare = server.flare();
     let webhook = flare
         .webhooks()
@@ -95,13 +87,6 @@ async fn an_email_travels_through_the_whole_server() {
     assert_eq!(kinds[0], "email.queued");
     assert!(kinds.contains(&"email.delivered".to_owned()), "{kinds:?}");
 
-    let proxied: Value = flare.request(Method::GET, "/v1/me").send().await.unwrap();
-    assert_eq!(proxied["uri"], "/v1/me");
-    let url = format!("ws://{}/socket.io/?EIO=4", server.http);
-    let (mut socket, _) = connect_async(url).await.unwrap();
-    socket.send(Message::text("hello")).await.unwrap();
-    let reply = socket.next().await.unwrap().unwrap();
-    assert_eq!(reply.into_text().unwrap(), "echo hello");
     server.stop().await;
 }
 

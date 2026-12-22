@@ -211,4 +211,48 @@ mod tests {
         assert!(check("https://1.1.1.1/").await.is_ok());
         assert!(check("http://127.0.0.1:9999/hook").await.is_ok());
     }
+
+    #[tokio::test]
+    async fn one_private_answer_refuses_the_whole_name() {
+        let dns = Arc::new(FakeDns::default());
+        let answers = ["1.1.1.1".parse().unwrap(), "10.0.0.5".parse().unwrap()];
+        dns.set_ips("mixed.example.com", &answers);
+        let http = SafeHttp::new(dns, Vec::new());
+        let url = Url::parse("https://mixed.example.com/").unwrap();
+        let error = http.check(&url).await.unwrap_err();
+        assert_eq!(error.to_string(), "URL resolves to a non-public address");
+    }
+
+    #[tokio::test]
+    async fn requests_go_to_the_checked_address_and_no_further() {
+        use axum::{Router, response::Redirect, routing::get};
+        let router = Router::new()
+            .route("/moved", get(async || Redirect::temporary("/secret")))
+            .route("/secret", get(async || "secret"))
+            .route("/long", get(async || "x".repeat(2000)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let origin = format!("http://receiver.example.com:{port}");
+        let dns = Arc::new(FakeDns::default());
+        dns.set_ips("receiver.example.com", &["127.0.0.1".parse().unwrap()]);
+        let http = SafeHttp::new(dns, vec![origin.clone()]);
+        let ask = async |path: &str, truncate| {
+            let request = SafeRequest {
+                method: Method::GET,
+                url: Url::parse(&format!("{origin}{path}")).unwrap(),
+                headers: HeaderMap::new(),
+                body: Bytes::new(),
+                timeout: Duration::from_secs(5),
+                max_response_bytes: 1000,
+                truncate,
+            };
+            http.send(request).await
+        };
+        let moved = ask("/moved", false).await.unwrap();
+        assert_eq!((moved.status, moved.body.len()), (307, 0));
+        assert_eq!(ask("/long", true).await.unwrap().body.len(), 1000);
+        let error = ask("/long", false).await.unwrap_err();
+        assert_eq!(error.to_string(), "response exceeds the 1000 byte limit");
+    }
 }

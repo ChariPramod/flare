@@ -19,6 +19,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+const CLIENT_CLOSED: u16 = 499;
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const TRACE_PARENT: HeaderName = HeaderName::from_static("traceparent");
 const MAX_BODY: usize = 256 * 1024;
@@ -71,6 +72,20 @@ struct Entry {
     created_at: DateTime<Utc>,
 }
 
+struct Running {
+    method: Method,
+    route: String,
+    started: Instant,
+    status: u16,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let latency = self.started.elapsed();
+        prometheus::count_request(self.method.as_str(), &self.route, self.status, latency);
+    }
+}
+
 pub async fn log_requests(State(app): State<App>, mut request: Request, next: Next) -> Response {
     let started = Instant::now();
     let created_at = Utc::now();
@@ -109,9 +124,16 @@ pub async fn log_requests(State(app): State<App>, mut request: Request, next: Ne
         Ok(captured) => captured,
         Err(error) => return error.into_response(),
     };
+    let mut running = Running {
+        method: method.clone(),
+        route: route.clone(),
+        started,
+        status: CLIENT_CLOSED,
+    };
     let mut response = next.run(request).await;
+    running.status = response.status().as_u16();
+    drop(running);
     let latency = started.elapsed();
-    prometheus::count_request(method.as_str(), &route, response.status().as_u16(), latency);
     if let Some(value) = header {
         response.headers_mut().insert(REQUEST_ID, value);
     }

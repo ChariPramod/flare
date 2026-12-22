@@ -66,7 +66,6 @@ pub struct Config {
     pub encryption_key: String,
     pub public_api_url: String,
     pub web_origin: String,
-    pub upstream_url: Option<String>,
     pub storage: StorageConfig,
     pub default_delivery_mode: DeliveryMode,
     pub mail_sandbox: bool,
@@ -249,7 +248,6 @@ impl Config {
             web_origin: vars
                 .get("WEB_ORIGIN")
                 .unwrap_or_else(|| "http://localhost:3000".into()),
-            upstream_url: vars.get("FLARE_UPSTREAM_URL"),
             storage,
             default_delivery_mode: vars.parsed("MAIL_DEFAULT_DELIVERY_MODE", DeliveryMode::Live)?,
             mail_sandbox: vars.flag("MAIL_SANDBOX"),
