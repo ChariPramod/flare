@@ -1,5 +1,5 @@
 use crate::{
-    input::Segments,
+    input::{Segments, like},
     limits::Limits,
     received::{self, Content},
 };
@@ -20,9 +20,11 @@ use flare_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 const DEFAULT_LIMIT: i64 = 50;
+const MAX_SEARCH: usize = 200;
 const MAX_FILENAME: usize = 180;
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -38,6 +40,13 @@ pub struct Listed {
     created_at: DateTime<Utc>,
 }
 
+#[derive(Deserialize)]
+pub struct Filter {
+    domain_id: Option<Uuid>,
+    inbox_id: Option<Uuid>,
+    q: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct Listing {
     data: Vec<Listed>,
@@ -47,21 +56,45 @@ pub async fn list(
     State(app): State<App>,
     principal: Principal,
     Params(query): Params<NumberedQuery>,
+    Params(filter): Params<Filter>,
 ) -> Result<Json<Listing>> {
     let page = Numbered::try_from(NumberedQuery {
         limit: query.limit.or(Some(DEFAULT_LIMIT)),
         ..query
     })?;
+    let mut query = QueryBuilder::new(
+        "select id, domain_id, mail_from, rcpt_to, subject, status, size, error, created_at
+         from inbound_messages where true",
+    );
+    for domain_id in [principal.domain_id, filter.domain_id]
+        .into_iter()
+        .flatten()
+    {
+        query.push(" and domain_id = ").push_bind(domain_id);
+    }
+    if let Some(inbox_id) = filter.inbox_id {
+        query
+            .push(" and id in (select e.id from inbox_emails e where e.inbox_id = ")
+            .push_bind(inbox_id)
+            .push(")");
+    }
+    if let Some(text) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        if text.chars().count() > MAX_SEARCH {
+            return Err(bad_request(ApiError::validation(format!(
+                "The `q` can have at most {MAX_SEARCH} characters."
+            ))));
+        }
+        query
+            .push(" and concat_ws(E'\\n', subject, mail_from, sender_address, sender_name, rcpt_to) ilike ")
+            .push_bind(like(text));
+    }
+    query
+        .push(" order by created_at desc, id limit ")
+        .push_bind(page.limit)
+        .push(" offset ")
+        .push_bind(page.offset());
     let mut tx = app.tenant(principal.tenant).await?;
-    let data = sqlx::query_as(
-        "select id, domain_id, mail_from, rcpt_to, subject, status, size, error, created_at from inbound_messages
-         where $1::uuid is null or domain_id = $1 order by created_at desc, id limit $2 offset $3",
-    )
-    .bind(principal.domain_id)
-    .bind(page.limit)
-    .bind(page.offset())
-    .fetch_all(&mut *tx)
-    .await?;
+    let data = query.build_query_as().fetch_all(&mut *tx).await?;
     Ok(Json(Listing { data }))
 }
 

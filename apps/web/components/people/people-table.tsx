@@ -42,6 +42,7 @@ const firstPage = { page: '', after: '', before: '' };
 const rowId = ({ id }: { id: string }) => id;
 
 type TableProps<Row> = {
+  tour?: string;
   label: string;
   path: string;
   filters?: Record<string, string>;
@@ -69,6 +70,7 @@ export function PeopleTable<Row extends Person>({
 }
 
 export function CursorTable<Row extends { id: string }>({
+  tour,
   label,
   noun,
   path,
@@ -137,7 +139,7 @@ export function CursorTable<Row extends { id: string }>({
   };
   const retry = () => void query.refetch();
   return (
-    <div role="group" aria-label={label} className={styles.list}>
+    <div role="group" aria-label={label} data-tour={tour} className={styles.list}>
       {rows.length > 0 && (
         <ProblemBanner
           title="The list could not be refreshed"

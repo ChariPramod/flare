@@ -9,6 +9,11 @@ import {
   toggleGroup,
   unknownEvents,
   webhookName,
+  explainAttempt,
+  listenersOf,
+  objectOf,
+  shownEvents,
+  type Webhook,
 } from './webhook-data';
 
 const types = ['email.sent', 'email.opened', 'domain.created', 'inbox.thread.created'];
@@ -69,4 +74,44 @@ it('checks and sends header rows', () => {
 
 it('falls back to the host for a webhook without a name', () => {
   expect(webhookName({ name: null, endpoint: 'https://a.com/hooks' })).toBe('a.com');
+});
+
+it('finds the thing an event is about', () => {
+  const of = (type: string, data: object) => objectOf(JSON.stringify({ type, data }));
+  expect(of('email.bounced', { email_id: 'e1' })).toEqual({ kind: 'email', place: { id: 'e1' } });
+  expect(of('email.received', { email_id: 'i1' })).toEqual({
+    kind: 'inbound',
+    place: { id: 'i1' },
+  });
+  expect(of('contact.updated', { id: 'c1' })!.kind).toBe('contact');
+  expect(of('contact.deleted', { id: 'c1' })).toBeNull();
+  expect(of('webhook.test', { message: 'Hi' })).toBeNull();
+  expect(objectOf('not json')).toBeNull();
+  expect(objectOf('null')).toBeNull();
+});
+
+it('names who gets an event', () => {
+  const webhook = (id: string, ...events: string[]) => ({ id, events }) as Webhook;
+  const all = [webhook('a', 'email.*'), webhook('b', 'domain.created'), webhook('c', '*')];
+  expect(listenersOf(all, 'email.sent').map(({ id }) => id)).toEqual(['a', 'c']);
+});
+
+it('explains an answer only when the event did not arrive', () => {
+  expect(explainAttempt(204)).toBeNull();
+  expect(explainAttempt(302)).toContain('redirects');
+  expect(explainAttempt(null)).toContain('15 seconds');
+  expect(explainAttempt(503)).toContain('its own logs');
+  expect(explainAttempt(418)).toContain('refused the event');
+});
+
+it('shows as many event names as fit, and counts the rest', () => {
+  expect(shownEvents(['email.*', 'contact.*', 'broadcast.*'])).toEqual({
+    shown: ['email.*', 'contact.*'],
+    more: 1,
+  });
+  expect(shownEvents(['email.bounced', 'email.delivered'])).toEqual({
+    shown: ['email.bounced'],
+    more: 1,
+  });
+  expect(shownEvents(['*'])).toEqual({ shown: ['*'], more: 0 });
 });

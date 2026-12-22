@@ -5,34 +5,28 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api } from '../../lib/api';
 import { day, FormDialog, people } from '../audience-parts';
+import { Connections } from '../connections';
 import { BulkAction } from '../ds/bulk-bar';
 import { Button } from '../ds/button';
-import { CodeBlock } from '../ds/code-block';
 import { CopyButton } from '../ds/copy-button';
 import type { TableColumn } from '../ds/data-table';
 import { ConfirmDialog } from '../ds/dialog';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { PageHeader } from '../ds/page-header';
-import { PageBody, SectionCard } from '../ds/page-layout';
+import { PageBody } from '../ds/page-layout';
 import { Field, Input } from '../ds/text-field';
 import { toast } from '../ds/toast';
 import { PageTrail } from '../page-trail';
 import { DetailSkeleton, NotFound, ReadOnly } from '../sending-parts';
-import { useApiPlace } from '../send-samples';
-import { curlCode } from '../workflows/trigger-code';
 import { changeMembers } from './change-members';
+import { everyPerson } from './every-person';
 import { MembershipText } from './membership-text';
-import {
-  emailColumn,
-  PeopleTable,
-  personColumn,
-  type Chosen,
-  type PeoplePage,
-} from './people-table';
+import { emailColumn, PeopleTable, personColumn, type Chosen } from './people-table';
 import styles from './people.module.css';
 import { contextText, type Member } from './person';
 import { TopicPeople } from './topic-people';
+import { TopicSend } from './topic-send';
 import { topicPath, useTopic, type Topic } from './topics';
 import { usePeopleReload } from './use-people-reload';
 
@@ -68,24 +62,14 @@ const columns: TableColumn<Member>[] = [
 
 const membersPath = (key: string) => `platform/topics/${encodeURIComponent(key)}/subscribers`;
 
-async function everyMember(key: string, search: string) {
-  const found: Member[] = [];
-  for (let after = ''; ;) {
-    const page = await api<PeoplePage<Member>>(
-      `${membersPath(key)}?${new URLSearchParams({ limit: '100', ...(search && { search }), ...(after && { after }) })}`,
-    );
-    found.push(...page.data);
-    if (!page.has_more || !page.data.length) return found;
-    after = page.data.at(-1)!.id;
-  }
-}
-
 export function TopicDetail({ id, writable }: { id: string; writable: boolean }) {
   const router = useRouter();
   const reload = usePeopleReload();
   const { query, topic } = useTopic(id);
   const [task, setTask] = useState<Task>();
-  const [leaving, setLeaving] = useState<Chosen<Member> & { search: string; clear: () => void }>();
+  const [leaving, setLeaving] = useState<
+    Chosen<Member> & { filter: Record<string, string>; clear: () => void }
+  >();
   if (query.isPending) return <DetailSkeleton aside={false} label="Loading this topic" />;
   if (!topic)
     return (
@@ -103,7 +87,9 @@ export function TopicDetail({ id, writable }: { id: string; writable: boolean })
   const { key, name } = topic;
   const close = () => setTask(undefined);
   const takeOut = async () => {
-    const chosen = leaving!.all ? await everyMember(key, leaving!.search) : leaving!.rows;
+    const chosen = leaving!.all
+      ? await everyPerson<Member>(membersPath(key), leaving!.filter)
+      : leaving!.rows;
     const { refused } = await changeMembers(
       key,
       chosen.flatMap(({ subscriber_id, subscriptions }) =>
@@ -164,6 +150,7 @@ export function TopicDetail({ id, writable }: { id: string; writable: boolean })
         </ReadOnly>
       )}
       <PeopleTable
+        tour="topics-people"
         label="People in this topic"
         path={membersPath(key)}
         columns={columns}
@@ -175,7 +162,7 @@ export function TopicDetail({ id, writable }: { id: string; writable: boolean })
                   icon={<UserMinus size={16} aria-hidden="true" />}
                   onClick={() => {
                     const search = new URLSearchParams(location.search).get('q') ?? '';
-                    setLeaving({ ...chosen, search, clear });
+                    setLeaving({ ...chosen, filter: search ? { search } : {}, clear });
                     setTask('take-out');
                   }}
                 >
@@ -202,7 +189,8 @@ export function TopicDetail({ id, writable }: { id: string; writable: boolean })
           </EmptyState>
         }
       />
-      <Reach topic={key} />
+      <TopicSend topic={topic} writable={writable} />
+      <Connections kind="topic" id={key} />
       <TopicPeople topic={topic} open={task === 'people'} close={close} />
       <Rename topic={topic} open={task === 'rename'} close={close} />
       <ConfirmDialog
@@ -228,22 +216,6 @@ export function TopicDetail({ id, writable }: { id: string; writable: boolean })
         onConfirm={takeOut}
       />
     </PageBody>
-  );
-}
-
-function Reach({ topic }: { topic: string }) {
-  const place = useApiPlace();
-  const code = curlCode(
-    { name: 'your-workflow', to: { type: 'Topic', topicKey: topic }, payload: {} },
-    place,
-  );
-  return (
-    <SectionCard
-      title="Reach this topic from your code"
-      description="Send a context too, and only the people who joined with exactly that context are reached."
-    >
-      <CodeBlock language="cURL" code={code} />
-    </SectionCard>
   );
 }
 

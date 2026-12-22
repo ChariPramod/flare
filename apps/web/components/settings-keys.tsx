@@ -18,6 +18,7 @@ import { TextLink } from './ds/text-link';
 import { useAddressItem } from './operations/address';
 import { ListTable, writeAddress, type CursorPage, type ListColumn } from './sending-list';
 import { ReadOnly, When } from './sending-parts';
+import { keyAdvice } from './settings-key-advice';
 import { CreateKey, type Domain } from './settings-key-create';
 import { KeyFace } from './settings-key-drawer';
 import { accessName, endName, endsSoon, worksFrom, type ApiKey } from './settings-key-parts';
@@ -42,6 +43,7 @@ export function ApiKeys({
   return (
     <PageBody>
       <PageHeader
+        data-tour="keys-head"
         title="API keys"
         description="Give your applications the access they need."
         primary={
@@ -94,6 +96,7 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
   const active = rows?.filter(({ status }) => status === 'active').length ?? 0;
   const ended = (rows?.length ?? 0) - active;
   const open = rows?.find(({ id }) => id === item.id);
+  const worth = rows?.filter((key) => keyAdvice(key, new Date(), key).length > 0).length ?? 0;
   const replacement = ({ replaced_by }: ApiKey) => {
     const next = replaced_by && rows?.find(({ id }) => id === replaced_by);
     return next && <TextLink href={`/api-keys?key=${next.id}`}>{next.prefix}…</TextLink>;
@@ -106,7 +109,16 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
       read: ({ name }) => name,
       cell: (key) => (
         <TableTitle
-          title={key.name}
+          title={
+            <span className={styles.badges}>
+              {key.name}
+              {keyAdvice(key, new Date(), key).map(({ id, label }) => (
+                <Badge key={id} tone="amber">
+                  {label}
+                </Badge>
+              ))}
+            </span>
+          }
           detail={<span className={styles.code}>{key.prefix}…</span>}
           leading={<KeyRound size={16} aria-hidden="true" className={styles.leading} />}
         />
@@ -186,6 +198,7 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
   return (
     <>
       <ListTable
+        tour="keys-list"
         label="API keys"
         noun="keys"
         lines={2}
@@ -200,18 +213,29 @@ function KeyList({ session, onCreate }: { session: Session; onCreate: () => void
           `${key.name} ${key.prefix} ${accessName(key.permission)} ${domainName(key)} ${key.allowed_ips.join(' ')}`
         }
         filters={
-          ended > 0 && (
+          (ended > 0 || worth > 0) && (
             <Segmented label="Keys to show" size="sm" value={shown} onValueChange={setShown}>
               <Segment value="active" count={active}>
                 Active
               </Segment>
-              <Segment value="ended" count={ended}>
-                Ended
-              </Segment>
+              {worth > 0 && (
+                <Segment value="advice" count={worth}>
+                  Worth a look
+                </Segment>
+              )}
+              {ended > 0 && (
+                <Segment value="ended" count={ended}>
+                  Ended
+                </Segment>
+              )}
             </Segmented>
           )
         }
-        keep={({ status }) => (status === 'active') === (shown === 'active')}
+        keep={(key) =>
+          shown === 'advice'
+            ? keyAdvice(key, new Date(), key).length > 0
+            : (key.status === 'active') === (shown === 'active')
+        }
         filtered
         onClearFilters={() => setShown('active')}
         empty={

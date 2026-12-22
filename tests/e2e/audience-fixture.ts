@@ -134,7 +134,10 @@ function contactsApi(
     const filter = body.filter as Record<string, string> | undefined;
     const chosen = filter
       ? matching((name) => filter[name])
-      : (body.ids as string[]).flatMap((id) => contacts.get(id) ?? []);
+      : (body.ids as string[]).flatMap((id): Row[] => {
+          const contact = contacts.get(id);
+          return contact ? [contact] : [];
+        });
     if (body.dry_run) return { body: { object: 'contact_bulk', matched: chosen.length } };
     const members = lists.get(String(body.segment_id))?.members;
     let changed = 0;

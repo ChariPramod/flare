@@ -9,6 +9,7 @@ import { EmptyState } from '../ds/empty-state';
 import { SectionCard, type SectionCardProps } from '../ds/page-layout';
 import { SkeletonSwap, SkeletonText } from '../ds/skeleton';
 import { StatusDot, type DotTone } from '../ds/status-dot';
+import { TextLink } from '../ds/text-link';
 import styles from './parts.module.css';
 
 type Loaded<T> = Pick<
@@ -87,15 +88,21 @@ export function ReportCard<T>({
   );
 }
 
-export type Figure = { name: string; value: ReactNode; tone?: DotTone };
+export type Figure = { name: string; value: ReactNode; tone?: DotTone; href?: string };
 export function Figures({ rows }: { rows: Figure[] }) {
   return (
     <dl className={styles.figures}>
-      {rows.map(({ name, value, tone }) => (
+      {rows.map(({ name, value, tone, href }) => (
         <div key={name}>
           <dt>
             {tone && <StatusDot tone={tone} />}
-            {name}
+            {href ? (
+              <TextLink variant="quiet" href={href}>
+                {name}
+              </TextLink>
+            ) : (
+              name
+            )}
           </dt>
           <dd>{value}</dd>
         </div>

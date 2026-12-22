@@ -294,7 +294,7 @@ test('says what sending without approval means before it is on', async ({ page }
   await button(page, 'Assistant').click();
   const panel = page.getByRole('dialog', { name: 'Assistant' });
   await expect(panel.getByText(/Flare has no AI model of its own/)).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Node code' })).toContainText(
+  await expect(panel.getByRole('region', { name: 'ts code' })).toContainText(
     `/inboxes/${support}/agent`,
   );
   const alone = panel.getByRole('switch', { name: 'Send without approval' });
@@ -308,10 +308,8 @@ test('says what sending without approval means before it is on', async ({ page }
   await question.getByRole('button', { name: 'Send without approval' }).click();
   await expect(alone).toBeChecked();
   await expect(panel.getByRole('checkbox', { name: /Forward/ })).toBeHidden();
-  await expect(panel.getByRole('region', { name: 'Node code' })).toContainText(inboxIds.urgent);
-  await expect(panel.getByRole('region', { name: 'Node code' })).toContainText(
-    'claim.instructions',
-  );
+  await expect(panel.getByRole('region', { name: 'ts code' })).toContainText(inboxIds.urgent);
+  await expect(panel.getByRole('region', { name: 'ts code' })).toContainText('claim.instructions');
   await panel.getByRole('checkbox', { name: 'Archive' }).click();
   await panel.getByRole('checkbox', { name: /mail that somebody has read/ }).click();
   await panel.getByLabel('Instructions').fill('Never promise a refund.');

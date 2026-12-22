@@ -160,3 +160,12 @@ export function funnelPath(heights: number[], width: number, middle: number, ext
   const order = heights.map((_, index) => index);
   return `${edge(-1, order)}${edge(1, order.toReversed())}Z`;
 }
+
+export function pieceAt(stack: { values: number[] }[], column: number, value: number) {
+  let reached = 0;
+  const piece = stack.findIndex(({ values }) => {
+    reached += values[column] ?? 0;
+    return value <= reached;
+  });
+  return piece < 0 || value < 0 ? null : piece;
+}

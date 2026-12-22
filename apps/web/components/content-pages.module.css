@@ -104,3 +104,15 @@
 .saveState.saveState {
   justify-items: start;
 }
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+.picks:empty {
+  display: none;
+}
+.picks > * {
+  flex: 1 1 200px;
+  min-width: 0;
+}

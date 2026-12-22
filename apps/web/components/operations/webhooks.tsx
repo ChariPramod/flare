@@ -1,75 +1,45 @@
 'use client';
-import { KeyRound, Pencil, Plus, Send } from 'lucide-react';
+import { KeyRound, Pencil, Plus, Send, Trash2, Webhook as WebhookIcon } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { ApiError, date, useApi } from '../../lib/api';
+import { date, useApi } from '../../lib/api';
+import { hrefOf } from '../../lib/connections';
 import { Badge } from '../ds/badge';
 import { Banner } from '../ds/banner';
 import { Button } from '../ds/button';
 import { TableTitle } from '../ds/data-table';
-import { Drawer, DrawerBody, DrawerContent, DrawerFooter, DrawerHeader } from '../ds/drawer';
 import { KeyValue, KeyValueList } from '../ds/key-value-list';
 import { PageHeader } from '../ds/page-header';
 import { PageBody, SectionCard } from '../ds/page-layout';
+import { Segment, Segmented } from '../ds/segmented';
 import { SkeletonSwap, SkeletonText } from '../ds/skeleton';
+import { TextLink } from '../ds/text-link';
 import { TableCard } from '../monitoring/table-card';
 import { ReadError } from '../monitoring/parts';
 import { PageTrail } from '../page-trail';
+import { writeAddress } from '../sending-list';
 import { NotFound, ReadOnly } from '../sending-parts';
 import { useAddressItem } from './address';
+import { LinkedTo } from './linked-to';
 import styles from './operations.module.css';
-import { webhookName, type Webhook } from './webhook-data';
+import { shownEvents, webhookName, type Webhook } from './webhook-data';
+import { Deliveries } from './webhook-deliveries';
+import { DeliveryDrawer } from './webhook-delivery';
 import { ResumeDialog, TestDialog } from './webhook-dialogs';
+import { EventCatalogue } from './webhook-events';
 import { EndpointDialog } from './webhook-form';
+import { ReceiveGuide } from './webhook-guide';
+import { FailingBanner, HealthTiles, useHealth } from './webhook-health';
 import {
-  Deliveries,
-  DeliveryContent,
+  DeleteDialog,
   EndpointPill,
-  ReplayButton,
   RotateDialog,
   SecretDialog,
-  useDelivery,
+  useWebhooks,
 } from './webhook-parts';
 
 const readOnly =
   'You can read every webhook and delivery here. Changing them needs the developer, admin or owner role.';
-
-function DeliveryDrawer({
-  id,
-  open,
-  writable,
-  onClose,
-}: {
-  id: string;
-  open: boolean;
-  writable: boolean;
-  onClose: () => void;
-}) {
-  return (
-    <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
-      <DrawerContent>{id && <DeliveryFace id={id} writable={writable} />}</DrawerContent>
-    </Drawer>
-  );
-}
-function DeliveryFace({ id, writable }: { id: string; writable: boolean }) {
-  const query = useDelivery(id);
-  return (
-    <>
-      <DrawerHeader title="Event delivery" description="Every attempt, newest first." />
-      <DrawerBody>
-        <SkeletonSwap loading={query.isPending} skeleton={<SkeletonText lines={10} />}>
-          <DeliveryContent query={query} />
-        </SkeletonSwap>
-      </DrawerBody>
-      {writable && query.data && (
-        <DrawerFooter>
-          <ReplayButton delivery={query.data} />
-        </DrawerFooter>
-      )}
-    </>
-  );
-}
-
-const useWebhooks = () => useApi<{ data: Webhook[] }>('platform/webhooks?limit=100', 10000);
 
 function PausedBanner({
   webhook,
@@ -101,7 +71,27 @@ function PausedBanner({
 
 type OperationAlert = { id: string; kind: string; message: string };
 
+const views = [
+  ['endpoints', 'Endpoints'],
+  ['events', 'Events'],
+  ['receive', 'Receive them'],
+] as const;
+type View = (typeof views)[number][0];
+
+function Answered({ id }: { id: string }) {
+  const { data } = useHealth(id);
+  if (!data) return null;
+  if (data.success_rate === null) return <span>Nothing sent</span>;
+  return (
+    <span title={`${data.attempts} attempts in 24 hours`}>
+      {data.success_rate}%{data.failed > 0 && ` · ${data.failed} failed`}
+    </span>
+  );
+}
+
 export function WebhookList({ writable }: { writable: boolean }) {
+  const asked = useSearchParams().get('view');
+  const view: View = views.find(([name]) => name === asked)?.[0] ?? 'endpoints';
   const webhooks = useWebhooks();
   const alerts = useApi<OperationAlert[]>('operation-alerts', 10000);
   const [adding, setAdding] = useState(false);
@@ -115,7 +105,30 @@ export function WebhookList({ writable }: { writable: boolean }) {
     <PageBody>
       <PageHeader
         title="Webhooks"
-        description="Send signed events to your own services. Every attempt is kept."
+        description="Flare tells your server what happens to each email, signed. Every attempt is kept."
+        controls={
+          <Segmented
+            label="Show"
+            value={view}
+            data-tour="webhooks-view"
+            onValueChange={(next) =>
+              writeAddress(
+                '',
+                {
+                  view: next === 'endpoints' ? '' : next,
+                  ...{ q: '', page: '', status: '', type: '', event: '' },
+                },
+                'push',
+              )
+            }
+          >
+            {views.map(([name, label]) => (
+              <Segment key={name} value={name}>
+                {label}
+              </Segment>
+            ))}
+          </Segmented>
+        }
         primary={
           writable
             ? { label: 'Add endpoint', icon: <Plus size={16} />, onSelect: () => setAdding(true) }
@@ -139,61 +152,79 @@ export function WebhookList({ writable }: { writable: boolean }) {
             {message}
           </Banner>
         ))}
-      <TableCard<Webhook>
-        title="Endpoints"
-        query={webhooks}
-        rows={webhooks.data?.data ?? []}
-        rowId={({ id }) => id}
-        rowName={webhookName}
-        rowHref={({ id }) => `/webhooks/${id}`}
-        noun="endpoints"
-        lines={2}
-        skeletonRows={3}
-        empty={{
-          title: 'No endpoints yet',
-          text: writable
-            ? 'Flare posts each delivery, bounce, open and click to the address you give, signed so you can check it.'
-            : 'A developer, admin or owner can add one.',
-          action: writable && (
-            <Button size="sm" onClick={() => setAdding(true)}>
-              Add your first endpoint
-            </Button>
-          ),
-        }}
-        columns={[
-          {
-            id: 'name',
-            header: 'Endpoint',
-            cell: (webhook) => (
-              <TableTitle
-                title={<span title={webhookName(webhook)}>{webhookName(webhook)}</span>}
-                detail={<span title={webhook.endpoint}>{webhook.endpoint}</span>}
-              />
-            ),
-          },
-          {
-            id: 'status',
-            header: 'Status',
-            kind: 'pill',
-            width: 176,
-            cell: (webhook) => <EndpointPill webhook={webhook} />,
-          },
-          {
-            id: 'events',
-            header: 'Events',
-            width: 264,
-            cell: ({ events }) => (
-              <span className={styles.oneLine} title={events.join(', ')}>
-                {events.slice(0, 2).map((event) => (
-                  <Badge key={event}>{event}</Badge>
-                ))}
-                {events.length > 2 && <Badge>+{events.length - 2}</Badge>}
-              </span>
-            ),
-          },
-        ]}
-      />
-      <Deliveries title="Recent deliveries" onOpen={delivery.show} />
+      {view === 'receive' && <ReceiveGuide />}
+      {view === 'events' && (
+        <EventCatalogue webhooks={webhooks.data?.data ?? []} writable={writable} />
+      )}
+      {view === 'endpoints' && (
+        <>
+          <TableCard<Webhook>
+            tour="webhooks-list"
+            title="Endpoints"
+            query={webhooks}
+            rows={webhooks.data?.data ?? []}
+            rowId={({ id }) => id}
+            rowName={webhookName}
+            rowHref={({ id }) => `/webhooks/${id}`}
+            noun="endpoints"
+            lines={2}
+            skeletonRows={3}
+            empty={{
+              title: 'No endpoints yet',
+              text: writable
+                ? 'Flare posts each delivery, bounce, open and click to the address you give, signed so you can check it.'
+                : 'A developer, admin or owner can add one.',
+              action: writable && (
+                <Button size="sm" onClick={() => setAdding(true)}>
+                  Add your first endpoint
+                </Button>
+              ),
+            }}
+            columns={[
+              {
+                id: 'name',
+                header: 'Endpoint',
+                cell: (webhook) => (
+                  <TableTitle
+                    title={<span title={webhookName(webhook)}>{webhookName(webhook)}</span>}
+                    detail={<span title={webhook.endpoint}>{webhook.endpoint}</span>}
+                  />
+                ),
+              },
+              {
+                id: 'status',
+                header: 'Status',
+                kind: 'pill',
+                width: 176,
+                cell: (webhook) => <EndpointPill webhook={webhook} />,
+              },
+              {
+                id: 'answered',
+                header: 'Answered well, 24 h',
+                width: 176,
+                cell: ({ id }) => <Answered id={id} />,
+              },
+              {
+                id: 'events',
+                header: 'Events',
+                width: 232,
+                cell: ({ events }) => {
+                  const { shown, more } = shownEvents(events);
+                  return (
+                    <span className={styles.oneLine} title={events.join(', ')}>
+                      {shown.map((event) => (
+                        <Badge key={event}>{event}</Badge>
+                      ))}
+                      {more > 0 && <Badge>+{more}</Badge>}
+                    </span>
+                  );
+                },
+              },
+            ]}
+          />
+          <Deliveries title="Recent deliveries" onOpen={delivery.show} />
+        </>
+      )}
       <DeliveryDrawer {...delivery} writable={writable} onClose={delivery.close} />
       {adding && (
         <EndpointDialog
@@ -207,10 +238,23 @@ export function WebhookList({ writable }: { writable: boolean }) {
   );
 }
 
+function DomainLinks({ ids }: { ids: string[] }) {
+  const domains = useApi<{ id: string; name: string }[]>('domains').data ?? [];
+  return (
+    <span className={styles.events}>
+      {ids.map((id) => (
+        <TextLink key={id} href={hrefOf('domain', { id })}>
+          {domains.find((domain) => domain.id === id)?.name ?? id.slice(0, 8)}
+        </TextLink>
+      ))}
+    </span>
+  );
+}
+
 export function WebhookPage({ id, writable }: { id: string; writable: boolean }) {
   const webhooks = useWebhooks();
   const webhook = webhooks.data?.data.find((item) => item.id === id);
-  const [open, setOpen] = useState<'edit' | 'rotate' | 'test'>();
+  const [open, setOpen] = useState<'edit' | 'rotate' | 'test' | 'delete'>();
   const [resuming, setResuming] = useState<Webhook>();
   const [secret, setSecret] = useState('');
   const delivery = useAddressItem('delivery');
@@ -251,6 +295,17 @@ export function WebhookPage({ id, writable }: { id: string; writable: boolean })
                   icon: <KeyRound size={16} />,
                   onSelect: () => setOpen('rotate'),
                 },
+                {
+                  label: 'How to receive events',
+                  icon: <WebhookIcon size={16} />,
+                  href: '/webhooks?view=receive',
+                },
+                {
+                  label: 'Delete',
+                  icon: <Trash2 size={16} />,
+                  danger: true,
+                  onSelect: () => setOpen('delete'),
+                },
               ]
             : undefined
         }
@@ -260,7 +315,14 @@ export function WebhookPage({ id, writable }: { id: string; writable: boolean })
       {webhook?.status === 'disabled' && webhook.disabled_reason && (
         <PausedBanner webhook={webhook} writable={writable} onResume={() => setResuming(webhook)} />
       )}
-      <SectionCard title="Endpoint" role="region" aria-label="Endpoint">
+      {webhook?.status === 'enabled' && <FailingBanner id={webhook.id} />}
+      {webhook && <HealthTiles id={webhook.id} />}
+      <SectionCard
+        title="Endpoint"
+        role="region"
+        aria-label="Endpoint"
+        data-tour="webhooks-endpoint"
+      >
         <SkeletonSwap loading={!webhook} skeleton={<SkeletonText lines={4} />}>
           {webhook && (
             <KeyValueList>
@@ -274,6 +336,22 @@ export function WebhookPage({ id, writable }: { id: string; writable: boolean })
                   ))}
                 </span>
               </KeyValue>
+              {Boolean(webhook.domain_ids?.length) && (
+                <KeyValue label="Only from">
+                  <DomainLinks ids={webhook.domain_ids!} />
+                </KeyValue>
+              )}
+              {Object.keys(webhook.tags ?? {}).length > 0 && (
+                <KeyValue label="Only with tag">
+                  <span className={styles.events}>
+                    {Object.entries(webhook.tags!).map(([name, value]) => (
+                      <Badge key={name}>
+                        {name}:{value}
+                      </Badge>
+                    ))}
+                  </span>
+                </KeyValue>
+              )}
               {webhook.header_names.length > 0 && (
                 <KeyValue label="Request headers">
                   <span className={styles.events}>
@@ -288,7 +366,15 @@ export function WebhookPage({ id, writable }: { id: string; writable: boolean })
           )}
         </SkeletonSwap>
       </SectionCard>
-      {webhook && <Deliveries endpoint={webhook} title="Deliveries" onOpen={delivery.show} />}
+      {webhook && (
+        <Deliveries
+          endpoint={webhook}
+          title="Deliveries"
+          writable={writable}
+          onOpen={delivery.show}
+        />
+      )}
+      <LinkedTo kind="webhook" id={id} skip={['webhook-delivery', 'log']} />
       <DeliveryDrawer {...delivery} writable={writable} onClose={delivery.close} />
       {webhook && open === 'edit' && (
         <EndpointDialog webhook={webhook} onClose={close} onSaved={() => undefined} />
@@ -296,47 +382,10 @@ export function WebhookPage({ id, writable }: { id: string; writable: boolean })
       {webhook && open === 'rotate' && (
         <RotateDialog webhook={webhook} onClose={close} onSecret={setSecret} />
       )}
-      {webhook && open === 'test' && <TestDialog webhook={webhook} onClose={close} />}
+      {webhook && open === 'test' && <TestDialog webhooks={[webhook]} onClose={close} />}
+      {webhook && open === 'delete' && <DeleteDialog webhook={webhook} onClose={close} />}
       {resuming && <ResumeDialog webhook={resuming} onClose={() => setResuming(undefined)} />}
       {secret && <SecretDialog secret={secret} onClose={() => setSecret('')} />}
-    </PageBody>
-  );
-}
-
-export function DeliveryPage({ id, writable }: { id: string; writable: boolean }) {
-  const query = useDelivery(id);
-  const delivery = query.data;
-  const missing = query.error instanceof ApiError && query.error.status < 500;
-  return (
-    <PageBody>
-      <PageTrail items={[{ label: 'Event delivery' }]} />
-      <PageHeader
-        title="Event delivery"
-        description="One event sent to one endpoint, with every attempt."
-        actions={
-          delivery && [{ label: 'Open the webhook', href: `/webhooks/${delivery.endpoint_id}` }]
-        }
-      />
-      {!delivery && missing ? (
-        <NotFound
-          title="This delivery could not be opened"
-          error={query.error}
-          back={{ label: 'All webhooks', href: '/webhooks' }}
-          busy={query.isFetching}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <SectionCard
-          title="Delivery"
-          role="region"
-          aria-label="Delivery"
-          action={writable && delivery && <ReplayButton delivery={delivery} />}
-        >
-          <SkeletonSwap loading={query.isPending} skeleton={<SkeletonText lines={10} />}>
-            <DeliveryContent query={query} />
-          </SkeletonSwap>
-        </SectionCard>
-      )}
     </PageBody>
   );
 }

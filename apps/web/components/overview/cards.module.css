@@ -30,6 +30,11 @@
   line-height: var(--leading-title);
   letter-spacing: var(--tracking-title);
 }
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1-5);
+}
 .fact > [data-slot='progress'] {
   width: 100%;
 }

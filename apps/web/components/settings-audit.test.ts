@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { predicate, tellByDay, type AuditEntry } from './settings-audit';
+import { auditHref, predicate, tellByDay, type AuditEntry } from './settings-audit';
 
 const now = new Date(2026, 11, 22, 12, 0);
 const entry = (action: string, rest: Partial<AuditEntry> = {}): AuditEntry => ({
@@ -73,4 +73,20 @@ it('groups by day, joins repeats and names who did it', () => {
     { who: 'API key “CI”', what: 'created a webhook', times: 1 },
   ]);
   expect(days[1]!.items[0]).toMatchObject({ who: 'Flare', time: '18:30', failed: true });
+});
+
+it.each([
+  [entry('api_key.revoked', named('api_key', 'CI')), '/api-keys?key=one'],
+  [entry('domain.verified', named('domain', 'example.com')), '/domains/one'],
+  [entry('domain.deleted', named('domain', 'example.com')), undefined],
+  [entry('template.updated', named('template', null)), undefined],
+  [entry('settings.updated'), '/settings/sending'],
+  [entry('member.invited'), '/team'],
+  [entry('workflow.updated', { resource_id: 'order-shipped' }), '/workflows/order-shipped'],
+  [
+    entry('suppression.created', { metadata: { email: 'a@example.com' } }),
+    '/suppressions?address=a%40example.com',
+  ],
+])('links to what changed: $0.action', (row, href) => {
+  expect(auditHref(row)).toBe(href);
 });

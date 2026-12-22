@@ -1,5 +1,6 @@
 mod account;
 mod audit;
+mod comparison;
 mod environments;
 mod forwarding;
 mod keys;
@@ -7,6 +8,7 @@ mod limits;
 mod login;
 mod me;
 mod mfa;
+mod names;
 mod oidc;
 mod resets;
 mod sessions;

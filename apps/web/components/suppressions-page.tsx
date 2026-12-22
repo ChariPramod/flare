@@ -5,10 +5,12 @@ import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api, isMissing, useApi } from '../lib/api';
 import { suppressionOrigin, suppressionReason, type Suppression } from '../lib/suppressions';
+import { ApiRequestButton } from './api-request';
 import { Badge } from './ds/badge';
 import { BulkAction } from './ds/bulk-bar';
 import { Button, IconButton } from './ds/button';
 import { RowActions, TableTitle } from './ds/data-table';
+import { Drawer, DrawerContent } from './ds/drawer';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { FilterChip, FilterChips } from './ds/filter-chip';
@@ -18,9 +20,11 @@ import { PageBody } from './ds/page-layout';
 import { emailProblem } from './ds/tags';
 import { TextLink } from './ds/text-link';
 import { ExportMenu } from './export-menu';
+import { useAddressItem } from './operations/address';
 import { ListTable, writeAddress, type CursorPage, type ListColumn } from './sending-list';
 import { EngineMissing, Quiet, ReadOnly, When } from './sending-parts';
 import { AddSuppressions, ImportSuppressions, RemoveSuppressions } from './suppression-dialogs';
+import { SuppressionFace } from './suppression-drawer';
 import styles from './sending.module.css';
 
 const batch = 100;
@@ -40,6 +44,7 @@ export function Suppressions({ writable }: { writable: boolean }) {
     rows: [],
   });
   const [removed, setRemoved] = useState<() => void>();
+  const item = useAddressItem('address');
   const summary = useApi<{ total: number; reasons: { reason: string; count: number }[] }>(
     'suppressions/summary',
   );
@@ -154,6 +159,7 @@ export function Suppressions({ writable }: { writable: boolean }) {
     <PageBody>
       <PageHeader
         title="Suppressions"
+        data-tour="suppressions-head"
         description="Addresses Flare never sends to, across every domain and environment in your organization."
         actions={
           writable
@@ -193,20 +199,30 @@ export function Suppressions({ writable }: { writable: boolean }) {
           columns={columns}
           rowId={(row) => row.id}
           rowName={(row) => row.email}
+          onRowOpen={(row) => item.show(row.email)}
+          tour="suppressions-list"
           firstSort={{ column: 'created_at', direction: 'descending' }}
           searchLabel="Search suppressions…"
           searchText={(row) => row.email}
           filtered={Boolean(origin)}
           onClearFilters={() => show('')}
           actions={
-            <ExportMenu
-              path="platform/suppressions/export"
-              params={origin ? { origin } : {}}
-              file="suppressions"
-              what={
-                origin ? origins.find(({ id }) => id === origin)!.name : 'Every suppressed address'
-              }
-            />
+            <>
+              <ApiRequestButton
+                title="Read this list with the API"
+                call={{ path: '/suppressions', query: { origin, limit: batch } }}
+              />
+              <ExportMenu
+                path="platform/suppressions/export"
+                params={origin ? { origin } : {}}
+                file="suppressions"
+                what={
+                  origin
+                    ? origins.find(({ id }) => id === origin)!.name
+                    : 'Every suppressed address'
+                }
+              />
+            </>
           }
           bulkActions={
             writable
@@ -225,7 +241,7 @@ export function Suppressions({ writable }: { writable: boolean }) {
               : undefined
           }
           filters={
-            <FilterChips label="Reason">
+            <FilterChips label="Reason" data-tour="suppressions-reasons">
               <FilterChip
                 selected={!origin}
                 count={summary.data?.total}
@@ -299,6 +315,18 @@ export function Suppressions({ writable }: { writable: boolean }) {
           A protected address cannot be removed here. Ask your platform operator to review it.
         </Quiet>
       )}
+      <Drawer open={item.open} onOpenChange={(open) => !open && item.close()}>
+        <DrawerContent>
+          {item.id && (
+            <SuppressionFace
+              key={item.id}
+              address={item.id}
+              writable={writable}
+              onRemove={(row) => remove([row], item.close)}
+            />
+          )}
+        </DrawerContent>
+      </Drawer>
       <AddSuppressions open={dialog === 'add'} onClose={() => setDialog(undefined)} />
       <ImportSuppressions open={dialog === 'import'} onClose={() => setDialog(undefined)} />
       <RemoveSuppressions

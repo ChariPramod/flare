@@ -45,6 +45,7 @@ struct Log {
     created_at: DateTime<Utc>,
     trace_id: Option<String>,
     user_agent: Option<String>,
+    key_name: Option<String>,
 }
 
 impl Log {
@@ -56,6 +57,45 @@ impl Log {
         self.request_body = Some(request);
         self.response_body = Some(response);
         self
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Key,
+    Dashboard,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Origin {
+    pub api_key_id: Option<Uuid>,
+    pub path: Option<String>,
+    pub source: Option<Source>,
+}
+
+impl Origin {
+    pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
+        if let Some(id) = self.api_key_id {
+            query.push(" and request_logs.key_id = ").push_bind(id);
+        }
+        match self.source {
+            Some(Source::Key) => query.push(" and request_logs.key_id is not null"),
+            Some(Source::Dashboard) => query.push(" and request_logs.key_id is null"),
+            None => query,
+        };
+        let Some(path) = &self.path else { return };
+        let path = path.clone();
+        match path.strip_suffix('*') {
+            Some(prefix) => query
+                .push(" and starts_with(request_logs.path, ")
+                .push_bind(prefix.to_owned())
+                .push(")"),
+            None => query
+                .push(" and ")
+                .push_bind(path)
+                .push(" in (request_logs.path, request_logs.route)"),
+        };
     }
 }
 
@@ -140,10 +180,14 @@ async fn find(
     app: &App,
     principal: &Principal,
     filter: &Filter,
+    origin: &Origin,
     page: Numbered,
 ) -> Result<Vec<Log>> {
-    let mut query = QueryBuilder::new("select * from request_logs where true");
+    let mut query = QueryBuilder::new("select request_logs.*, (select k.name from api_keys k where k.id = request_logs.key_id) as key_name
+         from request_logs where true",
+    );
     filter.push(&mut query)?;
+    origin.push(&mut query);
     query
         .push(" order by created_at desc, id desc limit ")
         .push_bind(page.limit)
@@ -160,9 +204,10 @@ async fn list(
     principal: Principal,
     Params(page): Params<NumberedQuery>,
     Params(filter): Params<Filter>,
+    Params(origin): Params<Origin>,
 ) -> Result<Json<Rows<Log>>> {
     let page = Numbered::try_from(page)?;
-    let logs = find(&app, &principal, &filter, page).await?;
+    let logs = find(&app, &principal, &filter, &origin, page).await?;
     let logs = logs.into_iter().map(Log::redacted).collect();
     Ok(Json(page.rows(logs)))
 }
@@ -180,14 +225,19 @@ struct Summary {
     classes: Vec<Class>,
 }
 
-async fn summary(State(app): State<App>, principal: Principal) -> Result<Json<Summary>> {
-    let mut tx = app.tenant(principal.tenant).await?;
-    let classes: Vec<Class> = sqlx::query_as(
+async fn summary(
+    State(app): State<App>,
+    principal: Principal,
+    Params(origin): Params<Origin>,
+) -> Result<Json<Summary>> {
+    let mut query = QueryBuilder::new(
         "select status / 100 as status_class, count(*) as count from request_logs
-         where created_at > now() - interval '24 hours' group by 1 order by 1",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
+         where created_at > now() - interval '24 hours'",
+    );
+    origin.push(&mut query);
+    query.push(" group by 1 order by 1");
+    let mut tx = app.tenant(principal.tenant).await?;
+    let classes: Vec<Class> = query.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(Summary {
         window_hours: 24,
@@ -227,13 +277,14 @@ async fn export(
     principal: Principal,
     Params(page): Params<NumberedQuery>,
     Params(filter): Params<Filter>,
+    Params(origin): Params<Origin>,
 ) -> Result<Response> {
     Numbered::try_from(page)?;
     let page = Numbered {
         page: 1,
         limit: MAX_EXPORT,
     };
-    let logs = find(&app, &principal, &filter, page).await?;
+    let logs = find(&app, &principal, &filter, &origin, page).await?;
     let lines: Vec<String> =
         std::iter::once("id,method,path,status,key_id,latency_ms,created_at".to_owned())
             .chain(logs.iter().map(line))
@@ -250,7 +301,9 @@ async fn export(
 
 async fn retrieve(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Log>> {
     let mut tx = app.tenant(principal.tenant).await?;
-    let log: Log = sqlx::query_as("select * from request_logs where id = $1")
+    let log: Log = sqlx::query_as("select request_logs.*, (select k.name from api_keys k where k.id = request_logs.key_id) as key_name
+         from request_logs where id = $1",
+    )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?

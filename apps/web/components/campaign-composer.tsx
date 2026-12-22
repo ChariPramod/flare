@@ -12,6 +12,7 @@ import {
   initialDraft,
   momentText,
   people,
+  type Beginning,
   type Campaign,
   type CampaignDraft,
   type Content,
@@ -59,7 +60,7 @@ export const isFuture = (day: string, time: string) =>
 type ComposerProps = {
   campaign?: Campaign;
   copyFrom?: Campaign;
-  listId?: string;
+  begin?: Beginning;
   close: () => void;
   complete: (id: string, delivery: Delivery) => void;
 };
@@ -141,7 +142,8 @@ export function CampaignComposer(props: ComposerProps) {
       current = false;
     };
   }, [path, attempt]);
-  const settled = !source || production || !templates.isPending;
+  const wanted = props.begin?.template_id;
+  const settled = (!source && !wanted) || (production && !wanted) || !templates.isPending;
   const failure = session.error ?? error;
   const waiting = !session.data || !settled || (owned && !content);
   const skeleton = useDelayed(waiting && !failure);
@@ -183,6 +185,14 @@ export function CampaignComposer(props: ComposerProps) {
       {...props}
       campaign={props.campaign && source}
       copyFrom={props.copyFrom && source}
+      begin={
+        wanted
+          ? {
+              ...props.begin,
+              template_version: templates.data?.find(({ id }) => id === wanted)?.current_version,
+            }
+          : props.begin
+      }
       production={session.data.principal.production}
       content={content}
     />
@@ -194,7 +204,7 @@ function CampaignForm({
   campaign,
   copyFrom,
   content: savedContent,
-  listId = '',
+  begin = {},
   close,
   complete,
 }: ComposerProps & { production: boolean; content?: Content }) {
@@ -207,11 +217,13 @@ function CampaignForm({
   const segments = useApi<Named[]>('audience-segments');
   const topics = useApi<Named[]>('audience-topics');
   const source = campaign ?? copyFrom;
-  const initial = initialDraft(production, source, listId, savedContent);
+  const initial = initialDraft(production, source, begin, savedContent);
   if (campaign) initial.updated_at = campaign.updated_at;
   if (copyFrom) initial.name = `${copyFrom.name.slice(0, 111)} — copy`;
+  const { list_id, segment_id, topic_id, template_id } = begin;
+  const place = [list_id, segment_id, topic_id, template_id].filter(Boolean).join(':') || 'all';
   const draft = useEditorDraft<CampaignDraft>(
-    `campaign:${campaign?.id ?? (copyFrom ? `copy:${copyFrom.id}` : `new:${listId || 'all'}`)}`,
+    `campaign:${campaign?.id ?? (copyFrom ? `copy:${copyFrom.id}` : `new:${place}`)}`,
     initial,
   );
   const value = draft.value!;

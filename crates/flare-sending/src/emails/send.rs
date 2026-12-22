@@ -30,6 +30,7 @@ pub fn submission(headers: &HeaderMap) -> Result<Submission> {
     Ok(Submission {
         idempotency_key: header(headers, "idempotency-key")?.map(str::to_owned),
         request_id: header(headers, "x-request-id")?.map(str::to_owned),
+        defaults: true,
         ..Submission::default()
     })
 }

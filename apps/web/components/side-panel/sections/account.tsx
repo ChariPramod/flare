@@ -1,13 +1,14 @@
 'use client';
 import { useApi, type Session } from '../../../lib/api';
 import { roleLabel } from '../../navigation';
-import { Mail, Settings } from 'lucide-react';
+import { AtSign, Mail, ScrollText, Send } from 'lucide-react';
 import { Avatar } from '../../ds/avatar';
 import type { Tone } from '../../ds/badge';
 import { Count } from '../../ds/count';
-import { NavChild, NavChildren } from '../../ds/nav-row';
+import { daysText } from '../../settings/retention';
+import type { EnvironmentSettings } from '../../settings/use-settings';
 import { useQuiet } from './data';
-import { QuerySection, Row, Rows, Section } from './parts';
+import { QuerySection, Row, Rows } from './parts';
 
 type Member = { id: string; name: string; role: string };
 const tones: Tone[] = ['sage', 'amber', 'blue', 'neutral'];
@@ -48,46 +49,52 @@ export function TeamSection() {
   );
 }
 
-const parts = [
-  ['profile', 'Profile', 'Profile'],
-  ['security', 'Security', 'Security'],
-  ['sessions', 'Devices', 'Where you are signed in'],
-  ['sending', 'Sending', 'Delivery mode'],
-  ['audit-log', 'Audit log', 'Recent audit activity'],
-] as const;
+const modeWords = { live: 'Live', capture: 'Captured', redirect: 'Redirected' };
 
-function show(id: string, heading: string) {
-  const target =
-    document.getElementById(id) ??
-    [...document.querySelectorAll('#main-content h2')].find(
-      (item) => item.textContent?.trim() === heading,
-    );
-  if (!(target instanceof HTMLElement)) return;
-  target.style.scrollMarginTop = '28px';
-  target.scrollIntoView({
-    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    block: 'start',
-  });
+export function SettingsSection() {
+  const query = useQuiet<EnvironmentSettings>('platform/settings');
+  return (
+    <QuerySection query={query} label="Set now" empty="Nothing is set yet" isEmpty={() => false}>
+      {(settings) => (
+        <Rows>
+          <Row
+            leading={<Send />}
+            title="Delivery"
+            detail={modeWords[settings.delivery_mode]}
+            href="/settings/sending"
+          />
+          {settings.default_from !== undefined && (
+            <Row
+              leading={<AtSign />}
+              title="Default sender"
+              detail={settings.default_from ?? 'None'}
+              href="/settings/sending#default-sender"
+            />
+          )}
+          <Row
+            leading={<Mail />}
+            title="Email content"
+            detail={
+              !settings.store_content
+                ? 'Not kept'
+                : settings.content_retention_days === null
+                  ? 'Kept'
+                  : `Kept ${daysText(settings.content_retention_days)}`
+            }
+            href="/settings/privacy"
+          />
+          {settings.log_bodies !== undefined && (
+            <Row
+              leading={<ScrollText />}
+              title="Request logs"
+              detail={`${settings.log_bodies ? 'With bodies' : 'Without bodies'}, ${daysText(
+                settings.log_retention_days ?? settings.api.log_retention_days,
+              )}`}
+              href="/settings/privacy#request-logs"
+            />
+          )}
+        </Rows>
+      )}
+    </QuerySection>
+  );
 }
-
-export const SettingsSection = () => (
-  <Section label="Sections">
-    <Rows>
-      <Row leading={<Settings />} title="On this page" />
-    </Rows>
-    <NavChildren label="Settings sections">
-      {parts.map(([id, label, heading]) => (
-        <NavChild
-          key={id}
-          href={`#${id}`}
-          onClick={(event) => {
-            event.preventDefault();
-            show(id, heading);
-          }}
-        >
-          {label}
-        </NavChild>
-      ))}
-    </NavChildren>
-  </Section>
-);

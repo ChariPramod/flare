@@ -1,0 +1,20 @@
+.picker {
+  max-width: 640px;
+}
+.date {
+  color: var(--color-ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+  white-space: nowrap;
+}
+.rate {
+  font-variant-numeric: tabular-nums;
+}
+.note {
+  max-width: 80ch;
+  padding-inline: var(--spacing-3);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}

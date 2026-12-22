@@ -1,6 +1,8 @@
 'use client';
 
 import { isMissing, useApi } from '../../lib/api';
+import { hrefOf } from '../../lib/connections';
+import { Connections } from '../connections';
 import { Failure } from '../content-parts';
 import { DataTable, TableNumber, TableTitle, type TableColumn } from '../ds/data-table';
 import { EmptyPicture } from '../ds/empty-picture';
@@ -138,6 +140,10 @@ export function AutomationResults({ id, definition }: { id: string; definition: 
     },
   ];
   const runs = stats?.runs;
+  const runsWith = (status: string, count: number) =>
+    count
+      ? hrefOf('automation-run', { parent_id: id, filter: status ? { status } : {} })
+      : undefined;
   return (
     <div className={panel.panel}>
       {stats && query.error && (
@@ -154,14 +160,24 @@ export function AutomationResults({ id, definition }: { id: string; definition: 
       >
         {runs && (
           <StatRow label="Runs of this automation">
-            <StatTile label="Started" value={runs.total} />
-            <StatTile label="In progress" value={runs.running} />
+            <StatTile label="Started" value={runs.total} href={runsWith('', runs.total)} />
+            <StatTile
+              label="In progress"
+              value={runs.running}
+              href={runsWith('running', runs.running)}
+            />
             <StatTile
               label="Completed"
               value={runs.completed}
               note={share(runs.completed, runs.total)}
+              href={runsWith('completed', runs.completed)}
             />
-            <StatTile label="Failed" value={runs.failed} note={share(runs.failed, runs.total)} />
+            <StatTile
+              label="Failed"
+              value={runs.failed}
+              note={share(runs.failed, runs.total)}
+              href={runsWith('failed', runs.failed)}
+            />
           </StatRow>
         )}
       </SkeletonSwap>
@@ -180,6 +196,7 @@ export function AutomationResults({ id, definition }: { id: string; definition: 
           </EmptyState>
         }
       />
+      <Connections kind="automation" id={id} />
     </div>
   );
 }

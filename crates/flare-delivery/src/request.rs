@@ -1,3 +1,4 @@
+use crate::settings::EnvironmentSettings;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flare_core::{ApiError, Result, extract::parse_value};
 use flare_mail::address::{Mailbox, domain_of};
@@ -6,7 +7,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
-const MAX_RECIPIENTS: usize = 50;
+pub const MAX_RECIPIENTS: usize = 50;
 const MAX_LINE: usize = 998;
 const MAX_BODY: usize = 2_000_000;
 const MAX_TAG: usize = 256;
@@ -220,6 +221,15 @@ impl EmailRequest {
         Ok(request)
     }
 
+    pub fn fill(&mut self, settings: &EnvironmentSettings) {
+        if self.from.is_empty() {
+            self.from = settings.default_from.clone().unwrap_or_default();
+        }
+        if self.reply_to.is_empty() {
+            self.reply_to = settings.default_reply_to.iter().cloned().collect();
+        }
+    }
+
     pub fn warnings(&self) -> Vec<String> {
         self.unknown
             .keys()
@@ -251,7 +261,7 @@ impl EmailRequest {
         Ok(recipients)
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.from.is_empty() && self.template.is_none() {
             return Err(ApiError::missing_field("from"));
         }

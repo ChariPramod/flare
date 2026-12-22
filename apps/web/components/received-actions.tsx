@@ -3,6 +3,7 @@ import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useAction } from '../lib/api';
 import { replyRecipients, type ReceivedView } from '../lib/receiving';
+import { ApiRequestButton } from './api-request';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import { Checkbox } from './ds/checkbox';
@@ -102,23 +103,64 @@ export function ReplyDialog({
   );
 }
 
+type Simulated = { from: string; to: string; subject: string; text: string };
+const sample: Simulated = {
+  from: 'customer@example.com',
+  to: 'support@',
+  subject: 'A question about my order',
+  text: 'Hello, where is my order?',
+};
+
 export function SimulateDialog({
   domains,
   loaded,
   open,
   onOpenChange,
+  draft,
+  onReceived,
 }: {
   domains: { id: string; name: string }[];
   loaded: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  draft?: Partial<Simulated>;
+  onReceived?: (id: string) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <SimulateForm
+          domains={domains}
+          loaded={loaded}
+          first={{ ...sample, ...draft }}
+          onReceived={onReceived}
+          onDone={() => onOpenChange(false)}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SimulateForm({
+  domains,
+  loaded,
+  first,
+  onReceived,
+  onDone,
+}: {
+  domains: { id: string; name: string }[];
+  loaded: boolean;
+  first: Simulated;
+  onReceived?: (id: string) => void;
+  onDone: () => void;
 }) {
   const router = useRouter();
-  const [chosen, setChosen] = useState('');
-  const [name, setName] = useState('support');
-  const [from, setFrom] = useState('customer@example.com');
-  const [subject, setSubject] = useState('A question about my order');
-  const [text, setText] = useState('Hello, where is my order?');
+  const [firstName = '', firstDomain = ''] = first.to.split('@');
+  const [chosen, setChosen] = useState(firstDomain);
+  const [name, setName] = useState(firstName);
+  const [from, setFrom] = useState(first.from);
+  const [subject, setSubject] = useState(first.subject);
+  const [text, setText] = useState(first.text);
   const [problems, setProblems] = useState({ to: '', from: '' });
   const domain = chosen || domains[0]?.name || '';
   const simulate = useAction<{ id: string }>('platform/emails/receiving/simulate', 'POST', false, {
@@ -134,83 +176,95 @@ export function SimulateDialog({
     if (found.to || found.from) return;
     simulate.mutate(
       { from: from.trim(), to, subject, text },
-      { onSuccess: ({ id }) => router.push(`/inbound/${id}`) },
+      {
+        onSuccess: ({ id }) => {
+          onDone();
+          if (onReceived) onReceived(id);
+          else router.push(`/inbound/${id}`);
+        },
+      },
     );
   };
   return (
-    <Dialog open={open} onOpenChange={(next) => !simulate.isPending && onOpenChange(next)}>
-      <DialogContent>
-        <form noValidate className={styles.dialogForm} onSubmit={submit}>
-          <DialogHeader
-            title="Simulate email"
-            description="Flare treats it like a real one: webhooks and team inboxes get it. It is not forwarded."
-            closeDisabled={simulate.isPending}
-          />
-          <DialogBody>
-            <div className={styles.fields}>
-              {loaded && !domains.length && (
-                <Banner
-                  tone="amber"
-                  title="You have no domain yet"
-                  action={
-                    <Button size="sm" variant="outline" href="/domains">
-                      Open domains
-                    </Button>
-                  }
-                >
-                  Add one first. It does not have to be verified.
-                </Banner>
-              )}
-              <Field label="From" error={problems.from}>
-                <Input
-                  type="email"
-                  autoComplete="off"
-                  value={from}
-                  onChange={(event) => setFrom(event.target.value)}
-                />
-              </Field>
-              {domains.length > 1 && (
-                <Field label="Domain">
-                  <Select value={domain} onValueChange={setChosen}>
-                    {domains.map(({ id, name: value }) => (
-                      <SelectItem key={id} value={value}>
-                        {value}
-                      </SelectItem>
-                    ))}
-                  </Select>
-                </Field>
-              )}
-              <Field label="To" error={problems.to}>
-                <Input
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={name}
-                  suffix={domain && `@${domain}`}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </Field>
-              <Field label="Subject">
-                <Input value={subject} onChange={(event) => setSubject(event.target.value)} />
-              </Field>
-              <Field label="Message">
-                <Textarea rows={3} value={text} onChange={(event) => setText(event.target.value)} />
-              </Field>
-              <ProblemBanner title="The email was not received" error={simulate.error} />
-            </div>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline" disabled={simulate.isPending}>
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button type="submit" variant="primary" disabled={!domain} loading={simulate.isPending}>
-              Receive it
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <form noValidate className={styles.dialogForm} onSubmit={submit}>
+      <DialogHeader
+        title="Simulate email"
+        description="Flare treats it like a real one: webhooks and team inboxes get it. It is not forwarded."
+        closeDisabled={simulate.isPending}
+      />
+      <DialogBody>
+        <div className={styles.fields}>
+          {loaded && !domains.length && (
+            <Banner
+              tone="amber"
+              title="You have no domain yet"
+              action={
+                <Button size="sm" variant="outline" href="/domains">
+                  Open domains
+                </Button>
+              }
+            >
+              Add one first. It does not have to be verified.
+            </Banner>
+          )}
+          <Field label="From" error={problems.from}>
+            <Input
+              type="email"
+              autoComplete="off"
+              value={from}
+              onChange={(event) => setFrom(event.target.value)}
+            />
+          </Field>
+          {domains.length > 1 && (
+            <Field label="Domain">
+              <Select value={domain} onValueChange={setChosen}>
+                {domains.map(({ id, name: value }) => (
+                  <SelectItem key={id} value={value}>
+                    {value}
+                  </SelectItem>
+                ))}
+              </Select>
+            </Field>
+          )}
+          <Field label="To" error={problems.to}>
+            <Input
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={name}
+              suffix={domain && `@${domain}`}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Field>
+          <Field label="Subject">
+            <Input value={subject} onChange={(event) => setSubject(event.target.value)} />
+          </Field>
+          <Field label="Message">
+            <Textarea rows={3} value={text} onChange={(event) => setText(event.target.value)} />
+          </Field>
+          <ProblemBanner title="The email was not received" error={simulate.error} />
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <ApiRequestButton
+          size="md"
+          label="Show as code"
+          title="Simulate this email with the API"
+          call={{
+            method: 'POST',
+            path: '/emails/receiving/simulate',
+            body: { from: from.trim(), to: `${name.trim()}@${domain}`, subject, text },
+          }}
+        />
+        <DialogClose asChild>
+          <Button variant="outline" disabled={simulate.isPending}>
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={!domain} loading={simulate.isPending}>
+          Receive it
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }

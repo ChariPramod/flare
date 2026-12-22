@@ -146,7 +146,15 @@ function CreateForm() {
             />
           </Field>
           {domain && elsewhere && (
-            <Banner tone="blue" title={`${domain.name} does not receive mail in Flare`}>
+            <Banner
+              tone="blue"
+              title={`${domain.name} does not receive mail in Flare`}
+              action={
+                <Button size="sm" variant="outline" href={`/domains/${domain.id}#settings`}>
+                  Open the domain
+                </Button>
+              }
+            >
               Turn on receiving for the domain, or keep its mail where it is now and forward this
               one address to Flare.
             </Banner>

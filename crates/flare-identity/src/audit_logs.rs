@@ -45,7 +45,7 @@ const NAMES: &str = "select id::text, name from api_keys where id = any($1)
     union all select id::text, name from integrations where id = any($1)
     union all select id::text, name from inboxes where id = any($1)
     union all select id::text, identifier from workflows where id = any($1)
-    union all select id::text, name from environments where id = any($1)
+    union all select id::text, coalesce(label, name) from environments where id = any($1)
     union all select id::text, email from invites where id = any($1)";
 const SELECT: &str =
     "select audit_logs.id, audit_logs.created_at, audit_logs.action, audit_logs.actor_id,

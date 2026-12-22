@@ -18,6 +18,7 @@ use flare_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 pub fn router() -> Router<App> {
@@ -35,6 +36,7 @@ struct Member {
     email: String,
     role: String,
     created_at: DateTime<Utc>,
+    last_seen_at: Option<DateTime<Utc>>,
 }
 
 async fn members(
@@ -43,7 +45,8 @@ async fn members(
 ) -> Result<Json<Vec<Member>>> {
     person(&principal)?;
     let members = sqlx::query_as(
-        "select u.id, u.name, u.email, m.role, m.created_at
+        "select u.id, u.name, u.email, m.role, m.created_at,
+            (select max(s.last_used_at) from sessions s where s.user_id = u.id) as last_seen_at
          from memberships m join users u on u.id = m.user_id where m.org_id = $1 order by m.created_at",
     )
     .bind(principal.tenant.org_id)
@@ -58,6 +61,9 @@ struct OpenInvite {
     email: String,
     role: String,
     expires_at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
+    #[sqlx(skip)]
+    invited_by: Option<String>,
 }
 
 async fn open_invites(
@@ -66,13 +72,28 @@ async fn open_invites(
 ) -> Result<Json<Vec<OpenInvite>>> {
     principal.require(Action::ManageTeam)?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let invites = sqlx::query_as(
-        "select distinct on (email) id, email, role, expires_at from invites
+    let mut invites: Vec<OpenInvite> = sqlx::query_as(
+        "select distinct on (email) id, email, role, expires_at, created_at from invites
          where accepted_at is null and expires_at > now() order by email, expires_at desc",
     )
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
+    let ids: Vec<String> = invites.iter().map(|invite| invite.id.to_string()).collect();
+    let mut people: HashMap<String, String> = sqlx::query_as(
+        "select a.resource_id, u.name from audit_logs a join users u on u.id::text = a.actor_id
+         where a.org_id = $1 and a.action = 'member.invited' and a.resource_id = any($2)
+            and a.created_at > now() - interval '8 days'",
+    )
+    .bind(principal.tenant.org_id)
+    .bind(ids)
+    .fetch_all(&app.db)
+    .await?
+    .into_iter()
+    .collect();
+    for invite in &mut invites {
+        invite.invited_by = people.remove(&invite.id.to_string());
+    }
     Ok(Json(invites))
 }
 

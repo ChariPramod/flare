@@ -1,6 +1,7 @@
 'use client';
 
 import type { ComponentProps, ReactNode } from 'react';
+import { setCodeLanguage, useCodeLanguage } from '../../lib/code-language';
 import { CodeBlock } from './code-block';
 import styles from './code-callout.module.css';
 import { Tab, TabPanel, Tabs, TabsList } from './tabs';
@@ -27,6 +28,7 @@ export function CodeCallout({
   ...rest
 }: CodeCalloutProps) {
   const Heading = `h${headingLevel}` as const;
+  const language = useCodeLanguage(samples.map(({ name }) => name));
   return (
     <section
       aria-label={title}
@@ -45,7 +47,12 @@ export function CodeCallout({
           {description && <p className={styles.description}>{description}</p>}
           {links && <div className={styles.links}>{links}</div>}
         </div>
-        <Tabs variant="pill" defaultValue={samples[0].name} className={styles.samples}>
+        <Tabs
+          variant="pill"
+          value={language}
+          onValueChange={setCodeLanguage}
+          className={styles.samples}
+        >
           <TabsList label="Language">
             {samples.map(({ name }) => (
               <Tab key={name} value={name}>

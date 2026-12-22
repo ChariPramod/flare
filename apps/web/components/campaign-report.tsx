@@ -1,6 +1,7 @@
 'use client';
 
 import { FlaskConical, Info, Trophy } from 'lucide-react';
+import Link from 'next/link';
 import { useId, useState } from 'react';
 import { date, isMissing, useApi } from '../lib/api';
 import {
@@ -12,8 +13,9 @@ import {
   type SavedAbTest,
   type Statistics,
 } from '../lib/campaign-report';
+import { compareHref } from '../lib/campaign-compare';
 import { averagesOf, type Comparison, type Devices } from '../lib/campaign-root';
-import { RecipientTable } from './campaign-recipients';
+import { peopleHref, RecipientTable } from './campaign-recipients';
 import {
   deviceSlices,
   linkNames,
@@ -90,6 +92,7 @@ const decimalsOf = (value: number) => (Number.isInteger(oneDecimal(value)) ? 0 :
 
 function RateTile({
   label,
+  href,
   value,
   known,
   average,
@@ -98,6 +101,7 @@ function RateTile({
   note,
 }: {
   label: string;
+  href?: string;
   value: number;
   known: boolean;
   average?: number;
@@ -114,9 +118,10 @@ function RateTile({
       role="group"
       aria-labelledby={id}
       title={note}
+      data-opens={href !== undefined || undefined}
       className={styles.rate}
     >
-      <h3 id={id}>{label}</h3>
+      <h3 id={id}>{href === undefined ? label : <Link href={href}>{label}</Link>}</h3>
       {known ? (
         <FirstCount
           draw={draw}
@@ -178,19 +183,22 @@ function Rates({
   const early =
     Boolean(campaign.started_at) && Date.now() - Date.parse(campaign.started_at!) < 86_400_000;
   const unsent = counts.skipped + counts.failed + counts.canceled;
+  const people = (type: string, count: number) =>
+    compare && count ? peopleHref(campaign.id, type) : undefined;
   const totals = [
-    ['Recipients', counts.recipients],
-    ['Sent', counts.sent],
-    ['Not sent', unsent],
-    ['Marked as spam', counts.complained],
+    ['Recipients', counts.recipients, ''],
+    ['Sent', counts.sent, undefined],
+    ['Not sent', unsent, 'unsent'],
+    ['Marked as spam', counts.complained, 'complained'],
   ] as const;
   return (
-    <Tray>
+    <Tray data-tour="broadcasts-results">
       <TrayCards className={styles.rates}>
         {rateTiles.map(([key, label, goodWhen, base]) => (
           <RateTile
             key={key}
             label={label}
+            href={people(key, counts[key])}
             value={rates[key]}
             known={counts[base] > 0}
             average={averages[key]}
@@ -202,17 +210,32 @@ function Rates({
       </TrayCards>
       <TrayFooter className={styles.foot}>
         <dl className={styles.totals}>
-          {totals.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{formatNumber(value)}</dd>
-            </div>
-          ))}
+          {totals.map(([label, value, type]) => {
+            const href = type === undefined ? undefined : people(type, value);
+            return (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>
+                  {href ? (
+                    <TextLink href={href} aria-label={`${label}: ${formatNumber(value)}`}>
+                      {formatNumber(value)}
+                    </TextLink>
+                  ) : (
+                    formatNumber(value)
+                  )}
+                </dd>
+              </div>
+            );
+          })}
         </dl>
         <span>
-          {campaigns > 0
-            ? `Compared with your last ${campaigns === 1 ? 'campaign' : `${campaigns} campaigns`}`
-            : updated && `Updated ${clock(new Date(updated))}`}
+          {campaigns > 0 ? (
+            <TextLink href={compareHref([campaign.id])}>
+              Compared with your last {campaigns === 1 ? 'campaign' : `${campaigns} campaigns`}
+            </TextLink>
+          ) : (
+            updated && `Updated ${clock(new Date(updated))}`
+          )}
         </span>
       </TrayFooter>
     </Tray>
@@ -475,6 +498,7 @@ function ClickedLinks({ id, live }: { id: string; live: number }) {
             items={links.map((link, index) => ({
               name: names[index]!,
               value: link.unique_clicks,
+              href: peopleHref(id, 'clicked', { link: link.url }),
             }))}
           />
         ) : (
@@ -551,7 +575,17 @@ export function CampaignReport({ campaign }: { campaign: Campaign }) {
                   <ul className={styles.reasons}>
                     {counts.reasons.map((row) => (
                       <li key={row.reason}>
-                        {row.reason} ({formatNumber(row.count)})
+                        {missing ? (
+                          row.reason
+                        ) : (
+                          <TextLink
+                            href={peopleHref(campaign.id, 'unsent', { reason: row.reason })}
+                            variant="inherit"
+                          >
+                            {row.reason}
+                          </TextLink>
+                        )}{' '}
+                        ({formatNumber(row.count)})
                       </li>
                     ))}
                   </ul>

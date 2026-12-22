@@ -1450,6 +1450,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "dashmap",
+ "flare-audience",
  "flare-core",
  "flare-delivery",
  "flare-mail",

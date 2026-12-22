@@ -10,10 +10,11 @@ use crate::{
 use flare_core::{App, Tenant, db::Tx};
 use flare_delivery::{Submission, policy::lock_policy};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 pub enum Plan {
     Settle(Outcome),
-    Send(Value),
+    Send(Value, Option<Uuid>),
 }
 
 fn addresses(value: &Value) -> Vec<String> {
@@ -41,14 +42,16 @@ pub async fn plan(
     if to.is_empty() {
         return Ok(Plan::Settle(Outcome::skip("no_email_address")));
     }
-    let from = match wants(controls, "from") {
-        Some(from) => Some(from),
+    let sender = match wants(controls, "from") {
+        Some(from) => Some((from, None)),
         None => integrations::pick(app, tx, tenant, Channel::Email, scope)
             .await?
-            .and_then(|found| found.credentials.get("from").cloned())
-            .filter(|from| !from.trim().is_empty()),
+            .and_then(|found| {
+                let from = found.credentials.get("from")?;
+                (!from.trim().is_empty()).then(|| (from.clone(), Some(found.id)))
+            }),
     };
-    let from = from.ok_or_else(|| {
+    let (from, integration) = sender.ok_or_else(|| {
         Failure::fatal(
             "sender_missing",
             "This environment has no sender for workflow emails. Add an email integration with a `from` address on a verified domain.",
@@ -79,7 +82,7 @@ pub async fn plan(
     if let Some(text) = wants(controls, "text") {
         request["text"] = json!(text);
     }
-    Ok(Plan::Send(request))
+    Ok(Plan::Send(request, integration))
 }
 
 pub async fn deliver(

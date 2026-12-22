@@ -4,6 +4,11 @@
   gap: var(--spacing-4);
   min-width: 0;
 }
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-4);
+}
 .tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

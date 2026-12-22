@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { environmentsFixture, resetEnvironments } from './environments-fixture.js';
 import { fixtureUrl } from './origins.js';
+import { testerId } from './workspace-view.js';
 
 type Row = Record<string, unknown>;
 type Session = Row & { id: string; current: boolean };
@@ -32,6 +34,7 @@ let password = '';
 let sessions: Session[] = [];
 let keys: Key[] = [];
 let invites: Invite[] = [];
+let people: Row[] = [];
 let changes: Change[] = [];
 let firstName: string | undefined;
 
@@ -62,7 +65,9 @@ export function resetSettingsFixture(user?: Person) {
   ];
   keys = [];
   invites = [];
+  people = [];
   changes = [];
+  resetEnvironments();
 }
 
 function fill() {
@@ -109,7 +114,27 @@ function fill() {
     email: `${role}@example.test`,
     role,
     expires_at: ago(-6 * day),
+    created_at: ago(day),
+    invited_by: 'Browser tester',
   }));
+  people = [
+    {
+      id: testerId,
+      name: 'Browser tester',
+      email: 'tester@example.test',
+      role: 'owner',
+      created_at: ago(90 * day),
+      last_seen_at: ago(60 * 1000),
+    },
+    {
+      id: id('0ab'),
+      name: 'Sam Viewer',
+      email: 'sam@example.test',
+      role: 'viewer',
+      created_at: ago(30 * day),
+      last_seen_at: null,
+    },
+  ];
   changes = Array.from({ length: 20 }, (_, index) => ({
     object: 'audit_log',
     id: id(`8${String(index).padStart(2, '0')}`),
@@ -246,6 +271,8 @@ function apiKeys(path: string, method: string, body: Row, query: URLSearchParams
         days: 30,
         requests: 1240,
         errors: 3,
+        sends: 1240,
+        by_endpoint: [{ method: 'POST', endpoint: '/emails', requests: 1240, errors: 3 }],
         last_error: {
           log_id: id('751'),
           created_at: ago(day),
@@ -279,6 +306,7 @@ function apiKeys(path: string, method: string, body: Row, query: URLSearchParams
 
 function invitations(path: string, method: string) {
   if (path === 'team/invites' && method === 'GET') return { body: invites };
+  if (path === 'team' && people.length) return { body: people };
   if (!path.startsWith('/invitations/')) return;
   const [, , one, action] = path.split('/');
   const invite = invites.find((row) => row.id === one);
@@ -340,6 +368,7 @@ export function settingsFixture(
     signedIn(path, method) ??
     apiKeys(path, method, body, query) ??
     invitations(path, method) ??
-    audit(path, query)
+    audit(path, query) ??
+    environmentsFixture(path, method, body)
   );
 }

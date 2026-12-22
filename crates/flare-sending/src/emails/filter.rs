@@ -2,23 +2,69 @@ use super::model;
 use crate::input::pattern;
 use chrono::{DateTime, Utc};
 use flare_core::{ApiError, Principal, Result};
+use flare_delivery::related;
 use flare_mail::address::Mailbox;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 17] = [
     "status",
     "to",
     "from",
     "subject",
     "tag",
     "domain_id",
+    "api_key_id",
+    "template_id",
+    "broadcast_id",
+    "automation_id",
+    "contact_id",
+    "log_id",
+    "provider",
+    "reached",
     "created_after",
     "created_before",
     "q",
 ];
+
+const RECIPIENT: &str =
+    " and exists (select 1 from message_recipients r where r.org_id = messages.org_id
+    and r.environment_id = messages.environment_id and r.message_id = messages.id and ";
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Reached {
+    Sent,
+    Delivered,
+    DeliveryDelayed,
+    Bounced,
+    Complained,
+    Failed,
+    Suppressed,
+    Opened,
+    Clicked,
+}
+
+impl Reached {
+    fn condition(self) -> &'static str {
+        match self {
+            Self::Sent => "r.sent_at is not null",
+            Self::Delivered => "r.delivered_at is not null",
+            Self::DeliveryDelayed => {
+                "exists (select 1 from delivery_events e where e.org_id = r.org_id and e.environment_id = r.environment_id
+                    and e.message_id = r.message_id and e.recipient = r.address and e.type = 'delivery_delayed')"
+            }
+            Self::Bounced => "r.bounced_at is not null",
+            Self::Complained => "r.complained_at is not null",
+            Self::Failed => "r.status = 'failed'",
+            Self::Suppressed => "r.status = 'suppressed'",
+            Self::Opened => "r.opened_at is not null",
+            Self::Clicked => "r.clicked_at is not null",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Filter {
@@ -28,6 +74,14 @@ pub struct Filter {
     subject: Option<String>,
     tag: Option<String>,
     domain_id: Option<Uuid>,
+    api_key_id: Option<Uuid>,
+    template_id: Option<Uuid>,
+    broadcast_id: Option<Uuid>,
+    automation_id: Option<Uuid>,
+    contact_id: Option<Uuid>,
+    log_id: Option<Uuid>,
+    provider: Option<String>,
+    reached: Option<Reached>,
     created_after: Option<DateTime<Utc>>,
     created_before: Option<DateTime<Utc>>,
     q: Option<String>,
@@ -71,15 +125,38 @@ impl Filter {
                 .push(" and messages.domain_id = ")
                 .push_bind(domain_id);
         }
-        if let Some(status) = &self.status {
+        for (condition, id) in [
+            ("messages.submitting_key_id = {}", self.api_key_id),
+            (related::EMAILS_OF_TEMPLATE, self.template_id),
+            ("messages.broadcast_id = {}", self.broadcast_id),
+            (related::EMAILS_OF_AUTOMATION, self.automation_id),
+            (related::EMAILS_OF_CONTACT, self.contact_id),
+            (related::EMAILS_OF_LOG, self.log_id),
+        ] {
+            if let Some(id) = id {
+                related::push(query, condition, id);
+            }
+        }
+        if let Some(provider) = &self.provider {
             query
-                .push(" and ")
-                .push_bind(status.clone())
-                .push(" in (messages.status, messages.last_event)");
+                .push(RECIPIENT)
+                .push("mail_provider(r.address) = ")
+                .push_bind(provider.clone())
+                .push(")");
+        }
+        if let Some(reached) = self.reached {
+            query.push(RECIPIENT).push(reached.condition()).push(")");
+        }
+        if let Some(status) = &self.status {
+            let statuses: Vec<String> = status.split(',').map(|one| one.trim().into()).collect();
+            query
+                .push(" and array[messages.status, messages.last_event] && ")
+                .push_bind(statuses);
         }
         if let Some(to) = &self.to {
             query
-                .push(" and exists (select 1 from message_recipients r where r.org_id = messages.org_id and r.environment_id = messages.environment_id and r.message_id = messages.id and r.address = ")
+                .push(RECIPIENT)
+                .push("r.address = ")
                 .push_bind(address("to", to)?)
                 .push(")");
         }

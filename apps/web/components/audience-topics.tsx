@@ -3,8 +3,10 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api, useApi } from '../lib/api';
+import { hrefOf } from '../lib/connections';
 import { AudienceHeader, FormDialog, useAudienceReload, useOpen } from './audience-parts';
 import { AudienceTable, EditMenu, type AudienceColumn } from './audience-table';
+import { AudienceUsage, PeopleCount, UsedBeforeDelete } from './audience-usage';
 import { StatusPill } from './ds/badge';
 import { Button } from './ds/button';
 import { Checkbox } from './ds/checkbox';
@@ -21,6 +23,7 @@ export function Topics({ writable }: { writable: boolean }) {
   const reload = useAudienceReload();
   const editing = useOpen<Topic | null>(null);
   const removing = useOpen<Topic | null>(null);
+  const using = useOpen<Topic | null>(null);
   const [nameError, setNameError] = useState('');
   const topic = editing.item;
   const create = () => editing.show(null);
@@ -45,23 +48,31 @@ export function Topics({ writable }: { writable: boolean }) {
         </StatusPill>
       ),
     },
-    ...(writable
-      ? [
-          {
-            id: 'actions',
-            header: 'Actions',
-            kind: 'actions' as const,
-            width: 64,
-            cell: (row: Topic) => (
-              <EditMenu
-                name={row.name}
-                onEdit={() => editing.show(row)}
-                onDelete={() => removing.show(row)}
-              />
-            ),
-          },
-        ]
-      : []),
+    {
+      id: 'people',
+      header: 'People',
+      kind: 'number',
+      width: 104,
+      cell: ({ id }) => <PeopleCount filter={{ topic_id: id }} />,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      kind: 'actions',
+      width: 64,
+      cell: (row) => (
+        <EditMenu
+          name={row.name}
+          peopleHref={hrefOf('audience-topic', row)}
+          onUsage={() => using.show(row)}
+          sendHref={
+            writable ? `/broadcasts?create=1&topic_id=${encodeURIComponent(row.id)}` : undefined
+          }
+          onEdit={writable ? () => editing.show(row) : undefined}
+          onDelete={writable ? () => removing.show(row) : undefined}
+        />
+      ),
+    },
   ];
   return (
     <>
@@ -81,7 +92,7 @@ export function Topics({ writable }: { writable: boolean }) {
         columns={columns}
         lines={2}
         searchText={({ name, description }) => `${name} ${description}`}
-        onRowOpen={writable ? editing.show : undefined}
+        rowHref={(row) => hrefOf('audience-topic', row)}
         empty={{
           title: writable ? 'Let people choose what they get' : 'No topics yet',
           text: writable
@@ -144,11 +155,22 @@ export function Topics({ writable }: { writable: boolean }) {
           label="Everyone receives this topic until they opt out"
         />
       </FormDialog>
+      <AudienceUsage
+        kind="audience-topic"
+        item={using.item}
+        open={using.open}
+        onClose={using.hide}
+      />
       <ConfirmDialog
         open={removing.open}
         onOpenChange={(open) => !open && removing.hide()}
         title={`Delete “${removing.item?.name}”?`}
-        description="People no longer see this topic, and their choice for it is forgotten."
+        description={
+          <>
+            People no longer see this topic, and their choice for it is forgotten.
+            {removing.item && <UsedBeforeDelete kind="audience-topic" id={removing.item.id} />}
+          </>
+        }
         confirmLabel="Delete topic"
         onConfirm={async () => {
           await api(`audience-topics/${removing.item!.id}`, 'DELETE');

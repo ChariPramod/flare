@@ -13,7 +13,7 @@ use flare_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::types::Json;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
 const MAX_TARGETS: usize = 100;
@@ -93,6 +93,18 @@ impl Trigger {
             Some(Recipients::Many(targets)) => targets,
             Some(Recipients::One(target)) => std::slice::from_ref(target),
         }
+    }
+
+    fn topics(&self) -> Vec<String> {
+        let keys: BTreeSet<&String> = self
+            .targets()
+            .iter()
+            .filter_map(|target| match target {
+                Target::Topic(topic) => Some(&topic.topic_key),
+                _ => None,
+            })
+            .collect();
+        keys.into_iter().cloned().collect()
     }
 }
 
@@ -245,6 +257,7 @@ struct Chunk<'a> {
     payload: Value,
     workflow: &'a Workflow,
     subscribers: Vec<String>,
+    topics: &'a [String],
 }
 
 async fn insert_chunk(
@@ -256,8 +269,8 @@ async fn insert_chunk(
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     let id: Uuid = sqlx::query_scalar(
         "insert into workflow_runs(org_id, environment_id, workflow_id, transaction_id, parent_transaction_id,
-            payload, definition, status, attempts, request_id, traceparent)
-         values ($1, $2, $3, $4, $5, $6, $7, 'accepted', 1, $8, $9) returning id",
+            payload, definition, status, attempts, request_id, traceparent, topics)
+         values ($1, $2, $3, $4, $5, $6, $7, 'accepted', 1, $8, $9, $10) returning id",
     )
     .bind(tenant.org_id)
     .bind(tenant.environment_id)
@@ -268,6 +281,7 @@ async fn insert_chunk(
     .bind(Json(chunk.workflow))
     .bind(header("x-request-id"))
     .bind(header("traceparent"))
+    .bind(chunk.topics)
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query(
@@ -330,6 +344,7 @@ pub async fn start(
         }
     };
     let dependencies = row.content_dependencies.0;
+    let topics = trigger.topics();
     let found = recipients(tx, tenant, trigger).await?;
     let mut triggered = Triggered {
         ids: Vec::new(),
@@ -374,6 +389,7 @@ pub async fn start(
                     .iter()
                     .map(|profile| audience::id_of(profile).to_owned())
                     .collect(),
+                topics: &topics,
             };
             triggered
                 .ids

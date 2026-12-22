@@ -17,14 +17,18 @@ export const DialogClose = Radix.Close;
 export function DialogContent({
   size = 'default',
   className = '',
+  scrimClassName = styles.scrim,
   onOpenAutoFocus,
   onCloseAutoFocus,
   ...rest
-}: ComponentProps<typeof Radix.Content> & { size?: 'default' | 'wide' }) {
+}: ComponentProps<typeof Radix.Content> & {
+  size?: 'default' | 'wide';
+  scrimClassName?: string;
+}) {
   const focus = useReturnFocus({ onOpenAutoFocus, onCloseAutoFocus });
   return (
     <Radix.Portal>
-      <Radix.Overlay data-slot="dialog-scrim" data-reduced="fade" className={styles.scrim} />
+      <Radix.Overlay data-slot="dialog-scrim" data-reduced="fade" className={scrimClassName} />
       <Radix.Content
         {...rest}
         {...focus}

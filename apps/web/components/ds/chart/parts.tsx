@@ -158,6 +158,7 @@ export function ChartTooltip({
   title,
   rows,
   valueChars,
+  hint,
 }: {
   x: number;
   y?: number;
@@ -168,6 +169,7 @@ export function ChartTooltip({
   title: string;
   rows: TooltipRow[];
   valueChars: number;
+  hint?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const side = useRef<Side>('right');
@@ -205,6 +207,7 @@ export function ChartTooltip({
           </li>
         ))}
       </ul>
+      {hint && <small>{hint}</small>}
     </div>
   );
 }
@@ -213,12 +216,14 @@ export function Stage({
   label,
   spoken,
   point,
+  opens = false,
   className = '',
   children,
   ...rest
 }: HTMLAttributes<HTMLDivElement> & {
   label: string;
   spoken: string;
+  opens?: boolean;
   point: Pick<Explored, 'shown' | 'keys'>;
 }) {
   return (
@@ -226,7 +231,8 @@ export function Stage({
       {...rest}
       role="application"
       aria-roledescription="chart"
-      aria-label={`${label}. Use the arrow keys to read each point.`}
+      aria-label={`${label}. Use the arrow keys to read each point${opens ? ', and Enter to open it' : ''}.`}
+      data-opens={opens || undefined}
       tabIndex={0}
       data-slot="chart-stage"
       className={`${styles.stage} ${className}`}

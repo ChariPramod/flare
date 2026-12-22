@@ -469,3 +469,45 @@ async fn the_list_of_runs_says_where_each_one_is() {
     .await
     .expect(404);
 }
+
+#[tokio::test]
+async fn received_events_show_what_they_started() {
+    let app = Fixture::new().await;
+    let steps = vec![trigger("order"), delay("later", "1 day")];
+    let automation = app.simple(steps).await;
+    app.send("order", "ada@example.org", json!({"total": 12}))
+        .await;
+    app.send("refund", "bob@example.org", json!({})).await;
+    app.settle().await;
+    let all = app.get("/events/received").await;
+    let rows = all["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["event"], "refund");
+    let order = app.get("/events/received?event=order").await["data"].clone();
+    assert_eq!(order.as_array().unwrap().len(), 1);
+    let order = &order[0];
+    assert_eq!(order["payload"], json!({"total": 12}));
+    assert_eq!(order["contact"]["email"], "ada@example.org");
+    let contact = order["contact"]["id"].as_str().unwrap();
+    let path = format!("/events/received?contact_id={contact}&limit=1");
+    let mine = app.get(&path).await;
+    assert_eq!(mine["data"][0]["id"], order["id"]);
+    assert_eq!(mine["has_more"], false);
+    let started = [&rows[0], &rows[1]]
+        .iter()
+        .flat_map(|row| row["runs"].as_array().unwrap().clone())
+        .collect::<Vec<Value>>();
+    assert_eq!(started.len(), 1, "{all}");
+    assert_eq!(started[0]["automation_id"], json!(automation));
+    assert_eq!(started[0]["status"], "running");
+    let (_, key) = app
+        .create_key(app.production_tenant(), "full_access", None)
+        .await;
+    let bearer = format!("Bearer {key}");
+    let headers = [("authorization", bearer.as_str())];
+    let foreign = app
+        .call_with(&app.router, "GET", "/events/received", None, &headers)
+        .await
+        .expect(200);
+    assert_eq!(foreign["data"], json!([]));
+}

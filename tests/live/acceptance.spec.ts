@@ -81,12 +81,9 @@ test('live domain DNS screen → email → provider acceptance', async ({ page }
   await page.locator('textarea[name="body"]').fill('Flare live acceptance test.');
   await page.getByRole('dialog').getByRole('button', { name: 'Send email', exact: true }).click();
   await expect(page.getByRole('heading', { name: subject })).toBeVisible();
-  await expect(page.locator('[data-slot="page-status"]')).toHaveText(
-    /^(Provider accepted|Delivered)$/,
-    {
-      timeout: 60000,
-    },
-  );
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText(/^(Sent|Delivered)$/, {
+    timeout: 60000,
+  });
   await page.getByRole('tab', { name: 'Raw MIME' }).click();
   await expect(page.locator('pre').filter({ hasText: 'DKIM-Signature:' })).toBeVisible();
 });
@@ -120,7 +117,8 @@ test('live inbound retrieval preserves envelope recipients and blocks remote HTM
   expect(remote).toEqual([]);
   expect(dialogs).toEqual([]);
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download original MIME', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Download original MIME', exact: true }).click();
   expect((await download).suggestedFilename()).toBe(`${required('E2E_INBOUND_ID')}.eml`);
 });
 

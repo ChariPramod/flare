@@ -1,6 +1,6 @@
 'use client';
 import { ChevronRight } from 'lucide-react';
-import { duration } from '../lib/api';
+import { date, duration } from '../lib/api';
 import {
   exchangeResult,
   explain,
@@ -123,6 +123,11 @@ function EntryDetail({ entry }: { entry: TimelineEntry }) {
   );
 }
 
+const nameOf = ({ type, summary, data }: TimelineEntry) =>
+  type === 'email.scheduled' && data?.scheduled_at
+    ? `Scheduled for ${date(data.scheduled_at)}`
+    : summary;
+
 const day = (at: string) =>
   new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const clock = (at: string) =>
@@ -141,6 +146,7 @@ export function EmailTimeline({ entries }: { entries: TimelineEntry[] }) {
       description="Every step of this email, from your request to the recipient’s mailbox."
       role="region"
       aria-label="Timeline"
+      data-tour="emails-timeline"
     >
       <EventTimeline className={styles.timeline}>
         {items.map((item, index) => {
@@ -151,7 +157,7 @@ export function EmailTimeline({ entries }: { entries: TimelineEntry[] }) {
           return (
             <TimelineEvent
               key={index}
-              name={exchange ? exchangeResult(item).title : <WithCode text={item.summary} />}
+              name={exchange ? exchangeResult(item).title : <WithCode text={nameOf(item)} />}
               tone={exchange ? (exchangeResult(item).ok ? 'sage' : 'red') : toneOf(item)}
               arrived={arrived.has(itemName(item))}
               time={newDay ? `${day(item.at)}, ${clock(item.at)}` : clock(item.at)}

@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
 import { fixtureUrl } from './origins';
+import { answerReceivedSearch } from './sending-fixture.js';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -141,7 +142,7 @@ test('shrinking data clamps a restored page without losing its chosen size', asy
   expect(new URL(page.url()).searchParams.get('forwarding_page')).toBe('2');
 });
 
-test('remote tables keep local search separate and page controls fit a phone', async ({
+test('received email is searched on the server and page controls fit a phone', async ({
   page,
   request,
 }) => {
@@ -152,16 +153,17 @@ test('remote tables keep local search separate and page controls fit a phone', a
   const messages = page.getByRole('group', { name: 'Received email', exact: true });
   await expect(messages.locator('tbody tr')).toHaveCount(11);
   await expect(messages.getByRole('button', { name: /rows on a page$/ })).toHaveCount(0);
-  const initialUrl = page.url();
-  await messages
-    .getByRole('searchbox', { name: 'Search this page…', exact: true })
-    .fill('Received 061');
-  await expect(
-    messages.getByRole('status').filter({ hasText: '1 match from 11 loaded results on this page' }),
-  ).toHaveCount(1);
+  await answerReceivedSearch(page);
+  const search = messages.getByRole('searchbox', { name: 'Search received email…', exact: true });
+  await search.fill('Received 061');
+  await expect(messages.locator('tbody tr')).toHaveCount(1);
+  await expect(messages.locator('tbody tr')).toContainText('Received 061');
+  await expect(page).toHaveURL(/q=Received\+061/);
+  await search.fill('nothing like this');
+  await expect(messages.getByRole('heading', { name: 'No matching results' })).toBeVisible();
   await messages.getByRole('button', { name: 'Clear search', exact: true }).click();
-  await expect(messages.locator('tbody tr')).toHaveCount(11);
-  expect(page.url()).toBe(initialUrl);
+  await expect(messages.locator('tbody tr')).toHaveCount(50);
+  expect(new URL(page.url()).search).toBe('?forwarding_page_size=10');
   await expect(
     rulesPanel(page).getByRole('button', { name: 'Next page', exact: true }),
   ).toBeVisible();

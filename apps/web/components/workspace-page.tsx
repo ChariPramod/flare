@@ -112,7 +112,7 @@ export function WorkspacePage({ section, id }: { section: string; id?: string })
     case 'environments':
     case 'team':
     case 'settings':
-      return <SettingsPages section={section} session={session} />;
+      return <SettingsPages section={section} id={id} session={session} />;
     default:
       return (
         <PageBody>

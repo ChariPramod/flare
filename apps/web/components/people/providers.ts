@@ -10,6 +10,12 @@ export type Integration = {
   conditions: unknown;
   credentials: string[] | null;
   created_at: string;
+  last_used_at?: string | null;
+  last_error?: string | null;
+  last_run_id?: string | null;
+  last_workflow_id?: string | null;
+  sent_30d?: number;
+  failed_30d?: number;
 };
 export type Provider = { id: string; name: string; credentials?: string[]; optional?: string[] };
 export type Catalog = { channels: Record<string, Provider[]> };

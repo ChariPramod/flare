@@ -52,3 +52,13 @@ it('leaves out that an email was sent when it also arrived', () => {
   ];
   expect(visibleEvents(events)).toEqual([events[0], events[2]]);
 });
+it('opens the run of an automation and the people of a topic', () => {
+  const automation = { id: 'a1', name: 'Welcome', run_id: 'r1', status: 'completed' };
+  expect(eventStory(event('automation.started', { automation }))).toMatchObject({
+    href: '/automations/a1',
+    run: { href: '/automations/runs/r1', status: 'completed' },
+  });
+  expect(
+    eventStory(event('topic.opted_in', { topic: { id: 't1', name: 'Events' } })),
+  ).toMatchObject({ href: '/audience/contacts?topic_id=t1' });
+});

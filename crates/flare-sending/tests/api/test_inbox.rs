@@ -78,10 +78,10 @@ async fn settings_and_inboxes_belong_to_one_environment() {
         .call("PATCH", "/settings", Some(json!({"delivery_mode": "redirect", "redirect_to": "Dev@Example.com", "store_content": false, "content_retention_days": 7})))
         .await
         .expect(200);
-    assert_eq!(
-        changed,
-        json!({"object": "settings", "delivery_mode": "redirect", "redirect_to": "dev@example.com", "store_content": false, "content_retention_days": 7})
-    );
+    assert_eq!(changed["delivery_mode"], "redirect");
+    assert_eq!(changed["redirect_to"], "dev@example.com");
+    assert_eq!(changed["store_content"], false);
+    assert_eq!(changed["content_retention_days"], 7);
     assert_eq!(api.get("/settings").await, changed);
     for body in [
         json!({"delivery_mode": "off"}),
@@ -92,10 +92,15 @@ async fn settings_and_inboxes_belong_to_one_environment() {
         api.call("PATCH", "/settings", Some(body)).await.expect(422);
     }
     for key in [&production_key, &stranger.key] {
-        assert_eq!(
-            api.call_as(key, "GET", "/settings", None).await.expect(200),
-            before
-        );
+        let theirs = api.call_as(key, "GET", "/settings", None).await.expect(200);
+        for field in [
+            "delivery_mode",
+            "redirect_to",
+            "store_content",
+            "content_retention_days",
+        ] {
+            assert_eq!(theirs[field], before[field]);
+        }
         assert!(
             ids(&api
                 .call_as(key, "GET", "/test-inbox", None)

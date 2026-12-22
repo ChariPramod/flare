@@ -20,7 +20,11 @@ pub struct Simulation {
 }
 
 pub async fn run(app: &App, principal: &Principal, request: Value) -> Result<Simulation> {
-    let prepared = prepare(app, principal, vec![request], Submission::default()).await?;
+    let submission = Submission {
+        defaults: true,
+        ..Submission::default()
+    };
+    let prepared = prepare(app, principal, vec![request], submission).await?;
     let mut tx = app.tenant(principal.tenant).await?;
     let outcome = commit(app, &mut tx, principal, prepared).await?;
     let missing = || ApiError::internal(anyhow::anyhow!("the simulated email was not stored"));

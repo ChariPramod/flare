@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { canRetry, fixFor, lasted, runStatus, stepText, type RunStep } from './run-text';
+import {
+  canRetry,
+  fixFor,
+  lasted,
+  personTitle,
+  runPerson,
+  runStatus,
+  stepText,
+  type RunStep,
+} from './run-text';
 
 const now = new Date('2026-12-22T10:00:00');
 const step = (values: Partial<RunStep>): RunStep => ({
@@ -65,6 +74,14 @@ describe('the words of a run', () => {
     expect(canRetry({ status: 'failed', completed_at: ended(2) }, at)).toBe(true);
     expect(canRetry({ status: 'failed', completed_at: ended(31) }, at)).toBe(false);
     expect(canRetry({ status: 'completed', completed_at: ended(2) }, at)).toBe(false);
+  });
+
+  it('names a person, and says so when the person was deleted', () => {
+    const gone = 'deleted-0f0f0f0f-1111-4222-8333-444444444444';
+    expect(runPerson({ subscriber_id: 'user_1' })).toBe('user_1');
+    expect(personTitle({ subscriber_id: 'deleted-account' })).toBe('deleted-account');
+    expect(personTitle({ subscriber_id: gone })).toBe('Deleted person');
+    expect(canRetry({ status: 'failed', completed_at: null, subscriber_id: gone })).toBe(false);
   });
 
   it('writes how long something took', () => {

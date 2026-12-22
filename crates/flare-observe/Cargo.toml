@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+flare-audience.workspace = true
 flare-core.workspace = true
 flare-mail.workspace = true
 flare-delivery.workspace = true

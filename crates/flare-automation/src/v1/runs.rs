@@ -94,6 +94,8 @@ struct Detail {
 #[derive(Deserialize)]
 struct Filter {
     automation_id: Option<String>,
+    contact_id: Option<Uuid>,
+    status: Option<String>,
 }
 
 async fn list(
@@ -113,10 +115,13 @@ async fn list(
             r.error, r.created_at, c.email
          from automation_runs r
          join contacts c on c.id = r.contact_id and c.org_id = r.org_id and c.environment_id = r.environment_id
-         where $1::uuid is null or r.automation_id = $1
+         where ($1::uuid is null or r.automation_id = $1) and ($2::uuid is null or r.contact_id = $2)
+            and ($3::text is null or r.status = $3)
          order by r.created_at desc limit 100",
     )
     .bind(automation)
+    .bind(filter.contact_id)
+    .bind(filter.status)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;

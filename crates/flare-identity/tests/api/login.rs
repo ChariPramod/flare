@@ -23,8 +23,8 @@ async fn a_password_opens_a_session_that_signs_out() {
     assert_eq!(
         issued["organizations"],
         json!([{"id": api.test.org_id, "name": "Acme", "role": "owner", "environments": [
-            {"id": api.test.development, "name": "Development"},
-            {"id": api.test.production, "name": "Production"},
+            {"id": api.test.development, "name": "Development", "production": false},
+            {"id": api.test.production, "name": "Production", "production": true},
         ]}])
     );
     let session = api.session(&issued);
@@ -229,6 +229,41 @@ async fn an_invitation_creates_one_member() {
     )
     .await
     .expect(400);
+}
+
+#[tokio::test]
+async fn an_invitation_is_shown_before_it_is_accepted() {
+    let api = Api::new().await;
+    let route = "/v1/auth/invitation";
+    api.invite("ada@example.org", "developer", TOKEN).await;
+    let body = json!({"token": TOKEN});
+    let shown = api.public("POST", route, body.clone()).await.expect(200);
+    assert_eq!(shown["organization"], "Acme");
+    assert_eq!(shown["email"], "ada@example.org");
+    assert_eq!(shown["role"], "developer");
+    assert_eq!(shown["has_account"], false);
+    assert!(shown["expires_at"].is_string());
+    let known = "x".repeat(40);
+    api.invite("owner@example.com", "admin", &known).await;
+    let shown = api
+        .public("POST", route, json!({"token": known}))
+        .await
+        .expect(200);
+    assert_eq!(shown["has_account"], true);
+    api.public("POST", route, json!({"token": "short"}))
+        .await
+        .expect(400);
+    api.public("POST", route, json!({"token": "z".repeat(40)}))
+        .await
+        .expect(404);
+    api.execute("update invites set expires_at = now() where email = 'ada@example.org'")
+        .await;
+    api.public("POST", route, body).await.expect(404);
+    api.execute("update invites set accepted_at = now() where email = 'owner@example.com'")
+        .await;
+    api.public("POST", route, json!({"token": known}))
+        .await
+        .expect(404);
 }
 
 #[tokio::test]

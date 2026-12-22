@@ -2,8 +2,10 @@
 
 import {
   CircleX,
+  Code,
   Copy,
   Eye,
+  LayoutTemplate,
   MailQuestion,
   Pencil,
   RefreshCw,
@@ -24,6 +26,8 @@ import {
 } from '../lib/campaign-root';
 import { utmFields } from '../lib/campaign-links';
 import { testGroups } from '../lib/campaign-report';
+import { hrefOf } from '../lib/connections';
+import { ApiRequestDialog } from './api-request';
 import { useAbTests } from './campaign-ab';
 import { CancelCampaign, cancelledText, DeleteDraft } from './campaign-actions';
 import { CampaignComposer, isFuture } from './campaign-composer';
@@ -43,6 +47,8 @@ import {
 } from './campaign-model';
 import { CampaignPreflight } from './campaign-preflight';
 import { CampaignReport, DeliveryNotice, useTestModeText } from './campaign-report';
+import { SaveAsTemplate } from './campaign-template';
+import { Connections } from './connections';
 import { StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
@@ -66,6 +72,7 @@ import { Progress } from './ds/progress';
 import { Segment, Segmented } from './ds/segmented';
 import { Skeleton } from './ds/skeleton';
 import { Field } from './ds/text-field';
+import { TextLink } from './ds/text-link';
 import { toast } from './ds/toast';
 import { PageTrail } from './page-trail';
 import { useQuiet } from './side-panel/sections/data';
@@ -558,6 +565,8 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
   const [deleting, setDeleting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [following, setFollowing] = useState(false);
+  const [keeping, setKeeping] = useState(false);
+  const [coding, setCoding] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const page = `/broadcasts/${id}`;
 
@@ -626,6 +635,11 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
   const author = root.data?.created_by && authorName(root.data.created_by);
   const tags = utmFields.flatMap(({ key }) => campaign.utm?.[key] ?? []);
   const audienceName = nameOf(campaign);
+  const audienceHref = campaign.list_id
+    ? hrefOf('list', { id: campaign.list_id })
+    : campaign.segment_id
+      ? hrefOf('segment', { id: campaign.segment_id })
+      : '/audience/contacts';
   const topic = topics.data?.find((item) => item.id === campaign.topic_id);
   const refresh = async () => {
     await query.refetch();
@@ -642,12 +656,24 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
     icon: <Copy size={16} aria-hidden="true" />,
     onSelect: () => router.push(`${page}?copy=1`),
   };
+  const keep: PageAction = {
+    label: 'Save as template',
+    icon: <LayoutTemplate size={16} aria-hidden="true" />,
+    onSelect: () => setKeeping(true),
+  };
+  const code: PageAction = {
+    label: upcoming ? 'Send it from code' : 'Read the results from code',
+    icon: <Code size={16} aria-hidden="true" />,
+    onSelect: () => setCoding(true),
+  };
   const actions = !writable
-    ? [view]
+    ? [view, code]
     : campaign.status === 'draft'
       ? [
           view,
           duplicate,
+          keep,
+          code,
           ...(removable
             ? [
                 {
@@ -660,10 +686,12 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
             : []),
         ]
       : campaign.status === 'scheduled'
-        ? [view, duplicate]
+        ? [view, duplicate, keep, code]
         : campaign.status === 'sending'
           ? [
               view,
+              keep,
+              code,
               {
                 label: 'Cancel campaign',
                 icon: <CircleX size={16} aria-hidden="true" />,
@@ -671,7 +699,7 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
                 onSelect: () => setCancelling(true),
               },
             ]
-          : [view, duplicate];
+          : [view, duplicate, keep, code];
   const primary = !writable
     ? undefined
     : campaign.status === 'draft'
@@ -781,13 +809,31 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
               <KeyValue label="From" copy={campaign.sender}>
                 {campaign.sender}
               </KeyValue>
-              <KeyValue label="Audience">{audienceName ?? '\u00a0'}</KeyValue>
+              <KeyValue label="Audience">
+                {audienceName ? (
+                  <TextLink href={audienceHref} variant="inherit">
+                    {audienceName}
+                  </TextLink>
+                ) : (
+                  '\u00a0'
+                )}
+              </KeyValue>
               {original && (
                 <KeyValue label="Follow-up to">
                   <FollowUpOf {...original} />
                 </KeyValue>
               )}
-              {campaign.topic_id && <KeyValue label="Topic">{topic?.name ?? '\u00a0'}</KeyValue>}
+              {campaign.topic_id && (
+                <KeyValue label="Topic">
+                  {topic ? (
+                    <TextLink href={hrefOf('audience-topic', topic)} variant="inherit">
+                      {topic.name}
+                    </TextLink>
+                  ) : (
+                    '\u00a0'
+                  )}
+                </KeyValue>
+              )}
               {author && <KeyValue label="Written by">{author}</KeyValue>}
               {tags.length > 0 && <KeyValue label="Link tags">{tags.join(', ')}</KeyValue>}
               <KeyValue label="Speed">Up to {campaign.rate_per_second} emails per second</KeyValue>
@@ -796,9 +842,13 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
               </KeyValue>
             </KeyValueList>
           </SectionCard>
+          <Connections kind="broadcast" id={id} />
         </PageColumns>
       ) : (
-        <CampaignReport campaign={campaign} />
+        <>
+          <CampaignReport campaign={campaign} />
+          <Connections kind="broadcast" id={id} />
+        </>
       )}
       {viewing && <CampaignEmailView campaign={campaign} close={() => setViewing(false)} />}
       <DeleteDraft
@@ -818,6 +868,27 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
           toast.success(cancelledText(campaign.name, campaign.status));
           await refresh();
         }}
+      />
+      <SaveAsTemplate
+        key={campaign.name}
+        campaign={campaign}
+        open={keeping}
+        onClose={() => setKeeping(false)}
+      />
+      <ApiRequestDialog
+        open={coding}
+        onOpenChange={setCoding}
+        title={code.label}
+        description={
+          upcoming
+            ? 'Starts this campaign right away, for example at the end of a release script. It reads your key from FLARE_API_KEY.'
+            : 'The same numbers as on this page, for your own dashboard. It reads your key from FLARE_API_KEY.'
+        }
+        call={
+          upcoming
+            ? { method: 'POST', path: `/broadcasts/${id}/send`, body: {} }
+            : { path: `/broadcasts/${id}/statistics` }
+        }
       />
       {following && <FollowUp campaign={campaign} close={() => setFollowing(false)} />}
     </PageBody>

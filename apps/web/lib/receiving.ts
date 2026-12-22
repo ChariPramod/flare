@@ -5,6 +5,7 @@ export type ReceivingRule = {
   webhook_id: string | null;
   inbox_id: string | null;
   enabled: boolean;
+  created_at: string;
 };
 export type ReceivingWebhook = { id: string; name: string | null; endpoint: string };
 export type RuleCondition = {
@@ -20,6 +21,8 @@ export type ReceivedView = {
   reply_to: string[];
   simulated: boolean;
   spam: { verdict: string; reasons: string[] } | null;
+  authentication?: { spf: string; dkim: string; dmarc: string } | null;
+  text?: string | null;
 };
 
 export const recipientText = (rule: ReceivingRule) =>

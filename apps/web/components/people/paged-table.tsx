@@ -14,6 +14,7 @@ export const pageSize = 25;
 const rowId = ({ id }: { id: string }) => id;
 
 export function PagedTable<Row extends { id: string }>({
+  tour,
   label,
   noun,
   query,
@@ -26,6 +27,7 @@ export function PagedTable<Row extends { id: string }>({
   empty,
   ...table
 }: {
+  tour?: string;
   label: string;
   noun: string;
   query: UseQueryResult<{ data: Row[] }>;
@@ -46,7 +48,7 @@ export function PagedTable<Row extends { id: string }>({
   const turn = (next: number) => writeAddress('', { page: next > 1 ? String(next) : '' }, 'push');
   const looking = filtered || page > 1;
   return (
-    <div role="group" aria-label={label} className={styles.list}>
+    <div role="group" aria-label={label} data-tour={tour} className={styles.list}>
       {rows.length > 0 && (
         <ProblemBanner
           title="The list could not be refreshed"

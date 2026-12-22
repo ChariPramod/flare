@@ -45,6 +45,12 @@ fn address(image: &Value) -> String {
     url[url.find("/i/").unwrap()..].to_owned()
 }
 
+async fn page_row(app: &Audience, id: &Value) -> Value {
+    let page = app.get("/images").await;
+    let rows = page["data"].as_array().unwrap();
+    rows.iter().find(|row| &row["id"] == id).unwrap().clone()
+}
+
 #[tokio::test]
 async fn an_image_is_kept_served_and_deleted() {
     let app = Audience::new().await;
@@ -67,8 +73,32 @@ async fn an_image_is_kept_served_and_deleted() {
     );
     assert_eq!(page["data"][0]["created_by"]["name"], "test");
 
+    let one = format!("/images/{}", image["id"].as_str().unwrap());
+    let found = app.get(&one).await;
+    assert_eq!(found, page_row(&app, &image["id"]).await);
+    let stranger = app.stranger().await;
+    assert_eq!(app.status_with(&stranger, "GET", &one, None).await, 404);
+
     let path = address(&image);
     assert!(path.len() > 45, "{path}");
+    let html = format!("<img src=\"{}\">", image["url"].as_str().unwrap());
+    app.post(
+        "/templates",
+        json!({"name": "Shows it", "subject": "Hi", "html": html}),
+    )
+    .await;
+    app.post(
+        "/templates",
+        json!({"name": "Plain", "subject": "Hi", "html": "<p>Hi</p>"}),
+    )
+    .await;
+    let using = async |id: &Value| {
+        let path = format!("/templates?image_id={}", id.as_str().unwrap());
+        app.get(&path).await["data"].as_array().unwrap().len()
+    };
+    assert_eq!(using(&image["id"]).await, 1);
+    assert_eq!(using(&second["id"]).await, 0);
+    assert_eq!(using(&json!(uuid::Uuid::new_v4())).await, 0);
     let nobody = [("authorization", "")];
     let shown = app
         .call_with(&app.public, "GET", &path, None, &nobody)

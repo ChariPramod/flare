@@ -41,6 +41,14 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
+            },
+            "topic_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "broadcast_id": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "required": [],
@@ -455,6 +463,66 @@
       },
       "required": [
         "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ConnectionsController_read",
+    "method": "GET",
+    "path": "/v1/connections/{kind}/{id}",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "email",
+                "contact",
+                "domain",
+                "api-key",
+                "webhook",
+                "template",
+                "broadcast",
+                "automation",
+                "workflow",
+                "subscriber",
+                "topic",
+                "layout",
+                "integration",
+                "image",
+                "inbox",
+                "inbound",
+                "suppression",
+                "segment",
+                "list",
+                "audience-topic",
+                "log"
+              ]
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     }
@@ -2749,6 +2817,41 @@
     }
   },
   {
+    "id": "AuthController_invitation",
+    "method": "POST",
+    "path": "/v1/auth/invitation",
+    "access": "write",
+    "public": true,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "token"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "AuthController_logout",
     "method": "POST",
     "path": "/v1/auth/logout",
@@ -3100,6 +3203,25 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "template_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "list_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "topic_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
         "idempotencyKey": {
           "type": "string",
           "maxLength": 256
@@ -3740,6 +3862,13 @@
             "automation_id": {
               "type": "string",
               "format": "uuid"
+            },
+            "contact_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "status": {
+              "type": "string"
             }
           },
           "required": [],
@@ -4410,6 +4539,25 @@
         "query": {
           "type": "object",
           "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "workflow",
+                "email",
+                "webhook",
+                "inbound",
+                "forward",
+                "automation",
+                "publication"
+              ]
+            },
+            "cause": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
             "limit": {
               "type": "integer",
               "minimum": 1,
@@ -4430,6 +4578,117 @@
         }
       },
       "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "DeadLettersController_causes",
+    "method": "GET",
+    "path": "/v1/dead-letters/causes",
+    "access": "read",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "workflow",
+                "email",
+                "webhook",
+                "inbound",
+                "forward",
+                "automation",
+                "publication"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "DeadLettersController_redriveMany",
+    "method": "POST",
+    "path": "/v1/dead-letters/redrive",
+    "access": "write",
+    "public": false,
+    "sessionOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "workflow",
+                "email",
+                "webhook",
+                "inbound",
+                "forward",
+                "automation",
+                "publication"
+              ]
+            },
+            "cause": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "workflow",
+                      "email",
+                      "webhook",
+                      "inbound",
+                      "forward",
+                      "automation",
+                      "publication"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
       "additionalProperties": false
     }
   },
@@ -4496,6 +4755,109 @@
         }
       },
       "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "IdentityController_compareEnvironments",
+    "method": "GET",
+    "path": "/v1/environments/comparison",
+    "access": "read",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "IdentityController_renameEnvironment",
+    "method": "PATCH",
+    "path": "/v1/environments/{id}",
+    "access": "manage_team",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "body": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "path",
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "IdentityController_renameOrganization",
+    "method": "PATCH",
+    "path": "/v1/organization",
+    "access": "manage_team",
+    "public": false,
+    "sessionOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "body"
+      ],
       "additionalProperties": false
     }
   },
@@ -4949,6 +5311,18 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
+            },
+            "domain_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "inbox_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "q": {
+              "type": "string",
+              "maxLength": 200
             }
           },
           "required": [],
@@ -6127,7 +6501,6 @@
             }
           },
           "required": [
-            "from",
             "to"
           ],
           "additionalProperties": false
@@ -6403,7 +6776,6 @@
                   }
                 },
                 "required": [
-                  "from",
                   "to"
                 ],
                 "additionalProperties": false
@@ -6643,7 +7015,6 @@
                       }
                     },
                     "required": [
-                      "from",
                       "to"
                     ],
                     "additionalProperties": false
@@ -7435,6 +7806,25 @@
                 "delivered",
                 "failed"
               ]
+            },
+            "type": {
+              "type": "string"
+            },
+            "event_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "email_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time"
             }
           },
           "required": [],
@@ -7592,6 +7982,20 @@
             "to": {
               "type": "string",
               "format": "date-time"
+            },
+            "api_key_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "key",
+                "dashboard"
+              ]
             }
           },
           "required": [],
@@ -7616,6 +8020,27 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "api_key_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "key",
+                "dashboard"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
         "idempotencyKey": {
           "type": "string",
           "maxLength": 256
@@ -7681,6 +8106,20 @@
             "to": {
               "type": "string",
               "format": "date-time"
+            },
+            "api_key_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "key",
+                "dashboard"
+              ]
             }
           },
           "required": [],
@@ -9943,6 +10382,9 @@
               ]
             },
             "transactionId": {
+              "type": "string"
+            },
+            "subscriber": {
               "type": "string"
             }
           },

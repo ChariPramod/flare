@@ -135,3 +135,11 @@
   font-size: var(--text-sm);
   line-height: var(--leading-small);
 }
+@media (max-width: 559px) {
+  .header:has(> .action button) {
+    flex-wrap: wrap;
+  }
+  .header:has(> .action button) > .heading {
+    flex-basis: 160px;
+  }
+}

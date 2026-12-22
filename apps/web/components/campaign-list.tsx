@@ -1,15 +1,18 @@
 'use client';
 
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleX, Copy, Ellipsis, Eye, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CircleX, Copy, Ellipsis, Eye, Pencil, Plus, Scale, Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api, ApiError, useApi } from '../lib/api';
+import { canCompare, compareHref } from '../lib/campaign-compare';
 import {
   authorName,
   bulkTakes,
   byDate,
+  campaignAudience,
+  campaignConnections,
   campaignQuery,
   campaignSortAddress,
   campaignTabs,
@@ -19,12 +22,14 @@ import {
   type CampaignLine,
   type CampaignPage,
 } from '../lib/campaign-root';
+import { connectedFilter } from '../lib/connections';
 import { CancelCampaign, cancelledText, DeleteDraft } from './campaign-actions';
 import { useCampaignBulk } from './campaign-bulk';
 import { CampaignEmailView } from './campaign-email-view';
 import styles from './campaign-list.module.css';
 import { momentText, shortMoment, statusOf } from './campaign-model';
 import { DeliveryNotice } from './campaign-report';
+import { ConnectedFilters } from './connected-filters';
 import { CursorPages } from './content-parts';
 import { Badge, StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
@@ -221,10 +226,12 @@ function useCampaigns(params: URLSearchParams) {
 
 export function CampaignList({ writable }: { writable: boolean }) {
   const params = useSearchParams();
+  const router = useRouter();
   const chosen = campaignTabs.find(({ value }) => value === params.get('status'));
   const search = params.get('q') ?? '';
   const author = params.get('author') ?? '';
-  const audience = params.get('audience') ?? '';
+  const audience = campaignAudience(params);
+  const connected = connectedFilter(params, campaignConnections);
   const { query, request, sort } = useCampaigns(params);
   const refused = query.isPlaceholderData ? '' : (query.data?.refused ?? '');
   const after = refused ? '' : (params.get('after') ?? '');
@@ -292,7 +299,10 @@ export function CampaignList({ writable }: { writable: boolean }) {
     picked.some(({ status }) => bulkTakes(action, status));
   const counted = rows.some(({ results }) => results?.sent);
   const uncounted = rows.some(({ status, results }) => status !== 'draft' && !results);
-  const filtered = Boolean(chosen || search || author || audience || after);
+  const compared = picked.filter(canCompare);
+  const filtered = Boolean(
+    chosen || search || author || audience || after || Object.keys(connected).length,
+  );
   const ask = (row: CampaignLine) => (action: Asked['action']) => {
     setAsked({ row, action });
     setOpen(true);
@@ -317,6 +327,7 @@ export function CampaignList({ writable }: { writable: boolean }) {
   return (
     <PageBody>
       <PageHeader
+        data-tour="broadcasts-head"
         title="Campaigns"
         description={`Everything you wrote, planned and sent.${
           next?.scheduled_at ? ` The next one goes out ${momentText(next.scheduled_at)}.` : ''
@@ -365,8 +376,8 @@ export function CampaignList({ writable }: { writable: boolean }) {
             : 'Campaigns show up here as soon as someone on your team writes one.'}
         </EmptyState>
       ) : (
-        <div className={styles.list}>
-          <div className={styles.statuses}>
+        <div className={styles.list} data-tour="broadcasts-list">
+          <div className={styles.statuses} data-tour="broadcasts-status">
             <Segmented
               label="Status"
               value={chosen?.value ?? all}
@@ -405,17 +416,27 @@ export function CampaignList({ writable }: { writable: boolean }) {
             rowHref={(row) => `/broadcasts/${row.id}`}
             sort={refused ? byDate : sort}
             onSortChange={(to) => change(campaignSortAddress(to))}
-            selection={writable ? selection : undefined}
+            selection={selection}
             onSelectionChange={select}
             bulkActions={
               <>
-                <BulkAction
-                  icon={<Copy aria-hidden="true" />}
-                  onClick={() => bulk.start('duplicate', picked)}
-                >
-                  Duplicate
-                </BulkAction>
-                {takes('cancel') && (
+                {compared.length > 0 && (
+                  <BulkAction
+                    icon={<Scale aria-hidden="true" />}
+                    onClick={() => router.push(compareHref(compared.map(({ id }) => id)))}
+                  >
+                    Compare
+                  </BulkAction>
+                )}
+                {writable && (
+                  <BulkAction
+                    icon={<Copy aria-hidden="true" />}
+                    onClick={() => bulk.start('duplicate', picked)}
+                  >
+                    Duplicate
+                  </BulkAction>
+                )}
+                {writable && takes('cancel') && (
                   <BulkAction
                     icon={<CircleX aria-hidden="true" />}
                     onClick={() => bulk.start('cancel', picked)}
@@ -423,7 +444,7 @@ export function CampaignList({ writable }: { writable: boolean }) {
                     Cancel
                   </BulkAction>
                 )}
-                {takes('delete') && (
+                {writable && takes('delete') && (
                   <BulkAction
                     icon={<Trash2 aria-hidden="true" />}
                     onClick={() => bulk.start('delete', picked)}
@@ -462,7 +483,9 @@ export function CampaignList({ writable }: { writable: boolean }) {
                   aria-label="Audience"
                   className={styles.choice}
                   value={audience || everyList}
-                  onValueChange={(to) => change({ audience: to === everyList ? '' : to })}
+                  onValueChange={(to) =>
+                    change({ audience: to === everyList ? '' : to, segment_id: '', list_id: '' })
+                  }
                 >
                   <SelectItem value={everyList}>Any audience</SelectItem>
                   {[...audiences].map(([id, { name, count }]) => (
@@ -486,6 +509,7 @@ export function CampaignList({ writable }: { writable: boolean }) {
                     </SelectItem>
                   ))}
                 </Select>
+                <ConnectedFilters filter={connected} onRemove={(key) => change({ [key]: '' })} />
               </TableToolbar>
             }
             footer={
@@ -523,7 +547,15 @@ export function CampaignList({ writable }: { writable: boolean }) {
                       variant="outline"
                       onClick={() => {
                         type('');
-                        change({ status: '', q: '', author: '', audience: '' });
+                        change({
+                          status: '',
+                          q: '',
+                          author: '',
+                          audience: '',
+                          segment_id: '',
+                          list_id: '',
+                          ...Object.fromEntries(campaignConnections.map((key) => [key, ''])),
+                        });
                       }}
                     >
                       Show every campaign

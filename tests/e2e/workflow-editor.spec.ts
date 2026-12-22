@@ -111,7 +111,7 @@ test('a simulation sends nothing and names the step, the field and the value', a
   await expect(panel.locator('pre').filter({ hasText: 'await fetch(' })).toContainText(
     'simulate-steps',
   );
-  await panel.getByRole('radio', { name: 'cURL', exact: true }).click();
+  await panel.getByRole('tab', { name: 'cURL', exact: true }).click();
   await expect(panel.locator('pre').filter({ hasText: 'curl' })).toContainText('simulate-steps');
   await result.getByRole('button', { name: 'Edit this step', exact: true }).click();
   await expect(panel).toBeHidden();

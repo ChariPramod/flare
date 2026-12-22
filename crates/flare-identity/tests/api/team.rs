@@ -28,6 +28,8 @@ async fn members_are_listed_changed_and_removed() {
         .expect(200);
     assert_eq!(team.as_array().unwrap().len(), 2);
     assert_eq!(team[0]["email"], "owner@example.com");
+    assert!(team[0]["last_seen_at"].is_string());
+    assert_eq!(team[1]["last_seen_at"], Value::Null);
     let changed = api
         .call_as_session("PATCH", &target, Some(json!({"role": "admin"})))
         .await

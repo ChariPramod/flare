@@ -1,13 +1,11 @@
 'use client';
-import type { UseQueryResult } from '@tanstack/react-query';
-import { Globe, RefreshCw } from 'lucide-react';
+import { Activity, Globe, Plus, RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { useApi } from '../../lib/api';
+import { useApi, type Session } from '../../lib/api';
+import { hrefOf } from '../../lib/connections';
 import { StatusPill } from '../ds/badge';
 import { Banner } from '../ds/banner';
-import { Card } from '../ds/card';
-import { LineChart, counts, formatDay, formatShortDay } from '../ds/chart';
 import { TableNumber } from '../ds/data-table';
 import { DateRangePicker } from '../ds/date-picker';
 import { addDays, localToday } from '../ds/dates';
@@ -15,31 +13,27 @@ import { Filters, type FilterField } from '../ds/filters';
 import { PageHeader } from '../ds/page-header';
 import { PageBody } from '../ds/page-layout';
 import { Select, SelectItem } from '../ds/select';
-import { Skeleton } from '../ds/skeleton';
 import { TextLink } from '../ds/text-link';
 import board from '../monitoring/board.module.css';
 import { BusyCard } from '../monitoring/busy-card';
-import details from '../monitoring/details.module.css';
 import { ReadError } from '../monitoring/parts';
 import { TableCard } from '../monitoring/table-card';
 import { writeAddress } from '../sending-list';
 import { words } from '../sending-parts';
-import { everyDay, metricRange, rangeTimes } from './address';
+import { metricRange, rangeTimes } from './address';
 import { latest, readFilters } from './filters';
+import { emailsHref, type EmailFilter } from './links';
+import { chosenTag } from './metric-groups';
+import { Breakdown } from './metrics-breakdown';
+import {
+  DeliveryOverTime,
+  Totals,
+  type EngineCount,
+  type MetricData,
+  type WorkflowCount,
+} from './metrics-totals';
 import styles from './operations.module.css';
 
-type WorkflowCount = { workflow_id: string; status: string; count: number };
-type EngineCount = { type: string; channel: string; count: number };
-type Rate = 'bounce' | 'complaint' | 'open' | 'click';
-type MetricData = {
-  totals: { sent: number; delivered: number };
-  rates: Record<Rate, number | null>;
-  series: { day: string; sent: number; delivered: number }[];
-  workflows: WorkflowCount[];
-  engine: EngineCount[];
-  alerts: string[];
-  basis: string;
-};
 const refreshEvery = 10000;
 const channels = [
   ['email', 'Email'],
@@ -55,79 +49,6 @@ const fields: FilterField[] = [
   { id: 'tag_value', label: 'Tag value', operators: is },
 ];
 const names = fields.map(({ id }) => id);
-const percent = (value: number | null) =>
-  value === null ? '–' : (value * 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
-const rates: [Rate, string][] = [
-  ['bounce', 'Bounce rate'],
-  ['complaint', 'Complaint rate'],
-  ['open', 'Open rate'],
-  ['click', 'Click rate'],
-];
-
-function Totals({ data }: { data?: MetricData }) {
-  const tiles = [
-    ['Accepted messages', data && counts.full(data.totals.sent)],
-    ['Delivered messages', data && counts.full(data.totals.delivered)],
-    ...rates.map(([key, label]) => [label, data && percent(data.rates[key] ?? null)]),
-  ];
-  return (
-    <div role="group" className={styles.tiles} aria-label="Totals">
-      {tiles.map(([label, value]) => (
-        <Card key={label} className={details.tile}>
-          <span>{label}</span>
-          {value === undefined ? <Skeleton width={72} height={28} /> : <strong>{value}</strong>}
-        </Card>
-      ))}
-    </div>
-  );
-}
-
-function Delivery({
-  query,
-  range,
-}: {
-  query: UseQueryResult<MetricData>;
-  range: { from: string; to: string };
-}) {
-  const days = query.data ? everyDay(query.data.series, range) : [];
-  return (
-    <Card
-      role="region"
-      aria-label="Email delivery over time"
-      aria-busy={query.isPlaceholderData || undefined}
-      className={board.card}
-    >
-      <LineChart
-        area
-        name="Email delivery over time"
-        summary="Emails by the day they were created, in UTC."
-        loading={query.isPending}
-        pointName="Day"
-        labels={days.map(({ day }) => formatShortDay(day))}
-        titles={days.map(({ day }) => formatDay(day))}
-        series={[
-          {
-            key: 'sent',
-            name: 'Accepted',
-            color: 'ink',
-            values: days.map(({ sent }) => sent),
-            total: counts.full(query.data?.totals.sent ?? 0),
-          },
-          {
-            key: 'delivered',
-            name: 'Delivered',
-            color: 'sage',
-            values: days.map(({ delivered }) => delivered),
-            total: counts.full(query.data?.totals.delivered ?? 0),
-          },
-        ]}
-        height={240}
-        empty="No email in these days"
-      />
-      {query.data && <p className={styles.basis}>{query.data.basis}</p>}
-    </Card>
-  );
-}
 
 export function MetricsPage() {
   const params = useSearchParams();
@@ -150,56 +71,34 @@ export function MetricsPage() {
   });
   const query = useApi<MetricData>(`metrics?${request}`, undefined, true);
   const today = localToday(now);
+  const session = useApi<Session>('session').data;
+  const byEmail = !channel || channel === 'email';
+  const tag = chosenTag(latest(chosen, names));
+  const filter: EmailFilter | null =
+    byEmail && tag !== null ? { ...(domain && { domain_id: domain }), ...(tag && { tag }) } : null;
+  const scope = new URLSearchParams({
+    start_date: range.start,
+    end_date: range.end,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ...filter,
+  }).toString();
   const change = (values: Record<string, string>) => writeAddress('', values);
   return (
     <PageBody>
       <PageHeader
         title="Delivery metrics"
         description="Delivery and engagement over the days you choose."
-        controls={
-          <>
-            <Select
-              aria-label="Domain"
-              tone="surface"
-              leading={<Globe size={16} aria-hidden="true" />}
-              value={domain || 'all'}
-              onValueChange={(value) => change({ domain_id: value === 'all' ? '' : value })}
-              className={board.domain}
-            >
-              <SelectItem value="all">All domains</SelectItem>
-              {domains.data?.map(({ id, name }) => (
-                <SelectItem key={id} value={id}>
-                  {name}
-                </SelectItem>
-              ))}
-            </Select>
-            <Select
-              aria-label="Channel"
-              tone="surface"
-              value={channel || 'all'}
-              onValueChange={(value) => change({ channel: value === 'all' ? '' : value })}
-              className={styles.narrow}
-            >
-              <SelectItem value="all">All channels</SelectItem>
-              {channels.map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </Select>
-            <span className={styles.days}>
-              <DateRangePicker
-                tone="surface"
-                label="Days"
-                value={range}
-                min={addDays(today, -365)}
-                max={today}
-                onValueChange={({ start, end }) => change({ from: start, to: end, days: '' })}
-              />
-            </span>
-          </>
+        primary={
+          session && session.principal.role !== 'viewer'
+            ? { label: 'New alert', icon: <Plus size={16} />, href: '/alerts?create=rule' }
+            : undefined
         }
         actions={[
+          {
+            label: 'Monitoring',
+            icon: <Activity size={16} />,
+            href: `/monitoring${domain ? `?domain_id=${domain}` : ''}`,
+          },
           {
             label: 'Refresh',
             icon: <RefreshCw size={16} />,
@@ -207,38 +106,92 @@ export function MetricsPage() {
           },
         ]}
       />
-      <Filters
-        fields={fields}
-        value={chosen}
-        onValueChange={(next) => change(latest(next, names))}
-      />
+      <div className={styles.toolbar} data-tour="metrics-choose">
+        <Select
+          aria-label="Domain"
+          tone="surface"
+          leading={<Globe size={16} aria-hidden="true" />}
+          value={domain || 'all'}
+          onValueChange={(value) => change({ domain_id: value === 'all' ? '' : value })}
+          className={board.domain}
+        >
+          <SelectItem value="all">All domains</SelectItem>
+          {domains.data?.map(({ id, name }) => (
+            <SelectItem key={id} value={id}>
+              {name}
+            </SelectItem>
+          ))}
+        </Select>
+        <Select
+          aria-label="Channel"
+          tone="surface"
+          value={channel || 'all'}
+          onValueChange={(value) => change({ channel: value === 'all' ? '' : value })}
+          className={styles.narrow}
+        >
+          <SelectItem value="all">All channels</SelectItem>
+          {channels.map(([value, label]) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </Select>
+        <span className={styles.days}>
+          <DateRangePicker
+            tone="surface"
+            label="Days"
+            value={range}
+            min={addDays(today, -365)}
+            max={today}
+            onValueChange={({ start, end }) => change({ from: start, to: end, days: '' })}
+          />
+        </span>
+        <Filters
+          fields={fields}
+          value={chosen}
+          onValueChange={(next) => change(latest(next, names))}
+        />
+      </div>
       <ReadError query={query} />
       {query.data?.alerts.map((alert) => (
-        <Banner key={alert} tone="amber">
+        <Banner
+          key={alert}
+          tone="amber"
+          action={
+            filter && (
+              <TextLink
+                arrow
+                href={emailsHref(
+                  { ...filter, reached: alert.startsWith('Complaint') ? 'complained' : 'bounced' },
+                  range,
+                )}
+              >
+                Show these emails
+              </TextLink>
+            )
+          }
+        >
           {alert}
         </Banner>
       ))}
       {(query.data || query.isPending) && (
         <>
-          <Totals data={query.data} />
-          <Delivery query={query} range={times} />
-          {!chosen.length && (!channel || channel === 'email') && (
-            <BusyCard
-              first="opened"
-              period="The days you chose"
-              scope={new URLSearchParams({
-                start_date: range.start,
-                end_date: range.end,
-                timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                ...(domain && { domain_id: domain }),
-              }).toString()}
+          <Totals data={query.data} range={range} filter={filter} />
+          <DeliveryOverTime query={query} range={times} filter={filter} />
+          {filter && (
+            <Breakdown
+              by={params.get('by')}
+              scope={`${scope}&include_sandbox=true`}
+              range={range}
+              filter={filter}
             />
           )}
+          {filter && <BusyCard first="opened" period="The days you chose" scope={scope} />}
           <div className={board.board}>
             <div className={board.pair}>
               <TableCard<WorkflowCount>
                 title="Workflow triggers"
-                note="Accepted by the engine, not yet delivered."
+                note="What your code asked for, by state."
                 query={{ ...query, error: null }}
                 rows={query.data?.workflows ?? []}
                 rowId={({ workflow_id, status }) => `${workflow_id}/${status}`}
@@ -254,7 +207,7 @@ export function MetricsPage() {
                     header: 'Workflow',
                     cell: ({ workflow_id }) => (
                       <TextLink
-                        variant="quiet"
+                        variant="inherit"
                         href={`/workflows/${encodeURIComponent(workflow_id)}`}
                       >
                         {workflow_id}
@@ -271,19 +224,27 @@ export function MetricsPage() {
                     id: 'count',
                     header: 'Count',
                     kind: 'number',
-                    cell: ({ count }) => <TableNumber value={Number(count)} />,
+                    cell: ({ workflow_id, count }) => (
+                      <TextLink
+                        variant="inherit"
+                        aria-label={`${count} triggers of ${workflow_id}`}
+                        href={hrefOf('workflow-run', { filter: { workflow: workflow_id } })}
+                      >
+                        <TableNumber value={Number(count)} />
+                      </TextLink>
+                    ),
                   },
                 ]}
               />
               <TableCard<EngineCount>
-                title="Engine events"
-                note="Reported by the notification engine."
+                title="Notification events"
+                note="What happened to them, on every channel."
                 query={{ ...query, error: null }}
                 rows={query.data?.engine ?? []}
                 rowId={({ type, channel: name }) => `${type}/${name}`}
                 skeletonRows={4}
                 empty={{
-                  title: 'No engine events in these days',
+                  title: 'No notification event in these days',
                   text: 'They show up once a workflow has run.',
                 }}
                 columns={[

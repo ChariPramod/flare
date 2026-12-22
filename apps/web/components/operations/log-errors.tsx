@@ -6,11 +6,12 @@ import { Button } from '../ds/button';
 import { TableNumber, TableTitle } from '../ds/data-table';
 import { DateRangePicker } from '../ds/date-picker';
 import { localToday } from '../ds/dates';
+import { TextLink } from '../ds/text-link';
 import { TableCard } from '../monitoring/table-card';
-import { writeAddress } from '../sending-list';
 import { words } from '../sending-parts';
-import { rangeTimes, readRange } from './address';
-import { StatusCode } from './log-parts';
+import { hrefOf } from '../../lib/connections';
+import { readLogQuery } from './log-query';
+import { changeLogs, LogFilters, SourceSelect, StatusCode } from './log-parts';
 import styles from './operations.module.css';
 
 type ErrorGroup = {
@@ -26,23 +27,29 @@ type ErrorGroup = {
 const most = 100;
 
 export function LogErrors({ onOpen }: { onOpen: (id: string) => void }) {
-  const range = readRange(useSearchParams());
-  const search = new URLSearchParams({
-    limit: String(most),
-    ...(range && rangeTimes(range, new Date(`${range.end}T23:59:59.999`))),
-  });
+  const params = useSearchParams();
+  const { range, shared, source, byKey, chosen } = readLogQuery(params);
+  const search = new URLSearchParams({ limit: String(most), ...shared });
   const query = useApi<{ data: ErrorGroup[]; has_more: boolean }>(
     `platform/logs/errors?${search}`,
     30000,
     true,
   );
   const rows = query.data?.data ?? [];
+  const kept = {
+    source,
+    ...Object.fromEntries(
+      ['api_key_id', 'from', 'to'].map((name) => [name, params.get(name) ?? '']),
+    ),
+  };
   return (
     <TableCard<ErrorGroup>
       title="Errors"
       note={`Failed requests by route and error, ${range ? 'in the days you chose' : 'in the last 7 days'}.`}
       action={
         <span className={styles.toolbar}>
+          <SourceSelect source={source} disabled={byKey} />
+          <LogFilters chosen={chosen} only={['api_key_id', 'path']} />
           <span className={styles.days}>
             <DateRangePicker
               size="sm"
@@ -51,15 +58,11 @@ export function LogErrors({ onOpen }: { onOpen: (id: string) => void }) {
               placeholder="Last 7 days"
               value={range}
               max={localToday()}
-              onValueChange={({ start, end }) => writeAddress('', { from: start, to: end })}
+              onValueChange={({ start, end }) => changeLogs({ from: start, to: end })}
             />
           </span>
           {range && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => writeAddress('', { from: '', to: '' })}
-            >
+            <Button size="sm" variant="ghost" onClick={() => changeLogs({ from: '', to: '' })}>
               Last 7 days
             </Button>
           )}
@@ -76,7 +79,10 @@ export function LogErrors({ onOpen }: { onOpen: (id: string) => void }) {
       lines={2}
       empty={{
         title: 'No failed requests',
-        text: 'Every request in this time was answered without an error.',
+        text:
+          source === 'key'
+            ? 'Every request of your code in this time was answered without an error.'
+            : 'Every request in this time was answered without an error.',
       }}
       columns={[
         {
@@ -115,7 +121,22 @@ export function LogErrors({ onOpen }: { onOpen: (id: string) => void }) {
           header: 'Times',
           kind: 'number',
           width: 88,
-          cell: ({ count }) => <TableNumber value={count} />,
+          cell: ({ method, endpoint, response_status, count }) => (
+            <TextLink
+              variant="quiet"
+              aria-label={`Show the ${count} requests`}
+              href={hrefOf('log', {
+                filter: {
+                  ...kept,
+                  path: endpoint,
+                  method,
+                  status: String(response_status),
+                },
+              })}
+            >
+              <TableNumber value={count} />
+            </TextLink>
+          ),
         },
         {
           id: 'first',

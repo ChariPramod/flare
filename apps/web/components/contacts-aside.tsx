@@ -136,7 +136,13 @@ export function ContactsAside({
                 <Lines>
                   {shares.map(({ status, tone }) => (
                     <Line key={status} tone={tone} value={counts[status]}>
-                      {statusLabels[status]}
+                      {counts[status] ? (
+                        <TextLink href={`/audience/contacts?status=${status}`} variant="quiet">
+                          {statusLabels[status]}
+                        </TextLink>
+                      ) : (
+                        statusLabels[status]
+                      )}
                     </Line>
                   ))}
                 </Lines>

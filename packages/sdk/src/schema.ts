@@ -123,6 +123,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connections/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * connections (read)
+         * @description What an object is tied to. An item with an `id` is one object; an item with a `count` stands for many, and its `filter` is the query that lists them. Counts stop at 1000 with `more: true`. The `id` may also be the email of a contact, the alias of a template, or the identifier of a workflow, subscriber, topic, layout or integration.
+         */
+        get: operations["ConnectionsController_read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contact-lists": {
         parameters: {
             query?: never;
@@ -735,6 +755,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show an invitation
+         * @description Who invites and for which role, before it is accepted. 404 when the link was used or expired.
+         */
+        post: operations["AuthController_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -1231,6 +1271,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dead-letters/causes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * causes (read)
+         * @description Failures grouped by kind and cause, the most frequent first.
+         */
+        get: operations["DeadLettersController_causes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dead-letters/redrive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * redriveMany (write)
+         * @description Send `kind` and `cause` to restart up to 500 failures of one cause, or `items` to choose them.
+         */
+        post: operations["DeadLettersController_redriveMany"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dead-letters/{kind}/{id}/redrive": {
         parameters: {
             query?: never;
@@ -1269,6 +1349,66 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/environments/comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare environments
+         * @description What each environment has, matched by name: up to 200 names of a kind.
+         */
+        get: operations["IdentityController_compareEnvironments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/environments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename an environment
+         * @description Owners and admins only. Production cannot be renamed, because its name switches on the checks for real sending.
+         */
+        patch: operations["IdentityController_renameEnvironment"];
+        trace?: never;
+    };
+    "/v1/organization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename the organization
+         * @description Owners and admins only.
+         */
+        patch: operations["IdentityController_renameOrganization"];
         trace?: never;
     };
     "/v1/api-keys": {
@@ -3097,6 +3237,8 @@ export interface operations {
                 status?: "subscribed" | "unsubscribed" | "blocked";
                 page?: number;
                 limit?: number;
+                topic_id?: string;
+                broadcast_id?: string;
             };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
@@ -4033,6 +4175,162 @@ export interface operations {
                         };
                     } & {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Request failed */
+            400: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            401: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            403: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            404: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            409: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            413: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            422: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            502: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ConnectionsController_read: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
+                "x-environment-id"?: string;
+                /** @description Required for user sessions; optional tenant assertion for API keys. */
+                "x-org-id"?: string;
+            };
+            path: {
+                kind: "email" | "contact" | "domain" | "api-key" | "webhook" | "template" | "broadcast" | "automation" | "workflow" | "subscriber" | "topic" | "layout" | "integration" | "image" | "inbox" | "inbound" | "suppression" | "segment" | "list" | "audience-topic" | "log";
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "x-request-id"?: string;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until bucket refills */
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        object: {
+                            /** @enum {string} */
+                            kind: "email" | "contact" | "domain" | "api-key" | "webhook" | "template" | "broadcast" | "automation" | "workflow" | "subscriber" | "topic" | "layout" | "integration" | "image" | "inbox" | "inbound" | "suppression" | "segment" | "list" | "audience-topic" | "log";
+                            id: string;
+                            name: string | null;
+                            status: string | null;
+                        };
+                        data: {
+                            /** @enum {string} */
+                            kind: "email" | "contact" | "domain" | "api-key" | "webhook" | "template" | "broadcast" | "automation" | "workflow" | "subscriber" | "topic" | "layout" | "integration" | "image" | "inbox" | "inbound" | "suppression" | "segment" | "list" | "audience-topic" | "log" | "webhook-delivery" | "automation-run" | "workflow-run" | "inbox-thread" | "dmarc-report" | "translation" | "receiving-rule" | "dead-letter" | "person";
+                            id: string | null;
+                            parent_id: string | null;
+                            name: string | null;
+                            status: string | null;
+                            /** Format: date-time */
+                            at: string | null;
+                            count: number | null;
+                            more: boolean;
+                            filter: {
+                                [key: string]: string;
+                            };
+                        }[];
                     };
                 };
             };
@@ -10152,6 +10450,144 @@ export interface operations {
             };
         };
     };
+    AuthController_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "x-request-id"?: string;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until bucket refills */
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        organization: string;
+                        email: string;
+                        role: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                        has_account: boolean;
+                    };
+                };
+            };
+            /** @description Request failed */
+            400: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            401: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            403: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            404: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            409: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            413: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            422: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            502: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     AuthController_logout: {
         parameters: {
             query?: never;
@@ -11631,7 +12067,11 @@ export interface operations {
     };
     AutomationController_list: {
         parameters: {
-            query?: never;
+            query?: {
+                template_id?: string;
+                list_id?: string;
+                topic_id?: string;
+            };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
                 "x-environment-id"?: string;
@@ -12403,6 +12843,8 @@ export interface operations {
         parameters: {
             query?: {
                 automation_id?: string;
+                contact_id?: string;
+                status?: string;
             };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
@@ -14012,6 +14454,9 @@ export interface operations {
     DeadLettersController_list: {
         parameters: {
             query?: {
+                kind?: "workflow" | "email" | "webhook" | "inbound" | "forward" | "automation" | "publication";
+                cause?: string;
+                id?: string;
                 limit?: number;
                 page?: number;
             };
@@ -14047,6 +14492,10 @@ export interface operations {
                             attempts: number;
                             created_at: string;
                             redrivable: boolean;
+                            name: string | null;
+                            parent_id: string | null;
+                            /** @description The same for failures with the same error once ids, addresses and numbers are taken out */
+                            cause: string;
                         } & {
                             [key: string]: unknown;
                         })[];
@@ -14054,6 +14503,298 @@ export interface operations {
                         limit?: number;
                     } & {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Request failed */
+            400: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            401: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            403: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            404: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            409: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            413: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            422: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            502: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    DeadLettersController_causes: {
+        parameters: {
+            query?: {
+                kind?: "workflow" | "email" | "webhook" | "inbound" | "forward" | "automation" | "publication";
+            };
+            header?: {
+                /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
+                "x-environment-id"?: string;
+                /** @description Required for user sessions; optional tenant assertion for API keys. */
+                "x-org-id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "x-request-id"?: string;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until bucket refills */
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            kind: "workflow" | "email" | "webhook" | "inbound" | "forward" | "automation" | "publication";
+                            cause: string;
+                            error: string | null;
+                            count: number;
+                            redrivable: number;
+                            /** Format: date-time */
+                            first_at: string;
+                            /** Format: date-time */
+                            last_at: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Request failed */
+            400: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            401: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            403: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            404: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            409: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            413: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            422: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            502: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    DeadLettersController_redriveMany: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
+                "x-environment-id"?: string;
+                /** @description Required for user sessions; optional tenant assertion for API keys. */
+                "x-org-id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    kind?: "workflow" | "email" | "webhook" | "inbound" | "forward" | "automation" | "publication";
+                    cause?: string;
+                    items?: {
+                        /** @enum {string} */
+                        kind: "workflow" | "email" | "webhook" | "inbound" | "forward" | "automation" | "publication";
+                        /** Format: uuid */
+                        id: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "x-request-id"?: string;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until bucket refills */
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        queued: number;
+                        skipped: number;
                     };
                 };
             };
@@ -14332,7 +15073,457 @@ export interface operations {
                         redirect_to?: string | null;
                         verified_domains?: number;
                         active_api_keys?: number;
+                        production: boolean;
+                        store_content?: boolean;
+                        content_retention_days?: number | null;
+                        default_from?: string | null;
+                        default_reply_to?: string | null;
+                        log_bodies?: boolean;
+                        log_retention_days?: number | null;
+                        counts?: {
+                            domains: number;
+                            verified_domains: number;
+                            api_keys: number;
+                            webhooks: number;
+                            templates: number;
+                            contacts: number;
+                            workflows: number;
+                        };
                     }[];
+                };
+            };
+            /** @description Request failed */
+            400: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            401: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            403: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            404: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            409: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            413: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            422: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            502: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    IdentityController_compareEnvironments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
+                "x-environment-id"?: string;
+                /** @description Required for user sessions; optional tenant assertion for API keys. */
+                "x-org-id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "x-request-id"?: string;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until bucket refills */
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        environments: {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            production: boolean;
+                        }[];
+                        data: {
+                            /** @enum {string} */
+                            kind: "domain" | "api-key" | "webhook" | "template" | "workflow" | "layout" | "topic";
+                            name: string;
+                            /** @description By environment id */
+                            in: {
+                                [key: string]: {
+                                    id: string;
+                                    status: string | null;
+                                };
+                            };
+                        }[];
+                        /** @description Kinds with more names than shown */
+                        truncated: string[];
+                    };
+                };
+            };
+            /** @description Request failed */
+            400: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            401: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            403: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            404: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            409: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            413: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            422: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            502: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    IdentityController_renameEnvironment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
+                "x-environment-id"?: string;
+                /** @description Required for user sessions; optional tenant assertion for API keys. */
+                "x-org-id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "x-request-id"?: string;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until bucket refills */
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        name: string;
+                        production: boolean;
+                    };
+                };
+            };
+            /** @description Request failed */
+            400: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            401: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            403: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            404: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            409: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            413: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            422: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request failed */
+            502: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    IdentityController_renameOrganization: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
+                "x-environment-id"?: string;
+                /** @description Required for user sessions; optional tenant assertion for API keys. */
+                "x-org-id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "x-request-id"?: string;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until bucket refills */
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        name: string;
+                    };
                 };
             };
             /** @description Request failed */
@@ -14874,7 +16065,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** Format: uuid */
+                        id: string;
+                        name: string;
+                        email: string;
+                        role: string;
+                        /** Format: date-time */
+                        created_at: string;
+                        /** Format: date-time */
+                        last_seen_at: string | null;
                     }[];
                 };
             };
@@ -15010,6 +16209,9 @@ export interface operations {
                         email: string;
                         role: string;
                         expires_at: string;
+                        /** Format: date-time */
+                        created_at: string;
+                        invited_by: string | null;
                     } & {
                         [key: string]: unknown;
                     })[];
@@ -15956,6 +17158,9 @@ export interface operations {
             query?: {
                 page?: number;
                 limit?: number;
+                domain_id?: string;
+                inbox_id?: string;
+                q?: string;
             };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
@@ -17396,7 +18601,13 @@ export interface operations {
                      *             "token",
                      *             "from"
                      *           ],
-                     *           "created_at": "2026-12-22T08:40:07.753395Z"
+                     *           "created_at": "2026-12-22T08:40:07.753395Z",
+                     *           "last_used_at": "2026-12-22T08:52:11.204518Z",
+                     *           "last_error": null,
+                     *           "last_run_id": "0b6a1c1e-6f0d-4f0b-8a52-0d3c5f0f7b11",
+                     *           "last_workflow_id": "order-shipped",
+                     *           "sent_30d": 412,
+                     *           "failed_30d": 3
                      *         }
                      *       ]
                      *     }
@@ -17420,6 +18631,14 @@ export interface operations {
                             credentials: string[] | null;
                             /** Format: date-time */
                             created_at: string;
+                            /** Format: date-time */
+                            last_used_at: string | null;
+                            last_error: string | null;
+                            /** Format: uuid */
+                            last_run_id: string | null;
+                            last_workflow_id: string | null;
+                            sent_30d: number;
+                            failed_30d: number;
                         }[];
                     };
                 };
@@ -19155,7 +20374,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    from: string;
+                    from?: string;
                     /** @enum {string} */
                     traffic_class?: "transactional" | "marketing";
                     to: string | string[];
@@ -19330,7 +20549,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    from: string;
+                    from?: string;
                     /** @enum {string} */
                     traffic_class?: "transactional" | "marketing";
                     to: string | string[];
@@ -19366,7 +20585,7 @@ export interface operations {
                     scheduled_at?: string;
                 }[] | {
                     emails: {
-                        from: string;
+                        from?: string;
                         /** @enum {string} */
                         traffic_class?: "transactional" | "marketing";
                         to: string | string[];
@@ -22263,6 +23482,11 @@ export interface operations {
                 limit?: number;
                 endpoint_id?: string;
                 status?: "pending" | "delivering" | "delivered" | "failed";
+                type?: string;
+                event_id?: string;
+                email_id?: string;
+                from?: string;
+                to?: string;
             };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
@@ -22810,6 +24034,9 @@ export interface operations {
                 method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
                 from?: string;
                 to?: string;
+                api_key_id?: string;
+                path?: string;
+                source?: "key" | "dashboard";
             };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
@@ -22948,7 +24175,11 @@ export interface operations {
     };
     OperationsController_logTotals: {
         parameters: {
-            query?: never;
+            query?: {
+                api_key_id?: string;
+                path?: string;
+                source?: "key" | "dashboard";
+            };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
                 "x-environment-id"?: string;
@@ -23098,6 +24329,9 @@ export interface operations {
                 method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
                 from?: string;
                 to?: string;
+                api_key_id?: string;
+                path?: string;
+                source?: "key" | "dashboard";
             };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
@@ -28308,6 +29542,7 @@ export interface operations {
                 workflow?: string;
                 status?: "queued" | "dispatching" | "accepted" | "failed" | "ambiguous" | "canceled";
                 transactionId?: string;
+                subscriber?: string;
             };
             header?: {
                 /** @description Required for user sessions. API keys are bound to one environment; supplying this header verifies that selection. */
@@ -28881,6 +30116,10 @@ export interface operations {
                         } & {
                             [key: string]: unknown;
                         };
+                        /** @description The topic keys the trigger was for */
+                        topics: string[];
+                        /** Format: uuid */
+                        log_id: string | null;
                     } & {
                         [key: string]: unknown;
                     };

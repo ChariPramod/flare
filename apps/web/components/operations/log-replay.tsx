@@ -36,39 +36,7 @@ type Replayed = {
 const reasonOf = (response: unknown) =>
   String((response as { message?: unknown } | null)?.message ?? 'Read the answer below.');
 
-const useCurl = (id: string) => useApi<Curl>(`platform/logs/${encodeURIComponent(id)}/curl`);
-
-export function CurlPart({ id }: { id: string }) {
-  const query = useCurl(id);
-  return (
-    <section className={styles.part}>
-      <h3>Run it yourself</h3>
-      <ReadError query={query} />
-      {!query.error && (
-        <SkeletonSwap loading={query.isPending} skeleton={<SkeletonText lines={4} />}>
-          {query.data && (
-            <div className={styles.part}>
-              {query.data.warning && <Banner tone="amber">{withCode(query.data.warning)}</Banner>}
-              <CodeBlock language="cURL" code={query.data.curl} />
-              {query.data.missing.length > 0 && (
-                <p>
-                  Flare does not store content or secrets. Fill in{' '}
-                  {query.data.missing.map((name, index) => (
-                    <span key={name}>
-                      {index > 0 && ', '}
-                      <code>{name}</code>
-                    </span>
-                  ))}{' '}
-                  before you run it.
-                </p>
-              )}
-            </div>
-          )}
-        </SkeletonSwap>
-      )}
-    </section>
-  );
-}
+export const useCurl = (id: string) => useApi<Curl>(`platform/logs/${encodeURIComponent(id)}/curl`);
 
 function Refusal({
   error,

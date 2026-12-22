@@ -3,15 +3,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
 import { useState } from 'react';
 import { api, useApi, type Session } from '../../lib/api';
+import { CodeSamples } from '../code-samples';
 import { Banner } from '../ds/banner';
 import { Button } from '../ds/button';
 import { Checkbox, CheckboxGroup } from '../ds/checkbox';
-import { CodeBlock } from '../ds/code-block';
 import { ConfirmDialog } from '../ds/dialog';
 import { Drawer, DrawerBody, DrawerContent, DrawerFooter, DrawerHeader } from '../ds/drawer';
 import { Select, SelectItem } from '../ds/select';
 import { Switch } from '../ds/switch';
-import { Tab, TabPanel, Tabs, TabsList } from '../ds/tabs';
 import { Field } from '../ds/text-field';
 import { Textarea } from '../ds/textarea';
 import { toast } from '../ds/toast';
@@ -283,29 +282,16 @@ function Connect({
   });
   return (
     <section aria-label="Connect your program" className={styles.connect}>
-      <Tabs variant="pill" defaultValue="Node" className={styles.connect}>
-        <div className={styles.connectHead}>
-          <h3>Connect your program</h3>
-          <TabsList label="Language">
-            {samples.map(({ name }) => (
-              <Tab key={name} value={name}>
-                {name}
-              </Tab>
-            ))}
-          </TabsList>
-        </div>
-        <p>
-          <code>claim</code> gives it the oldest {includeRead ? 'unanswered' : 'unread'} mail with
-          these settings and reserves it for ten minutes. <code>drafts</code> hands in the answer.
-          Here <code>labels</code> also adds {label ? `“${label.name}”` : 'one of your labels'},
-          which needs “Add labels”.
-        </p>
-        {samples.map(({ name, code }) => (
-          <TabPanel key={name} value={name}>
-            <CodeBlock code={code} language={name} />
-          </TabPanel>
-        ))}
-      </Tabs>
+      <div className={styles.connectHead}>
+        <h3>Connect your program</h3>
+      </div>
+      <p>
+        <code>claim</code> gives it the oldest {includeRead ? 'unanswered' : 'unread'} mail with
+        these settings and reserves it for ten minutes. <code>drafts</code> hands in the answer.
+        Here <code>labels</code> also adds {label ? `“${label.name}”` : 'one of your labels'}, which
+        needs “Add labels”.
+      </p>
+      <CodeSamples samples={samples} />
     </section>
   );
 }

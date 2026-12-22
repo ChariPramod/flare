@@ -3,7 +3,7 @@
 import { CommandDialog } from './ds/command';
 import { pageId, type NavigationGroup } from './navigation';
 
-const details: Record<string, { description: string; keywords: string }> = {
+export const pageDetails: Record<string, { description: string; keywords: string }> = {
   home: {
     description: 'Your campaigns, contacts and next steps',
     keywords: 'start checklist getting started campaign dashboard',
@@ -148,8 +148,8 @@ export function CommandPalette({
         items: items.map(([page, title, Icon]) => ({
           id: page,
           title,
-          hint: details[page]?.description,
-          keywords: `${details[page]?.description ?? ''} ${details[page]?.keywords ?? ''}`,
+          hint: pageDetails[page]?.description,
+          keywords: `${pageDetails[page]?.description ?? ''} ${pageDetails[page]?.keywords ?? ''}`,
           icon: <Icon size={16} strokeWidth={1.6} />,
           note: page === pageId(section) ? 'Current' : undefined,
         })),

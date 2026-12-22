@@ -1,23 +1,9 @@
 'use client';
 
-import {
-  Ban,
-  CircleDot,
-  Copy,
-  Download,
-  Ellipsis,
-  ListMinus,
-  ListPlus,
-  Plus,
-  Send,
-  Tags,
-  Trash2,
-  Upload,
-  UserRound,
-} from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { Ban, Code, Download, ListMinus, ListPlus, Plus, Send, Trash2, Upload } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { date, useApi } from '../lib/api';
+import { useApi } from '../lib/api';
 import type { ContactSummary } from '../lib/campaign-home';
 import {
   contactAddress,
@@ -27,22 +13,22 @@ import {
   filterQuery,
   firstPlace,
   matching,
+  noContactFilters,
   readFilters,
   readPlace,
   readSort,
-  sourceLabel,
-  sourceText,
   statusLabels,
   type ContactFilters,
   type ContactLine,
   type ContactPlace,
   type ContactSort,
-  type ContactStatus,
 } from '../lib/contacts';
+import { connectedFilter } from '../lib/connections';
+import { addContactCall } from '../lib/contact-request';
 import { downloadFrom } from '../lib/download';
+import { ApiRequestDialog } from './api-request';
 import {
   AudienceHeader,
-  day,
   messageOf,
   people,
   RetryBanner,
@@ -50,20 +36,21 @@ import {
 } from './audience-parts';
 import { AddContact } from './contact-add';
 import { useContactBulk, type BulkAsk } from './contact-bulk';
+import { ConnectedFilters } from './connected-filters';
 import { ContactImport, type ContactList } from './contact-import';
 import { ImportNotice } from './contact-import-run';
+import { ContactRowMenu } from './contact-row-menu';
 import { ContactsAside } from './contacts-aside';
+import { ContactBadge, optionalColumns } from './contacts-cells';
+import { ContactFilterChips, SegmentRow } from './contacts-filters';
 import styles from './contacts.module.css';
-import { showCustomValue, type CustomFieldRow } from './custom-fields';
+import type { CustomFieldRow } from './custom-fields';
 import { Avatar } from './ds/avatar';
-import { StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
 import { BulkAction } from './ds/bulk-bar';
-import { Button, IconButton } from './ds/button';
+import { Button } from './ds/button';
 import {
   DataTable,
-  RowActions,
-  TableNumber,
   TableTitle,
   type TableColumn,
   type TableDensity,
@@ -71,21 +58,9 @@ import {
 } from './ds/data-table';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
-import { Filters, type Filter, type FilterField } from './ds/filters';
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuLabel,
-  MenuSeparator,
-  MenuSub,
-  MenuSubContent,
-  MenuSubTrigger,
-  MenuTrigger,
-} from './ds/menu';
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from './ds/menu';
 import { PageColumns } from './ds/page-layout';
 import { Pagination } from './ds/pagination';
-import { Segment, Segmented } from './ds/segmented';
 import { Skeleton } from './ds/skeleton';
 import { noSelection, selectedCount } from './ds/table-logic';
 import { TableSearch, TableToolbar, ViewMenu } from './ds/table-toolbar';
@@ -93,193 +68,11 @@ import { toast } from './ds/toast';
 import { SegmentBuilder } from './segment-builder';
 import { useColumns } from './table-columns';
 
+type Named = { id: string; name: string };
 const pageSize = 25;
-const shownSegments = 4;
-const everyone = 'everyone';
-const pillTones = { subscribed: 'sage', unsubscribed: 'neutral', blocked: 'red' } as const;
-
-export function ContactBadge({ status, className }: { status: ContactStatus; className?: string }) {
-  return (
-    <StatusPill tone={pillTones[status]} className={className}>
-      {statusLabels[status]}
-    </StatusPill>
-  );
-}
-
-function ListsCell({ segments }: { segments: ContactLine['segments'] }) {
-  if (!segments.length)
-    return (
-      <span className={styles.none}>
-        <span aria-hidden="true">–</span>
-        <span className="visually-hidden">No list</span>
-      </span>
-    );
-  const names = segments.map(({ name }) => name).join(', ');
-  return (
-    <span className={styles.lists} title={names}>
-      <span aria-hidden="true">{segments[0]!.name}</span>
-      {segments.length > 1 && <b aria-hidden="true">+{segments.length - 1}</b>}
-      <span className="visually-hidden">{names}</span>
-    </span>
-  );
-}
-
-function DayCell({ value, none }: { value: string | null; none: string }) {
-  if (!value)
-    return (
-      <span className={styles.none}>
-        <span aria-hidden="true">–</span>
-        <span className="visually-hidden">{none}</span>
-      </span>
-    );
-  return (
-    <time dateTime={value} title={date(value)} className={styles.day}>
-      {day(value)}
-    </time>
-  );
-}
-
-function SegmentPill({ id, name }: { id: string; name: string }) {
-  const { data } = useApi<{ total: number }>(`contacts?limit=1&page=1&segment_id=${id}`);
-  return (
-    <Segment value={id} count={data?.total} className={styles.pill}>
-      {name}
-    </Segment>
-  );
-}
-
-function SegmentRow({
-  total,
-  segments,
-  chosen,
-  writable,
-  onChoose,
-  onCreate,
-}: {
-  total?: number;
-  segments: { id: string; name: string }[];
-  chosen: string;
-  writable: boolean;
-  onChoose: (id: string) => void;
-  onCreate: () => void;
-}) {
-  const first = segments.slice(0, shownSegments);
-  const extra = segments.find(({ id }) => id === chosen && !first.some((item) => item.id === id));
-  const pills = extra ? [...first, extra] : first;
-  const hidden = segments.filter(({ id }) => !pills.some((item) => item.id === id));
-  return (
-    <div className={styles.segments}>
-      {pills.length > 0 && (
-        <div className={styles.pills}>
-          <Segmented
-            label="Segments"
-            value={chosen || everyone}
-            onValueChange={(id) => onChoose(id === everyone ? '' : id)}
-            className={styles.track}
-          >
-            <Segment value={everyone} count={total} className={styles.pill}>
-              Everyone
-            </Segment>
-            {pills.map((segment) => (
-              <SegmentPill key={segment.id} {...segment} />
-            ))}
-          </Segmented>
-        </div>
-      )}
-      {hidden.length > 0 && (
-        <Menu>
-          <MenuTrigger asChild>
-            <Button variant="ghost" size="sm">
-              {hidden.length} more
-            </Button>
-          </MenuTrigger>
-          <MenuContent className={styles.longMenu}>
-            {hidden.map(({ id, name }) => (
-              <MenuItem key={id} onSelect={() => onChoose(id)}>
-                {name}
-              </MenuItem>
-            ))}
-          </MenuContent>
-        </Menu>
-      )}
-      {writable && (
-        <Button variant="ghost" size="sm" leading={<Plus aria-hidden="true" />} onClick={onCreate}>
-          New segment
-        </Button>
-      )}
-    </div>
-  );
-}
-
-type Chosen = { status: string; list_id: string };
-const chipOf = (field: string, value: string): Filter => ({
-  id: `${field}-1`,
-  field,
-  operator: 'is',
-  values: value ? [value] : [],
-});
-const chipsFrom = ({ status, list_id }: Chosen) => [
-  ...(status ? [chipOf('status', status)] : []),
-  ...(list_id ? [chipOf('list', list_id)] : []),
-];
-const chosenFrom = (chips: Filter[]): Chosen => ({
-  status: chips.find(({ field }) => field === 'status')?.values[0] ?? '',
-  list_id: chips.find(({ field }) => field === 'list')?.values[0] ?? '',
-});
-
-function ContactFilterChips({
-  status,
-  list_id,
-  lists,
-  onChange,
-}: Chosen & { lists: ContactList[]; onChange: (next: Chosen) => void }) {
-  const [chips, setChips] = useState(() => chipsFrom({ status, list_id }));
-  const [turn, setTurn] = useState(0);
-  const current = useRef(chips);
-  useEffect(() => {
-    const mine = chosenFrom(current.current);
-    if (mine.status === status && mine.list_id === list_id) return;
-    current.current = chipsFrom({ status, list_id });
-    setChips(current.current);
-    setTurn((now) => now + 1);
-  }, [status, list_id]);
-  const only = [{ value: 'is', label: 'is' }];
-  const fields: FilterField[] = [
-    {
-      id: 'status',
-      label: 'Status',
-      icon: <CircleDot size={14} aria-hidden="true" />,
-      operators: only,
-      options: Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
-    },
-    {
-      id: 'list',
-      label: 'List',
-      icon: <Tags size={14} aria-hidden="true" />,
-      operators: only,
-      options: lists.map(({ id, name }) => ({ value: id, label: name })),
-    },
-  ];
-  return (
-    <Filters
-      key={turn}
-      fields={fields}
-      value={chips}
-      onValueChange={(next) => {
-        const kept = next
-          .filter((chip, index) => !next.slice(index + 1).some(({ field }) => field === chip.field))
-          .map((chip) => ({ ...chip, values: chip.values.slice(-1) }));
-        current.current = kept;
-        setChips(kept);
-        onChange(chosenFrom(kept));
-      }}
-    />
-  );
-}
 
 export function Contacts({ writable }: { writable: boolean }) {
   const params = useSearchParams();
-  const router = useRouter();
   const filters = readFilters(params.toString());
   const filtered = filterQuery(filters);
   const sort = readSort(params.toString());
@@ -294,6 +87,7 @@ export function Contacts({ writable }: { writable: boolean }) {
   const [exporting, setExporting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [coding, setCoding] = useState<'' | 'add' | 'read'>('');
   const [segmenting, setSegmenting] = useState(false);
   const [notice, setNotice] = useState('');
   const bulk = useContactBulk(() => setSelection(noSelection));
@@ -305,12 +99,22 @@ export function Contacts({ writable }: { writable: boolean }) {
     true,
   );
   const summary = useApi<ContactSummary>('contacts/summary');
-  const segments = useApi<{ id: string; name: string }[]>('audience-segments');
+  const segments = useApi<Named[]>('audience-segments');
   const lists = useApi<ContactList[]>('contact-lists');
   const custom = useApi<CustomFieldRow[]>('contact-properties');
   const rows = query.data?.data ?? [];
   const total = query.data?.total ?? 0;
-  const list = lists.data?.find((item) => item.id === filters.list_id);
+  const topics = useApi<Named[]>('audience-topics');
+  const named = <Row extends Named>(rows: Row[] | undefined, id: string) =>
+    rows?.find((row) => row.id === id);
+  const list = named(lists.data, filters.list_id);
+  const group = (
+    [
+      ['list', 'list_id', list],
+      ['segment', 'segment_id', named(segments.data, filters.segment_id)],
+      ['topic', 'topic_id', named(topics.data, filters.topic_id)],
+    ] as const
+  ).find(([, , found]) => found);
   const nobody =
     !filtered && page === 1 && query.isSuccess && !query.isPlaceholderData && !rows.length;
 
@@ -332,7 +136,7 @@ export function Contacts({ writable }: { writable: boolean }) {
   };
   const showEveryone = () => {
     setSearch('');
-    change({ q: '', status: '', list_id: '', segment_id: '' });
+    change(noContactFilters);
     document.querySelector<HTMLElement>('[data-slot="table-search"] input')?.focus();
   };
 
@@ -386,79 +190,7 @@ export function Contacts({ writable }: { writable: boolean }) {
       <MenuItem disabled>No lists yet</MenuItem>
     );
 
-  const fields = custom.data ?? [];
-  const optional: (TableColumn<ContactLine> & { usual: boolean })[] = [
-    {
-      id: 'opens',
-      header: 'Opens',
-      kind: 'number',
-      width: 92,
-      usual: true,
-      sortable: true,
-      cell: ({ opens }) => <TableNumber value={opens} />,
-    },
-    {
-      id: 'clicks',
-      header: 'Clicks',
-      kind: 'number',
-      width: 92,
-      usual: true,
-      sortable: true,
-      cell: ({ clicks }) => <TableNumber value={clicks} />,
-    },
-    {
-      id: 'last_activity_at',
-      header: 'Last active',
-      width: 124,
-      usual: true,
-      sortable: true,
-      firstSort: 'descending',
-      cell: ({ last_activity_at }) => (
-        <DayCell value={last_activity_at} none="No open or click yet" />
-      ),
-    },
-    {
-      id: 'segments',
-      header: 'Lists',
-      width: 128,
-      usual: false,
-      sortable: true,
-      firstSort: 'descending',
-      cell: ListsCell,
-    },
-    {
-      id: 'consent_source',
-      header: 'Joined through',
-      width: 136,
-      usual: false,
-      sortable: true,
-      cell: ({ consent_source }) => (
-        <span
-          title={sourceText(consent_source)}
-          className={consent_source ? undefined : styles.none}
-        >
-          {sourceLabel(consent_source)}
-        </span>
-      ),
-    },
-    ...fields.map(({ name, type }) => ({
-      id: `properties.${name}`,
-      header: name.charAt(0).toUpperCase() + name.slice(1),
-      width: 96,
-      usual: false,
-      kind: type === 'number' ? ('number' as const) : ('text' as const),
-      cell: ({ properties }: ContactLine) => showCustomValue(properties[name]?.value),
-    })),
-    {
-      id: 'created_at',
-      header: 'Added',
-      width: 88,
-      usual: false,
-      sortable: true,
-      firstSort: 'descending',
-      cell: ({ created_at }) => <DayCell value={created_at} none="Unknown" />,
-    },
-  ];
+  const optional = optionalColumns(custom.data ?? []);
   const tableColumns: TableColumn<ContactLine>[] = [
     {
       id: 'email',
@@ -489,73 +221,15 @@ export function Contacts({ writable }: { writable: boolean }) {
       header: 'Actions',
       kind: 'actions',
       width: 48,
-      cell: (contact) => {
-        const one = { ids: [contact.id], who: contactName(contact) || contact.email };
-        return (
-          <RowActions>
-            <Menu>
-              <MenuTrigger asChild>
-                <IconButton label={`Actions for ${contact.email}`} size="sm">
-                  <Ellipsis aria-hidden="true" />
-                </IconButton>
-              </MenuTrigger>
-              <MenuContent align="end">
-                <MenuItem
-                  icon={<UserRound size={16} />}
-                  onSelect={() => router.push(`/audience/contacts/${contact.id}`)}
-                >
-                  Open
-                </MenuItem>
-                <MenuItem
-                  icon={<Copy size={16} />}
-                  onSelect={() =>
-                    void navigator.clipboard.writeText(contact.email).then(
-                      () => toast.success('Email address copied'),
-                      () => toast.error('Your browser did not allow the copy'),
-                    )
-                  }
-                >
-                  Copy email address
-                </MenuItem>
-                {writable && (
-                  <>
-                    <MenuSub>
-                      <MenuSubTrigger icon={<ListPlus size={16} />}>Add to list</MenuSubTrigger>
-                      <MenuSubContent className={styles.longMenu}>{listItems(one)}</MenuSubContent>
-                    </MenuSub>
-                    {list && (
-                      <MenuItem
-                        icon={<ListMinus size={16} />}
-                        onSelect={() =>
-                          void bulk.start({ ...one, kind: 'remove_from_segment', list })
-                        }
-                      >
-                        Remove from this list
-                      </MenuItem>
-                    )}
-                    <MenuSeparator />
-                    {!contact.unsubscribed && (
-                      <MenuItem
-                        icon={<Ban size={16} />}
-                        onSelect={() => void bulk.start({ ...one, kind: 'unsubscribe' })}
-                      >
-                        Unsubscribe
-                      </MenuItem>
-                    )}
-                    <MenuItem
-                      tone="danger"
-                      icon={<Trash2 size={16} />}
-                      onSelect={() => void bulk.start({ ...one, kind: 'delete' })}
-                    >
-                      Delete
-                    </MenuItem>
-                  </>
-                )}
-              </MenuContent>
-            </Menu>
-          </RowActions>
-        );
-      },
+      cell: (contact) => (
+        <ContactRowMenu
+          contact={contact}
+          writable={writable}
+          list={list}
+          listItems={listItems}
+          ask={(question) => void bulk.start(question)}
+        />
+      ),
     },
   ];
   const ids = [...selection.ids];
@@ -702,8 +376,14 @@ export function Contacts({ writable }: { writable: boolean }) {
           <ContactFilterChips
             status={filters.status}
             list_id={filters.list_id}
+            topic_id={filters.topic_id}
             lists={lists.data ?? []}
+            topics={topics.data ?? []}
             onChange={change}
+          />
+          <ConnectedFilters
+            filter={connectedFilter(params, ['broadcast_id'])}
+            onRemove={(key) => change({ [key]: '' })}
           />
         </TableToolbar>
       }
@@ -741,26 +421,36 @@ export function Contacts({ writable }: { writable: boolean }) {
             'The people you write to, and how you group them for campaigns.'
           )
         }
-        actions={
-          writable
+        actions={[
+          ...(writable && group
             ? [
-                ...(list
-                  ? [
-                      {
-                        label: 'Create campaign for list',
-                        icon: <Send size={16} />,
-                        href: `/broadcasts?create=1&list_id=${encodeURIComponent(list.id)}`,
-                      },
-                    ]
-                  : []),
+                {
+                  label: `Create campaign for ${group[0]}`,
+                  icon: <Send size={16} />,
+                  href: `/broadcasts?create=1&${group[1]}=${encodeURIComponent(group[2]!.id)}`,
+                },
+              ]
+            : []),
+          ...(writable
+            ? [
                 {
                   label: 'Add contact',
                   icon: <Plus size={16} />,
                   onSelect: () => setAdding(true),
                 },
+                {
+                  label: 'Add contacts from code',
+                  icon: <Code size={16} />,
+                  onSelect: () => setCoding('add'),
+                },
               ]
-            : []
-        }
+            : []),
+          {
+            label: 'Read these contacts from code',
+            icon: <Code size={16} />,
+            onSelect: () => setCoding('read'),
+          },
+        ]}
         primary={writable ? importAction : undefined}
       />
       {notice && (
@@ -816,7 +506,7 @@ export function Contacts({ writable }: { writable: boolean }) {
             asideLabel="Your audience"
             aside={<ContactsAside summary={summary} lists={lists} />}
           >
-            {table}
+            <div data-tour="audience-list">{table}</div>
           </PageColumns>
         </div>
       )}
@@ -840,7 +530,7 @@ export function Contacts({ writable }: { writable: boolean }) {
           close={() => setImporting(false)}
           complete={(listId) => {
             setSearch('');
-            change({ q: '', status: '', segment_id: '', list_id: listId ?? '' });
+            change({ ...noContactFilters, list_id: listId ?? '' });
             void reload();
           }}
         />
@@ -855,6 +545,26 @@ export function Contacts({ writable }: { writable: boolean }) {
           }}
         />
       )}
+      <ApiRequestDialog
+        open={Boolean(coding)}
+        onOpenChange={(open) => !open && setCoding('')}
+        {...(coding === 'read'
+          ? {
+              title: 'Read these contacts from code',
+              description:
+                'The same people as in the table, with your search and filters, 100 at a time.',
+              call: {
+                path: '/contacts',
+                query: { ...matching(filters), include: 'properties', limit: 100 },
+              },
+            }
+          : {
+              title: 'Add contacts from code',
+              description:
+                'Call this when someone signs up in your own app. An address that is already there keeps one contact.',
+              call: addContactCall(custom.data ?? [], filters),
+            })}
+      />
       {bulk.dialog}
     </>
   );

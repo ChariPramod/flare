@@ -2,16 +2,17 @@ use super::{
     definition::{Checked, is_identifier, is_name},
     refused,
 };
-use crate::audit;
+use crate::{audit, uses::Uses};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use chrono::{DateTime, Utc};
 use flare_core::{
     ApiError, App, Principal, Result,
     extract::parse_value,
-    v1::{Body, Id, bad_request},
+    v1::{Body, Id, Params, bad_request},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 pub fn router() -> Router<App> {
@@ -88,15 +89,20 @@ fn accept(principal: &Principal, body: Value) -> Result<Accepted> {
     })
 }
 
-async fn list(State(app): State<App>, principal: Principal) -> Result<Json<Vec<Listed>>> {
+async fn list(
+    State(app): State<App>,
+    principal: Principal,
+    Params(uses): Params<Uses>,
+) -> Result<Json<Vec<Listed>>> {
+    let mut query = QueryBuilder::new(
+        "select automations.*, (select count(*)::int from automation_runs r where r.org_id = automations.org_id
+            and r.environment_id = automations.environment_id and r.automation_id = automations.id) as runs
+         from automations where true",
+    );
+    uses.push(&mut query);
+    query.push(" order by automations.updated_at desc limit 100");
     let mut tx = app.tenant(principal.tenant).await?;
-    let rows = sqlx::query_as(
-        "select a.*, (select count(*)::int from automation_runs r where r.org_id = a.org_id
-            and r.environment_id = a.environment_id and r.automation_id = a.id) as runs
-         from automations a order by a.updated_at desc limit 100",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows = query.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(rows))
 }

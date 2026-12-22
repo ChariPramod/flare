@@ -13,6 +13,14 @@ import { SectionCard } from './ds/page-layout';
 import { SkeletonRow, SkeletonSwap } from './ds/skeleton';
 import { TextLink } from './ds/text-link';
 
+const runWords: Record<string, string> = {
+  queued: 'Still running, see where it is',
+  waiting: 'Still running, see where it is',
+  completed: 'Finished, see what it did',
+  skipped: 'Skipped, see why',
+  failed: 'Failed, see why',
+  canceled: 'Cancelled, see where it stopped',
+};
 type Page = { data: ContactEvent[]; has_more: boolean };
 
 export function ContactHistory({ id }: { id: string }) {
@@ -33,7 +41,7 @@ export function ContactHistory({ id }: { id: string }) {
   });
   const events = query.data && visibleEvents(query.data.pages.flatMap(({ data }) => data));
   return (
-    <SectionCard title="What happened">
+    <SectionCard title="What happened" data-tour="audience-history">
       {query.isError && (
         <RetryBanner
           error={query.error}
@@ -58,7 +66,7 @@ export function ContactHistory({ id }: { id: string }) {
             <>
               <EventTimeline aria-label="What happened to this contact">
                 {events.map((event) => {
-                  const { tone, before, subject, after, href, detail } = eventStory(event);
+                  const { tone, before, subject, after, href, detail, run } = eventStory(event);
                   return (
                     <TimelineEvent
                       key={event.id}
@@ -78,7 +86,7 @@ export function ContactHistory({ id }: { id: string }) {
                         </>
                       }
                       detail={
-                        (detail || event.broadcast?.name) && (
+                        (detail || run || event.broadcast?.name) && (
                           <span className={styles.event}>
                             {event.broadcast?.name && (
                               <span>
@@ -92,6 +100,11 @@ export function ContactHistory({ id }: { id: string }) {
                               </span>
                             )}
                             {detail}
+                            {run && (
+                              <TextLink variant="quiet" href={run.href}>
+                                {runWords[run.status] ?? 'See this run'}
+                              </TextLink>
+                            )}
                           </span>
                         )
                       }

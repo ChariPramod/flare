@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useDelayed } from '../delayed';
 import { useExplore, type Explored } from './explore';
 import { counts, type NumberStyle } from './format';
@@ -17,7 +17,7 @@ import {
   type Series,
   type TooltipRow,
 } from './parts';
-import { bands, clamp, labelStep, niceTicks, spread } from './scale';
+import { bands, clamp, labelStep, niceTicks, pieceAt, spread } from './scale';
 import styles from './chart.module.css';
 
 export type CartesianProps = FigureProps & {
@@ -28,6 +28,8 @@ export type CartesianProps = FigureProps & {
   numbers?: NumberStyle;
   height?: number;
   picker?: ReactNode;
+  onOpen?: (column: number, key: string | null) => void;
+  openHint?: string;
 };
 export type Plot = {
   inset: number;
@@ -70,6 +72,8 @@ export function Cartesian({
   value,
   aside,
   picker,
+  onOpen,
+  openHint = 'Click to open',
 }: CartesianProps & {
   kind: string;
   layout: 'band' | 'line';
@@ -145,7 +149,7 @@ export function Cartesian({
           <PlotArea
             key="plot"
             {...{ name, series, visible, hidden, labels, titles, numbers, height, layout }}
-            {...{ stacked, room, drawLength, marks, overlay, ticks }}
+            {...{ stacked, room, drawLength, marks, overlay, ticks, onOpen, openHint }}
           />
         ) : loading ? (
           <LoadingPlot shown={held} />
@@ -173,6 +177,8 @@ function PlotArea({
   marks,
   overlay,
   ticks,
+  onOpen,
+  openHint,
 }: Required<
   Pick<CartesianProps, 'name' | 'series' | 'labels' | 'titles' | 'numbers' | 'height'>
 > & {
@@ -185,6 +191,8 @@ function PlotArea({
   marks: (plot: Plot) => ReactNode;
   overlay?: (plot: Plot) => ReactNode;
   ticks: number[];
+  onOpen?: CartesianProps['onOpen'];
+  openHint: string;
 }) {
   const count = labels.length;
   const { ref: drawRef, draw } = useDraw<HTMLDivElement>(drawLength);
@@ -197,20 +205,30 @@ function PlotArea({
     layout === 'band'
       ? labels.map((_, index) => start + band * (index + 0.5))
       : spread(count, inner).map((x) => x + inset);
+  const top = ticks.at(-1)!;
+  const perUnit = (height - room) / top;
+  const columnAt = (x: number) =>
+    clamp(
+      layout === 'band' ? Math.floor((x - start) / band) : Math.round((x - inset) / spacing),
+      0,
+      count - 1,
+    );
+  const pointed = useRef<number | null>(null);
   const point = useExplore({
     columns: count,
     rows: visible.length,
-    locate: (x) => ({
-      column: clamp(
-        layout === 'band' ? Math.floor((x - start) / band) : Math.round((x - inset) / spacing),
-        0,
-        count - 1,
-      ),
-      row: null,
-    }),
+    locate: (x, y) => {
+      const column = columnAt(x);
+      pointed.current = stacked ? pieceAt(visible, column, (height - y) / perUnit) : null;
+      return { column, row: null };
+    },
+    onOpen:
+      onOpen &&
+      (({ column, row }) => {
+        const piece = row ?? (point.keys ? null : pointed.current);
+        onOpen(column, piece === null ? null : (visible[piece]?.key ?? null));
+      }),
   });
-  const top = ticks.at(-1)!;
-  const perUnit = (height - room) / top;
   const y = (value: number) => height - value * perUnit;
   const plot: Plot = {
     ...{ width, height, inset, band: spacing, centres, y, perUnit, draw, point, hidden, visible },
@@ -258,7 +276,7 @@ function PlotArea({
           </span>
         ))}
       </div>
-      <Stage label={name} spoken={spoken} point={point} {...point.handlers}>
+      <Stage label={name} spoken={spoken} point={point} opens={Boolean(onOpen)} {...point.handlers}>
         <div
           ref={widthRef}
           className={styles.marks}
@@ -311,6 +329,7 @@ function PlotArea({
           title={titles[column]!}
           rows={rows}
           valueChars={valueChars}
+          hint={onOpen && openHint}
         />
       </Stage>
     </div>

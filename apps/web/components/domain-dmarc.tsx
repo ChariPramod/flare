@@ -4,6 +4,8 @@ import { FileUp } from 'lucide-react';
 import { useState } from 'react';
 import { useApi } from '../lib/api';
 import {
+  dmarcPolicy,
+  dmarcSteps,
   nextStep,
   reportText,
   sourceAdvice,
@@ -32,6 +34,7 @@ import { KeyValue, KeyValueList } from './ds/key-value-list';
 import { formatNumber } from './ds/motion';
 import { PageSection, SectionCard } from './ds/page-layout';
 import { SkeletonCard } from './ds/skeleton';
+import { Stepper } from './ds/stepper';
 import { ProblemBanner, Quiet, WithCode } from './sending-parts';
 import styles from './sending.module.css';
 
@@ -102,42 +105,93 @@ function Record({ record }: { record: { type: string; name: string; value: strin
   );
 }
 
+function Policy({ dmarc, published }: { dmarc: Dmarc; published?: string }) {
+  const at = dmarcSteps.findIndex(({ policy }) => policy === dmarcPolicy(published));
+  const last = dmarcSteps.length - 1;
+  const next = nextStep(dmarc, published);
+  const advice = at < 0 && next?.record ? undefined : next;
+  const { summary, intake, domain } = dmarc;
+  const stricter = advice?.record;
+  return (
+    <SectionCard
+      title="DMARC policy"
+      description={
+        at < 0
+          ? 'No DMARC record is published yet. Start with the first step, then move up.'
+          : `Your record says p=${dmarcSteps[at]!.policy}. Move up one step at a time.`
+      }
+      data-tour="domains-dmarc"
+    >
+      <div className={styles.readiness}>
+        <Stepper
+          label="From watching to refusing fakes"
+          steps={dmarcSteps}
+          current={at === last ? dmarcSteps.length : Math.max(at, 0)}
+        />
+        {advice && (
+          <Banner
+            tone={stricter || at === last ? 'sage' : summary.fail ? 'amber' : 'blue'}
+            title={advice.title}
+          >
+            <WithCode text={advice.text} />
+          </Banner>
+        )}
+        {stricter ? (
+          <Record
+            record={{
+              type: 'TXT',
+              name: intake?.record.name ?? `_dmarc.${domain}`,
+              value: stricter,
+            }}
+          />
+        ) : (
+          intake &&
+          (at < 0 || !summary.reports) && (
+            <>
+              <Quiet>
+                {at < 0
+                  ? 'Publish this record. Nothing is blocked, and the reports arrive here.'
+                  : 'Publish this value to receive the reports here. It keeps your policy and adds Flare as a reader.'}
+              </Quiet>
+              <Record record={intake.record} />
+            </>
+          )
+        )}
+      </div>
+    </SectionCard>
+  );
+}
+
 function Reports({ dmarc }: { dmarc: Dmarc }) {
   const { summary, sources, domain } = dmarc;
-  const next = nextStep(dmarc);
   const share = summary.messages ? Math.floor((summary.pass / summary.messages) * 100) : 0;
   return (
-    <>
-      {next && (
-        <Banner tone={summary.fail ? 'amber' : 'sage'} title={next.title}>
-          <WithCode text={next.text} />
-        </Banner>
-      )}
-      <DataTable
-        label="Who sends as this domain"
-        columns={columnsFor(domain)}
-        rows={sources}
-        rowId={({ ip }) => ip}
-        noun="senders"
-        lines={2}
-        footer={
-          <Quiet>
-            {`${formatNumber(summary.messages)} emails in ${formatNumber(summary.reports)} ${summary.reports === 1 ? 'report' : 'reports'}, ${share}% pass.`}
-            {dmarc.has_more_sources && ' The 100 largest senders are shown.'}
-          </Quiet>
-        }
-      />
-    </>
+    <DataTable
+      label="Who sends as this domain"
+      columns={columnsFor(domain)}
+      rows={sources}
+      rowId={({ ip }) => ip}
+      noun="senders"
+      lines={2}
+      footer={
+        <Quiet>
+          {`${formatNumber(summary.messages)} emails in ${formatNumber(summary.reports)} ${summary.reports === 1 ? 'report' : 'reports'}, ${share}% pass.`}
+          {dmarc.has_more_sources && ' The 100 largest senders are shown.'}
+        </Quiet>
+      }
+    />
   );
 }
 
 export function DomainDmarc({
   id,
   verified,
+  published,
   writable,
 }: {
   id: string;
   verified: boolean;
+  published?: string;
   writable: boolean;
 }) {
   const query = useApi<Dmarc>(`platform/domains/${id}/dmarc`);
@@ -157,6 +211,7 @@ export function DomainDmarc({
   );
   return (
     <PageSection
+      id="dmarc"
       title="Who sends as this domain"
       description="Mailbox providers report once a day who used your domain, and whether it was really you (DMARC). Last 30 days."
       action={reported && upload}
@@ -168,6 +223,7 @@ export function DomainDmarc({
         onRetry={() => void query.refetch()}
       />
       {query.isPending && <SkeletonCard lines={3} />}
+      {dmarc && <Policy dmarc={dmarc} published={published} />}
       {dmarc &&
         (reported ? (
           <Reports dmarc={dmarc} />
@@ -180,19 +236,11 @@ export function DomainDmarc({
               action={upload}
             >
               {dmarc.intake
-                ? 'Publish the record below, and the first reports arrive within a day or two.'
+                ? 'Publish the record above, and the first reports arrive within a day or two.'
                 : 'Upload the reports that mailbox providers send you by email.'}
             </EmptyState>
           </Card>
         ))}
-      {dmarc?.intake && !reported && (
-        <SectionCard
-          title="Receive the reports here"
-          description="Use this value for your DMARC record. It keeps your policy and adds Flare as a reader."
-        >
-          <Record record={dmarc.intake.record} />
-        </SectionCard>
-      )}
       <UploadReport id={id} open={uploading} onClose={() => setUploading(false)} />
     </PageSection>
   );

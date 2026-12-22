@@ -1,8 +1,8 @@
 'use client';
 
 import type { UseQueryResult } from '@tanstack/react-query';
-import { Ellipsis, Pencil, Trash2 } from 'lucide-react';
-import { useSearchParams } from 'next/navigation';
+import { Ellipsis, Pencil, Send, Trash2, Users, Waypoints } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { messageOf, RetryBanner } from './audience-parts';
 import { Button, IconButton } from './ds/button';
@@ -122,14 +122,21 @@ export function AudienceTable<Row extends NamedRow>({
 export function EditMenu({
   name,
   editLabel = 'Edit',
+  peopleHref,
+  sendHref,
+  onUsage,
   onEdit,
   onDelete,
 }: {
   name: string;
   editLabel?: string;
-  onEdit: () => void;
+  peopleHref?: string;
+  sendHref?: string;
+  onUsage?: () => void;
+  onEdit?: () => void;
   onDelete?: () => void;
 }) {
+  const router = useRouter();
   return (
     <RowActions>
       <Menu>
@@ -139,9 +146,26 @@ export function EditMenu({
           </IconButton>
         </MenuTrigger>
         <MenuContent align="end">
-          <MenuItem icon={<Pencil size={16} />} onSelect={onEdit}>
-            {editLabel}
-          </MenuItem>
+          {peopleHref && (
+            <MenuItem icon={<Users size={16} />} onSelect={() => router.push(peopleHref)}>
+              See the people
+            </MenuItem>
+          )}
+          {onUsage && (
+            <MenuItem icon={<Waypoints size={16} />} onSelect={onUsage}>
+              Where it is used
+            </MenuItem>
+          )}
+          {sendHref && (
+            <MenuItem icon={<Send size={16} />} onSelect={() => router.push(sendHref)}>
+              Create campaign
+            </MenuItem>
+          )}
+          {onEdit && (
+            <MenuItem icon={<Pencil size={16} />} onSelect={onEdit}>
+              {editLabel}
+            </MenuItem>
+          )}
           {onDelete && (
             <MenuItem icon={<Trash2 size={16} />} tone="danger" onSelect={onDelete}>
               Delete

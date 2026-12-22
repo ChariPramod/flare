@@ -70,6 +70,8 @@ pub struct Filter {
     r#type: Option<Type>,
     email: Option<String>,
     bounce_type: Option<BounceType>,
+    link: Option<String>,
+    reason: Option<String>,
     format: Option<Format>,
 }
 
@@ -215,6 +217,21 @@ pub async fn recipients(
     if let Some(email) = &filter.email {
         query.push(" and email ilike ");
         query.push_bind(input::pattern(email.trim()));
+    }
+    if let Some(link) = &filter.link {
+        query
+            .push(
+                " and exists (select 1 from delivery_events e where e.message_id = recipients.message_id
+                    and e.type = 'clicked' and e.data ->> 'automated' is distinct from 'true'
+                    and e.data -> 'click' ->> 'link' = ",
+            )
+            .push_bind(link)
+            .push(")");
+    }
+    if let Some(reason) = &filter.reason {
+        query
+            .push(" and status in ('skipped', 'failed') and error = ")
+            .push_bind(reason);
     }
     match filter.bounce_type {
         Some(BounceType::Permanent) => {

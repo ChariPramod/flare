@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { testVerdict, type RuleTest } from './alerts';
+import { measures, readyRule, ruleText, testVerdict, withoutRule, type RuleTest } from './alerts';
 
 const test = (more: Partial<RuleTest>): RuleTest => ({
   unit: 'percent',
@@ -22,4 +22,11 @@ it('says whether a rule is quiet, useful or noisy', () => {
   });
   expect(testVerdict(test({ alert_count: 8 }))).toMatchObject({ tone: 'amber' });
   expect(testVerdict(test({ highest_value: null })).text).toContain('not enough email');
+});
+
+it('offers a ready rule for each measure nobody watches yet', () => {
+  expect(withoutRule([])).toEqual(Object.keys(measures));
+  expect(withoutRule([{ metric: 'bounce_rate' }])).not.toContain('bounce_rate');
+  expect(ruleText(readyRule('bounce_rate'))).toBe('Bounce rate reaches 4% over the last hour');
+  expect(ruleText(readyRule('quota_usage'))).toBe('Daily limit used reaches 80%');
 });

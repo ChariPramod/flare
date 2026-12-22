@@ -1,3 +1,7 @@
+use crate::{
+    mistakes::{EMAIL, LINK, LONG_ID, NUMBER, UUID},
+    v1::{Origin, Source},
+};
 use axum::{Json, Router, extract::State, routing::get};
 use chrono::{DateTime, Duration, Utc};
 use flare_core::{ApiError, App, Listing, Params, Principal, Result, range};
@@ -7,11 +11,6 @@ use uuid::Uuid;
 
 const DEFAULT_DAYS: i64 = 7;
 const DEFAULT_LIMIT: i64 = 20;
-const EMAIL: &str = r#"[^\s@<>"'`,;:()]+@[^\s@<>"'`,;:()]+"#;
-const LINK: &str = r#"https?://[^\s"'`<>]+"#;
-const UUID: &str = r"\y[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\y";
-const LONG_ID: &str = r"\y(?=\w*\d)\w{16,}\y";
-const NUMBER: &str = r"\y\d+(?:[-.:,T]\d+)*";
 const LONGEST_KEY: i32 = 200;
 const GROUPED: &str = r"with failed as (
         select id, method, coalesce(route, path) as route, status, created_at,
@@ -19,6 +18,8 @@ const GROUPED: &str = r"with failed as (
             case jsonb_typeof(response_body->'message') when 'string' then response_body->>'message'
                 when 'array' then response_body->'message'->>0 end as message
         from request_logs where status >= 400 and created_at >= $1 and created_at < $2
+            and ($10::uuid is null or key_id = $10) and ($11::boolean is null or (key_id is not null) = $11)
+            and ($12::text is null or $12 in (path, route)) and ($13::text is null or starts_with(path, $13))
     ), same_text as materialized (
         select method, route, status, name,
             case when length(message) > $4 then regexp_replace(left(message, $4), '\S*$', '') else message end as message,
@@ -97,6 +98,7 @@ async fn list(
     State(app): State<App>,
     principal: Principal,
     Params(filter): Params<Filter>,
+    Params(origin): Params<Origin>,
 ) -> Result<Json<Listing<Group>>> {
     let limit = filter.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=100).contains(&limit) {
@@ -118,6 +120,15 @@ async fn list(
         .bind(UUID)
         .bind(LONG_ID)
         .bind(NUMBER)
+        .bind(origin.api_key_id)
+        .bind(origin.source.map(|source| source == Source::Key))
+        .bind(origin.path.as_deref().filter(|path| !path.ends_with('*')))
+        .bind(
+            origin
+                .path
+                .as_deref()
+                .and_then(|path| path.strip_suffix('*')),
+        )
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;

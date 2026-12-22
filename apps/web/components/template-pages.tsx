@@ -2,10 +2,20 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { History, Palette, PencilLine, Send, Trash2, Upload, Waypoints } from 'lucide-react';
+import {
+  History,
+  Megaphone,
+  Palette,
+  PencilLine,
+  Send,
+  Trash2,
+  Upload,
+  Waypoints,
+} from 'lucide-react';
 import { api, isMissing, pretty, useApi } from '../lib/api';
 import { FormDialog } from './audience-parts';
 import { momentText, shortMoment } from './campaign-model';
+import { Connections } from './connections';
 import { EditorSkeleton, MissingPage, useReload, Waiting, WaitingPage } from './content-parts';
 import { useDrafts, useEditorDraft } from './drafts';
 import { Badge } from './ds/badge';
@@ -33,6 +43,7 @@ import { PageTrail } from './page-trail';
 import { holdFocus, SaveDock } from './save-dock';
 import { ProblemBanner, ReadOnly } from './sending-parts';
 import { countDesignChanges, countFieldChanges } from './template-changes';
+import { TemplateCode } from './template-code';
 import { TemplateList } from './template-list';
 import {
   fallbacksOf,
@@ -417,6 +428,15 @@ function TemplateEditor({
           },
         ]
       : []),
+    ...(latest && writable
+      ? [
+          {
+            label: 'Use in a campaign',
+            icon: <Megaphone size={16} aria-hidden="true" />,
+            href: `/broadcasts?create=1&template_id=${encodeURIComponent(id)}`,
+          },
+        ]
+      : []),
     ...(latest
       ? [
           {
@@ -534,7 +554,7 @@ function TemplateEditor({
       )}
       {!fields && !old.error && waiting()}
       {fields && (
-        <form ref={form} onSubmit={(event) => event.preventDefault()}>
+        <form ref={form} data-tour="templates-editor" onSubmit={(event) => event.preventDefault()}>
           <fieldset className={styles.fields} disabled={pending} inert={pending && !code}>
             {fields.design ? (
               <>
@@ -621,6 +641,8 @@ function TemplateEditor({
           </fieldset>
         </form>
       )}
+      {!past && <TemplateCode template={about} published={latest > 0} />}
+      <Connections kind="template" id={id} missing={{ workflow: null }} />
       {!readOnly && initial && draft.value && (
         <SaveDock
           count={draft.dirty ? Math.max(1, countChanges(initial, draft.value)) : 0}

@@ -94,6 +94,7 @@ impl SubmissionHandler {
         } = convert(from, to, raw, self.app.config.body_limit_bytes)?;
         let submission = Submission {
             batch: requests.len() > 1,
+            defaults: true,
             idempotency_key,
             ..Submission::default()
         };

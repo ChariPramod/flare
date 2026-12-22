@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { api, pretty } from '../../lib/api';
+import type { ApiCall } from '../../lib/request-code';
 import {
   batchSize,
   readSubscribers,
@@ -15,10 +16,40 @@ import { FieldRow } from '../ds/form-layout';
 import { Field, Input } from '../ds/text-field';
 import { Textarea } from '../ds/textarea';
 import { toast } from '../ds/toast';
+import { FormCode } from './form-code';
 import styles from './people.module.css';
 import { personChange, personFields, readObject, type Person, type PersonField } from './person';
 import { RefusedRows, type Refused } from './refused-rows';
 import { usePeopleReload } from './use-people-reload';
+
+const readForm = (form: FormData) => {
+  const read = (name: string) => String(form.get(name) ?? '').trim();
+  const values = Object.fromEntries(personFields.map((name) => [name, read(name)]));
+  return {
+    read,
+    values,
+    given: Object.fromEntries(Object.entries(values).filter(([, value]) => value)),
+  };
+};
+
+const batchCall = (subscribers: object[]): ApiCall => ({
+  method: 'POST',
+  path: '/subscribers/batch',
+  body: { subscribers },
+  idempotent: true,
+});
+
+function profileCall(form: FormData, subscriber?: Person): ApiCall {
+  const { read, values, given } = readForm(form);
+  if (!subscriber)
+    return batchCall([{ subscriber_id: read('subscriber_id') || 'user_123', ...given }]);
+  const change = personChange(subscriber, values, readObject(read('data')) ?? subscriber.data);
+  return {
+    method: 'PATCH',
+    path: `/subscribers/${encodeURIComponent(subscriber.subscriber_id)}`,
+    body: Object.keys(change).length ? change : given,
+  };
+}
 
 const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -62,8 +93,7 @@ export function SubscriberDialog({
       }
       submitLabel={subscriber ? 'Save profile' : 'Add subscriber'}
       submit={(form) => {
-        const read = (name: string) => String(form.get(name) ?? '').trim();
-        const values = Object.fromEntries(personFields.map((name) => [name, read(name)]));
+        const { read, values, given } = readForm(form);
         const id = subscriber?.subscriber_id ?? read('subscriber_id');
         const data = subscriber ? readObject(read('data')) : {};
         const found = {
@@ -82,11 +112,10 @@ export function SubscriberDialog({
             if (!Object.keys(change).length) return;
             await api(`platform/subscribers/${encodeURIComponent(id)}`, 'PATCH', change);
           } else {
-            const given = Object.entries(values).filter(([, value]) => value);
             const answer = await api<BatchAnswer>(
               'platform/subscribers/batch',
               'POST',
-              { subscribers: [{ subscriber_id: id, ...Object.fromEntries(given) }] },
+              { subscribers: [{ subscriber_id: id, ...given }] },
               crypto.randomUUID(),
             );
             const refused = answer.data[0]?.error;
@@ -133,6 +162,14 @@ export function SubscriberDialog({
           />
         </Field>
       )}
+      <FormCode
+        call={(form) => profileCall(form, subscriber)}
+        note={
+          subscriber
+            ? 'Only what you send changes. Send null to clear a value.'
+            : `One request takes up to ${batchSize} people, so this also works for all of them at once.`
+        }
+      />
     </FormDialog>
   );
 }
@@ -227,6 +264,19 @@ export function AddManyDialog({ open, close }: { open: boolean; close: () => voi
         </Banner>
       )}
       <RefusedRows rows={refused} />
+      <FormCode
+        call={() =>
+          batchCall(
+            parsed?.rows.length
+              ? parsed.rows.slice(0, 2)
+              : [
+                  { subscriber_id: 'user_123', email: 'ada@example.com', first_name: 'Ada' },
+                  { subscriber_id: 'user_124', email: 'kofi@example.com', first_name: 'Kofi' },
+                ],
+          )
+        }
+        note={`Send up to ${batchSize} people in one request. The answer has one line per person, with the reason when one is refused.`}
+      />
     </FormDialog>
   );
 }

@@ -65,6 +65,9 @@ async fn each_environment_says_how_it_is_used() {
     assert_eq!(after[1]["delivery_mode"], "redirect");
     assert_eq!(after[1]["redirect_to"], "team@example.com");
     assert_eq!(after[1]["verified_domains"], 1);
+    assert_eq!(after[1]["counts"]["domains"], 2);
+    assert_eq!(after[1]["counts"]["contacts"], 0);
+    assert_eq!(after[1]["log_bodies"], true);
     assert_eq!(after[0]["verified_domains"], before[0]["verified_domains"]);
     let keys = |listed: &Value| listed[0]["active_api_keys"].as_i64().unwrap();
     assert_eq!(keys(&after), keys(&before) + 1);
@@ -83,6 +86,6 @@ async fn a_key_learns_nothing_about_the_other_environment() {
     assert!(listed[0]["delivery_mode"].is_string());
     assert_eq!(
         listed[1],
-        json!({"id": api.test.production, "name": "Production"})
+        json!({"id": api.test.production, "name": "Production", "production": true})
     );
 }

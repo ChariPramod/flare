@@ -7,7 +7,7 @@ import { Failure, useReload } from '../content-parts';
 import { Button, IconButton } from '../ds/button';
 import { CopyButton } from '../ds/copy-button';
 import { useDelayed } from '../ds/delayed';
-import { ConfirmDialog, Dialog, DialogBody, DialogContent, DialogHeader } from '../ds/dialog';
+import { Dialog, DialogBody, DialogContent, DialogHeader } from '../ds/dialog';
 import { Dropzone } from '../ds/dropzone';
 import { EmptyState } from '../ds/empty-state';
 import { fileProblem, formatBytes } from '../ds/files';
@@ -15,6 +15,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ds/m
 import { Skeleton } from '../ds/skeleton';
 import { toast } from '../ds/toast';
 import { UploadList, type UploadItem } from '../ds/upload-list';
+import { DeleteImage, ImageDrawer } from '../image-detail';
 import { words } from '../save-dock';
 import type { CursorPage } from '../sending-list';
 import { imageRules, uploadImage, type Picture } from './image-upload';
@@ -83,23 +84,26 @@ function Tile({
   picture,
   writable,
   onChoose,
+  onOpen,
   onDelete,
 }: {
   picture: Picture;
   writable: boolean;
   onChoose?: () => void;
+  onOpen?: () => void;
   onDelete: () => void;
 }) {
+  const press = onChoose ?? onOpen;
   const { name, url, width, height, size } = picture;
   const image = <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" />;
   return (
     <li className={styles.tile}>
-      {onChoose ? (
+      {press ? (
         <button
           type="button"
           className={styles.picture}
-          aria-label={`Use ${name}`}
-          onClick={onChoose}
+          aria-label={onChoose ? `Use ${name}` : `Open ${name}`}
+          onClick={press}
         >
           {image}
         </button>
@@ -147,9 +151,13 @@ function Tile({
 export function ImageLibrary({
   writable,
   onChoose,
+  opened = '',
+  onOpen,
 }: {
   writable: boolean;
   onChoose?: (picture: Picture) => void;
+  opened?: string;
+  onOpen?: (id: string) => void;
 }) {
   const reload = useReload('images');
   const [asked, setAsked] = useState<Picture>();
@@ -187,7 +195,7 @@ export function ImageLibrary({
   }, []);
   const pictures = query.data?.pages.flatMap(({ data }) => data) ?? [];
   return (
-    <div className={styles.library}>
+    <div className={styles.library} data-tour="images-library">
       {writable && (
         <Dropzone
           {...imageRules}
@@ -203,13 +211,14 @@ export function ImageLibrary({
         onRemove={uploads.remove}
       />
       {pictures.length ? (
-        <ul className={styles.grid} aria-label="Images">
+        <ul className={styles.grid} aria-label="Images" data-tour="images-list">
           {pictures.map((picture) => (
             <Tile
               key={picture.id}
               picture={picture}
               writable={writable}
               onChoose={onChoose && (() => onChoose(picture))}
+              onOpen={onOpen && (() => onOpen(picture.id))}
               onDelete={() => {
                 setAsked(picture);
                 setOpen(true);
@@ -243,19 +252,14 @@ export function ImageLibrary({
           Show more images
         </Button>
       )}
-      {asked && (
-        <ConfirmDialog
-          open={open}
-          onOpenChange={setOpen}
-          title={`Delete “${asked.name}”?`}
-          description="Emails you already sent lose this image too, and so does every template that shows it. This cannot be undone."
-          confirmLabel="Delete image"
-          cancelLabel="Keep it"
-          onConfirm={async () => {
-            await api(`platform/images/${asked.id}`, 'DELETE');
-            toast.success(`“${asked.name}” is deleted`);
-            await reload();
-          }}
+      {asked && <DeleteImage picture={asked} open={open} onOpenChange={setOpen} />}
+      {onOpen && (
+        <ImageDrawer
+          id={opened}
+          known={pictures}
+          loading={query.isPending}
+          writable={writable}
+          onClose={() => onOpen('')}
         />
       )}
     </div>

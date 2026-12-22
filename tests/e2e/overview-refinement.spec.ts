@@ -62,11 +62,11 @@ test('overview separates recent outcomes, filters attention and keeps the fetche
   const recent = page.getByRole('region', { name: 'Recent emails', exact: true });
   await expect(recent.getByRole('listitem')).toHaveCount(5);
   await expect(recent.getByRole('listitem').first()).toContainText('Message 11');
-  await expect(recent.getByRole('listitem').nth(1)).toContainText('Provider accepted');
-  await expect(recent.getByRole('listitem').nth(2)).toContainText('Accepted');
-  await expect(recent).toContainText('Delivered requires a recipient delivery event.');
+  await expect(recent.getByRole('listitem').nth(1)).toContainText('Sent');
+  await expect(recent.getByRole('listitem').nth(2)).toContainText('Queued');
+  await expect(recent).toContainText('Sent means the next mail server took it.');
   const attention = page.getByRole('region', { name: 'Needs attention', exact: true });
-  await expect(attention).toContainText('Latest 100 emails · selected environment');
+  await expect(attention).toContainText('Emails of the latest 100 that did not arrive');
   await expect(attention).toContainText('Showing 5 of 8 in this list');
   await attention.getByRole('button', { name: 'On hold 6', exact: true }).click();
   await expect(attention).toContainText('Showing 5 of 6 in this list');
@@ -77,10 +77,10 @@ test('overview separates recent outcomes, filters attention and keeps the fetche
   );
   await attention.getByRole('button', { name: 'Failed 2', exact: true }).click();
   await expect(attention.getByRole('listitem')).toHaveCount(2);
-  await expect(attention).toContainText('provider acceptance may be uncertain');
-  await expect(
-    attention.getByRole('link', { name: 'View all emails', exact: true }),
-  ).toHaveAttribute('href', '/emails');
+  await expect(attention.getByRole('link', { name: 'See them all' })).toHaveAttribute(
+    'href',
+    '/emails?status=failed',
+  );
   await recent.getByRole('link', { name: 'Message 10', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/emails/${messages[9]!.id}$`));
 });
@@ -115,7 +115,7 @@ test('refresh disables repeated requests and removes stale success after a faile
   await expect(freshness).toContainText('Some data is unavailable');
   await expect(freshness).not.toContainText('Updated');
   await expect(
-    page.getByRole('heading', { name: 'Let’s get a current view of your workspace.', exact: true }),
+    page.getByRole('heading', { name: 'Some checks could not be loaded.', exact: true }),
   ).toBeVisible();
   fail = false;
   await page.getByRole('button', { name: 'Refresh overview' }).click();
@@ -134,14 +134,14 @@ test('empty workspace gives an honest next step and viewer language stays read-o
   await page.route('**/api/emails', (route) => route.fulfill({ json: [] }));
   await login(page);
   await expect(
-    page.getByRole('heading', { name: 'Give your notifications a sending domain.', exact: true }),
+    page.getByRole('heading', { name: 'Flare needs a domain to send from.', exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText('Ask a workspace administrator to add a sending domain.', { exact: false }),
+    page.getByText('Ask an admin of your team to add one.', { exact: false }),
   ).toBeVisible();
   const recent = page.getByRole('region', { name: 'Recent emails', exact: true });
-  await expect(recent).toContainText('No email submissions yet');
-  await expect(recent).toContainText('Submitted emails will appear here with their latest status.');
+  await expect(recent).toContainText('No emails yet');
+  await expect(recent).toContainText('Emails will show up here with their status.');
   await expect(page.getByRole('link', { name: 'Set up a domain', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Build a workflow', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Needs attention', exact: true })).toContainText(
@@ -149,22 +149,43 @@ test('empty workspace gives an honest next step and viewer language stays read-o
   );
 });
 
-test('Production offers workflow inspection and does not claim that ready domains prove delivery', async ({
+test('the first request is at the top until the first email was sent', async ({ page }) => {
+  let sent = false;
+  await page.route('**/api/emails', (route) =>
+    route.fulfill({ json: sent ? [email(1, 'delivered')] : [] }),
+  );
+  await page.route('**/api/sending-policy', (route) => route.fulfill({ json: approvedPolicy }));
+  await page.route('**/api/domains', (route) => route.fulfill({ json: [readyDomain] }));
+  await login(page);
+  const steps = page.getByRole('region', { name: 'First steps', exact: true });
+  await expect(steps).toContainText('Send your first email');
+  const code = page.getByRole('heading', { name: 'Send from your code', exact: true });
+  await expect(code).toBeVisible();
+  const access = page.getByRole('region', { name: 'Sending access', exact: true });
+  const top = async (part: typeof code) => (await part.boundingBox())!.y;
+  expect(await top(code)).toBeLessThan(await top(access));
+  sent = true;
+  await expect(steps).toHaveCount(0);
+  await expect(code).toHaveCount(0);
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Send from your code' }).click();
+  await expect(page.getByRole('dialog', { name: 'Send from your code' })).toBeVisible();
+});
+
+test('Production offers workflows to look at and does not claim that ready domains prove delivery', async ({
   page,
 }) => {
   await page.route('**/api/sending-policy', (route) => route.fulfill({ json: approvedPolicy }));
   await page.route('**/api/domains', (route) => route.fulfill({ json: [readyDomain] }));
   await login(page);
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Production' });
-  await expect(page.getByRole('link', { name: 'Explore workflows', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Build a workflow', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Explore your journeys', { exact: true })).toBeVisible();
+  await expect(page.getByText('Design and test a journey', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Sender readiness', exact: true })).toContainText(
     '1 of 1 sending domains ready',
   );
   await expect(
-    page.getByText('Email provider acceptance is separate from recipient delivery.', {
-      exact: false,
-    }),
+    page.getByText('Delivered means the recipient’s server confirmed it.', { exact: false }),
   ).toBeVisible();
 });
 
@@ -177,13 +198,13 @@ test('policy suspension takes priority over ready domains and zero usage', async
   await login(page);
   await expect(
     page.getByRole('heading', {
-      name: 'Sending is paused. Review what needs attention.',
+      name: 'Sending is paused for your organization.',
       exact: true,
     }),
   ).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Review held emails', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'See emails on hold', exact: true })).toHaveAttribute(
     'href',
-    '/emails',
+    '/emails?status=held',
   );
   await expect(page.getByRole('link', { name: 'Build a workflow', exact: true })).toHaveCount(0);
 });

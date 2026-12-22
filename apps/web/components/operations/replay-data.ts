@@ -17,6 +17,18 @@ export function lengthOf(marker: Json) {
   return count === undefined ? undefined : Number(count);
 }
 
+const hidden = /\[NOT STORED|\[REDACTED\]|\[TRUNCATED\]/;
+export function withPlaceholders(value: Json, name = 'body'): Json {
+  if (Array.isArray(value)) return value.map((item) => withPlaceholders(item, name));
+  if (value !== null && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, withPlaceholders(item, key)]),
+    );
+  return typeof value === 'string' && hidden.test(value) ? `<${name}>` : value;
+}
+
+export const keyIn = (curl: string) => /'Idempotency-Key: ([^']+)'/.exec(curl)?.[1];
+
 export function fillBody(stored: Json, given: Record<string, string>): Json {
   if ('body' in given) {
     try {

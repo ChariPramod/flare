@@ -1,7 +1,8 @@
 use crate::{
     audit,
     execution::{self, object},
-    model::{Step, StepKind, Workflow},
+    health,
+    model::{Channel, Step, StepKind, Workflow},
     workflows,
 };
 use axum::{
@@ -32,6 +33,8 @@ const SELECT: &str =
 
 pub fn router() -> Router<App> {
     Router::new()
+        .route("/workflows/runs", get(list_all))
+        .route("/workflows/health", get(health::list))
         .route("/workflows/{id}/runs", get(list))
         .route("/workflows/{id}/runs/{run_id}", get(retrieve))
         .route("/workflows/{id}/runs/{run_id}/cancel", post(cancel))
@@ -251,9 +254,13 @@ fn describe_step(view: StepView<'_>) -> Value {
 
 #[derive(Deserialize)]
 struct Filter {
+    workflow_id: Option<String>,
+    channel: Option<Channel>,
     status: Option<String>,
     subscriber_id: Option<String>,
     transaction_id: Option<String>,
+    topic: Option<String>,
+    integration: Option<String>,
     limit: Option<i64>,
     after: Option<Uuid>,
     before: Option<Uuid>,
@@ -265,15 +272,42 @@ async fn list(
     Path(id): Path<String>,
     Params(filter): Params<Filter>,
 ) -> Result<Json<Listing<Value>>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    workflows::find(&mut tx, &id).await?;
+    let filter = Filter {
+        workflow_id: Some(id),
+        ..filter
+    };
+    matching(&mut tx, filter).await.map(Json)
+}
+
+async fn list_all(
+    State(app): State<App>,
+    principal: Principal,
+    Params(filter): Params<Filter>,
+) -> Result<Json<Listing<Value>>> {
+    let mut tx = app.tenant(principal.tenant).await?;
+    matching(&mut tx, filter).await.map(Json)
+}
+
+async fn matching(tx: &mut Tx, filter: Filter) -> Result<Listing<Value>> {
     let page = Page::try_from(PageQuery {
         limit: filter.limit,
         after: filter.after,
         before: filter.before,
     })?;
     let mut query = QueryBuilder::new(SELECT);
-    query
-        .push("workflow_executions.workflow_id = ")
-        .push_bind(&id);
+    query.push("true");
+    if let Some(workflow) = &filter.workflow_id {
+        query
+            .push(" and workflow_executions.workflow_id = ")
+            .push_bind(workflow);
+    }
+    if let Some(channel) = filter.channel {
+        query
+            .push(" and r.definition -> 'steps' @> ")
+            .push_bind(json!([{"type": channel}]));
+    }
     if let Some(status) = &filter.status {
         query
             .push(" and workflow_executions.status = any(")
@@ -290,11 +324,26 @@ async fn list(
             .push(" and r.parent_transaction_id = ")
             .push_bind(transaction);
     }
+    if let Some(topic) = &filter.topic {
+        query
+            .push(" and r.topics <> '{}' and ")
+            .push_bind(topic)
+            .push(" = any(r.topics)");
+    }
+    if let Some(integration) = &filter.integration {
+        query
+            .push(
+                " and workflow_executions.id in (select s.execution_id from workflow_execution_steps s
+                    join integrations i on i.id = s.integration_id and i.org_id = s.org_id
+                        and i.environment_id = s.environment_id
+                    where i.identifier = ",
+            )
+            .push_bind(integration)
+            .push(")");
+    }
     page.push(&mut query, "workflow_executions");
-    let mut tx = app.tenant(principal.tenant).await?;
-    workflows::find(&mut tx, &id).await?;
-    let runs: Vec<Run> = query.build_query_as().fetch_all(&mut *tx).await?;
-    Ok(Json(page.finish(runs).map(|run| summary(&run))))
+    let runs: Vec<Run> = query.build_query_as().fetch_all(&mut **tx).await?;
+    Ok(page.finish(runs).map(|run| summary(&run)))
 }
 
 struct RunPath(String, Uuid);
@@ -322,6 +371,22 @@ async fn find(tx: &mut Tx, id: &str, run_id: Uuid) -> Result<Run> {
         .ok_or_else(|| ApiError::not_found("Workflow run"))
 }
 
+pub async fn log_of(tx: &mut Tx, trigger: Uuid) -> sqlx::Result<Option<Uuid>> {
+    let request: Option<String> =
+        sqlx::query_scalar("select request_id from workflow_runs where id = $1")
+            .bind(trigger)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+    let Some(request) = request.and_then(|id| id.parse::<Uuid>().ok()) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar("select id from request_logs where id = $1")
+        .bind(request)
+        .fetch_optional(&mut **tx)
+        .await
+}
+
 async fn retrieve(
     State(app): State<App>,
     principal: Principal,
@@ -337,6 +402,8 @@ async fn retrieve(
     body["overrides"] = Value::Object(object(&run.payload["overrides"]));
     body["context"] = Value::Object(object(&run.payload["context"]));
     body["merged_into"] = json!(run.merged_into);
+    body["trigger_id"] = json!(run.run_id);
+    body["log_id"] = json!(log_of(&mut tx, run.run_id).await?);
     body["steps"] = run.steps(&rows).into_iter().map(describe_step).collect();
     Ok(Json(body))
 }

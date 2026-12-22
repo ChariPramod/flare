@@ -97,7 +97,7 @@ test('login, invitations and public preferences fit narrow screens and keep form
     await page.setViewportSize({ width, height: 844 });
     for (const [url, heading] of [
       ['/login', 'Welcome back'],
-      ['/invite?token=editorial-invitation', 'Join your team'],
+      ['/invite?token=editorial-invitation', 'Join Browser test workspace'],
       ['/preferences/browser-fixture-link', 'Email preferences'],
     ]) {
       await page.goto(url!);

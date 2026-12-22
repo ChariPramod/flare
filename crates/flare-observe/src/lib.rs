@@ -17,6 +17,7 @@ mod log_errors;
 mod log_replay;
 mod logs;
 mod metrics;
+mod mistakes;
 mod operational;
 mod privacy;
 mod prometheus;

@@ -11,6 +11,7 @@ const LONGEST_SEARCH: usize = 100;
 pub struct Filter {
     search: Option<String>,
     pub topic: Option<String>,
+    workflow: Option<String>,
     turned_off: Option<Channel>,
     limit: Option<i64>,
     after: Option<Uuid>,
@@ -34,6 +35,7 @@ impl Filter {
         Self {
             search,
             topic: None,
+            workflow: None,
             turned_off: None,
             limit,
             after,
@@ -61,6 +63,10 @@ impl Filter {
         if let Some(topic) = topic {
             query.push(" and exists (select 1 from topic_subscriptions m where m.org_id = subscribers.org_id and m.environment_id = subscribers.environment_id and m.subscriber_id = subscribers.subscriber_id and m.topic_id = ");
             query.push_bind(topic).push(")");
+        }
+        if let Some(workflow) = &self.workflow {
+            query.push(" and exists (select 1 from workflow_executions e where e.org_id = subscribers.org_id and e.environment_id = subscribers.environment_id and e.subscriber_id = subscribers.subscriber_id and e.workflow_id = ");
+            query.push_bind(workflow.clone()).push(")");
         }
         if let Some(channel) = self.turned_off {
             query.push(" and subscribers.preferences->'global' @> ");

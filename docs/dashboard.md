@@ -24,6 +24,14 @@ Browse the [documentation index](README.md).
 
 [Open this section](product/dashboard.md#the-in-app-inbox-of-a-subscriber).
 
+## The tour
+
+[Open this section](product/dashboard.md#the-tour).
+
+## What an object is connected to
+
+[Open this section](product/dashboard.md#what-an-object-is-connected-to).
+
 ## Tables and unfinished work
 
 [Open this section](product/dashboard.md#tables-and-unfinished-work).

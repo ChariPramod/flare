@@ -49,6 +49,7 @@ export function PersonRuns({ id }: { id: string }) {
       role="region"
       aria-label="Runs"
       title="Runs"
+      data-tour="subscribers-runs"
       description="Every workflow that ran for this person, newest first. Open one to see why a message was sent or not."
       action={
         (runs.length > 0 || status !== any) && (

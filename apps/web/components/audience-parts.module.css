@@ -67,3 +67,23 @@
   flex-direction: column;
   gap: var(--spacing-3);
 }
+.used {
+  display: block;
+  margin-top: var(--spacing-2);
+  color: var(--color-muted);
+}
+.used[data-warn] {
+  color: var(--color-amber-ink);
+}
+.token {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+.token code {
+  overflow: hidden;
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+}

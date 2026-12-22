@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { changeText, dnsInstructions, isAbsent, type DnsRecord } from './dns-records';
+import {
+  changeText,
+  dnsInstructions,
+  instructionsMail,
+  isAbsent,
+  recordReason,
+  type DnsRecord,
+} from './dns-records';
 
 const spf: DnsRecord = {
   record: 'SPF',
@@ -41,4 +48,17 @@ it('writes instructions with only what is left to do', () => {
   expect(text).toContain('Today it says: v=spf1 include:_spf.google.com ~all. Replace the value.');
   expect(text).toContain('add .acme.test at the end');
   expect(dnsInstructions('mail.acme.test', [dkim])).toContain('1. TXT record (DKIM)');
+});
+
+it('says what each record is for', () => {
+  expect(recordReason(spf)).toBe('Says that Flare may send for you');
+  expect(recordReason({ ...spf, type: 'MX' })).toBe('Brings bounces back to Flare');
+  expect(recordReason(dkim)).toBe('Signs every email as yours');
+  expect(recordReason({ record: 'Something new', type: 'TXT' })).toBeUndefined();
+});
+
+it('hands the instructions to the mail app with nothing lost', () => {
+  const address = new URL(instructionsMail('mail.acme.test', 'Name: a&b\nValue: p=1; q'));
+  expect(address.searchParams.get('subject')).toBe('DNS records for mail.acme.test');
+  expect(address.searchParams.get('body')).toBe('Name: a&b\nValue: p=1; q');
 });

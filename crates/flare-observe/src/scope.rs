@@ -18,6 +18,7 @@ pub struct Scope {
     pub email_ids: Vec<Uuid>,
     pub broadcast_ids: Vec<Uuid>,
     pub template_ids: Vec<Uuid>,
+    pub key_ids: Vec<Uuid>,
     pub tags: Vec<String>,
     pub providers: Vec<String>,
     pub sandbox: bool,
@@ -85,6 +86,7 @@ impl Scope {
             email_ids: fields.ids("email_id")?,
             broadcast_ids: fields.ids("broadcast_id")?,
             template_ids: fields.ids("template_id")?,
+            key_ids: fields.ids("api_key_id")?,
             tags: fields.list("tag"),
             providers: fields.list("provider"),
             sandbox: fields.flag("include_sandbox")?,
@@ -115,6 +117,7 @@ impl Scope {
             ("m.id", &self.email_ids),
             ("m.broadcast_id", &self.broadcast_ids),
             ("m.template_id", &self.template_ids),
+            ("m.submitting_key_id", &self.key_ids),
         ] {
             if !ids.is_empty() {
                 query

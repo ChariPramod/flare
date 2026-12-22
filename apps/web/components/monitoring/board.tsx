@@ -1,4 +1,5 @@
 'use client';
+import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { Card } from '../ds/card';
 import { BarChart, LineChart, counts, type Series } from '../ds/chart';
@@ -10,8 +11,8 @@ import { ChangeChip } from '../ds/stat-tile';
 import { StatusDot } from '../ds/status-dot';
 import { TextLink } from '../ds/text-link';
 import { duration } from '../../lib/api';
-import { AlertList } from './alert-list';
-import type { Alert, Rule } from './alerts';
+import type { DayRange } from '../operations/address';
+import { emailsHref, type EmailFilter } from '../operations/links';
 import styles from './board.module.css';
 import {
   confirmed,
@@ -25,31 +26,39 @@ import {
   tryingOf,
   type Counted,
   type Latency,
-  type Listed,
   type Volume,
 } from './data';
 import { DeliveryGauge } from './delivery-gauge';
+import { dayHref } from './links';
 import { Figures, ReadError, ReportCard } from './parts';
 import type { UseQueryResult } from '@tanstack/react-query';
 
 export const target = 98;
 
 export function VolumeChart({
+  tour,
   name,
   summary,
   query,
   series,
   empty,
+  filter,
+  picker,
   className,
 }: {
+  tour?: string;
   name: string;
   summary: string;
   query: UseQueryResult<Volume>;
   series: (volume: Volume) => Series[];
   empty: ReactNode;
+  filter: EmailFilter;
+  picker?: ReactNode;
   className?: string;
 }) {
+  const router = useRouter();
   const rows = query.data?.data ?? [];
+  const shown = query.data ? series(query.data) : [];
   const now = new Date();
   if (query.error && !query.data) return <FailedCard name={name} summary={summary} query={query} />;
   return (
@@ -57,6 +66,7 @@ export function VolumeChart({
       role="region"
       aria-label={name}
       aria-busy={query.isPlaceholderData || undefined}
+      data-tour={tour}
       className={`${styles.card} ${className ?? ''}`}
     >
       <ReadError query={query} />
@@ -68,9 +78,16 @@ export function VolumeChart({
           pointName={rows[0] && isHour(rows[0].period) ? 'Hour' : 'Day'}
           labels={rows.map(({ period }) => periodLabel(period))}
           titles={rows.map(({ period }) => periodTitle(period, now))}
-          series={query.data ? series(query.data) : []}
+          series={shown}
           height={200}
           empty={empty}
+          picker={picker}
+          openHint="Click to see these emails"
+          onOpen={(column, key) => {
+            const period = rows[column]?.period;
+            const only = shown.length === 1 ? shown[0]!.key : key;
+            if (period) router.push(dayHref(period, only, filter));
+          }}
         />
       )}
     </Card>
@@ -114,10 +131,14 @@ export function RateCard({
   query,
   change,
   before,
+  range,
+  filter,
 }: {
   query: UseQueryResult<Volume>;
   change?: number;
   before: string;
+  range: DayRange;
+  filter: EmailFilter;
 }) {
   const compared = change !== undefined && query.data && confirmed(query.data.totals);
   return (
@@ -137,7 +158,7 @@ export function RateCard({
     >
       {({ totals }) =>
         totals.sent ? (
-          <Rate totals={totals} />
+          <Rate totals={totals} open={(more) => emailsHref({ ...filter, ...more }, range)} />
         ) : (
           <EmptyState size="compact" title="Nothing to measure">
             The rate appears after the first email is sent.
@@ -148,7 +169,7 @@ export function RateCard({
   );
 }
 
-function Rate({ totals }: { totals: Counted }) {
+function Rate({ totals, open }: { totals: Counted; open: (more: EmailFilter) => string }) {
   return (
     <div className={styles.rate}>
       {confirmed(totals) ? (
@@ -160,9 +181,24 @@ function Rate({ totals }: { totals: Counted }) {
       )}
       <Figures
         rows={[
-          { name: 'Delivered', value: counts.full(totals.delivered), tone: 'sage' },
-          { name: 'Not confirmed yet', value: counts.full(tryingOf(totals)), tone: 'amber' },
-          { name: 'Bounced', value: counts.full(totals.bounced), tone: 'red' },
+          {
+            name: 'Delivered',
+            value: counts.full(totals.delivered),
+            tone: 'sage',
+            href: open({ reached: 'delivered' }),
+          },
+          {
+            name: 'Not confirmed yet',
+            value: counts.full(tryingOf(totals)),
+            tone: 'amber',
+            href: open({ status: 'sent,delivery_delayed' }),
+          },
+          {
+            name: 'Bounced',
+            value: counts.full(totals.bounced),
+            tone: 'red',
+            href: open({ reached: 'bounced' }),
+          },
         ]}
       />
     </div>
@@ -212,7 +248,15 @@ function SpeedLine({ series }: { series: Latency['series'] }) {
   );
 }
 
-export function SpeedCard({ query }: { query: UseQueryResult<Latency> }) {
+export function SpeedCard({
+  query,
+  link,
+  open,
+}: {
+  query: UseQueryResult<Latency>;
+  link: ReactNode;
+  open: (more: EmailFilter) => string;
+}) {
   const [view, setView] = useState('provider');
   const totals = query.data?.totals;
   return (
@@ -244,11 +288,19 @@ export function SpeedCard({ query }: { query: UseQueryResult<Latency> }) {
       {({ data, series }) =>
         data.length ? (
           <div className={styles.speedViews}>
-            <Segmented label="Show time to deliver" size="sm" value={view} onValueChange={setView}>
-              <Segment value="provider">By provider</Segment>
-              <Segment value="time">Over time</Segment>
-            </Segmented>
-            {view === 'time' ? <SpeedLine series={series} /> : <Speeds rows={data} />}
+            <div className={styles.speedTop}>
+              <Segmented
+                label="Show time to deliver"
+                size="sm"
+                value={view}
+                onValueChange={setView}
+              >
+                <Segment value="provider">By provider</Segment>
+                <Segment value="time">Over time</Segment>
+              </Segmented>
+              {link}
+            </div>
+            {view === 'time' ? <SpeedLine series={series} /> : <Speeds rows={data} open={open} />}
           </div>
         ) : (
           <EmptyState size="compact" title="Nothing was sent in this period">
@@ -260,7 +312,7 @@ export function SpeedCard({ query }: { query: UseQueryResult<Latency> }) {
   );
 }
 
-function Speeds({ rows }: { rows: Latency['data'] }) {
+function Speeds({ rows, open }: { rows: Latency['data']; open: (more: EmailFilter) => string }) {
   const shown = rows.toSorted((a, b) => b.recipients - a.recipients).slice(0, 5);
   const { ticks, share } = speedScale(shown);
   const at = (value: number) => `${share(value) * 100}%`;
@@ -269,9 +321,14 @@ function Speeds({ rows }: { rows: Latency['data'] }) {
       <ol aria-label="Delivery time by mailbox provider">
         {shown.map(({ provider, p50_ms, p95_ms }) => (
           <li key={provider}>
-            <span className={styles.provider} title={provider}>
+            <TextLink
+              variant="quiet"
+              className={styles.provider}
+              title={provider}
+              href={open({ provider })}
+            >
               {provider}
-            </span>
+            </TextLink>
             <span
               className={styles.range}
               style={vars({ '--from': at(p50_ms), '--to': at(p95_ms) })}
@@ -298,52 +355,5 @@ function Speeds({ rows }: { rows: Latency['data'] }) {
         </span>
       </div>
     </div>
-  );
-}
-
-export function AlertsCard({
-  open,
-  resolved,
-  rules,
-}: {
-  open: UseQueryResult<Listed<Alert>>;
-  resolved: UseQueryResult<Listed<Alert>>;
-  rules?: Rule[];
-}) {
-  const closed = resolved.data?.data.slice(0, 2) ?? [];
-  return (
-    <ReportCard
-      title="Alerts"
-      query={open}
-      action={
-        <TextLink href="/alerts" arrow>
-          All rules
-        </TextLink>
-      }
-    >
-      {({ data }) => (
-        <div className={styles.alerts}>
-          {data.length ? (
-            <AlertList label="Open alerts" alerts={data.slice(0, 3)} rules={rules} />
-          ) : (
-            <p className={styles.calm}>
-              <StatusDot tone="sage" />
-              Nothing is wrong right now.
-            </p>
-          )}
-          {data.length > 3 && (
-            <TextLink href="/alerts">
-              {data.length - 3} more open {data.length === 4 ? 'alert' : 'alerts'}
-            </TextLink>
-          )}
-          {closed.length > 0 && (
-            <section aria-label="Recently resolved" className={styles.resolved}>
-              <h4>Resolved</h4>
-              <AlertList label="Resolved alerts" alerts={closed} rules={rules} />
-            </section>
-          )}
-        </div>
-      )}
-    </ReportCard>
   );
 }

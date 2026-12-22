@@ -32,10 +32,11 @@ async fn me(
         .fetch_one(&app.db)
         .await?;
     let mut tx = app.tenant(tenant).await?;
-    let environment: String = sqlx::query_scalar("select name from environments where id = $1")
-        .bind(tenant.environment_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let environment: String =
+        sqlx::query_scalar("select coalesce(label, name) from environments where id = $1")
+            .bind(tenant.environment_id)
+            .fetch_one(&mut *tx)
+            .await?;
     let (daily_limit, per_minute, state): (i32, i32, String) = sqlx::query_as(
         "select daily_limit, per_minute_limit, state from sending_policies where org_id = $1",
     )
@@ -59,7 +60,7 @@ async fn me(
         "api_key": key,
         "person": person,
         "organization": {"id": tenant.org_id, "name": organization},
-        "environment": {"id": tenant.environment_id, "name": environment},
+        "environment": {"id": tenant.environment_id, "name": environment, "production": principal.production},
         "permission": principal.permission().unwrap_or(principal.role.as_str()),
         "limits": {
             "requests": {

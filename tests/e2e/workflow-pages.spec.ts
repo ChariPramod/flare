@@ -24,9 +24,9 @@ test('a run says why each step did not reach the person and can be tried again',
   const steps = page.getByRole('region', { name: 'What happened', exact: true });
   await expect(steps).toContainText('In-app is off for this person');
   await expect(steps).toContainText('This environment has no active sms integration');
-  await expect(steps.getByRole('link', { name: 'Open integrations' })).toHaveAttribute(
+  await expect(steps.getByRole('link', { name: 'Connect a provider for SMS' })).toHaveAttribute(
     'href',
-    '/integrations',
+    '/integrations?channel=sms',
   );
   await steps.getByRole('button', { name: /^Retry/ }).click();
   await expect(steps).toContainText('Sent: Email.');
@@ -36,13 +36,124 @@ test('a run says why each step did not reach the person and can be tried again',
 test('the activity feed finds the runs of one person', async ({ page, request }) => {
   await request.post(`${fixtureUrl}/fixtures/activity`);
   await login(page);
-  await page.goto('/activity?view=people&workflow=progress-fixture&q=nobody');
+  await page.goto('/activity?view=people&workflow=progress-fixture&subscriber=nobody');
   await expect(page.getByText('No run matches', { exact: true })).toBeVisible();
   await expect(page.getByText('browser-inbox-reader')).toHaveCount(0);
-  await page.goto('/activity?view=people&workflow=progress-fixture&q=browser-inbox-reader');
+  await page.goto(
+    '/activity?view=people&workflow=progress-fixture&subscriber=browser-inbox-reader',
+  );
   await expect(page.getByRole('row').filter({ hasText: 'browser-inbox-reader' })).toHaveCount(3);
   await page.getByRole('row').filter({ hasText: 'Failed' }).getByRole('link').first().click();
   await expect(page.getByRole('heading', { name: 'What happened' })).toBeVisible();
+});
+
+test('the filters of the activity feed are in the address and a run leads to its trigger', async ({
+  page,
+  request,
+}) => {
+  const fixture = await (await request.post(`${fixtureUrl}/fixtures/activity`)).json();
+  await login(page);
+  await page.goto('/activity');
+  await page.getByRole('radio', { name: 'People' }).click();
+  await page.getByRole('combobox', { name: 'Status' }).click();
+  await page.getByRole('option', { name: 'Failed', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Channel' }).click();
+  await page.getByRole('option', { name: 'SMS', exact: true }).click();
+  await expect(page).toHaveURL(/view=people&status=failed&channel=sms/);
+  const rows = page.getByRole('table', { name: 'Runs' }).locator('tbody tr');
+  await expect(rows).toHaveCount(1);
+  await rows.getByRole('link').first().click();
+  await page.getByRole('link', { name: 'Open the trigger' }).click();
+  await expect(page).toHaveURL(new RegExp(`/activity/${fixture.failed}$`));
+  await page.getByRole('button', { name: 'Run again', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const sent = page.waitForRequest((call) => call.url().endsWith('/api/events/trigger'));
+  await dialog.getByRole('button', { name: 'Run it again', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    name: 'progress-fixture',
+    to: ['browser-inbox-reader'],
+  });
+});
+
+test('the workflow list says how often each one ran and failed', async ({ page, request }) => {
+  await request.post(`${fixtureUrl}/fixtures/activity`);
+  await login(page);
+  await page.request.post('/api/workflows', {
+    headers,
+    data: {
+      workflowId: 'progress-fixture',
+      name: 'Progress',
+      steps: [{ stepId: 'text', name: 'Text', type: 'sms', controlValues: { body: 'Hello' } }],
+    },
+  });
+  await page.goto('/workflows');
+  const row = page.getByRole('row', { name: /Progress/ });
+  await expect(row).toContainText('3 runs');
+  await expect(row).toContainText('1 failed');
+  await expect(row.getByRole('link', { name: 'No SMS provider' })).toHaveAttribute(
+    'href',
+    '/integrations?channel=sms',
+  );
+});
+
+test('people are put in a topic from the list of subscribers', async ({ page }) => {
+  await login(page);
+  await seed(page, ['ada', 'felix'], ['releases']);
+  await page.goto('/subscribers?q=example.test');
+  const table = page.getByRole('table', { name: 'Subscribers' });
+  await table.getByRole('checkbox', { name: /ada/ }).click();
+  await table.getByRole('checkbox', { name: /felix/ }).click();
+  await page.getByRole('button', { name: 'Add to a topic', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox').click();
+  await page.getByRole('option', { name: 'releases' }).click();
+  await dialog.getByRole('button', { name: /^Add/ }).click();
+  await expect(dialog).toBeHidden();
+  await page.goto('/subscribers?topic=releases');
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+});
+
+test('an integration says what needs it and what stops when it is off', async ({ page }) => {
+  await login(page);
+  const text = (workflowId: string, active: boolean) =>
+    page.request.post('/api/workflows', {
+      headers,
+      data: {
+        workflowId,
+        name: workflowId,
+        active,
+        steps: [{ stepId: 'text', name: 'Text', type: 'sms', controlValues: { body: 'Hello' } }],
+      },
+    });
+  await text('sign-in-code', true);
+  await text('old-code', false);
+  const made = await page.request.post('/api/integrations', {
+    headers,
+    data: {
+      identifier: 'twilio',
+      name: 'Twilio',
+      provider: 'twilio',
+      channel: 'sms',
+      credentials: { accountSid: 'AC-fixture', token: 'good-token', from: '+15550100' },
+      primary: false,
+    },
+  });
+  expect(made.status()).toBe(201);
+  const { id } = await made.json();
+  await page.goto(`/integrations?integration=${id}`);
+  const drawer = page.getByRole('dialog', { name: 'Twilio', exact: true });
+  await expect(drawer.getByRole('link', { name: 'sign-in-code' })).toHaveAttribute(
+    'href',
+    '/workflows/sign-in-code',
+  );
+  await expect(drawer).not.toContainText('old-code');
+  await drawer.getByRole('button', { name: 'Switch off', exact: true }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('The SMS steps in 1 workflow fail');
+  const sent = page.waitForRequest((request) => request.method() === 'PATCH');
+  await confirm.getByRole('button', { name: 'Switch it off', exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({ active: false });
+  await expect(drawer.getByRole('button', { name: 'Switch on', exact: true })).toBeVisible();
 });
 
 test('adds one person and many people, and names the row that was refused', async ({ page }) => {

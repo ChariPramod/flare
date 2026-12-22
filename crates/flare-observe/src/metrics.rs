@@ -57,6 +57,7 @@ enum Dimension {
     Provider,
     RecipientDomain,
     Transport,
+    ApiKey,
 }
 
 const DIMENSIONS: &[(&str, Dimension)] = &[
@@ -69,6 +70,7 @@ const DIMENSIONS: &[(&str, Dimension)] = &[
     ("provider", Dimension::Provider),
     ("recipient_domain", Dimension::RecipientDomain),
     ("transport", Dimension::Transport),
+    ("api_key", Dimension::ApiKey),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +266,7 @@ impl Report {
             ("provider", "null::text"),
             ("transport", "null::text"),
             ("recipient_domain", "null::text"),
+            ("api_key_id", "null::uuid"),
         ];
         let mut used = Vec::new();
         for dimension in dimensions {
@@ -277,6 +280,7 @@ impl Report {
                 Dimension::Provider => &[(7, "mail_provider(r.address)")],
                 Dimension::Transport => &[(8, "coalesce(a.provider, 'none')")],
                 Dimension::RecipientDomain => &[(9, "lower(split_part(r.address, '@', 2))")],
+                Dimension::ApiKey => &[(10, "m.submitting_key_id")],
             };
             for (index, expression) in selected {
                 columns[*index].1 = expression;
@@ -331,10 +335,13 @@ impl Report {
         if dimensions.contains(&Dimension::Template) {
             query.push(" and m.template_id is not null");
         }
+        if dimensions.contains(&Dimension::ApiKey) {
+            query.push(" and m.submitting_key_id is not null");
+        }
         if !used.is_empty() {
             let order = match dimensions.contains(&Dimension::Period) {
-                true => " order by 1, received desc, 2, 3, 4, 5, 6, 7, 8, 9, 10 limit ",
-                false => " order by received desc, 2, 3, 4, 5, 6, 7, 8, 9, 10 limit ",
+                true => " order by 1, received desc, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 limit ",
+                false => " order by received desc, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 limit ",
             };
             query
                 .push(" group by ")
@@ -412,6 +419,10 @@ impl Report {
                 Dimension::Transport => {
                     put("transport", json!(row.transport));
                 }
+                Dimension::ApiKey => {
+                    put("api_key_id", json!(row.api_key_id));
+                    put("api_key_name", labels.name(&labels.keys, row.api_key_id));
+                }
             }
         }
         data.extend(self.values(row));
@@ -424,6 +435,7 @@ struct Labels {
     domains: HashMap<Uuid, String>,
     broadcasts: HashMap<Uuid, String>,
     templates: HashMap<Uuid, String>,
+    keys: HashMap<Uuid, String>,
 }
 
 impl Labels {
@@ -445,6 +457,12 @@ impl Labels {
                 tx,
                 "select id, name from email_templates where id = any($1)",
                 rows.iter().filter_map(|row| row.template_id).collect(),
+            )
+            .await?,
+            keys: Self::names(
+                tx,
+                "select id, name from api_keys where id = any($1)",
+                rows.iter().filter_map(|row| row.api_key_id).collect(),
             )
             .await?,
         })
@@ -480,6 +498,7 @@ struct Row {
     provider: Option<String>,
     transport: Option<String>,
     recipient_domain: Option<String>,
+    api_key_id: Option<Uuid>,
     received: i64,
     sent: i64,
     delivered: i64,
@@ -616,7 +635,7 @@ async fn breakdown(
     let dimensions = names(&fields.list("by"), "by", &DIMENSIONS[1..])?;
     if dimensions.is_empty() {
         return Err(ApiError::missing_field("by").hint(
-            "Use `domain`, `provider`, `recipient_domain`, `tag`, `template`, `broadcast`, `transport` or `email`.",
+            "Use `domain`, `provider`, `recipient_domain`, `tag`, `template`, `broadcast`, `transport`, `api_key` or `email`.",
         ));
     }
     let report = Report::parse(&fields, dimensions)?;

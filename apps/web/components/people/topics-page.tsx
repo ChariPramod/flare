@@ -80,6 +80,7 @@ function TopicList({ writable }: { writable: boolean }) {
         </ReadOnly>
       )}
       <CursorTable<Topic>
+        tour="topics-list"
         label="Topics"
         noun="topics"
         path={topicsPath}

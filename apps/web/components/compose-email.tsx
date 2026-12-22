@@ -1,102 +1,25 @@
 'use client';
-import { ListChecks, Paperclip, Send } from 'lucide-react';
+import { Code, ListChecks, Send } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, useAction, useApi } from '../lib/api';
+import type { ApiCall } from '../lib/request-code';
+import { ApiRequestDialog } from './api-request';
+import { ComposeAttachments, useAttachments } from './compose-attachments';
+import { findProblems, listOf, readFile, type EmailDraft, type Problems } from './compose-parts';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from './ds/dialog';
 import { FieldRow } from './ds/form-layout';
 import { Segment, Segmented } from './ds/segmented';
 import { Select, SelectItem } from './ds/select';
-import { emailProblem } from './ds/tags';
 import { Field, Input } from './ds/text-field';
 import { Textarea } from './ds/textarea';
-import { UploadList } from './ds/upload-list';
 import { EmailCheck, type CheckResult } from './email-check';
-import { ProblemBanner, Quiet } from './sending-parts';
+import { readTags, tagText } from './email-filter';
+import { ProblemBanner } from './sending-parts';
 import styles from './sending.module.css';
-
-export type EmailRequest = {
-  from: string;
-  to: string[];
-  cc?: string[];
-  bcc?: string[];
-  reply_to?: string[];
-  subject: string;
-  text?: string;
-  html?: string;
-  headers?: Record<string, string>;
-  tags?: unknown[];
-  attachments: { filename?: string; content_type?: string; size?: number }[];
-};
-export type EmailDraft = { request: EmailRequest; trafficClass?: string | null };
-type EmailCapabilities = {
-  attachment_max_bytes: number;
-  attachment_max_count: number;
-  mime_max_bytes: number;
-};
-
-function fileSize(bytes: number) {
-  if (bytes >= 1024 * 1024)
-    return `${(bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`;
-  if (bytes >= 1024)
-    return `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KiB`;
-  return `${bytes.toLocaleString()} bytes`;
-}
-
-const listOf = (value: unknown) =>
-  String(value ?? '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-function addressProblem(value: unknown, required: string) {
-  const list = listOf(value);
-  if (!list.length) return required;
-  for (const item of list) {
-    const problem = emailProblem(item.match(/<([^<>]+)>$/)?.[1] ?? item);
-    if (problem) return `${item}: ${problem.charAt(0).toLowerCase()}${problem.slice(1)}`;
-  }
-  return '';
-}
-
-function findProblems(form: Record<string, unknown>) {
-  return {
-    from: addressProblem(form.from, 'Enter the sender address.'),
-    to: addressProblem(form.to, 'Enter at least one recipient.'),
-    cc: addressProblem(form.cc, ''),
-    bcc: addressProblem(form.bcc, ''),
-    subject: String(form.subject ?? '').trim() ? '' : 'Enter a subject.',
-    body: String(form.body ?? '').trim() ? '' : 'Write the message.',
-  };
-}
-type Problems = Partial<ReturnType<typeof findProblems>>;
-
-function readFile(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]!);
-    reader.onerror = () =>
-      reject(new Error(`Could not read ${file.name}. Try selecting the file again.`));
-    reader.onabort = () =>
-      reject(new Error(`Reading ${file.name} was interrupted. Your message is still here.`));
-    reader.readAsDataURL(file);
-  });
-}
-
-function copiedNote({ request }: EmailDraft) {
-  return [
-    'Check the recipients before you send. This creates a new email.',
-    request.html && request.text && 'Only the HTML part is copied, not the plain-text part.',
-    (Object.keys(request.headers ?? {}).length > 0 || Boolean(request.tags?.length)) &&
-      'Custom headers and tags are not copied.',
-    request.attachments.length > 0 && 'Attachments are not copied, so add them again.',
-  ]
-    .filter(Boolean)
-    .join(' ');
-}
 
 export function Compose({
   open,
@@ -127,7 +50,6 @@ function ComposeForm({
   onPending: (pending: boolean) => void;
 }) {
   const domains = useApi<{ id: string; name: string; status: string }[]>('domains');
-  const capabilities = useApi<EmailCapabilities>('email-capabilities');
   const send = useAction<{ id: string }>('emails', 'POST', true, {
     successMessage: 'Email accepted for processing',
   });
@@ -135,34 +57,36 @@ function ComposeForm({
     meta: { successMessage: false },
     mutationFn: (email: unknown) => api<CheckResult>('platform/emails/check', 'POST', email),
   });
+  const settings = useApi<{ default_from?: string | null }>('platform/settings');
   const router = useRouter();
   const root = useRef<HTMLFormElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
-  const nextFile = useRef(0);
-  const [format, setFormat] = useState(draft?.request.html ? 'html' : 'text');
+  const attached = useAttachments();
+  const [format, setFormat] = useState<'html' | 'text'>(draft?.request.html ? 'html' : 'text');
+  const [bodies, setBodies] = useState({
+    html: draft?.request.html ?? '',
+    text: draft?.request.text ?? '',
+  });
   const [traffic, setTraffic] = useState(draft?.trafficClass ?? 'default');
-  const [files, setFiles] = useState<{ id: string; file: File }[]>([]);
+  const [code, setCode] = useState<ApiCall>();
   const [problems, setProblems] = useState<Problems>({});
   const [error, setError] = useState<unknown>();
 
   const html = format === 'html';
   const verified = domains.data?.filter(({ status }) => status === 'verified') ?? [];
-  const totalBytes = files.reduce((sum, { file }) => sum + file.size, 0);
-  const limits = capabilities.error ? undefined : capabilities.data;
-  const limitsMissing = files.length > 0 && !limits;
-  const maxBytes = limits?.attachment_max_bytes;
-  const maxCount = limits?.attachment_max_count ?? 50;
-  const attachmentProblem =
-    files.length > maxCount
-      ? `Select at most ${maxCount} attachments. Remove files before sending.`
-      : maxBytes !== undefined && totalBytes > maxBytes
-        ? `Combined attachments exceed the ${fileSize(maxBytes)} limit. Remove files before sending.`
-        : null;
-  const blocked = Boolean(attachmentProblem) || limitsMissing;
+  const { problem: attachmentProblem, blocked } = attached;
+  const usual = draft?.request.from ? undefined : (settings.data?.default_from ?? undefined);
 
-  const read = async () => {
+  useEffect(() => {
+    const from = root.current?.querySelector<HTMLInputElement>('[name="from"]');
+    if (from && usual && !from.value) from.value = usual;
+  }, [usual]);
+
+  const read = async (file: (file: File) => Promise<string> | string = readFile) => {
     const element = root.current!;
-    const form = Object.fromEntries(new FormData(element));
+    const form = {
+      ...Object.fromEntries(new FormData(element)),
+      body: bodies.html.trim() || bodies.text.trim(),
+    } as Record<string, unknown>;
     const found = findProblems(form);
     setProblems(found);
     const first = Object.entries(found).find(([, problem]) => problem)?.[0];
@@ -171,14 +95,16 @@ function ComposeForm({
       return;
     }
     const attachments = await Promise.all(
-      files.map(async ({ file }) => ({
-        filename: file.name,
-        content_type: file.type || 'application/octet-stream',
-        content: await readFile(file),
+      attached.files.map(async ({ file: chosen }) => ({
+        filename: chosen.name,
+        content_type: chosen.type || 'application/octet-stream',
+        content: await file(chosen),
       })),
     );
     const cc = listOf(form.cc);
     const bcc = listOf(form.bcc);
+    const tags = readTags(String(form.tags ?? ''));
+    const headers = draft?.request.headers ?? {};
     return {
       from: form.from,
       subject: form.subject,
@@ -186,9 +112,12 @@ function ComposeForm({
       ...(cc.length && { cc }),
       ...(bcc.length && { bcc }),
       ...(draft?.request.reply_to?.length && { reply_to: draft.request.reply_to }),
-      [html ? 'html' : 'text']: form.body,
-      ...(form.scheduled_at && { scheduled_at: form.scheduled_at }),
+      ...(bodies.html.trim() && { html: bodies.html }),
+      ...(bodies.text.trim() && { text: bodies.text }),
+      ...(Boolean(form.scheduled_at) && { scheduled_at: form.scheduled_at }),
       ...(traffic !== 'default' && { traffic_class: traffic }),
+      ...(tags.length && { tags }),
+      ...(Object.keys(headers).length && { headers }),
       attachments,
     };
   };
@@ -217,6 +146,17 @@ function ComposeForm({
       setError(problem);
     }
   };
+  const showCode = async () => {
+    const email = await read(() => 'BASE64_OF_THE_FILE');
+    if (!email) return;
+    const { attachments, ...body } = email;
+    setCode({
+      method: 'POST',
+      path: '/emails',
+      idempotent: true,
+      body: attachments.length ? { ...body, attachments } : body,
+    });
+  };
   const outdated = () => {
     if (check.data || check.error) check.reset();
   };
@@ -234,15 +174,15 @@ function ComposeForm({
       onSubmit={submit}
     >
       <DialogHeader
-        title={draft ? 'Send this email again' : 'Send an email'}
-        description="Send now or schedule for later. Your sender domain must be verified."
+        title={draft?.title ?? 'Send an email'}
+        description="Send now or schedule for later. If something stops it, Flare holds the email and tells you why."
         closeDisabled={pending}
       />
       <DialogBody>
         <fieldset disabled={pending} className={styles.fields}>
-          {draft && (
-            <Banner tone="blue" title="Copied from an earlier email">
-              {copiedNote(draft)}
+          {draft?.note && (
+            <Banner tone="blue" title={draft.note.title}>
+              {draft.note.text}
             </Banner>
           )}
           <ProblemBanner error={domains.error} title="Sending domains could not be loaded" />
@@ -259,12 +199,12 @@ function ComposeForm({
               An email can only leave from a domain whose DNS records are verified.
             </Banner>
           )}
-          <Quiet>
-            Sender verification and organization approval are checked again before delivery.
-            Accepted messages may be held when a sending restriction applies.
-          </Quiet>
           <FieldRow>
-            <Field label="From" error={problems.from}>
+            <Field
+              label="From"
+              help={usual && `This environment sends from ${usual} by default.`}
+              error={problems.from}
+            >
               <Input
                 name="from"
                 type="email"
@@ -286,7 +226,7 @@ function ComposeForm({
                 inputMode="email"
                 autoComplete="off"
                 placeholder="recipient@example.com"
-                defaultValue={draft?.request.to.join(', ')}
+                defaultValue={draft?.request.to?.join(', ')}
                 onChange={fixed('to')}
               />
             </Field>
@@ -323,101 +263,65 @@ function ComposeForm({
               label="Message format"
               value={format}
               className={styles.format}
-              onValueChange={setFormat}
+              onValueChange={(next) => setFormat(next as typeof format)}
             >
               <Segment value="text">Plain text</Segment>
               <Segment value="html">HTML</Segment>
             </Segmented>
-            <Field label="Message body" error={problems.body}>
+            <Field
+              label="Message body"
+              error={problems.body}
+              help={
+                bodies.html.trim() && bodies.text.trim()
+                  ? 'Both parts are sent: HTML, and plain text for mail apps that do not show HTML.'
+                  : undefined
+              }
+            >
               <Textarea
                 name="body"
                 rows={8}
                 className={html ? styles.mono : ''}
                 placeholder={html ? '<h1>Hello there</h1>' : 'Hello there,'}
-                defaultValue={draft?.request.html ?? draft?.request.text}
-                onChange={fixed('body')}
+                value={bodies[format]}
+                onChange={(event) => {
+                  setBodies({ ...bodies, [format]: event.target.value });
+                  fixed('body')();
+                }}
               />
             </Field>
           </div>
           <FieldRow>
-            <Field label="Schedule" help="Leave empty to send now. Natural language uses UTC.">
+            <Field
+              label="Schedule"
+              help="Leave empty to send now. You can write “tomorrow at 9am”. Times are in UTC."
+            >
               <Input name="scheduled_at" autoComplete="off" placeholder="in 2 hours" />
             </Field>
             <Field
-              label="Traffic classification"
-              help="Marketing requires platform approval and recipient unsubscribe support."
+              label="Kind of email"
+              help="Marketing needs an approval, and a way to unsubscribe."
             >
               <Select value={traffic} disabled={pending} onValueChange={setTraffic}>
-                <SelectItem value="default">Use approved organization default</SelectItem>
+                <SelectItem value="default">The default of your organization</SelectItem>
                 <SelectItem value="transactional">Transactional</SelectItem>
                 <SelectItem value="marketing">Marketing</SelectItem>
               </Select>
             </Field>
-          </FieldRow>
-          <div className={styles.attachments}>
-            <div className={styles.attachmentsHead}>
-              <div>
-                <p className={styles.attachmentsTitle}>Attachments</p>
-                <Quiet>
-                  {limits
-                    ? `${fileSize(limits.attachment_max_bytes)} combined, up to ${limits.attachment_max_count} files. Final MIME limit: ${fileSize(limits.mime_max_bytes)}.`
-                    : capabilities.isPending
-                      ? 'Loading configured attachment limits…'
-                      : 'Attachment limits are unavailable. Retry before sending attachments, or remove them to send without attachments.'}
-                </Quiet>
-              </div>
-              {!limits && !capabilities.isPending && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  loading={capabilities.isFetching}
-                  onClick={() => void capabilities.refetch()}
-                >
-                  Retry attachment limits
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                leading={<Paperclip size={16} aria-hidden="true" />}
-                onClick={() => picker.current?.click()}
-              >
-                Add files
-              </Button>
-              <input
-                ref={picker}
-                type="file"
-                multiple
-                hidden
-                aria-label="Attachments"
-                onChange={(event) => {
-                  const added = Array.from(event.target.files ?? [], (file) => ({
-                    id: String(nextFile.current++),
-                    file,
-                  }));
-                  setFiles((current) => [...current, ...added]);
-                  event.currentTarget.value = '';
-                }}
+            <Field
+              label="Tags"
+              help="To find and count these emails later. Separate with commas."
+              error={problems.tags}
+            >
+              <Input
+                name="tags"
+                autoComplete="off"
+                placeholder="category:receipt, order:1042"
+                defaultValue={draft?.request.tags?.map(tagText).join(', ')}
+                onChange={fixed('tags')}
               />
-            </div>
-            <UploadList
-              label="Selected attachments"
-              items={files.map(({ id, file }) => ({
-                id,
-                name: file.name,
-                size: file.size,
-                state: 'done',
-                detail: fileSize(file.size),
-              }))}
-              onRemove={(id) => setFiles((current) => current.filter((item) => item.id !== id))}
-            />
-            {files.length > 0 && (
-              <Quiet>
-                {files.length} {files.length === 1 ? 'attachment' : 'attachments'} ·{' '}
-                {fileSize(totalBytes)} selected
-              </Quiet>
-            )}
-          </div>
+            </Field>
+          </FieldRow>
+          <ComposeAttachments {...attached} />
           <ProblemBanner
             error={attachmentProblem ?? error}
             title={attachmentProblem ? 'Too much to attach' : 'The email was not sent'}
@@ -427,6 +331,14 @@ function ComposeForm({
         </fieldset>
       </DialogBody>
       <DialogFooter>
+        <Button
+          variant="ghost"
+          disabled={pending || blocked}
+          leading={<Code size={16} aria-hidden="true" />}
+          onClick={() => void showCode()}
+        >
+          Show as code
+        </Button>
         <Button
           variant="outline"
           loading={check.isPending}
@@ -446,6 +358,14 @@ function ComposeForm({
           Send email
         </Button>
       </DialogFooter>
+      {code && (
+        <ApiRequestDialog
+          open
+          onOpenChange={() => setCode(undefined)}
+          title="Send this email from your code"
+          call={code}
+        />
+      )}
     </form>
   );
 }

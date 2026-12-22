@@ -3,7 +3,8 @@ import { useApi } from '../../lib/api';
 import { counts } from '../ds/chart';
 import { formatRate } from '../ds/chart/format';
 import { TableNumber, TableTitle } from '../ds/data-table';
-import { holdsBack, type HeldBack as Row, type Listed } from './data';
+import { emailsHref } from '../operations/links';
+import { holdsBack, localDay, type HeldBack as Row, type Listed } from './data';
 import { TableCard } from './table-card';
 
 export function HeldBack() {
@@ -15,6 +16,11 @@ export function HeldBack() {
       query={query}
       rows={holdsBack(query.data?.data ?? [])}
       rowId={({ provider }) => provider}
+      rowName={({ provider }) => provider}
+      rowHref={({ provider }) => {
+        const [from, to] = [localDay(new Date(Date.now() - 86400000)), localDay(new Date())];
+        return emailsHref({ reached: 'delivery_delayed', provider }, { start: from, end: to });
+      }}
       noun="mailbox providers"
       lines={2}
       skeletonRows={2}

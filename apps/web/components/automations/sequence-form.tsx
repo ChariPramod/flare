@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useApi } from '../../lib/api';
 import type { CustomField } from '../../lib/segment-rules';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ds/accordion';
@@ -27,6 +27,8 @@ import {
   type SequenceStep,
   type Unit,
 } from './sequence';
+import { EventNames } from './event-names';
+import { contactCreated } from './events';
 import type { AutomationDraft } from './use-automation-draft';
 
 export type TemplateRow = {
@@ -257,6 +259,7 @@ function TargetField({
 
 export function TriggerForm({ draft, disabled }: { draft: AutomationDraft; disabled: boolean }) {
   const { trigger } = draft.definition!;
+  const known = useId();
   return (
     <div className={styles.fields}>
       <Field
@@ -271,12 +274,14 @@ export function TriggerForm({ draft, disabled }: { draft: AutomationDraft; disab
           disabled={disabled}
           spellCheck={false}
           autoCapitalize="none"
+          list={known}
           onChange={(event) => draft.setTrigger(event.target.value)}
         />
       </Field>
+      <EventNames id={known} />
       <p className={styles.note}>
-        <code>contact.created</code> arrives by itself when a contact is added. Your app sends every
-        other event.
+        <code>{contactCreated}</code> arrives by itself when a contact is added. Your app sends
+        every other event. <TextLink href="/automations?view=events">See all events</TextLink>
       </p>
     </div>
   );
@@ -286,6 +291,7 @@ export function SequenceForm(props: Props) {
   const { step, draft, disabled } = props;
   const change = (part: Partial<SequenceStep>) => draft.changeStep(step.id, part);
   const problem = draft.problems.get(step.id);
+  const known = useId();
   return (
     <div className={styles.fields}>
       {problem && <Banner tone="amber">{problem}.</Banner>}
@@ -310,6 +316,7 @@ export function SequenceForm(props: Props) {
         <>
           <Field label="Event to wait for" help={eventHelp}>
             <Input
+              list={known}
               mono
               value={step.event ?? ''}
               maxLength={100}
@@ -319,6 +326,7 @@ export function SequenceForm(props: Props) {
               onChange={(event) => change({ event: event.target.value })}
             />
           </Field>
+          <EventNames id={known} />
           <LengthField
             label="At most"
             seconds={step.timeout_seconds ?? 0}

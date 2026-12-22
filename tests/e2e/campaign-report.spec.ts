@@ -142,6 +142,7 @@ test('a sent campaign shows rates, the winning version, links and who got it', a
   await expect(recipients).toContainText('ada@example.test');
   const filters = recipients.getByRole('group', { name: 'Filter recipients' });
   await filters.getByRole('button', { name: /^Not sent/ }).click();
+  await expect(page).toHaveURL(/people=unsent/);
   await expect(recipients).not.toContainText('ada@example.test');
   await expect(recipients).toContainText('left@example.test');
   await filters.getByRole('button', { name: /^All/ }).click();

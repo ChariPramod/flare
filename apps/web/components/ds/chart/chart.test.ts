@@ -20,6 +20,7 @@ import {
   heatSteps,
   labelStep,
   niceTicks,
+  pieceAt,
   resample,
   spread,
   stackHeights,
@@ -163,5 +164,17 @@ describe('keyboard', () => {
     expect(nextPlace('ArrowUp', at(3, 0), cells)).toEqual(at(3, 0));
     expect(nextPlace('ArrowDown', at(3, 0), cells)).toEqual(at(3, 1));
     expect(nextPlace('Tab', at(3, 0), cells)).toBeNull();
+  });
+});
+
+describe('pieceAt', () => {
+  const stack = [{ values: [6, 0] }, { values: [2, 3] }];
+  it('finds the piece of a stacked bar under the pointer', () => {
+    expect(pieceAt(stack, 0, 1)).toBe(0);
+    expect(pieceAt(stack, 0, 7)).toBe(1);
+    expect(pieceAt(stack, 1, 1)).toBe(1);
+  });
+  it('finds nothing above the bar', () => {
+    expect(pieceAt(stack, 0, 9)).toBeNull();
   });
 });

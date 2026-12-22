@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { settingsFacts, writableSettings } from './environments-fixture.js';
 
 type Row = Record<string, unknown>;
 export const platformIds = {
@@ -221,8 +222,8 @@ const latency = {
 const breakdown = () =>
   list(
     latency.data.map(({ provider, recipients }) => {
-      const row = { ...counts(0, 0), received: recipients, sent: recipients };
-      return { provider, ...withRates({ ...row, delivered: recipients }) };
+      const sent = Number(recipients);
+      return { provider, ...withRates({ ...counts(0, 0), received: sent, sent, delivered: sent }) };
     }),
   );
 const bounces = {
@@ -700,6 +701,8 @@ export function platformFixture() {
     redirect_to: null,
     store_content: true,
     content_retention_days: null,
+    ...writableSettings,
+    ...settingsFacts,
   };
   return (
     method: string,
@@ -728,12 +731,18 @@ export function platformFixture() {
     if (path === `/emails/${platformIds.bouncedEmail}/timeline`) return [timeline()];
     if (path === '/settings') {
       if (method === 'PATCH') {
-        if (body.redirect_to === 'nobody@invalid')
+        if (body.redirect_to === 'nobody@invalid.test')
           return refuse(
             422,
             'validation_error',
             'Invalid `redirect_to` field.',
             'Use an address you read.',
+          );
+        if (/@unverified\./.test(String(body.default_from)))
+          return refuse(
+            422,
+            'validation_error',
+            'The `unverified.example.test` domain is not verified.',
           );
         settings = { ...settings, ...body };
       }

@@ -16,6 +16,7 @@ const rule: ReceivingRule = {
   webhook_id: null,
   inbox_id: null,
   enabled: true,
+  created_at: '2026-12-01T09:00:00Z',
 };
 const hook = { ...rule, recipient: 'help@in.acme.test', forward: null, webhook_id: 'w1' };
 

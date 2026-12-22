@@ -56,6 +56,7 @@ struct Filter {
     q: String,
     workflow: Option<String>,
     status: Option<String>,
+    subscriber: Option<String>,
     #[serde(rename = "transactionId")]
     transaction_id: Option<String>,
 }
@@ -87,11 +88,13 @@ async fn list(
             created_at, updated_at from workflow_runs
          where ($1::text is null or workflow_id = $1) and ($2::text is null or status = $2)
             and ($3::text is null or parent_transaction_id = $3)
-         order by created_at desc, id limit $4 offset $5",
+            and ($4::text is null or id in (select e.run_id from workflow_executions e where e.subscriber_id = $4))
+         order by created_at desc, id limit $5 offset $6",
     )
     .bind(filter.workflow)
     .bind(filter.status)
     .bind(filter.transaction_id)
+    .bind(filter.subscriber)
     .bind(numbered.limit)
     .bind(numbered.offset())
     .fetch_all(&mut *tx)
@@ -117,6 +120,7 @@ struct Stored {
     cancellation_attempts: i32,
     request_id: Option<String>,
     traceparent: Option<String>,
+    topics: Vec<String>,
 }
 
 #[derive(Clone, Serialize, sqlx::FromRow)]
@@ -261,6 +265,7 @@ async fn detail(State(app): State<App>, principal: Principal, Id(id): Id) -> Res
     let mut tx = app.tenant(principal.tenant).await?;
     let observed = observe(&mut tx, id).await?;
     let mut body = serde_json::to_value(&observed.stored)?;
+    body["log_id"] = json!(runs::log_of(&mut tx, id).await?);
     body["cancellation"] = observed.cancellation();
     body["engine"] = observed.engine;
     body["engine_observation"] = observed.observation;

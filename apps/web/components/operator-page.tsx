@@ -88,7 +88,7 @@ export function OperatorPage({ view }: { view: OperatorView }) {
             }
           >
             {message(session.error).replace(/\.?$/, '.')} Access needs an approved account with{' '}
-            <Link href="/settings">two-factor authentication</Link>.
+            <Link href="/settings/security">two-factor authentication</Link>.
           </EmptyState>
         </div>
       </Frame>

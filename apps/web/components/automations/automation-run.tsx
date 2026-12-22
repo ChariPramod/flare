@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { isMissing, useApi } from '../../lib/api';
 import { MissingPage } from '../content-parts';
 import { Drawer, DrawerBody, DrawerContent, DrawerFooter, DrawerHeader } from '../ds/drawer';
@@ -13,6 +13,7 @@ import { DetailSkeleton, EngineMissing } from '../sending-parts';
 import { RunActions, RunLoad, RunReport } from '../workflows/run-steps';
 import { isOver, type RunStep } from '../workflows/run-text';
 import { kindName } from '../workflows/steps';
+import { eventHref } from './events';
 import {
   canStartAgain,
   ownType,
@@ -24,11 +25,12 @@ import {
 
 const pathOf = (record: RunRecord) => runsPath(record.automation_id);
 
-function Report({ record }: { record: RunRecord }) {
+function Report({ record, children }: { record: RunRecord; children?: ReactNode }) {
   const query = useApi<AutomationRun>(`${pathOf(record)}/${record.id}`, 3000);
   const run = query.data;
   if (isMissing(query.error) && !run) return <EngineMissing />;
   const names = new Map(record.definition.steps.map(({ id, name }) => [id, name]));
+  const awaited = new Map(record.definition.steps.map(({ id, event }) => [id, event]));
   const steps = (run?.steps ?? [])
     .filter(({ type }) => type !== 'trigger')
     .map(({ key, name, type, output, ...step }): RunStep => ({
@@ -45,11 +47,12 @@ function Report({ record }: { record: RunRecord }) {
         <RunReport
           run={{ ...run, status_reason: run.status_reason ?? null }}
           steps={steps}
-          say={stepText}
+          say={(step, over) => stepText(step, over, new Date(), awaited.get(step.id))}
           noSteps="This automation had no steps when it ran."
           payloadTitle="Event data"
           payload={run.event.payload}
         >
+          {children}
           <KeyValue label="Contact">
             {run.contact.id ? (
               <TextLink href={`/audience/contacts/${run.contact.id}`}>
@@ -60,7 +63,7 @@ function Report({ record }: { record: RunRecord }) {
             )}
           </KeyValue>
           <KeyValue label="Started by" mono>
-            {run.event.name}
+            <TextLink href={eventHref(run.event.name)}>{run.event.name}</TextLink>
           </KeyValue>
           <KeyValue label="Revision">{run.revision}</KeyValue>
           {run.retry_of && (
@@ -148,6 +151,36 @@ export function AutomationRunDrawer({
   );
 }
 
+function RunPage({
+  record,
+  writable,
+  onOpen,
+}: {
+  record: RunRecord;
+  writable: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const href = `/automations/${record.automation_id}`;
+  const name = useApi<{ name: string }>(`automations/${record.automation_id}`).data?.name;
+  return (
+    <PageBody width="form">
+      <PageTrail items={[{ label: name ?? 'Automation', href }, { label: 'Run' }]} />
+      <PageHeader
+        title="Automation run"
+        description="What happened to one contact, step by step."
+        controls={<Actions record={record} writable={writable} onOpen={onOpen} />}
+      />
+      <SectionCard title="What happened">
+        <Report record={record}>
+          <KeyValue label="Automation">
+            <TextLink href={href}>{name ?? 'Open it'}</TextLink>
+          </KeyValue>
+        </Report>
+      </SectionCard>
+    </PageBody>
+  );
+}
+
 export function AutomationRunPage({
   id,
   writable,
@@ -168,22 +201,5 @@ export function AutomationRunPage({
         onRetry={() => void query.refetch()}
       />
     );
-  return (
-    <PageBody width="form">
-      <PageTrail
-        items={[
-          { label: 'Automation', href: `/automations/${query.data.automation_id}` },
-          { label: 'Run' },
-        ]}
-      />
-      <PageHeader
-        title="Automation run"
-        description="What happened to one contact, step by step."
-        controls={<Actions record={query.data} writable={writable} onOpen={onOpen} />}
-      />
-      <SectionCard title="What happened">
-        <Report record={query.data} />
-      </SectionCard>
-    </PageBody>
-  );
+  return <RunPage record={query.data} writable={writable} onOpen={onOpen} />;
 }

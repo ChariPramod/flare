@@ -1,4 +1,4 @@
-use super::refused;
+use super::{logs::instant, refused};
 use crate::audit;
 use axum::{
     Json, Router,
@@ -8,12 +8,13 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Principal, Result,
+    ApiError, App, Principal, Result, Tenant,
     auth::Action,
     v1::{Id, Numbered, NumberedQuery, Params, Rows},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
 pub fn router() -> Router<App> {
@@ -72,11 +73,39 @@ struct Attempt {
     finished_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+struct Described {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    delivery: Delivery,
+    endpoint_name: String,
+    #[serde(rename = "type")]
+    #[sqlx(rename = "type")]
+    kind: String,
+}
+
 #[derive(Serialize)]
 struct Detail {
     #[serde(flatten)]
-    delivery: Delivery,
+    delivery: Described,
     attempts: Vec<Attempt>,
+}
+
+const LISTED: &str = "select d.*, e.name as endpoint_name, o.type
+     from webhook_deliveries d
+     join webhook_endpoints e on e.id = d.endpoint_id
+     join event_outbox o on o.id = d.event_id";
+
+pub async fn events_of(app: &App, tenant: Tenant, email: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "select id from event_outbox where org_id = $1 and environment_id = $2 and data ->> 'email_id' = $3
+         order by created_at desc limit 1000",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.environment_id)
+    .bind(email.to_string())
+    .fetch_all(&app.db)
+    .await?)
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -103,6 +132,12 @@ impl Status {
 struct Filter {
     endpoint_id: Option<Uuid>,
     status: Option<Status>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    event_id: Option<Uuid>,
+    email_id: Option<Uuid>,
+    from: Option<String>,
+    to: Option<String>,
 }
 
 async fn list(
@@ -112,21 +147,46 @@ async fn list(
     Params(filter): Params<Filter>,
 ) -> Result<Json<Rows<Listed>>> {
     let page = Numbered::try_from(page)?;
+    let mut query = QueryBuilder::<Postgres>::new(LISTED);
+    query.push(" where true");
+    if let Some(id) = filter.endpoint_id {
+        query.push(" and d.endpoint_id = ").push_bind(id);
+    }
+    if let Some(status) = filter.status {
+        query.push(" and d.status = ").push_bind(status.as_str());
+    }
+    if let Some(kind) = &filter.kind {
+        match kind.strip_suffix('*') {
+            Some(prefix) => query
+                .push(" and starts_with(o.type, ")
+                .push_bind(prefix)
+                .push(")"),
+            None => query.push(" and o.type = ").push_bind(kind),
+        };
+    }
+    if let Some(id) = filter.event_id {
+        query.push(" and d.event_id = ").push_bind(id);
+    }
+    if let Some(id) = filter.email_id {
+        let events = events_of(&app, principal.tenant, id).await?;
+        query
+            .push(" and d.event_id = any(")
+            .push_bind(events)
+            .push(")");
+    }
+    if let Some(from) = instant("from", filter.from.as_deref())? {
+        query.push(" and d.created_at >= ").push_bind(from);
+    }
+    if let Some(to) = instant("to", filter.to.as_deref())? {
+        query.push(" and d.created_at <= ").push_bind(to);
+    }
+    query
+        .push(" order by d.created_at desc, d.id desc limit ")
+        .push_bind(page.limit)
+        .push(" offset ")
+        .push_bind(page.offset());
     let mut tx = app.tenant(principal.tenant).await?;
-    let deliveries = sqlx::query_as(
-        "select d.*, e.name as endpoint_name, o.type
-         from webhook_deliveries d
-         join webhook_endpoints e on e.id = d.endpoint_id
-         join event_outbox o on o.id = d.event_id
-         where ($1::uuid is null or d.endpoint_id = $1) and ($2::text is null or d.status = $2)
-         order by d.created_at desc, d.id desc limit $3 offset $4",
-    )
-    .bind(filter.endpoint_id)
-    .bind(filter.status.map(Status::as_str))
-    .bind(page.limit)
-    .bind(page.offset())
-    .fetch_all(&mut *tx)
-    .await?;
+    let deliveries = query.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(page.rows(deliveries)))
 }
@@ -137,8 +197,10 @@ async fn retrieve(
     Id(id): Id,
 ) -> Result<Json<Detail>> {
     let mut tx = app.tenant(principal.tenant).await?;
-    let delivery = sqlx::query_as("select * from webhook_deliveries where id = $1")
-        .bind(id)
+    let delivery = QueryBuilder::<Postgres>::new(LISTED)
+        .push(" where d.id = ")
+        .push_bind(id)
+        .build_query_as()
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| ApiError::not_found("Delivery"))?;

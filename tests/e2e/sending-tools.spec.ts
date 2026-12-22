@@ -97,7 +97,8 @@ test('an email can be shared with a link that ends, and sent again to someone el
   });
   const { id } = await sent.json();
   await page.goto(`/emails/${id}`);
-  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const shared = sentTo(page, `emails/${id}/share`);
   await dialog.getByRole('radio', { name: '2 days' }).last().click();
@@ -115,6 +116,68 @@ test('an email can be shared with a link that ends, and sent again to someone el
   expect((await again).postDataJSON()).toEqual({ to: ['other@example.test'] });
   await expect(page).not.toHaveURL(new RegExp(id));
   await expect(page.getByRole('main')).toContainText('other@example.test');
+});
+
+test('a filter stays with the email that is opened, and the next one is a key away', async ({
+  page,
+  request,
+}) => {
+  await request.post(`${fixtureUrl}/fixtures/email-pagination`, { data: { count: 3 } });
+  await start(page, request);
+  await page.goto('/emails?status=queued');
+  await page.getByRole('link', { name: /Page fixture 03/ }).click();
+  await expect(page.getByRole('heading', { name: 'Page fixture 03', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Back to the filtered list' })).toHaveAttribute(
+    'href',
+    '/emails?status=queued',
+  );
+  await expect(page.getByRole('button', { name: 'Older email' })).toBeEnabled();
+  await page.keyboard.press('j');
+  await expect(page.getByRole('heading', { name: 'Page fixture 02', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\?status=queued$/);
+});
+
+test('one press shows the emails with a problem', async ({ page, request }) => {
+  await start(page, request);
+  await page.goto('/emails');
+  const asked = page.waitForRequest((sent) => {
+    const url = new URL(sent.url());
+    return (
+      url.pathname === '/api/platform/emails' &&
+      url.searchParams.get('status') === 'bounced,complained,failed,suppressed,delivery_delayed'
+    );
+  });
+  await page
+    .getByRole('group', { name: 'Show', exact: true })
+    .getByText('Problems', { exact: true })
+    .click();
+  await asked;
+  await expect(page).toHaveURL(/status=bounced%2Ccomplained/);
+});
+
+test('an email can be written again and shown as code', async ({ page, request }) => {
+  await start(page, request);
+  const sent = await post(page, 'emails', {
+    from: 'hello@mail.acme.test',
+    to: ['reader@example.test'],
+    subject: 'Your invoice',
+    text: 'Here it is.',
+    tags: [{ name: 'category', value: 'invoice' }],
+  });
+  const { id } = await sent.json();
+  await page.goto(`/emails/${id}`);
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'invoice', exact: true }),
+  ).toHaveAttribute('href', '/emails?tag=category%3Ainvoice');
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Use as a new email', exact: true }).click();
+  const dialog = page.getByRole('dialog').first();
+  await expect(dialog.getByLabel('Subject', { exact: true })).toHaveValue('Your invoice');
+  await expect(dialog.getByLabel('Tags', { exact: true })).toHaveValue('category:invoice');
+  await dialog.getByRole('button', { name: 'Show as code', exact: true }).click();
+  const code = page.getByRole('region', { name: 'ts code' });
+  await expect(code).toContainText('"subject": "Your invoice"');
+  await expect(code).toContainText('FLARE_API_KEY');
 });
 
 test('the composer checks an email before it is sent', async ({ page, request }) => {
@@ -185,6 +248,52 @@ test('suppressions are filtered, added, imported, exported and removed', async (
   const saved = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: /as CSV/ }).click();
   expect(await textOf(await saved)).toBe('email,reason\nangry@acme.test,complaint\n');
+});
+
+test('a blocked address says why, what caused it and what removing it does', async ({
+  page,
+  request,
+}) => {
+  await start(page, request);
+  await page.goto('/suppressions?address=gone%40acme.test');
+  const drawer = page.getByRole('dialog', { name: 'gone@acme.test' });
+  await expect(drawer).toContainText('said that it cannot deliver to this address');
+  await expect(
+    drawer.locator(`a[href="/emails/${platformIds.bouncedEmail}"]`).first(),
+  ).toBeVisible();
+  await drawer.getByRole('button', { name: 'Remove suppression', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: /^Remove/ })
+    .click();
+  await expect(
+    page
+      .getByRole('table', { name: 'Suppressions', exact: true })
+      .getByRole('row', { name: /gone@acme.test/ }),
+  ).toHaveCount(0);
+
+  await page.goto('/suppressions?address=angry%40acme.test');
+  const kept = page.getByRole('dialog', { name: 'angry@acme.test' });
+  await expect(kept).toContainText('You cannot remove this one');
+  await expect(kept.getByRole('button', { name: 'Remove suppression' })).toHaveCount(0);
+
+  await page.goto('/suppressions?address=fine%40acme.test');
+  await expect(page.getByRole('dialog', { name: 'fine@acme.test' })).toContainText(
+    'This address is not blocked',
+  );
+});
+
+test('the test inbox gives code that waits for an email', async ({ page, request }) => {
+  await start(page, request);
+  await page.goto('/test-inbox');
+  await page.getByRole('button', { name: 'Use it in a test', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('region', { name: 'ts code' })).toContainText('/test-inbox/wait');
+  await dialog.getByRole('tab', { name: 'cURL', exact: true }).click();
+  await expect(dialog.getByRole('region', { name: 'bash code' })).toContainText('curl -G');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Send to bounced@flare.test', exact: true }).click();
+  await expect(dialog.getByLabel('To', { exact: true })).toHaveValue('bounced@flare.test');
 });
 
 test('a wrong record shows what it should be, and the records can be handed over', async ({
@@ -287,7 +396,7 @@ test('a forwarding rule is created, tested, switched off and deleted', async ({
   await dialog.getByLabel('Sent to', { exact: true }).fill('ticket-*');
   await dialog.getByRole('radio', { name: 'A webhook' }).last().click();
   await dialog.getByRole('combobox', { name: 'Webhook', exact: true }).click();
-  await page.getByRole('option', { name: 'Order service', exact: true }).click();
+  await page.getByRole('option', { name: /^Order service orders\.acme\.test/ }).click();
   const created = sentTo(page, 'emails/receiving/rules');
   await dialog.getByRole('button', { name: 'Create rule', exact: true }).click();
   expect((await created).postDataJSON()).toEqual({
@@ -316,6 +425,18 @@ test('a forwarding rule is created, tested, switched off and deleted', async ({
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete rule' }).click();
   await expect(own).toHaveCount(0);
+});
+
+test('a rule opens from its own address', async ({ page, request }) => {
+  await start(page, request);
+  await page.goto(`/inbound?rule=${sendingIds.rule}`);
+  const drawer = page.getByRole('dialog', { name: 'support@mail.acme.test' });
+  await expect(drawer).toContainText('team@acme.test');
+  await expect(drawer.getByRole('button', { name: 'Test rule', exact: true })).toBeVisible();
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page).toHaveURL(/\/inbound$/);
+  await page.goto('/inbound?rule=00000000-0000-4000-8000-000000000404');
+  await expect(page.getByRole('dialog')).toContainText('This rule is gone');
 });
 
 test('a refused rule keeps the form and says why', async ({ page, request }) => {
@@ -389,6 +510,8 @@ for (const width of [390, 1024])
     for (const path of [
       '/emails',
       '/suppressions',
+      '/suppressions?address=gone%40acme.test',
+      '/test-inbox',
       `/domains/${platformIds.domain}`,
       '/inbound',
       `/inbound/${sendingIds.received}`,

@@ -2,12 +2,15 @@
 
 import { Eye } from 'lucide-react';
 import { useState } from 'react';
+import { hrefOf } from '../../lib/connections';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ds/accordion';
 import { Button } from '../ds/button';
 import { Segment, Segmented } from '../ds/segmented';
 import { Switch } from '../ds/switch';
 import { Tab, TabPanel, Tabs, TabsList } from '../ds/tabs';
 import { Field, Input } from '../ds/text-field';
+import { TextLink } from '../ds/text-link';
+import { translatedKeys } from './compiled';
 import { isEmptyLogic, readSkip, writeSkip, type Mode, type Rules } from './condition';
 import { ConditionFields } from './condition-fields';
 import { ContentFields } from './content-fields';
@@ -150,6 +153,7 @@ export function StepForm({
   const key = `content:${step.stepId}`;
   const raw = draft.raw[key];
   const unfinished = raw !== undefined && Boolean(objectProblem(raw));
+  const texts = translatedKeys(step.controlValues);
   const example = payloadVariables(workflow.payloadSchema)[0]?.path ?? 'subscriber.firstName';
   return (
     <Tabs value={tab} onValueChange={(next) => onTabChange(next as StepTab)}>
@@ -201,6 +205,18 @@ export function StepForm({
         <div className={styles.fields}>
           <p className={styles.note}>
             Write <code>{`{{${example}}}`}</code> to put in a value.
+            {texts.length > 0 && (
+              <>
+                {' '}
+                {texts.length === 1 ? 'One text comes' : `${texts.length} texts come`} from your{' '}
+                <TextLink
+                  href={hrefOf('translation', { filter: { workflow: workflow.workflowId } })}
+                >
+                  translations
+                </TextLink>
+                .
+              </>
+            )}
           </p>
           {unfinished && (
             <p className={styles.note}>The form is locked until the JSON below is correct.</p>

@@ -185,7 +185,7 @@ test('layouts restore an old version and refuse a delete while a workflow uses t
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(
     '<main>One {{{body}}}</main>',
   );
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await menu(page, 'Delete');
   await expect(page.getByRole('dialog', { name: 'This layout is in use' })).toContainText(
     'Workflow news',
   );
@@ -199,8 +199,8 @@ test('translations show what is missing, restore a version and keep English', as
   await send(page, 'patch', `${path}/fr_FR`, { entries: { title: 'Actualités' } });
   await page.goto('/translations');
   await expect(page.getByRole('row', { name: /Workflow news/ })).toContainText('fr_FR · 1 missing');
-  await page.goto('/translations?workflow=news&locale=fr_FR');
-  await page.getByRole('button', { name: /^Missing only/ }).click();
+  await page.getByRole('link', { name: '1 in Workflow news' }).click();
+  await expect(page).toHaveURL(/workflow=news&locale=fr_FR&missing=1/);
   await expect(page.getByLabel('title in French (France)', { exact: true })).toHaveCount(0);
   await page.getByLabel('bye in French (France)', { exact: true }).fill('Au revoir');
   await page.getByRole('button', { name: 'Save French (France)', exact: true }).click();
@@ -285,6 +285,42 @@ test('images are added by click and paste, retried after a failure and deleted w
   await expect(confirm).toContainText('Emails you already sent lose this image too');
   await confirm.getByRole('button', { name: 'Delete image', exact: true }).click();
   await expect(images.getByRole('listitem')).toHaveCount(3);
+});
+
+test('an image opens from its address with the tag to paste', async ({ page }) => {
+  await page.goto('/images');
+  await page.locator('main input[type="file"]').setInputFiles(picture('summer-sale.png'));
+  await page.getByRole('button', { name: 'Open summer-sale.png', exact: true }).click();
+  await expect(page).toHaveURL(/\?image=/);
+  await page.reload();
+  const panel = page.getByRole('dialog', { name: 'summer-sale.png', exact: true });
+  await expect(panel).toContainText('<img src=');
+  await expect(panel).toContainText('Browser Tester');
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page).toHaveURL(/\/images$/);
+});
+
+test('an event is described once, then sent for one contact', async ({ page }) => {
+  await send(page, 'post', 'contacts', { email: 'ada@example.test' });
+  await page.goto('/automations?view=events');
+  await page.getByRole('button', { name: 'Add event', exact: true }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add an event', exact: true });
+  await form.getByRole('textbox', { name: 'Event name' }).fill('order_paid');
+  await form.getByRole('button', { name: 'Add a field', exact: true }).click();
+  await form.getByRole('textbox', { name: 'Field', exact: true }).fill('currency');
+  await form.getByRole('button', { name: 'Save event', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'order_paid', exact: true });
+  await expect(panel).toContainText('No automation listens to it yet.');
+  await expect(panel).toContainText('/events/send');
+  await expect(page).toHaveURL(/event=order_paid/);
+  const sent = page.waitForRequest((request) => request.url().endsWith('/events/send'));
+  await panel.getByRole('button', { name: 'Send this event', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    event: 'order_paid',
+    payload: { currency: 'XOF' },
+  });
+  await expect(panel).toContainText('order_paid arrived for ada@example.test');
+  await expect(panel).toContainText('No active automation starts with it.');
 });
 
 test('the picture block takes an image from the library or a new upload', async ({ page }) => {

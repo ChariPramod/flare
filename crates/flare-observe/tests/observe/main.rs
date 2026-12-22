@@ -1,4 +1,6 @@
 mod alert_test;
+mod connections;
+mod dead_letters;
 mod fairness;
 mod health;
 mod log_care;

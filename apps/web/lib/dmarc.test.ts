@@ -5,6 +5,7 @@ import {
   nextStep,
   reportText,
   sourceAdvice,
+  withPolicy,
   type Dmarc,
   type DmarcSource,
 } from './dmarc';
@@ -80,4 +81,16 @@ it('moves the policy up one step at a time and only when nearly everything passe
   expect(nextStep(report(500, 499, 'none'))?.text).toContain('`p=quarantine`');
   expect(nextStep(report(500, 499, 'quarantine'))?.text).toContain('`p=reject`');
   expect(nextStep(report(500, 500, 'reject'))?.title).toBe('acme.test is protected');
+});
+
+it('writes the stricter record and keeps everything else in it', () => {
+  const record = 'v=DMARC1; p=none; sp=none; rua=mailto:dmarc@acme.test; pct=100';
+  expect(withPolicy(record, 'quarantine')).toBe(
+    'v=DMARC1; p=quarantine; sp=none; rua=mailto:dmarc@acme.test; pct=100',
+  );
+  expect(nextStep(report(500, 499, 'none'), record)?.record).toContain('p=quarantine; sp=none');
+  expect(nextStep(report(500, 400, 'none'), record)?.record).toBeUndefined();
+  expect(nextStep(report(500, 500, 'none'), 'v=DMARC1; p=quarantine')?.record).toBe(
+    'v=DMARC1; p=reject',
+  );
 });

@@ -43,7 +43,8 @@ import { LabelChip } from './label-chip';
 import { LabelMenu, useLabelling } from './label-menu';
 import type { AppliedLabel } from './labels';
 import { Message, trouble } from './message';
-import { answerTo, listNames } from './people';
+import { answerTo, listNames, readPerson } from './people';
+import { PersonLinks } from './person-links';
 import type { View, Write } from './view';
 import { plural } from './words';
 
@@ -369,6 +370,13 @@ export function Conversation({
             <h2 ref={heading} tabIndex={-1} className={styles.title}>
               {thread.data.subject || '(No subject)'}
             </h2>
+            {inbound && (
+              <PersonLinks
+                inbox={inbox.id}
+                email={inbound.id}
+                address={readPerson(inbound.from).address}
+              />
+            )}
             {thread.data.assignee && (
               <p className={styles.assigned}>
                 Assigned to {thread.data.assignee.id === me ? 'you' : thread.data.assignee.name}

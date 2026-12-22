@@ -1,3 +1,6 @@
+import { localToday, addDays } from '../ds/dates';
+import type { Volume } from '../side-panel/sections/numbers';
+
 export type SendingPolicy = {
   state: 'pending_review' | 'approved' | 'suspended';
   daily_limit: number;
@@ -40,105 +43,95 @@ export type NextStep = {
 export function nextStep({
   policy,
   domains,
-  emails,
   writable,
-  production,
 }: {
   policy: SendingPolicy;
   domains: Domain[];
-  emails: Email[];
   writable: boolean;
-  production: boolean;
-}): NextStep {
-  const builds = writable && !production;
+}): NextStep | undefined {
   if (policy.state === 'suspended')
     return {
-      title: 'Sending is paused. Review what needs attention.',
+      title: 'Sending is paused for your organization.',
       description:
-        'A platform operator must review the suspension before real outbound sending can resume. Check held messages for the reason.',
-      label: 'Review held emails',
-      href: '/emails',
+        'The people who run this Flare server paused it. Your emails wait on hold, and leave on their own once sending is allowed again.',
+      label: 'See emails on hold',
+      href: '/emails?status=held',
       attention: true,
     };
   if (policy.state === 'pending_review')
     return {
-      title: 'Get ready for your first real send.',
-      description: `Real outbound sending needs operator approval. You can review your domains and ${
-        builds ? 'build' : 'explore'
-      } notification workflows while that review is pending.`,
-      label: 'Review sender setup',
+      title: 'Real email waits for approval.',
+      description:
+        'The people who run this Flare server allow each organization to send. Set up your domain in the meantime, or switch to Capture to try your code without sending.',
+      label: 'Set up your domain',
       href: '/domains',
     };
   if (!domains.some(({ sending }) => sending))
     return {
-      title: 'Give your notifications a sending domain.',
+      title: 'Flare needs a domain to send from.',
       description: writable
-        ? 'Add a domain, verify ownership and review the transport checks before sending email.'
-        : 'Ask a workspace administrator to add a sending domain. You can follow its verification here.',
-      label: writable ? 'Set up a domain' : 'Review domains',
+        ? 'Add a domain you own and publish its DNS records. After that, your code can send from any address on it.'
+        : 'Ask an admin of your team to add one. You can follow its verification here.',
+      label: writable ? 'Set up a domain' : 'Open domains',
       href: '/domains',
       setup: true,
     };
   if (!domains.some(isReady))
     return {
-      title: 'Your sender setup needs a closer look.',
+      title: 'No domain is ready to send.',
       description:
-        'No sending domain currently passes the checks for this environment. Open a domain to see which evidence or configuration is missing.',
-      label: 'Review sender checks',
+        'Every sending domain misses something, so emails are refused or wait on hold. Open a domain to see what is missing.',
+      label: 'See what is missing',
       href: '/domains',
       attention: true,
     };
   if (usedOf(policy) >= policy.daily_limit)
     return {
-      title: 'Your recipient allowance is fully allocated.',
+      title: 'Your allowance is used up.',
       description:
-        'Used and reserved recipients share the organization allowance. Review pending messages before submitting more email.',
-      label: 'Review email activity',
+        'New emails are refused, and waiting ones stay on hold, until recipients of the last 24 hours drop out of the count. That happens hour by hour.',
+      label: 'See recent emails',
       href: '/emails',
       attention: true,
     };
-  if (emails.some(needsAttention))
-    return {
-      title: 'A few messages need your attention.',
-      description:
-        'Held and failed emails retain their delivery details. Review the outcome before considering another send.',
-      label: 'Review email activity',
-      href: '/emails',
-      attention: true,
-    };
-  return {
-    title: 'Follow your next notification from start to finish.',
-    description:
-      'Open a workflow, follow its activity and check the subscriber’s Inbox. Email provider acceptance is separate from recipient delivery.',
-    label: builds ? 'Build a workflow' : 'Explore workflows',
-    href: '/workflows',
-  };
+  return undefined;
 }
 
-export const needsAttention = ({ status }: Email) => status === 'held' || status === 'failed';
+export const attentionStatuses = ['held', 'failed', 'bounced', 'suppressed', 'complained'];
+export const needsAttention = ({ status }: Email) => attentionStatuses.includes(status);
+
+export type Outcomes = { days: string[]; sent: number[]; delivered: number[]; lost: number[] };
+export function weekOf(rows: Volume[], now: Date): Outcomes {
+  const today = localToday(now);
+  const days = Array.from({ length: 7 }, (_, index) => addDays(today, index - 6));
+  const sum = (read: (row: Volume) => number) =>
+    days.map((day) =>
+      rows
+        .filter(({ period }) => period.slice(0, 10) === day)
+        .reduce((total, row) => total + read(row), 0),
+    );
+  return {
+    days,
+    sent: sum(({ sent }) => sent),
+    delivered: sum(({ delivered }) => delivered),
+    lost: sum(({ bounced, failed, suppressed }) => bounced + failed + suppressed),
+  };
+}
 
 export type FirstStep = {
   title: string;
   description: string;
-  action: string;
-  href: string;
+  action?: string;
+  href?: string;
   done: boolean;
 };
-export function firstSteps({
-  keys,
-  domains,
-  sent,
-}: {
-  keys: number;
-  domains: Domain[];
-  sent: boolean;
-}): FirstStep[] {
+export function firstSteps({ keys, domains }: { keys: number; domains: Domain[] }): FirstStep[] {
   const pending = domains.find(({ status }) => status !== 'verified');
   const verified = domains.some(({ status }) => status === 'verified');
   return [
     {
       title: 'Create an API key',
-      description: 'Your code signs in to Flare with it.',
+      description: 'Your code signs in with it. Flare shows it once, so keep it.',
       action: 'Create key',
       href: '/api-keys?create=1',
       done: keys > 0,
@@ -155,10 +148,8 @@ export function firstSteps({
     },
     {
       title: 'Send your first email',
-      description: 'From here, or from your code with the sample below.',
-      action: 'Send email',
-      href: '/emails',
-      done: sent,
+      description: 'Run the code below. This page notices the email within seconds.',
+      done: false,
     },
   ];
 }

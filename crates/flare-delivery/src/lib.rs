@@ -6,6 +6,7 @@ pub mod events;
 pub mod feedback;
 pub mod policy;
 pub mod readiness;
+pub mod related;
 pub mod request;
 mod retention;
 pub mod routes;
@@ -23,8 +24,8 @@ pub use request::{Attachment, EmailRequest, TemplateRef};
 pub use retention::{purge, remove_files, tombstone_files};
 pub use settings::EnvironmentSettings;
 pub use submit::{
-    Accepted, Campaign, ItemError, Outcome, Prepared, Submission, check_sender, commit, prepare,
-    submit,
+    Accepted, Campaign, ItemError, Outcome, Prepared, Submission, check_domain, check_sender,
+    commit, prepare, submit,
 };
 
 use anyhow::anyhow;

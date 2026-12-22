@@ -20,6 +20,48 @@
   font-size: var(--text-sm);
   line-height: var(--leading-small);
 }
+.partTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+.source {
+  width: 128px;
+}
+.live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+.rules {
+  display: grid;
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rules strong {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-medium);
+}
+.rules p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.links {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .attempt {
   display: grid;
   gap: var(--spacing-2);
@@ -61,6 +103,9 @@
   font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.compare {
+  width: 184px;
 }
 .narrow {
   width: 152px;
@@ -130,6 +175,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-2);
+}
+.failing {
+  display: grid;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+.failing > code {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
 }
 @media (width < 560px) {
   .headerRow {

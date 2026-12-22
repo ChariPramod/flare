@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import { platformIds } from './platform-fixture.js';
 
 type Row = Record<string, unknown>;
@@ -20,6 +21,19 @@ export const sendingIds = {
   takenDomain: 'taken.acme.test',
 };
 const domainName = 'mail.acme.test';
+
+export const answerReceivedSearch = (page: Page) =>
+  page.route(
+    (url) => url.pathname === '/api/inbound' && url.searchParams.has('q'),
+    async (route) => {
+      const url = new URL(route.request().url());
+      const words = url.searchParams.get('q')!;
+      url.search = '?limit=100';
+      const { data } = await (await route.fetch({ url: url.href })).json();
+      const found = data.filter(({ subject }: { subject: string }) => subject.includes(words));
+      return route.fulfill({ json: { data: found } });
+    },
+  );
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
 const list = (data: unknown[], has_more = false) => ({
   body: { object: 'list', has_more, data },

@@ -1,4 +1,10 @@
-import { useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react';
 import { clamp } from './scale';
 
 export type Place = { column: number; row: number | null };
@@ -26,9 +32,11 @@ export function nextPlace(key: string, place: Place, { columns, rows, cells }: G
 export function useExplore({
   locate,
   onChange,
+  onOpen,
   ...grid
 }: Grid & {
   locate: (x: number, y: number) => Place | null;
+  onOpen?: (place: Place) => void;
   onChange?: (column: number | null) => void;
 }) {
   const [state, setState] = useState<Explored>({
@@ -84,6 +92,13 @@ export function useExplore({
         if (event.currentTarget.matches(':focus-visible') && !state.shown) go(state, true);
       },
       onBlur: letGo,
+      onClick: (event: MouseEvent<HTMLElement>) => {
+        const touched = (event.nativeEvent as globalThis.PointerEvent).pointerType === 'touch';
+        if (!onOpen || touched) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        const place = locate(event.clientX - box.left, event.clientY - box.top);
+        if (place) onOpen(place);
+      },
       onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.key === 'Escape' && state.shown) {
@@ -92,6 +107,7 @@ export function useExplore({
         }
         if (event.key === 'Enter') {
           event.preventDefault();
+          if (onOpen && state.shown) return onOpen(state);
           return change({
             ...state,
             shown: true,

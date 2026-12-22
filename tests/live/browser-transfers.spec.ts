@@ -106,12 +106,9 @@ test('live large email survives a lost acceptance response without another logic
   expect(grants[0]).toEqual(grants[1]);
   const rows = await (await page.request.get('/api/emails')).json();
   expect(rows.filter((row: { subject: string }) => row.subject === subject)).toHaveLength(1);
-  await expect(page.locator('[data-slot="page-status"]')).toHaveText(
-    /^(Provider accepted|Delivered)$/,
-    {
-      timeout: 60000,
-    },
-  );
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText(/^(Sent|Delivered)$/, {
+    timeout: 60000,
+  });
   const sourceResponse = page.waitForResponse(
     (response) => new URL(response.url()).pathname === `/v1/emails/${acceptedId}/source`,
   );
@@ -176,7 +173,8 @@ test('live large inbound body and exact original/attachment bytes bypass the pro
   expect(remote).toEqual([]);
   expect(dialogs).toEqual([]);
   const rawDownload = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download original MIME', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Download original MIME', exact: true }).click();
   const raw = await rawDownload;
   expect(raw.suggestedFilename()).toBe(`${id}.eml`);
   expect(await downloaded(raw)).toEqual({

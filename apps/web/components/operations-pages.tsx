@@ -1,6 +1,8 @@
 'use client';
-import { LogList, LogPage } from './operations/logs';
-import { DeliveryPage, WebhookList, WebhookPage } from './operations/webhooks';
+import { LogPage } from './operations/log-view';
+import { LogList } from './operations/logs';
+import { DeliveryPage } from './operations/webhook-delivery';
+import { WebhookList, WebhookPage } from './operations/webhooks';
 
 export { MetricsPage } from './operations/metrics';
 

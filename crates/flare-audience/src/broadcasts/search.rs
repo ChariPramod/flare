@@ -3,6 +3,7 @@ use crate::input;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use flare_core::{ApiError, Page, Result, db::Tx, page::Cursor};
+use flare_delivery::related;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, Postgres, QueryBuilder, postgres::PgRow};
@@ -98,6 +99,10 @@ enum Audience {
 pub struct Filter {
     status: Option<String>,
     segment_id: Option<String>,
+    list_id: Option<Uuid>,
+    topic_id: Option<Uuid>,
+    template_id: Option<Uuid>,
+    contact_id: Option<Uuid>,
     q: Option<String>,
     created_after: Option<DateTime<Utc>>,
     created_before: Option<DateTime<Utc>>,
@@ -214,6 +219,16 @@ impl Search {
                     .push(" and ")
                     .push_bind(id)
                     .push(" in (broadcasts.list_id, broadcasts.segment_id)");
+            }
+        }
+        for (condition, id) in [
+            ("broadcasts.list_id = {}", filter.list_id),
+            ("broadcasts.topic_id = {}", filter.topic_id),
+            ("broadcasts.template_id = {}", filter.template_id),
+            (related::BROADCASTS_OF_CONTACT, filter.contact_id),
+        ] {
+            if let Some(id) = id {
+                related::push(query, condition, id);
             }
         }
         if let Some(text) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {

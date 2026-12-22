@@ -149,7 +149,7 @@ impl World<'_> {
         let plan = email::plan(self.app, tx, self.tenant, id, controls, &self.scope).await?;
         Ok(match plan {
             email::Plan::Settle(outcome) => settled(&outcome),
-            email::Plan::Send(request) => {
+            email::Plan::Send(request, _) => {
                 flare_delivery::check_sender(self.app, tx, self.tenant, &request)
                     .await
                     .map_err(Failure::of_sending)?;

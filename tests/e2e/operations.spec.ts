@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { operationsIds } from './operations-fixture.js';
-import { fixtureUrl } from './origins';
+import { fixtureUrl, webUrl } from './origins';
 import { startInDeveloperView } from './workspace-view';
 
 async function start(page: Page, request: APIRequestContext, options = {}) {
@@ -16,6 +16,7 @@ async function start(page: Page, request: APIRequestContext, options = {}) {
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const toasts = (page: Page) => page.getByRole('region', { name: 'Notifications' });
 const sent = (page: Page, method: string, path: string) =>
   page.waitForRequest((call) => call.method() === method && call.url().endsWith(path));
 
@@ -56,7 +57,10 @@ test('a webhook is added with chosen events and a header for a gateway', async (
   ]);
   expect(body.headers).toEqual({ 'x-gateway-key': 'gateway-value' });
   await button(page, 'I’ve saved it').click();
-  await page.getByRole('link', { name: /Billing/ }).click();
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: /Billing/ })
+    .click();
   await expect(page.getByRole('region', { name: 'Endpoint' })).toContainText('x-gateway-key');
   await expect(page.getByText('gateway-value')).toHaveCount(0);
 });
@@ -90,7 +94,10 @@ test('a webhook that was turned off says why and sends what it missed', async ({
   await page.goto('/webhooks');
   await expect(page.getByText('“Order service” gets no events')).toBeVisible();
   await expect(page.getByText(/every delivery has failed since 2026-12-17/)).toBeVisible();
-  await page.getByRole('link', { name: /Order service/ }).click();
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: /Order service/ })
+    .click();
   await expect(page.getByText('This endpoint gets no events')).toBeVisible();
   await button(page, 'Resume').click();
   const dialog = page.getByRole('dialog');
@@ -110,6 +117,112 @@ test('a webhook that was turned off says why and sends what it missed', async ({
   await expect(page.getByText('This endpoint gets no events')).toHaveCount(0);
 });
 
+async function addWebhook(page: Page) {
+  const answer = await page.request.post('/api/platform/webhooks', {
+    headers: { Origin: webUrl },
+    data: {
+      name: 'Billing',
+      endpoint: 'https://billing.acme.test/hooks',
+      events: ['email.delivered', 'email.bounced'],
+    },
+  });
+  expect(answer.status()).toBe(201);
+  return (await answer.json()).id as string;
+}
+
+test('a webhook that fails says why, before Flare turns it off', async ({ page, request }) => {
+  await start(page, request);
+  const id = await addWebhook(page);
+  await page.route(`**/webhooks/${id}/health`, (route) =>
+    route.fulfill({
+      json: {
+        status: 'failing',
+        failing_since: '2026-12-22T10:00:00.000Z',
+        attempts: 12,
+        success_rate: 0,
+        latency_ms: { p50: 4, p95: 8 },
+        last_success_at: null,
+        last_error: {
+          at: '2026-12-22T10:05:00.000Z',
+          http_status_code: 500,
+          error: 'The endpoint answered with HTTP 500.',
+          response: '{"error":"The table is locked"}',
+        },
+        waiting: 6,
+        failed: 2,
+      },
+    }),
+  );
+  await page.goto(`/webhooks/${id}`);
+  const main = page.getByRole('main');
+  await expect(main.getByText(/^Every event has failed since/)).toBeVisible();
+  await expect(main.getByText(/^Your server answered 500\./)).toBeVisible();
+  await expect(main.getByText('{"error":"The table is locked"}')).toBeVisible();
+  await expect(main.getByText('Failing', { exact: true })).toBeVisible();
+  await button(page, 'Send 2 failed again').click();
+  const again = sent(page, 'POST', '/replay');
+  await button(page, 'Send again').click();
+  expect((await again).postDataJSON()).toEqual({ status: 'failed' });
+  await expect(toasts(page).getByText('250 events are on the way')).toBeVisible();
+});
+
+test('an event is looked up, then sent as a test to an endpoint that listens', async ({
+  page,
+  request,
+}) => {
+  await start(page, request);
+  await addWebhook(page);
+  await page.goto('/webhooks?view=receive');
+  await expect(
+    page
+      .getByRole('main')
+      .getByText(/flare listen/)
+      .first(),
+  ).toBeVisible();
+  await page.goto('/webhooks?view=events');
+  await page.getByRole('button', { name: /^email\.bounced/ }).click();
+  await expect(page).toHaveURL(/event=email\.bounced/);
+  const drawer = page.getByRole('dialog', { name: 'email.bounced' });
+  await expect(drawer.locator('pre')).toContainText('Sending this example');
+  await expect(drawer.getByRole('link', { name: 'Billing' })).toBeVisible();
+  await button(page, 'Send this as a test').click();
+  const dialog = page.getByRole('dialog', { name: 'Send a test event' });
+  await expect(dialog.getByRole('combobox', { name: 'Event' })).toHaveText('email.bounced');
+  const tested = sent(page, 'POST', '/test');
+  await dialog.getByRole('button', { name: 'Send test event' }).click();
+  expect((await tested).postDataJSON()).toEqual({ type: 'email.bounced' });
+  await expect(dialog.getByText('Your server answered 204')).toBeVisible();
+});
+
+test('the logs keep every filter in the address and can be followed live', async ({
+  page,
+  request,
+}) => {
+  await start(page, request);
+  const own = page.waitForRequest((call) => /\/api\/logs\?.*source=key/.test(call.url()));
+  await page.goto('/logs');
+  await own;
+  const all = page.waitForRequest(
+    (call) => /\/api\/logs\?/.test(call.url()) && !call.url().includes('source='),
+  );
+  await page.getByRole('combobox', { name: 'Requests from' }).click();
+  await page.getByRole('option', { name: 'Everything' }).click();
+  await all;
+  await expect(page).toHaveURL(/source=all/);
+  const chosen = page.waitForRequest(
+    (call) =>
+      call.url().includes('/api/logs?') &&
+      call.url().includes('path=%2Femails') &&
+      call.url().includes('method=POST'),
+  );
+  await page.goto('/logs?path=/emails&method=POST');
+  await chosen;
+  await expect(page.getByRole('main').getByText('/emails', { exact: true })).toBeVisible();
+  await button(page, 'Follow live').click();
+  await expect(page).toHaveURL(/live=1/);
+  await expect(page.getByText(/Asks for new requests every/)).toBeVisible();
+});
+
 test('an error leads to its request, which is sent again with the missing field', async ({
   page,
   request,
@@ -123,6 +236,7 @@ test('an error leads to its request, which is sent again with the missing field'
   await errors.getByRole('button', { name: /^Missing subject field/ }).click();
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByText('Production key')).toBeVisible();
+  await drawer.getByRole('tab', { name: 'cURL' }).click();
   await expect(drawer.locator('pre').filter({ hasText: 'curl -X POST' })).toBeVisible();
   await button(page, 'Send again').click();
 
@@ -206,6 +320,47 @@ test('monitoring compares with the time before and names what slows email down',
   await expect(page.getByRole('application', { name: /^Time to deliver per day/ })).toBeVisible();
 });
 
+test('a number in Metrics opens the emails behind it', async ({ page, request }) => {
+  await start(page, request);
+  await page.goto('/metrics?days=7&by=template');
+  const table = page.getByRole('table', { name: 'Compare' });
+  await expect(table.getByRole('row', { name: /Order receipt/ })).toContainText('120');
+  await expect(
+    table.getByRole('link', { name: '6 bounced, Order receipt', exact: true }),
+  ).toHaveAttribute(
+    'href',
+    new RegExp(`^/emails\\?template_id=${operationsIds.template}&reached=bounced&from=.*&to=`),
+  );
+  await page.getByRole('combobox', { name: 'Compare by' }).click();
+  await page.getByRole('option', { name: 'By domain' }).click();
+  await expect(page).toHaveURL(/by=domain/);
+  await expect(table.getByRole('row', { name: /mail\.acme\.test/ })).toBeVisible();
+  const saved = page.waitForEvent('download');
+  await button(page, 'Save as CSV').click();
+  expect((await saved).suggestedFilename()).toMatch(/^flare-by-domain-.*\.csv$/);
+});
+
+test('one press switches a ready-made alert rule on', async ({ page, request }) => {
+  await start(page, request);
+  await page.goto('/alerts');
+  const created = sent(page, 'POST', '/alerts/rules');
+  await button(page, 'Switch on: Failed webhook attempts').click();
+  expect((await created).postDataJSON()).toEqual({
+    metric: 'webhook_failures',
+    threshold: 10,
+    window_minutes: 60,
+    emails: ['tester@example.test'],
+    enabled: true,
+  });
+  await expect(toasts(page).getByText('Flare now watches: failed webhook attempts')).toBeVisible();
+  await expect(button(page, 'Switch on: Failed webhook attempts')).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('list', { name: 'Open alerts' })
+      .getByRole('link', { name: 'Emails that bounced' }),
+  ).toHaveAttribute('href', /^\/emails\?reached=bounced&from=.*&to=/);
+});
+
 test('an alert rule is tested on the last seven days while it is written', async ({
   page,
   request,
@@ -233,6 +388,25 @@ test('an alert rule is tested on the last seven days while it is written', async
   await expect(verdict).toContainText('It would have alerted once.');
   await button(page, 'Edit rule').click();
   await expect(page.getByLabel('Alert at (%)')).toHaveValue('2');
+});
+
+test('failures with one cause are explained and tried again together', async ({
+  page,
+  request,
+}) => {
+  await start(page, request);
+  await page.goto('/dead-letters');
+  await page
+    .getByRole('region', { name: 'What went wrong' })
+    .getByRole('button', { name: 'A step of the workflow failed' })
+    .click();
+  await expect(page).toHaveURL(/kind=workflow&cause=provider/);
+  await expect(page.getByText('Every try of one step failed.')).toBeVisible();
+  await button(page, 'Try again').click();
+  const again = sent(page, 'POST', '/dead-letters/redrive');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Try again' }).click();
+  expect((await again).postDataJSON()).toEqual({ kind: 'workflow', cause: 'provider' });
+  await expect(toasts(page).getByText('Trying 1 thing again.')).toBeVisible();
 });
 
 test('the events view tells who or what did each thing', async ({ page, request }) => {
@@ -299,6 +473,10 @@ for (const width of [390, 1024, 1440])
       '/monitoring',
       '/metrics',
       '/alerts',
+      '/overview',
+      '/dead-letters',
+      '/webhooks?view=events',
+      '/webhooks?view=receive',
       '/activity?view=events',
     ]) {
       await page.goto(path);

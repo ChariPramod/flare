@@ -1,6 +1,6 @@
 'use client';
 
-import { CircleStop, Copy, Eye, FlaskConical, Power, Zap } from 'lucide-react';
+import { CircleStop, Code, Copy, Eye, FlaskConical, Power, Zap } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useAction, useApi } from '../../lib/api';
@@ -41,6 +41,7 @@ import { SequenceMenu, type SequenceActions, type SequenceView } from './sequenc
 import { SequenceForm, TriggerForm, type TemplateRow } from './sequence-form';
 import { SequenceList } from './sequence-list';
 import { AutomationStatus } from './status';
+import { StartFromCode } from './start-from-code';
 import { StopDialog } from './stop-dialog';
 import { useAutomationDraft } from './use-automation-draft';
 
@@ -78,6 +79,7 @@ export function AutomationEditor({
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState<Place | null>(null);
   const [testing, setTesting] = useState(false);
+  const [coding, setCoding] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -123,7 +125,7 @@ export function AutomationEditor({
   const showTab = (next: string) =>
     writeAddress('', {
       tab: next === 'steps' ? '' : next,
-      ...(next === 'runs' ? {} : { run: '', status: '' }),
+      ...(next === 'runs' ? {} : { run: '', status: '', contact_id: '' }),
     });
   const actions: SequenceActions = {
     select: (stepId) => {
@@ -237,6 +239,11 @@ export function AutomationEditor({
                     },
                   ]),
               {
+                label: 'Start from code',
+                icon: <Code size={16} aria-hidden="true" />,
+                onSelect: () => setCoding(true),
+              },
+              {
                 label: 'Duplicate',
                 icon: <Copy size={16} aria-hidden="true" />,
                 disabled: !allowed,
@@ -257,7 +264,7 @@ export function AutomationEditor({
               onSelect: () => void draft.save(),
             }}
             tabs={
-              <TabsList label="Parts of this automation">
+              <TabsList label="Parts of this automation" data-tour="automations-parts">
                 <Tab value="steps" count={steps.length}>
                   Steps
                 </Tab>
@@ -296,7 +303,11 @@ export function AutomationEditor({
           {wide ? (
             <div className={styles.workspace}>
               <SequenceCanvas view={view} focused={focused} actions={actions} />
-              <aside className={styles.side} aria-label="Selected step">
+              <aside
+                className={styles.side}
+                aria-label="Selected step"
+                data-tour="automations-step"
+              >
                 <div className={styles.sideHead}>
                   {step ? <StepIcon type={step.type} /> : <Zap size={16} aria-hidden="true" />}
                   <div className={styles.sideWords}>
@@ -382,6 +393,12 @@ export function AutomationEditor({
           writeAddress('', { tab: 'runs', run });
         }}
         onClose={() => setTesting(false)}
+      />
+      <StartFromCode
+        definition={row.definition}
+        enabled={row.enabled}
+        open={coding}
+        onOpenChange={setCoding}
       />
       {stopping && <StopDialog id={id} onClose={() => setStopping(false)} />}
       <ConfirmDialog

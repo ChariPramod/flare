@@ -61,6 +61,7 @@ pub struct Filter {
     sort: Sort,
     order: Option<Order>,
     include: Option<Include>,
+    image_id: Option<Uuid>,
 }
 
 impl Filter {
@@ -73,6 +74,12 @@ impl Filter {
             Some(Status::Published) => query.push(" and current_version > 0"),
             None => query,
         };
+        if let Some(image) = self.image_id {
+            query
+                .push(" and strpos(concat(v.html, draft::text), '/i/' || (select i.token from images i where i.id = ")
+                .push_bind(image)
+                .push(")) > 0");
+        }
         let text = input::text("search", self.search.as_deref().unwrap_or_default(), 200)?;
         if !text.is_empty() {
             let pattern = input::pattern(&text);

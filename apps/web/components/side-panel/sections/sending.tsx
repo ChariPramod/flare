@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { ContactSummary, HomeDomain } from '../../../lib/campaign-home';
 import { useApi, type Session } from '../../../lib/api';
 import { AddDomain } from '../../add-domain';
+import { addDays, localToday } from '../../ds/dates';
 import { Flag, Hand, Mail, MailX, UserMinus } from 'lucide-react';
 import {
   inboxSeen,
@@ -122,6 +123,9 @@ export function SentSection() {
     >
       {({ totals }) => {
         const result = outcomes(totals);
+        const today = localToday();
+        const reached = (step: string) =>
+          `/emails?${new URLSearchParams({ reached: step, from: addDays(today, -29), to: today })}`;
         return (
           <Tally
             total={`${plural(totals.sent, 'email')} sent in 30 days`}
@@ -131,10 +135,11 @@ export function SentSection() {
                 value: result.delivered,
                 part: result.unopened,
                 tone: 'sage',
+                href: reached('delivered'),
               },
-              { label: 'Opened', value: result.opened, tone: 'ink' },
-              { label: 'Bounced', value: result.bounced, tone: 'amber' },
-              { label: 'Failed', value: result.failed, tone: 'red' },
+              { label: 'Opened', value: result.opened, tone: 'ink', href: reached('opened') },
+              { label: 'Bounced', value: result.bounced, tone: 'amber', href: reached('bounced') },
+              { label: 'Failed', value: result.failed, tone: 'red', href: reached('failed') },
             ]}
           />
         );
@@ -159,15 +164,30 @@ export function SuppressionsSection() {
           reasons.reduce((sum, row) => (names.includes(row.reason) ? sum + row.count : sum), 0);
         return (
           <Rows>
-            <Row leading={<MailX />} title="Bounced" trailing={whole(count(bounces))} />
-            <Row leading={<Flag />} title="Complained" trailing={whole(count(['complaint']))} />
+            <Row
+              leading={<MailX />}
+              title="Bounced"
+              href="/suppressions?reason=bounce"
+              trailing={whole(count(bounces))}
+            />
+            <Row
+              leading={<Flag />}
+              title="Marked as spam"
+              href="/suppressions?reason=complaint"
+              trailing={whole(count(['complaint']))}
+            />
             <Row
               leading={<UserMinus />}
               title="Unsubscribed"
               href="/audience/contacts?status=unsubscribed"
               trailing={contacts && whole(contacts.unsubscribed)}
             />
-            <Row leading={<Hand />} title="Added by hand" trailing={whole(count(['manual']))} />
+            <Row
+              leading={<Hand />}
+              title="Added by hand"
+              href="/suppressions?reason=manual"
+              trailing={whole(count(['manual']))}
+            />
           </Rows>
         );
       }}

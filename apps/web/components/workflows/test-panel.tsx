@@ -3,11 +3,13 @@
 import { CircleCheck, FlaskConical, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, isMissing, pretty, useApi, type Workflow } from '../../lib/api';
+import { requestCode } from '../../lib/request-code';
+import { useApiAddress } from '../api-request';
+import { CodeSamples } from '../code-samples';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ds/accordion';
 import { Banner } from '../ds/banner';
 import { Button } from '../ds/button';
 import { ChoiceCard, ChoiceCards } from '../ds/choice-card';
-import { CodeBlock } from '../ds/code-block';
 import { Combobox } from '../ds/combobox';
 import {
   Drawer,
@@ -17,7 +19,6 @@ import {
   DrawerFooter,
   DrawerHeader,
 } from '../ds/drawer';
-import { Segment, Segmented } from '../ds/segmented';
 import { Field } from '../ds/text-field';
 import { TextLink } from '../ds/text-link';
 import { JsonEditor } from '../json-editor';
@@ -29,8 +30,7 @@ import type { RunSummary } from './run-text';
 import { SimulatedSteps, type Simulation } from './simulated-steps';
 import { samplePayload } from './steps';
 import styles from './test-panel.module.css';
-import { useApiPlace } from '../send-samples';
-import { curlCode, nodeCode } from './trigger-code';
+import { triggerCall } from './trigger-code';
 
 type Mode = 'simulate' | 'send';
 type Accepted = { ids?: string[]; transactionId: string; recipients?: number };
@@ -92,10 +92,8 @@ function StartedRun({
 }
 
 function CodeSection({ name, to, payload }: { name: string; to: string; payload: unknown }) {
-  const place = useApiPlace();
-  const [language, setLanguage] = useState('Node');
-  const trigger = { name, to: to || 'subscriber-id', payload };
-  const code = language === 'cURL' ? curlCode(trigger, place) : nodeCode(trigger, place);
+  const address = useApiAddress();
+  const call = triggerCall({ name, to: to || 'subscriber-id', payload });
   return (
     <Accordion type="single" collapsible>
       <AccordionItem value="code">
@@ -103,13 +101,7 @@ function CodeSection({ name, to, payload }: { name: string; to: string; payload:
           Use it in your code
         </AccordionTrigger>
         <AccordionContent>
-          <div className={styles.code}>
-            <Segmented size="sm" label="Language" value={language} onValueChange={setLanguage}>
-              <Segment value="Node">Node</Segment>
-              <Segment value="cURL">cURL</Segment>
-            </Segmented>
-            <CodeBlock language={language} code={code} />
-          </div>
+          <CodeSamples samples={requestCode(call, address)} />
         </AccordionContent>
       </AccordionItem>
     </Accordion>

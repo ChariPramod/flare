@@ -1,43 +1,77 @@
 'use client';
 
 import { Plus } from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
-import { useAction, useApi, type WorkflowRow } from '../../lib/api';
+import { useSearchParams } from 'next/navigation';
+import { useApi, type WorkflowRow } from '../../lib/api';
+import { hrefOf } from '../../lib/connections';
 import { shortMoment } from '../campaign-model';
 import { StatusPill } from '../ds/badge';
 import { Button } from '../ds/button';
-import { ChoiceCard, ChoiceCards } from '../ds/choice-card';
 import { TableTitle } from '../ds/data-table';
-import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-} from '../ds/dialog';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { FilterChip, FilterChips } from '../ds/filter-chip';
 import { PageHeader } from '../ds/page-header';
 import { PageBody } from '../ds/page-layout';
-import { Field, Input } from '../ds/text-field';
-import { focusFirstField } from '../first-field';
+import { TextLink } from '../ds/text-link';
 import { ListTable, writeAddress, type ListColumn } from '../sending-list';
-import { ProblemBanner, Quiet, ReadOnly } from '../sending-parts';
+import { Quiet, ReadOnly } from '../sending-parts';
+import { channelsWithout, connectHref } from '../workflows/readiness';
 import { isMessage, kindName } from '../workflows/steps';
 import styles from './people.module.css';
-import { slugOf, slugProblem } from './slug';
-import { starters } from './workflow-starters';
+import type { Integration } from './providers';
+import { CreateWorkflow } from './workflow-create';
 
 const most = 100;
 const channelsOf = ({ definition }: WorkflowRow) => [
   ...new Set(definition.steps.filter(({ type }) => isMessage(type)).map(({ type }) => type)),
 ];
-const hrefOf = (identifier: string) => `/workflows/${encodeURIComponent(identifier)}`;
+const runsHref = (workflow: string, status = '') =>
+  hrefOf('workflow-run', { filter: { view: 'people', workflow, status } });
 
-const columns: ListColumn<WorkflowRow>[] = [
+export type Health = {
+  workflow_id: string;
+  runs: number;
+  completed: number;
+  failed: number;
+  running: number;
+  last_run_at: string | null;
+};
+type Row = WorkflowRow & { health?: Health; missing: string[] };
+
+function RunCounts({ row: { identifier, health } }: { row: Row }) {
+  if (!health?.runs) return <span className={styles.none}>No runs</span>;
+  const { runs, failed, running, last_run_at } = health;
+  return (
+    <TableTitle
+      title={
+        <span className={styles.counts}>
+          <TextLink variant="quiet" href={runsHref(identifier)}>
+            {`${runs.toLocaleString('en-US')} ${runs === 1 ? 'run' : 'runs'}`}
+          </TextLink>
+          {failed > 0 ? (
+            <TextLink
+              variant="quiet"
+              className={styles.failed}
+              href={runsHref(identifier, 'failed')}
+            >
+              {`${failed.toLocaleString('en-US')} failed`}
+            </TextLink>
+          ) : (
+            running > 0 && (
+              <TextLink variant="quiet" href={runsHref(identifier, 'running')}>
+                {`${running.toLocaleString('en-US')} going on`}
+              </TextLink>
+            )
+          )}
+        </span>
+      }
+      detail={last_run_at && `Last ${shortMoment(last_run_at)}`}
+    />
+  );
+}
+
+const columns: ListColumn<Row>[] = [
   {
     id: 'name',
     header: 'Workflow',
@@ -53,12 +87,29 @@ const columns: ListColumn<WorkflowRow>[] = [
   {
     id: 'channels',
     header: 'Channels',
-    width: 240,
+    width: 200,
     cell: (row) => {
       const channels = channelsOf(row);
       const text = channels.map(kindName).join(', ');
       return channels.length ? (
-        <span title={text}>{text}</span>
+        <TableTitle
+          title={
+            <span title={text} className={styles.plainTitle}>
+              {text}
+            </span>
+          }
+          detail={
+            row.missing.length > 0 && (
+              <TextLink
+                variant="quiet"
+                className={styles.warned}
+                href={connectHref(row.missing[0]!)}
+              >
+                {`No ${row.missing.map(kindName).join(', ')} provider`}
+              </TextLink>
+            )
+          }
+        />
       ) : (
         <span className={styles.none}>
           {row.definition.steps.length ? 'Sends no message' : 'No steps yet'}
@@ -80,6 +131,15 @@ const columns: ListColumn<WorkflowRow>[] = [
     ),
   },
   {
+    id: 'health',
+    header: 'Last 7 days',
+    width: 200,
+    sortable: true,
+    firstSort: 'descending',
+    read: ({ health }) => (health ? health.failed * 1e9 + health.runs : -1),
+    cell: (row) => <RunCounts row={row} />,
+  },
+  {
     id: 'updated_at',
     header: 'Last change',
     width: 148,
@@ -96,9 +156,18 @@ const columns: ListColumn<WorkflowRow>[] = [
 
 export function Workflows({ editable }: { editable: boolean }) {
   const query = useApi<{ data: WorkflowRow[] }>(`workflows?limit=${most}`);
-  const status = useSearchParams().get('status') ?? '';
-  const [creating, setCreating] = useState(false);
-  const rows = query.data?.data ?? [];
+  const healths = useApi<{ data: Health[] }>('platform/workflows/health?days=7', 30000);
+  const integrations = useApi<{ data: Integration[] }>('integrations');
+  const params = useSearchParams();
+  const status = params.get('status') ?? '';
+  const creating = editable && params.get('create') === '1';
+  const setCreating = (open: boolean) => writeAddress('', { create: open ? '1' : '' });
+  const ran = new Map(healths.data?.data.map((health) => [health.workflow_id, health]));
+  const rows = (query.data?.data ?? []).map((row): Row => ({
+    ...row,
+    health: ran.get(row.identifier),
+    missing: integrations.data ? channelsWithout(channelsOf(row), integrations.data.data) : [],
+  }));
   const active = rows.filter(({ definition }) => definition.active).length;
   const show = (next: string) => writeAddress('', { status: next, page: '' });
   return (
@@ -123,15 +192,16 @@ export function Workflows({ editable }: { editable: boolean }) {
         </ReadOnly>
       )}
       <ListTable
+        tour="workflows-list"
         label="Workflows"
         noun="workflows"
         lines={2}
         query={query}
-        rows={query.data?.data}
-        columns={columns}
+        rows={query.data && rows}
+        columns={healths.data ? columns : columns.filter(({ id }) => id !== 'health')}
         rowId={(row) => row.id}
         rowName={(row) => row.definition.name}
-        rowHref={(row) => hrefOf(row.identifier)}
+        rowHref={(row) => hrefOf('workflow', { id: row.identifier })}
         firstSort={{ column: 'updated_at', direction: 'descending' }}
         searchLabel="Search workflows"
         searchText={({ identifier, definition }) =>
@@ -182,122 +252,5 @@ export function Workflows({ editable }: { editable: boolean }) {
       )}
       <CreateWorkflow open={creating} onOpenChange={setCreating} />
     </PageBody>
-  );
-}
-
-const nothing = { starter: 'blank', name: '', identifier: '', checked: false };
-
-function CreateWorkflow({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const router = useRouter();
-  const create = useAction<WorkflowRow>('workflows', 'POST', false, {
-    successMessage: 'Workflow created',
-  });
-  const [draft, setDraft] = useState(nothing);
-  const change = (part: Partial<typeof nothing>) => setDraft((now) => ({ ...now, ...part }));
-  const rename = (name: string) =>
-    change({
-      name,
-      ...(draft.identifier === slugOf(draft.name) && { identifier: slugOf(name) }),
-    });
-  const problems = draft.checked
-    ? {
-        name: draft.name.trim() ? undefined : 'Enter a name.',
-        identifier: slugProblem(draft.identifier),
-      }
-    : {};
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    change({ checked: true });
-    const form = event.currentTarget;
-    if (!draft.name.trim() || slugProblem(draft.identifier)) {
-      requestAnimationFrame(() =>
-        form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
-      );
-      return;
-    }
-    create.mutate(
-      {
-        steps: [],
-        ...starters.find(({ id }) => id === draft.starter)?.definition,
-        workflowId: draft.identifier,
-        name: draft.name.trim(),
-      },
-      { onSuccess: (row) => router.push(hrefOf(row.identifier)) },
-    );
-  };
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (create.isPending) return;
-        if (next) {
-          setDraft(nothing);
-          create.reset();
-        }
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent aria-busy={create.isPending || undefined} onOpenAutoFocus={focusFirstField}>
-        <DialogHeader
-          title="Create workflow"
-          description="Name it and choose where to start. You change every step in the editor."
-          closeDisabled={create.isPending}
-        />
-        <form noValidate className={styles.dialogForm} onSubmit={submit}>
-          <DialogBody>
-            <div className={styles.fields}>
-              <Field label="Workflow name" error={problems.name}>
-                <Input
-                  autoComplete="off"
-                  maxLength={120}
-                  placeholder="Welcome new users"
-                  value={draft.name}
-                  onChange={(event) => rename(event.target.value)}
-                />
-              </Field>
-              <Field
-                label="Identifier"
-                error={problems.identifier}
-                help="Your product triggers the workflow with this. It can’t change later."
-              >
-                <Input
-                  mono
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={draft.identifier}
-                  onChange={(event) => change({ identifier: event.target.value })}
-                />
-              </Field>
-              <ChoiceCards
-                label="Start from"
-                value={draft.starter}
-                onValueChange={(starter) => change({ starter })}
-              >
-                {starters.map(({ id, title, description }) => (
-                  <ChoiceCard key={id} value={id} title={title} description={description} />
-                ))}
-              </ChoiceCards>
-              <ProblemBanner title="The workflow was not created" error={create.error} />
-            </div>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline" disabled={create.isPending}>
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button type="submit" variant="primary" loading={create.isPending}>
-              Create workflow
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

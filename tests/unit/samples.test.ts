@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { firstRead, firstRequest } from '../../apps/web/components/settings-samples';
-import { curlCode, nodeCode } from '../../apps/web/components/workflows/trigger-code';
+import { requestCode } from '../../apps/web/lib/request-code';
+import { triggerCall } from '../../apps/web/components/workflows/trigger-code';
 
 type Received = { line: string; headers: IncomingHttpHeaders; body: unknown };
 
@@ -58,16 +59,48 @@ it.each(['Node', 'cURL'])('the %s samples run as they are pasted', async (name) 
   expect(received.every(({ headers }) => headers.authorization === 'Bearer fl_test')).toBe(true);
 });
 
-it.each([
-  ['Node', nodeCode],
-  ['cURL', curlCode],
-])('the %s trigger runs as it is pasted, under a new key each time', async (name, codeOf) => {
-  const code = codeOf(trigger, { address, environment: 'env-1' });
+it.each(['Node', 'cURL'])('the %s trigger runs as pasted, a new key each time', async (name) => {
+  const samples = requestCode(triggerCall(trigger), address);
+  const { code } = samples.find((sample) => sample.name === name)!;
   await runAs(name, code);
   await runAs(name, code);
   expect(received.map(({ line }) => line)).toEqual(Array(2).fill('POST /v1/events/trigger'));
   expect(received[0]!.body).toEqual(trigger);
-  expect(received[0]!.headers['x-environment-id']).toBe('env-1');
   const keys = received.map(({ headers }) => headers['idempotency-key']);
   expect(new Set(keys).size).toBe(2);
+});
+
+it.each(['Node', 'cURL'])('the %s code of any request runs as it is pasted', async (name) => {
+  const calls = [
+    { path: '/emails', query: { domain_id: 'd1', q: 'a & b', status: '' } },
+    { method: 'POST', path: '/webhooks', body: { url: "https://it's.example" }, idempotent: true },
+    { method: 'PATCH', path: '/settings', body: { store_content: false } },
+    { method: 'DELETE', path: '/webhooks/w1' },
+  ] as const;
+  for (const place of [address, undefined])
+    for (const call of calls)
+      expect(
+        (await runAs(name, requestCode(call, place).find((sample) => sample.name === name)!.code))
+          .stdout,
+      ).toContain('email-1');
+  expect(received.slice(0, 4).map(({ line }) => line)).toEqual([
+    'GET /emails?domain_id=d1&q=a+%26+b',
+    'POST /webhooks',
+    'PATCH /settings',
+    'DELETE /webhooks/w1',
+  ]);
+  expect(received[1]!.body).toEqual({ url: "https://it's.example" });
+  expect(received[1]!.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/i);
+  expect(received).toHaveLength(8);
+});
+
+it('writes Python values for JSON ones', () => {
+  const [, , python] = requestCode({
+    method: 'PATCH',
+    path: '/settings',
+    body: { store_content: true, redirect_to: null, tags: [] },
+  });
+  expect(python!.code).toContain('"store_content": True');
+  expect(python!.code).toContain('"redirect_to": None');
+  expect(python!.code).toContain('"tags": []');
 });

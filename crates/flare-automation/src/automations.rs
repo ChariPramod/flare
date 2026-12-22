@@ -6,6 +6,7 @@ use crate::{
     settings::Settings,
     step::{Action, Step},
     store::{self, Automation, COLUMNS, Status},
+    uses::Uses,
     webhook,
 };
 use axum::{
@@ -185,6 +186,7 @@ async fn list(
     State(app): State<App>,
     principal: Principal,
     Params(filter): Params<Filter>,
+    Params(uses): Params<Uses>,
 ) -> Result<Json<Listing<Summary>>> {
     let page = Page::try_from(PageQuery {
         limit: filter.limit,
@@ -196,6 +198,7 @@ async fn list(
     if let Some(status) = filter.status {
         query.push(" and automations.status = ").push_bind(status);
     }
+    uses.push(&mut query);
     page.push(&mut query, "automations");
     let mut tx = app.tenant(principal.tenant).await?;
     let rows: Vec<Automation> = query.build_query_as().fetch_all(&mut *tx).await?;

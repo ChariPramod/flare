@@ -12,12 +12,14 @@ export function StepList({
   editable,
   full,
   actions,
+  onCode,
 }: {
   id: string;
   steps: Step[];
   editable: boolean;
   full: boolean;
   actions: StepActions;
+  onCode: () => void;
 }) {
   const canAdd = editable && !full;
   return (
@@ -27,6 +29,9 @@ export function StepList({
         <span>
           Your app triggers <code>{id}</code>
         </span>
+        <Button size="xs" variant="ghost" onClick={onCode}>
+          Get the code
+        </Button>
       </li>
       {canAdd && (
         <li className={styles.between}>

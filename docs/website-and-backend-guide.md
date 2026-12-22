@@ -52,6 +52,14 @@ Browse the [documentation index](README.md).
 
 [Open this section](product/website-and-backend-guide.md#send-a-campaign).
 
+### Follow what belongs together
+
+[Open this section](product/website-and-backend-guide.md#follow-what-belongs-together).
+
+### Set up an environment for your code
+
+[Open this section](product/website-and-backend-guide.md#set-up-an-environment-for-your-code).
+
 ### Find out what went wrong
 
 [Open this section](product/website-and-backend-guide.md#find-out-what-went-wrong).
