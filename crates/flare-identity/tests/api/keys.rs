@@ -13,6 +13,18 @@ fn token(key: &Value) -> &str {
     key["token"].as_str().unwrap()
 }
 
+fn row<'a>(listed: &'a Value, name: &str) -> &'a Value {
+    let mut rows = listed["data"].as_array().unwrap().iter();
+    rows.find(|row| row["name"] == name).unwrap()
+}
+
+fn names(listed: &Value) -> Vec<&str> {
+    let rows = listed["data"].as_array().unwrap().iter();
+    let mut names: Vec<&str> = rows.map(|row| row["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    names
+}
+
 fn path(key: &Value) -> String {
     format!("/api-keys/{}", key["id"].as_str().unwrap())
 }
@@ -532,4 +544,162 @@ async fn rotating_does_not_hand_out_the_right_to_publish() {
         .value("select count(*) from api_keys where allow_publish")
         .await;
     assert_eq!(publishers, 2);
+}
+
+#[tokio::test]
+async fn a_key_that_can_publish_also_takes_an_end_and_an_allowlist() {
+    let api = Api::new().await;
+    let end = "2099-01-02T03:04:05Z";
+    let body = json!({"name": "Release", "allow_publish": true, "expires_at": end, "allowed_ips": ["10.0.0.0/8"]});
+    let key = created(&api, body.clone()).await;
+    let shown = api
+        .call_as_session("GET", &path(&key), None)
+        .await
+        .expect(200);
+    let listed = api.call_as_session("GET", CREATE, None).await.expect(200);
+    for row in [&key, &shown, row(&listed, "Release")] {
+        assert_eq!(
+            (
+                &row["allow_publish"],
+                &row["expires_at"],
+                &row["allowed_ips"]
+            ),
+            (&json!(true), &json!(end), &json!(["10.0.0.0/8"]))
+        );
+    }
+    assert_eq!(row(&listed, "test")["allow_publish"], false);
+    for permission in ["sending_access", "read_only"] {
+        let body = json!({"name": "x", "permission": permission, "allow_publish": true});
+        api.call_as_session("POST", CREATE, Some(body))
+            .await
+            .expect(422);
+    }
+    let developer = api.as_role("developer").await;
+    api.call_in(&developer, "POST", CREATE, Some(body.clone()), &[])
+        .await
+        .expect(403);
+    api.call_in(&developer, "POST", CREATE, Some(json!({"name": "x"})), &[])
+        .await
+        .expect(201);
+    let manager = created(&api, json!({"name": "Terraform", "can_manage_keys": true})).await;
+    api.call_as(token(&manager), "POST", CREATE, Some(body))
+        .await
+        .expect(403);
+    let publishers: i64 = api
+        .value("select count(*) from api_keys where allow_publish")
+        .await;
+    assert_eq!(publishers, 1);
+}
+
+#[tokio::test]
+async fn a_misspelled_field_is_named_and_changes_nothing() {
+    let api = Api::new().await;
+    let key = created(&api, json!({"name": "App"})).await;
+    for (method, target, exists) in [
+        ("POST", CREATE.to_owned(), "`allow_publish`"),
+        ("PATCH", path(&key), "`rate_limit`"),
+    ] {
+        let body = json!({"name": "Typo", "allowed_ip": ["10.0.0.1"]});
+        let refused = api
+            .call_as_session(method, &target, Some(body))
+            .await
+            .expect(422);
+        let message = refused["message"].as_str().unwrap();
+        for part in ["`allowed_ip`", "`allowed_ips`", exists] {
+            assert!(message.contains(part), "{method}: {message}");
+        }
+    }
+    let typos: i64 = api
+        .value("select count(*) from api_keys where name = 'Typo'")
+        .await;
+    assert_eq!(typos, 0);
+}
+
+#[tokio::test]
+async fn old_keys_say_whether_they_were_revoked_or_expired() {
+    let api = Api::new().await;
+    for name in ["Kept", "Revoked", "Rotated", "Lapsed", "Swept"] {
+        created(&api, json!({"name": name})).await;
+    }
+    let listed = api.call_as_session("GET", CREATE, None).await.expect(200);
+    api.call_as_session("DELETE", &path(row(&listed, "Revoked")), None)
+        .await
+        .expect(200);
+    let rotated = path(row(&listed, "Rotated"));
+    let next = api
+        .call_as_session(
+            "POST",
+            &format!("{rotated}/rotate"),
+            Some(json!({"overlap": "1 hour"})),
+        )
+        .await
+        .expect(201);
+    api.execute("update api_keys set expires_at = '2026-01-02T00:00:00Z' where name = 'Swept'")
+        .await;
+    api.run_job("revoke-expired-keys").await;
+    api.execute("update api_keys set expires_at = '2026-01-03T00:00:00Z' where name = 'Lapsed'")
+        .await;
+    api.execute("update api_keys set expires_at = '2026-01-04T00:00:00Z' where name = 'Rotated' and replaced_by is not null")
+        .await;
+
+    let active = api.call_as_session("GET", CREATE, None).await.expect(200);
+    assert_eq!(names(&active), ["Kept", "Rotated", "test"]);
+    for row in active["data"].as_array().unwrap() {
+        assert_eq!(
+            (&row["status"], &row["revoked_at"], &row["replaced_by"]),
+            (&json!("active"), &Value::Null, &Value::Null)
+        );
+    }
+    let explicit = api
+        .call_as_session("GET", "/api-keys?status=active", None)
+        .await
+        .expect(200);
+    assert_eq!(explicit, active);
+    let old = api
+        .call_as_session("GET", "/api-keys?status=revoked", None)
+        .await
+        .expect(200);
+    assert_eq!(names(&old), ["Lapsed", "Revoked", "Rotated", "Swept"]);
+    assert_eq!(row(&old, "Revoked")["status"], "revoked");
+    assert!(row(&old, "Revoked")["revoked_at"].is_string());
+    for (name, end) in [
+        ("Swept", "2026-01-02T00:00:00Z"),
+        ("Lapsed", "2026-01-03T00:00:00Z"),
+        ("Rotated", "2026-01-04T00:00:00Z"),
+    ] {
+        let row = row(&old, name);
+        assert_eq!(
+            (&row["status"], &row["revoked_at"]),
+            (&json!("expired"), &json!(end)),
+            "{name}"
+        );
+    }
+    assert_eq!(row(&old, "Rotated")["replaced_by"], next["id"]);
+    assert!(!old.to_string().contains("token"), "{old}");
+    let all = api
+        .call_as_session("GET", "/api-keys?status=all", None)
+        .await
+        .expect(200);
+    assert_eq!(all["data"].as_array().unwrap().len(), 7);
+    let first = api
+        .call_as_session("GET", "/api-keys?status=all&limit=2", None)
+        .await
+        .expect(200);
+    assert_eq!(first["has_more"], true);
+    api.call_as_session("GET", "/api-keys?status=gone", None)
+        .await
+        .expect(422);
+
+    let viewer = api.as_role("viewer").await;
+    api.call_in(&viewer, "GET", "/api-keys?status=revoked", None, &[])
+        .await
+        .expect(403);
+    let stranger = api.stranger().await;
+    api.execute("update api_keys set can_manage_keys = true where revoked_at is null and permission = 'full_access'")
+        .await;
+    let foreign = api
+        .call_as(&stranger.key, "GET", "/api-keys?status=all", None)
+        .await
+        .expect(200);
+    assert_eq!(foreign["data"].as_array().unwrap().len(), 1);
 }

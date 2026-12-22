@@ -4,7 +4,9 @@ use crate::{
     broadcasts::recipient_values,
     input,
     properties::{Definitions, is_key, is_scalar},
+    templates::{Parts, inspect, used},
 };
+use anyhow::Context;
 use axum::{
     Json, Router,
     extract::State,
@@ -17,8 +19,11 @@ use flare_core::{
     db::Tx,
     v1::{Body, Id, Params},
 };
+use flare_delivery::submit::render_parts;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 const MAX_SUBJECT: usize = 998;
@@ -93,29 +98,36 @@ impl Content {
         }
     }
 
-    fn sources(&self) -> [&str; 3] {
+    fn parts(&self) -> Parts<'_> {
         [
-            &self.subject,
-            &self.html,
-            self.text.as_deref().unwrap_or_default(),
+            ("subject", &self.subject),
+            ("html", &self.html),
+            ("text", self.text.as_deref().unwrap_or_default()),
         ]
     }
 
     pub fn check_syntax(&self) -> Result<()> {
-        plain::check(self.sources())
+        used(self.parts()).map(drop)
     }
 
-    pub fn preview(&self, values: &Map<String, Value>) -> Result<Preview> {
-        self.check_syntax()?;
-        let missing = plain::missing(&self.sources(), values);
+    pub async fn preview(self, values: Map<String, Value>) -> Result<Preview> {
+        spawn_blocking(move || self.preview_now(values))
+            .await
+            .context("rendering stopped")?
+    }
+
+    fn preview_now(&self, mut values: Map<String, Value>) -> Result<Preview> {
+        let (subject, html, text) =
+            render_parts(&self.subject, &self.html, self.text.as_deref(), &values)?;
+        values.retain(|_, value| value.as_str().is_none_or(|text| !text.trim().is_empty()));
+        let missing: BTreeSet<String> = inspect::missing(self.parts(), &values)?
+            .into_iter()
+            .map(|missing| missing.name)
+            .collect();
         Ok(Preview {
-            subject: plain::render(&self.subject, values, false)?,
-            html: plain::render(&self.html, values, true)?,
-            text: self
-                .text
-                .as_deref()
-                .map(|text| plain::render(text, values, false))
-                .transpose()?,
+            subject,
+            html,
+            text,
             missing_variable_count: missing.len(),
             missing_variables: missing.into_iter().take(MAX_NAMED).collect(),
         })
@@ -400,13 +412,19 @@ async fn preview(
     tx.commit().await?;
     let mut values = template.variables.as_object().cloned().unwrap_or_default();
     values.extend(body.variables);
-    let text = template.text_body.unwrap_or_default();
+    let content = Content {
+        subject: template.subject,
+        html: template.html,
+        text: template.text_body,
+        variables: Map::new(),
+    };
+    let shown = content.preview(values).await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({
-            "subject": plain::render(&template.subject, &values, false)?,
-            "html": plain::render(&template.html, &values, true)?,
-            "text": plain::render(&text, &values, false)?,
+            "subject": shown.subject,
+            "html": shown.html,
+            "text": shown.text.unwrap_or_default(),
         })),
     ))
 }
@@ -445,6 +463,6 @@ async fn preview_draft(
         let definitions = Definitions::load(&mut tx).await?;
         values = recipient_values(&values, definitions.fallbacks(), &person, PREVIEW_LINK);
     }
-    let preview = body.content.preview(&values)?;
+    let preview = body.content.preview(values).await?;
     Ok((StatusCode::CREATED, Json(preview)))
 }

@@ -5,7 +5,7 @@ use axum::{
     middleware::from_fn_with_state,
     routing::post,
 };
-use flare_core::App;
+use flare_core::{App, Principal};
 use serde_json::{Value, json};
 
 async fn answer(headers: HeaderMap, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
@@ -26,6 +26,11 @@ async fn answer(headers: HeaderMap, Json(body): Json<Value>) -> (StatusCode, Jso
     )
 }
 
+async fn guarded(principal: Principal) -> flare_core::Result<StatusCode> {
+    principal.require_sender()?;
+    Ok(StatusCode::OK)
+}
+
 struct Logged {
     bench: Bench,
     api: Router,
@@ -37,6 +42,9 @@ impl Logged {
         let app = bench.test.app.clone();
         let routes: Router<App> = Router::new()
             .route("/emails", post(answer))
+            .route("/v1/emails", post(guarded))
+            .route("/v1/broadcasts", post(guarded))
+            .route("/contacts/batch", post(guarded))
             .route("/emails/{id}", post(answer));
         let api = bench
             .test
@@ -215,4 +223,73 @@ async fn an_unknown_outcome_is_never_repeated_silently() {
         .expect(200);
     let groups = groups["data"].as_array().unwrap();
     assert!(groups.iter().all(|group| group["endpoint"] != "/emails"));
+}
+
+#[tokio::test]
+async fn a_request_refused_before_its_handler_keeps_the_reason() {
+    let logged = Logged::new().await;
+    let test = &logged.bench.test;
+    let (key_id, key) = test.create_key(test.tenant(), "full_access", None).await;
+    sqlx::query(
+        "with full_key as (update api_keys set revoked_at = now() where id = $1 returning *)
+         insert into api_keys(org_id, environment_id, name, token_hash, prefix, permission)
+         select org_id, environment_id, 'Reports', 'restricted:' || token_hash, prefix, 'read_only' from full_key",
+    )
+    .bind(key_id)
+    .execute(&test.app.db)
+    .await
+    .unwrap();
+    let (away_id, away) = test.create_key(test.tenant(), "full_access", None).await;
+    sqlx::query("update api_keys set allowed_ips = '{203.0.113.9}', token_hash = 'restricted:' || token_hash where id = $1")
+        .bind(away_id)
+        .execute(&test.app.db)
+        .await
+        .unwrap();
+    let mut reasons = Vec::new();
+    for (key, name, path) in [
+        (&key, "invalid_permission", "/v1/emails"),
+        (&key, "invalid_permission", "/v1/broadcasts"),
+        (&key, "invalid_permission", "/contacts/batch"),
+        (&away, "ip_not_allowed", "/v1/broadcasts"),
+        (&away, "ip_not_allowed", "/contacts/batch"),
+    ] {
+        let bearer = format!("Bearer {key}");
+        let id = uuid::Uuid::new_v4().to_string();
+        let headers = [
+            ("authorization", bearer.as_str()),
+            ("x-request-id", id.as_str()),
+        ];
+        let body = json!({"html": "<p>private</p>"});
+        let refused = test
+            .call_with(&logged.api, "POST", path, Some(body), &headers)
+            .await
+            .expect(403);
+        assert!(refused["message"].is_string(), "{refused}");
+        flare_observe::flush_request_logs(&test.app).await;
+        let log = logged
+            .call("GET", &format!("/logs/{id}"), Value::Null, 200)
+            .await;
+        assert_eq!(
+            log["response_body"]["message"], refused["message"],
+            "{path}"
+        );
+        assert_eq!(log["response_body"]["name"], name);
+        assert!(!log.to_string().contains("private"), "{log}");
+        reasons.push(refused["message"].clone());
+    }
+    let last: Option<String> = sqlx::query_scalar(
+        "select response_body->>'message' from request_logs where path = '/v1/emails' and status = 403",
+    )
+    .fetch_one(&test.app.db)
+    .await
+    .unwrap();
+    assert_eq!(json!(last), reasons[0]);
+    let groups = logged.call("GET", "/logs/errors", Value::Null, 200).await;
+    let found = groups["data"].as_array().unwrap();
+    assert!(
+        found.iter().any(|group| group["endpoint"] == "/v1/emails"
+            && group["name"] == "invalid_permission"
+            && group["example"]["message"] == reasons[0]),
+        "{groups}"
+    );
 }

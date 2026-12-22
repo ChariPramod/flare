@@ -1994,6 +1994,47 @@
               ],
               "minimum": 60,
               "maximum": 2592000
+            },
+            "utm": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "medium": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "campaign": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "term": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "content": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "description": "Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.",
+              "example": {
+                "source": "newsletter",
+                "medium": "email",
+                "campaign": "spring"
+              }
             }
           },
           "required": [
@@ -2238,6 +2279,47 @@
             "updated_at": {
               "type": "string",
               "format": "date-time"
+            },
+            "utm": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "medium": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "campaign": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "term": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "content": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "description": "Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.",
+              "example": {
+                "source": "newsletter",
+                "medium": "email",
+                "campaign": "spring"
+              }
             }
           },
           "required": [
@@ -2418,6 +2500,11 @@
             "scheduled_at": {
               "type": "string",
               "maxLength": 100
+            },
+            "allow_blocked": {
+              "type": "boolean",
+              "default": false,
+              "description": "Schedule it even when the checks block it. A 409 `campaign_not_ready` lists them."
             }
           },
           "additionalProperties": false

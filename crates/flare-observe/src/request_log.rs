@@ -131,7 +131,8 @@ pub async fn log_requests(State(app): State<App>, mut request: Request, next: Ne
         status: CLIENT_CLOSED,
     };
     let mut response = next.run(request).await;
-    running.status = response.status().as_u16();
+    let status = response.status().as_u16();
+    running.status = status;
     drop(running);
     let latency = started.elapsed();
     if let Some(value) = header {
@@ -148,7 +149,9 @@ pub async fn log_requests(State(app): State<App>, mut request: Request, next: Ne
         return response;
     }
     let (response, received) = match capture_response(response).await {
-        (response, _) if private => (response, Captured::Skipped(PRIVATE_IMPORT)),
+        (response, _) if private && !privacy::refused_unread(status) => {
+            (response, Captured::Skipped(PRIVATE_IMPORT))
+        }
         captured => captured,
     };
     let query: Map<String, Value> =
@@ -159,6 +162,7 @@ pub async fn log_requests(State(app): State<App>, mut request: Request, next: Ne
         let request = json!({"body": sent.value(), "query": query});
         let (request, response) = privacy::bodies(
             uri.path(),
+            status,
             &without_nul(&request),
             &without_nul(&received.value()),
         );

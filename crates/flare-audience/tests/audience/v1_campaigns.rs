@@ -235,6 +235,17 @@ async fn a_preview_uses_the_contact_or_samples_and_names_what_is_missing() {
         "Ada &lt;pro&gt;  https://example.test/preferences/preview"
     );
     assert_eq!(shown["missing_variables"], json!(["gone"]));
+    let source = json!({"subject": "{{ first_name|upper }}", "html": format!("{{% if plan %}}Plan {{{{ plan }}}}{{% endif %}} {{{{{{gone|you}}}}}} {LINK}")});
+    let shown = json!({"content": source, "contact_id": ada});
+    let shown = app
+        .request("POST", "/v1/template-preview", Some(shown), 201)
+        .await;
+    assert_eq!(shown["subject"], "ADA");
+    assert_eq!(
+        shown["html"],
+        "Plan &lt;pro&gt; you https://example.test/preferences/preview"
+    );
+    assert_eq!(shown["missing_variables"], json!([]));
     let mut both = body;
     both["variables"] = json!({"a": 1});
     app.request("POST", "/v1/template-preview", Some(both), 400)
@@ -418,11 +429,13 @@ async fn a_campaign_without_eligible_people_stays_a_draft() {
     let app = Audience::new().await;
     let news = app.segment("News").await;
     let id = campaign(&app, json!({"list_id": news})).await;
-    schedule(&app, id, 422).await;
+    let refused = schedule(&app, id, 409).await;
+    assert_eq!(refused["checks"][0]["id"], "empty_audience");
     app.contact("blocked@example.org", json!({"segments": [{"id": news}]}))
         .await;
     sql(&app, "insert into suppressions(org_id, address, reason) select org_id, email, 'manual' from contacts").await;
-    schedule(&app, id, 422).await;
+    let refused = schedule(&app, id, 409).await;
+    assert_eq!(refused["name"], "campaign_not_ready");
     let found = app.get(&format!("/v1/broadcasts/{id}")).await;
     assert_eq!(found["status"], "draft");
     assert_eq!(count(&app, "broadcast_recipients").await, 0);
@@ -547,7 +560,7 @@ async fn the_preflight_names_every_blocking_problem() {
             .collect();
         assert_eq!(found["ready"], json!(blocked.is_empty()));
         if !blocked.is_empty() {
-            assert!([403, 422].contains(&{
+            assert!([403, 409, 422].contains(&{
                 let path = format!("/v1/broadcasts/{id}/schedule");
                 app.call(&app.router, "POST", &path, Some(json!({})))
                     .await
@@ -563,8 +576,14 @@ async fn the_preflight_names_every_blocking_problem() {
     assert!(checks(json!({"list_id": news})).await.is_empty());
     let bare = json!({"content": {"subject": "x", "html": "<p>x</p>"}});
     assert_eq!(ids(checks(bare).await), ["content"]);
-    let broken = json!({"content": {"subject": "x", "html": format!("{{% if a %}} {LINK}")}});
-    let found = checks(broken).await;
+    let with = |html: String| json!({"content": {"subject": "x", "html": html}});
+    let open = draft(with(format!("{{% if a %}} {LINK}")));
+    app.request("POST", "/v1/broadcasts", Some(open), 422).await;
+    let resend = "{{ first_name|upper }} {{{RESEND_UNSUBSCRIBE_URL}}}";
+    let mut good = with(resend.into());
+    good["list_id"] = json!(news);
+    assert!(checks(good).await.is_empty());
+    let found = checks(with(format!("{{{{ email|times(2) }}}} {LINK}"))).await;
     assert!(found["content"].contains("rendering failed"), "{found:?}");
     assert_eq!(
         ids(checks(json!({"sender": "a@unknown.test"})).await),
@@ -737,4 +756,124 @@ async fn results_come_with_the_list_and_the_versions_are_saved() {
     );
     let subjects: i64 = count(&app, "messages where subject in ('One', 'Two')").await;
     assert_eq!(subjects, 2);
+}
+
+#[tokio::test]
+async fn link_parameters_are_kept_changed_and_removed() {
+    let app = Audience::new().await;
+    let utm = json!({"source": "news", "medium": "email", "campaign": "spring"});
+    let made = app
+        .request(
+            "POST",
+            "/v1/broadcasts",
+            Some(draft(json!({"utm": utm}))),
+            201,
+        )
+        .await;
+    assert_eq!(made["utm"], utm);
+    let path = format!("/v1/broadcasts/{}", id(&made));
+    let root = format!("/broadcasts/{}", id(&made));
+    let other = json!({"source": "shop"});
+    for (change, kept) in [
+        (json!({}), &utm),
+        (json!({"utm": other}), &other),
+        (json!({"utm": null}), &Value::Null),
+    ] {
+        let changed = app.request("PATCH", &path, Some(draft(change)), 200).await;
+        assert_eq!(&changed["utm"], kept);
+        assert_eq!(&app.get(&path).await["utm"], kept);
+        assert_eq!(&app.get("/v1/broadcasts").await[0]["utm"], kept);
+        assert_eq!(&app.get(&root).await["utm"], kept);
+    }
+    for invalid in [
+        json!({"source": ""}),
+        json!({"source": "x".repeat(1000)}),
+        json!({"place": "x"}),
+        json!("news"),
+    ] {
+        for (method, path) in [("POST", "/v1/broadcasts"), ("PATCH", path.as_str())] {
+            let body = draft(json!({"utm": invalid}));
+            app.request(method, path, Some(body), 400).await;
+        }
+    }
+    let body = draft(json!({"utm": utm}));
+    let viewer = app.viewer().await;
+    let refused = app.status_with(&viewer, "PATCH", &path, Some(body.clone()));
+    assert_eq!(refused.await, 403);
+    let stranger = app.stranger().await;
+    let refused = app.status_with(&stranger, "PATCH", &path, Some(body));
+    assert_eq!(refused.await, 404);
+    assert_eq!(app.get(&path).await["utm"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_blocked_campaign_is_only_scheduled_on_purpose() {
+    let app = Audience::new().await;
+    let news = app.segment("News").await;
+    app.people(news, 2).await;
+    app.live().await;
+    sql(
+        &app,
+        "update sending_policies set marketing_enabled = false",
+    )
+    .await;
+    let broken = json!({"subject": "x", "html": format!("{{{{ email|times(2) }}}} {LINK}")});
+    let broken = campaign(&app, json!({"list_id": news, "content": broken})).await;
+    let refused = schedule(&app, broken, 409).await;
+    assert_eq!(
+        (&refused["statusCode"], &refused["name"]),
+        (&json!(409), &json!("campaign_not_ready"))
+    );
+    let checks = refused["checks"].as_array().unwrap();
+    let ids: Vec<&str> = checks
+        .iter()
+        .map(|check| check["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["marketing_not_approved", "rendering_failed"]);
+    let found = app.get(&format!("/v1/broadcasts/{broken}")).await;
+    assert_eq!(found["status"], "draft");
+    assert_eq!(count(&app, "broadcast_recipients").await, 0);
+
+    let anyway = || Some(json!({"allow_blocked": true}));
+    let good = campaign(&app, json!({"list_id": news})).await;
+    let path = format!("/v1/broadcasts/{good}/schedule");
+    schedule(&app, good, 409).await;
+    let body = Some(json!({"allow_blocked": false}));
+    app.request("POST", &path, body, 409).await;
+    let viewer = app.viewer().await;
+    assert_eq!(app.status_with(&viewer, "POST", &path, anyway()).await, 403);
+    let stranger = app.stranger().await;
+    let refused = app.status_with(&stranger, "POST", &path, anyway());
+    assert_eq!(refused.await, 404);
+    let planned = app.request("POST", &path, anyway(), 201).await;
+    assert_eq!(planned["status"], "scheduled");
+    assert_eq!(count(&app, "broadcast_recipients").await, 2);
+
+    let empty = app.segment("Empty").await;
+    let nobody = campaign(&app, json!({"list_id": empty})).await;
+    let path = format!("/v1/broadcasts/{nobody}/schedule");
+    app.request("POST", &path, anyway(), 201).await;
+
+    for (extra, status) in [
+        (json!({"list_id": news, "sender": "a@unknown.test"}), 403),
+        (
+            json!({"list_id": news, "content": {"subject": "x", "html": "<p>x</p>"}}),
+            422,
+        ),
+    ] {
+        let id = campaign(&app, extra).await;
+        let path = format!("/v1/broadcasts/{id}/schedule");
+        app.request("POST", &path, anyway(), status).await;
+    }
+    let gone = campaign(&app, json!({"list_id": empty})).await;
+    sql(
+        &app,
+        "update contact_lists set deleted_at = now() where name = 'Empty'",
+    )
+    .await;
+    let path = format!("/v1/broadcasts/{gone}/schedule");
+    let response = app.call(&app.router, "POST", &path, anyway()).await;
+    assert!(response.status.is_client_error());
+    let found = app.get(&format!("/v1/broadcasts/{gone}")).await;
+    assert_eq!(found["status"], "draft");
 }

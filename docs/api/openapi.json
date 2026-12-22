@@ -9807,7 +9807,48 @@
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "additionalProperties": true
+                    "additionalProperties": true,
+                    "properties": {
+                      "utm": {
+                        "type": "object",
+                        "nullable": true,
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "medium": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "campaign": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "term": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "content": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "description": "Campaign parameters added to every web link",
+                        "example": {
+                          "source": "newsletter",
+                          "medium": "email",
+                          "campaign": "spring"
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -10210,6 +10251,45 @@
                     "minimum": 60,
                     "maximum": 2592000,
                     "nullable": true
+                  },
+                  "utm": {
+                    "type": "object",
+                    "nullable": true,
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "medium": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "campaign": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "term": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "content": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "description": "Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.",
+                    "example": {
+                      "source": "newsletter",
+                      "medium": "email",
+                      "campaign": "spring"
+                    }
                   }
                 },
                 "required": [
@@ -10228,7 +10308,48 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "properties": {
+                    "utm": {
+                      "type": "object",
+                      "nullable": true,
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "medium": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "campaign": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "term": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "content": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "description": "Campaign parameters added to every web link",
+                      "example": {
+                        "source": "newsletter",
+                        "medium": "email",
+                        "campaign": "spring"
+                      }
+                    }
+                  }
                 }
               }
             },
@@ -10482,7 +10603,48 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "properties": {
+                    "utm": {
+                      "type": "object",
+                      "nullable": true,
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "medium": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "campaign": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "term": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "content": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "description": "Campaign parameters added to every web link",
+                      "example": {
+                        "source": "newsletter",
+                        "medium": "email",
+                        "campaign": "spring"
+                      }
+                    }
+                  }
                 }
               }
             },
@@ -10886,6 +11048,45 @@
                   "updated_at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "utm": {
+                    "type": "object",
+                    "nullable": true,
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "medium": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "campaign": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "term": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "content": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "description": "Campaign parameters added to every web link. A parameter a link already has is kept. Null removes them, and leaving it out of a change keeps them.",
+                    "example": {
+                      "source": "newsletter",
+                      "medium": "email",
+                      "campaign": "spring"
+                    }
                   }
                 },
                 "required": [
@@ -10904,7 +11105,48 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "properties": {
+                    "utm": {
+                      "type": "object",
+                      "nullable": true,
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "medium": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "campaign": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "term": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "content": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "description": "Campaign parameters added to every web link",
+                      "example": {
+                        "source": "newsletter",
+                        "medium": "email",
+                        "campaign": "spring"
+                      }
+                    }
+                  }
                 }
               }
             },
@@ -12235,9 +12477,18 @@
                   "scheduled_at": {
                     "type": "string",
                     "maxLength": 100
+                  },
+                  "allow_blocked": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Schedule it even when the checks block it. A 409 `campaign_not_ready` lists them."
                   }
                 },
                 "additionalProperties": false
+              },
+              "example": {
+                "scheduled_at": "2027-03-01T09:00:00Z",
+                "allow_blocked": true
               }
             }
           }
@@ -12346,11 +12597,87 @@
             }
           },
           "409": {
-            "description": "Request failed",
+            "description": "The campaign is not ready: `checks` says what blocks it. Or its status does not allow scheduling.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "statusCode": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string",
+                          "enum": [
+                            "campaign_not_ready"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "hint": {
+                          "type": "string"
+                        },
+                        "checks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "severity": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "detail": {
+                                "type": "string"
+                              },
+                              "fix": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "severity",
+                              "title",
+                              "detail",
+                              "fix"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "statusCode",
+                        "name",
+                        "message",
+                        "hint",
+                        "checks"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                },
+                "example": {
+                  "statusCode": 409,
+                  "name": "campaign_not_ready",
+                  "message": "This broadcast is not ready to send. Nobody would receive this broadcast.",
+                  "hint": "Fix the `checks`, or send `allow_blocked: true` to send it anyway.",
+                  "checks": [
+                    {
+                      "id": "empty_audience",
+                      "severity": "high",
+                      "title": "Nobody would receive this broadcast.",
+                      "detail": "Nobody would receive this broadcast.",
+                      "fix": "Add contacts to the segment or choose another one."
+                    }
+                  ]
                 }
               }
             },
@@ -14180,7 +14507,22 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "staff": {
+                          "type": "boolean",
+                          "description": "May open the staff console. It does not say that the person is signed in to it."
+                        }
+                      },
+                      "required": [
+                        "staff"
+                      ]
+                    }
+                  }
                 }
               }
             },

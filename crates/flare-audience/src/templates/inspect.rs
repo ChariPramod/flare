@@ -1,4 +1,4 @@
-use super::{Content, Kind, RESERVED, VersionRow, content_of, find};
+use super::{Content, Kind, Parts, RESERVED, UNSUBSCRIBE_URLS, VersionRow, content_of, find, used};
 use anyhow::Context;
 use axum::{
     Json,
@@ -18,7 +18,6 @@ use std::{
 use tokio::task::spawn_blocking;
 
 const MAX_DIFF_TIME: Duration = Duration::from_secs(2);
-const UNSUBSCRIBE_URLS: [&str; 2] = ["FLARE_UNSUBSCRIBE_URL", "RESEND_UNSUBSCRIBE_URL"];
 const NUMERIC: [&str; 6] = ["currency", "number", "round", "times", "plus", "abs"];
 const FALLBACKS: [&str; 2] = ["default", "fallback"];
 
@@ -72,17 +71,9 @@ impl Tag<'_> {
     }
 }
 
-fn parts(content: &Content) -> [(&'static str, &str); 3] {
-    [
-        ("subject", content.subject.as_deref().unwrap_or_default()),
-        ("html", content.html.as_str()),
-        ("text", content.text.as_deref().unwrap_or_default()),
-    ]
-}
-
-fn tags(content: &Content) -> Vec<Tag<'_>> {
+fn tags(parts: Parts<'_>) -> Vec<Tag<'_>> {
     let mut tags = Vec::new();
-    for (part, source) in parts(content) {
+    for (part, source) in parts {
         let (mut line, mut position) = (1, 0);
         for found in TAG.find_iter(source) {
             line += source[position..found.start()].matches('\n').count();
@@ -108,14 +99,14 @@ fn has_value(values: &Map<String, Value>, path: &str) -> bool {
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Missing {
-    name: String,
+    pub name: String,
     part: &'static str,
     line: usize,
 }
 
-pub fn missing(content: &Content, values: &Map<String, Value>) -> Result<BTreeSet<Missing>> {
-    let tags = tags(content);
-    let absent = content.used()?;
+pub fn missing(parts: Parts<'_>, values: &Map<String, Value>) -> Result<BTreeSet<Missing>> {
+    let tags = tags(parts);
+    let absent = used(parts)?;
     let absent = absent.iter().filter(|name| !has_value(values, name));
     Ok(absent
         .flat_map(|name| {
@@ -149,7 +140,7 @@ pub async fn render(
     tx.commit().await?;
     let mut values = content.fallbacks();
     values.extend(body.variables);
-    let missing = missing(&content, &values)?;
+    let missing = missing(content.parts(), &values)?;
     let (subject, html, text) = spawn_blocking(move || {
         render_parts(
             content.subject.as_deref().unwrap_or_default(),
@@ -255,9 +246,8 @@ pub async fn variables(
 }
 
 fn describe(content: &Content) -> Result<Value> {
-    let tags = tags(content);
-    let mut names: BTreeSet<String> = content
-        .used()?
+    let tags = tags(content.parts());
+    let mut names: BTreeSet<String> = used(content.parts())?
         .iter()
         .map(|name| name.split('.').next().unwrap_or(name).to_owned())
         .collect();
@@ -338,7 +328,7 @@ pub async fn diff(
     let value = spawn_blocking(move || {
         let names = (format!("version {from}"), format!("version {to}"));
         let mut value = json!({"object": "template_diff", "from": from, "to": to});
-        for ((part, before), (_, after)) in parts(&contents[0]).into_iter().zip(parts(&contents[1]))
+        for ((part, before), (_, after)) in contents[0].parts().into_iter().zip(contents[1].parts())
         {
             value[part] = compare(before, after, (&names.0, &names.1));
         }
@@ -371,7 +361,7 @@ mod tests {
     #[test]
     fn missing_variables_are_found_by_line() {
         let values = json!({"name": "Ada", "order": {"on": null, "total": 3}});
-        let found = missing(&content(ORDER), values.as_object().unwrap()).unwrap();
+        let found = missing(content(ORDER).parts(), values.as_object().unwrap()).unwrap();
         let found: Vec<(&str, usize)> = found
             .iter()
             .map(|missing| (missing.name.as_str(), missing.line))
@@ -386,7 +376,7 @@ mod tests {
         let example = described["example"].as_object().unwrap();
         assert_eq!(example["items"], json!([{"title": "title", "price": 1}]));
         assert_eq!(example["order"], json!({"total": 1, "on": "2026-12-31"}));
-        assert!(missing(&content, example).unwrap().is_empty());
+        assert!(missing(content.parts(), example).unwrap().is_empty());
         let (_, html, _) = render_parts("x", &content.html, None, example).unwrap();
         assert!(html.contains("$1.00 December 31, 2026 plan"), "{html}");
         let types: Vec<&str> = described["data"]

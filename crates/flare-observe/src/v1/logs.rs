@@ -51,7 +51,8 @@ impl Log {
     fn redacted(mut self) -> Self {
         let request = self.request_body.take().unwrap_or_default();
         let response = self.response_body.take().unwrap_or_default();
-        let (request, response) = privacy::bodies(&self.path, &request, &response);
+        let status = u16::try_from(self.status).unwrap_or_default();
+        let (request, response) = privacy::bodies(&self.path, status, &request, &response);
         self.request_body = Some(request);
         self.response_body = Some(response);
         self

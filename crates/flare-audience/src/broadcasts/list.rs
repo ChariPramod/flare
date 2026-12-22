@@ -1,6 +1,7 @@
 use super::{
     audience::{push_follow_up, push_segment, refusal},
     model::{When, public_status, waiting},
+    report,
 };
 use crate::{authors::Authors, input, segments};
 use axum::{Json, extract::State};
@@ -8,7 +9,7 @@ use chrono::{DateTime, Utc};
 use flare_core::{ApiError, App, Listing, Params, Principal, Result, db::Tx, page::PageQuery};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{FromRow, Postgres, QueryBuilder, postgres::PgRow};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -53,6 +54,7 @@ pub struct Filter {
     created_after: Option<DateTime<Utc>>,
     created_before: Option<DateTime<Utc>>,
     created_by: Option<Uuid>,
+    include: Option<String>,
 }
 
 impl Filter {
@@ -101,7 +103,12 @@ struct Summary {
     created_at: DateTime<Utc>,
     scheduled_at: Option<DateTime<Utc>>,
     next_dispatch_at: Option<DateTime<Utc>>,
+    started_at: Option<DateTime<Utc>>,
     finished_at: Option<DateTime<Utc>>,
+    updated_at: DateTime<Utc>,
+    template_id: Uuid,
+    template_version: i32,
+    variants: Value,
 }
 
 impl Summary {
@@ -133,9 +140,34 @@ impl Summary {
             "created_by": authors.json(self.created_by),
             "created_at": self.created_at,
             "scheduled_at": self.scheduled_at,
+            "started_at": self.started_at,
             "sent_at": self.finished_at.filter(|_| self.status == "sent"),
+            "updated_at": self.updated_at,
+            "template_id": self.template_id,
+            "template_version": self.template_version,
+            "variants": self.variants,
         })
     }
+}
+
+pub async fn in_time<T>(tx: &mut Tx, query: &mut QueryBuilder<Postgres>) -> Result<Option<Vec<T>>>
+where
+    T: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+{
+    sqlx::query("savepoint counting").execute(&mut **tx).await?;
+    sqlx::query("select set_config('statement_timeout', $1, true)")
+        .bind(COUNTING)
+        .execute(&mut **tx)
+        .await?;
+    let counted = match query.build_query_as().fetch_all(&mut **tx).await {
+        Ok(counted) => Some(counted),
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some(TIMED_OUT) => None,
+        Err(error) => return Err(error.into()),
+    };
+    sqlx::query("rollback to savepoint counting")
+        .execute(&mut **tx)
+        .await?;
+    Ok(counted)
 }
 
 async fn sizes(tx: &mut Tx, rows: &[Summary]) -> Result<HashMap<Uuid, i64>> {
@@ -166,22 +198,8 @@ async fn sizes(tx: &mut Tx, rows: &[Summary]) -> Result<HashMap<Uuid, i64>> {
             .push_bind(row.id)
             .push(") planned group by 1");
     }
-    sqlx::query("select set_config('statement_timeout', $1, true)")
-        .bind(COUNTING)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query("savepoint counting").execute(&mut **tx).await?;
-    let counted: sqlx::Result<Vec<(Uuid, i64)>> = query.build_query_as().fetch_all(&mut **tx).await;
-    match counted {
-        Ok(counted) => Ok(counted.into_iter().collect()),
-        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some(TIMED_OUT) => {
-            sqlx::query("rollback to savepoint counting")
-                .execute(&mut **tx)
-                .await?;
-            Ok(HashMap::new())
-        }
-        Err(error) => Err(error.into()),
-    }
+    let counted: Option<Vec<(Uuid, i64)>> = in_time(tx, &mut query).await?;
+    Ok(counted.unwrap_or_default().into_iter().collect())
 }
 
 pub async fn list(
@@ -191,6 +209,7 @@ pub async fn list(
     Params(filter): Params<Filter>,
 ) -> Result<Json<Listing<Value>>> {
     let page = input::page(query, 100)?;
+    let with_results = !input::included(filter.include.as_deref(), &["results"])?.is_empty();
     if let (Some(after), Some(before)) = (filter.created_after, filter.created_before)
         && after >= before
     {
@@ -204,7 +223,10 @@ pub async fn list(
             coalesce(l.name, s.name) as segment_name, broadcasts.topic_id, t.name as topic_name,
             broadcasts.follow_up_of, broadcasts.follow_up_when, broadcasts.audience_pending, broadcasts.status,
             broadcasts.error, broadcasts.created_by, broadcasts.created_at, broadcasts.scheduled_at,
-            broadcasts.next_dispatch_at, broadcasts.finished_at
+            broadcasts.next_dispatch_at, broadcasts.started_at, broadcasts.finished_at, broadcasts.updated_at,
+            broadcasts.template_id, broadcasts.template_version,
+            (select coalesce(jsonb_agg(version - 'html' - 'text' order by position), '[]')
+                from jsonb_array_elements(broadcasts.variants) with ordinality as versions(version, position)) as variants
          from broadcasts
          join template_versions v on v.template_id = broadcasts.template_id and v.version = broadcasts.template_version
          left join contact_lists l on l.id = broadcasts.list_id
@@ -216,9 +238,19 @@ pub async fn list(
     page.push(&mut query, "broadcasts");
     let rows: Vec<Summary> = query.build_query_as().fetch_all(&mut *tx).await?;
     let sizes = sizes(&mut tx, &rows).await?;
+    let started: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| with_results && row.status != "draft")
+        .map(|row| row.id)
+        .collect();
+    let mut results = report::results(&mut tx, &started).await?;
     let ids = rows.iter().filter_map(|row| row.created_by).collect();
     let authors = Authors::load(&app, tx, ids).await?;
-    Ok(Json(
-        page.finish(rows).map(|row| row.json(&authors, &sizes)),
-    ))
+    Ok(Json(page.finish(rows).map(|row| {
+        let mut value = row.json(&authors, &sizes);
+        if with_results {
+            value["results"] = results.remove(&row.id).into();
+        }
+        value
+    })))
 }

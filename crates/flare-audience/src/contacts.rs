@@ -2,7 +2,7 @@ use crate::{
     audit,
     input::{self, Reference},
     properties::Definitions,
-    search::{self, Search},
+    search::{self, Found, Include, Search},
     segments,
     topics::{self, Choice, Subscription},
 };
@@ -399,14 +399,25 @@ async fn create_in_audience(
     create(State(app), principal, Body(body)).await
 }
 
+#[derive(Deserialize)]
+struct Wanted {
+    include: Option<String>,
+}
+
 async fn list(
     State(app): State<App>,
     principal: Principal,
     Params(page): Params<PageQuery>,
+    Params(wanted): Params<Wanted>,
     Params(params): Params<Vec<(String, String)>>,
-) -> Result<Json<Listing<Value>>> {
+) -> Result<Json<Found>> {
+    let names = input::included(wanted.include.as_deref(), &["total", "properties"])?;
+    let include = Include {
+        total: names.contains(&"total"),
+        properties: names.contains(&"properties"),
+    };
     let (filters, _) = Search::parse(params)?;
-    search::run(&app, &principal, page, 20, filters)
+    search::run(&app, &principal, page, 20, filters, include)
         .await
         .map(Json)
 }
@@ -420,9 +431,8 @@ async fn list_in_audience(
 ) -> Result<Json<Listing<Value>>> {
     let (mut filters, _) = Search::parse(params)?;
     filters.segments.push(audience);
-    search::run(&app, &principal, page, 100, filters)
-        .await
-        .map(Json)
+    let found = search::run(&app, &principal, page, 100, filters, Include::default()).await?;
+    Ok(Json(found.listing))
 }
 
 async fn retrieve(

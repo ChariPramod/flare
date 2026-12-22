@@ -131,3 +131,37 @@ async fn a_simulation_can_use_a_sample_subscriber() {
     );
     assert_eq!(missing.await.status, 404);
 }
+
+#[tokio::test]
+async fn a_simulation_says_when_the_email_would_be_refused() {
+    let app = Fixture::with_env(&[("MAIL_DEFAULT_DELIVERY_MODE", "live")]).await;
+    app.sender().await;
+    let mail = |name: &str, controls: Value| {
+        let mut all = json!({"subject": "Hi", "body": "Hi"});
+        all.as_object_mut()
+            .unwrap()
+            .extend(controls.as_object().unwrap().clone());
+        step(name, "email", all)
+    };
+    let steps = vec![
+        mail("good", json!({})),
+        mail("foreign", json!({"from": "hi@unknown.test"})),
+        mail("broken", json!({"to": "not an address"})),
+    ];
+    app.workflow("welcome", steps).await;
+    let sample = json!({"subscriber_id": "sam", "email": "sam@example.org"});
+    let body = json!({"subscriber": sample});
+    let done = app
+        .request("POST", "/workflows/welcome/simulate", body)
+        .await
+        .expect(200);
+    assert_eq!(statuses(&done), ["would_send", "would_fail", "would_fail"]);
+    let foreign = &find(&done, "foreign")["error"];
+    assert_eq!(foreign["code"], "domain_not_verified");
+    assert!(
+        foreign["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown.test")
+    );
+}

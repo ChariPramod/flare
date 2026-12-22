@@ -1347,6 +1347,10 @@
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "The only addresses and CIDR ranges this key works from. Empty means anywhere"
+                  },
+                  "allow_publish": {
+                    "type": "boolean",
+                    "description": "May publish workflows and templates. Only an owner or admin who is signed in can give this right, and only to a `full_access` key"
                   }
                 },
                 "required": ["name"]
@@ -1376,7 +1380,17 @@
         "parameters": [
           { "$ref": "#/components/parameters/Limit" },
           { "$ref": "#/components/parameters/After" },
-          { "$ref": "#/components/parameters/Before" }
+          { "$ref": "#/components/parameters/Before" },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Which keys to list. `revoked` also holds the keys that expired; the `status` of each key says which of the two it was",
+            "schema": {
+              "type": "string",
+              "enum": ["active", "revoked", "all"],
+              "default": "active"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -1394,6 +1408,50 @@
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "7b1f6f0e-2c0a-4c56-9a55-3f1f0f9b7c21",
+                      "name": "release",
+                      "prefix": "fl_Q7xK2mPa",
+                      "permission": "full_access",
+                      "domain_id": null,
+                      "can_manage_keys": false,
+                      "rate_limit": null,
+                      "rate_burst": null,
+                      "allowed_ips": ["198.51.100.0/24"],
+                      "created_at": "2026-12-01T09:00:00Z",
+                      "last_used_at": "2026-12-22T08:14:00Z",
+                      "last_used_ip": "198.51.100.7",
+                      "expires_at": "2027-06-30T00:00:00Z",
+                      "allow_publish": true,
+                      "status": "active",
+                      "revoked_at": null,
+                      "replaced_by": null
+                    },
+                    {
+                      "id": "0c9d4a3b-58f7-4f0e-8d6a-6f3c2b1a9e84",
+                      "name": "release",
+                      "prefix": "fl_9dTz41Lw",
+                      "permission": "full_access",
+                      "domain_id": null,
+                      "can_manage_keys": false,
+                      "rate_limit": null,
+                      "rate_burst": null,
+                      "allowed_ips": [],
+                      "created_at": "2026-06-01T09:00:00Z",
+                      "last_used_at": "2026-12-01T18:40:00Z",
+                      "last_used_ip": "198.51.100.7",
+                      "expires_at": "2026-12-02T09:00:00Z",
+                      "allow_publish": true,
+                      "status": "expired",
+                      "revoked_at": "2026-12-02T09:00:00Z",
+                      "replaced_by": "7b1f6f0e-2c0a-4c56-9a55-3f1f0f9b7c21"
+                    }
+                  ]
                 }
               }
             }
@@ -1528,6 +1586,25 @@
                         "expires_at": { "type": "string", "format": "date-time" }
                       },
                       "required": ["id", "expires_at"]
+                    },
+                    "allow_publish": {
+                      "type": "boolean",
+                      "description": "May publish workflows and templates"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": ["active", "revoked", "expired"],
+                      "description": "`revoked` was ended by a person or a key, `expired` reached its `expires_at`"
+                    },
+                    "revoked_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "When the key stopped working: when it was revoked, or when it expired"
+                    },
+                    "replaced_by": {
+                      "type": ["string", "null"],
+                      "format": "uuid",
+                      "description": "The key that took over when this one was rotated"
                     }
                   },
                   "required": [
@@ -1546,7 +1623,11 @@
                     "expires_at",
                     "object",
                     "token",
-                    "previous"
+                    "previous",
+                    "allow_publish",
+                    "status",
+                    "revoked_at",
+                    "replaced_by"
                   ]
                 }
               }
@@ -4971,7 +5052,14 @@
           { "$ref": "#/components/parameters/EngagedAfter" },
           { "$ref": "#/components/parameters/EngagedBefore" },
           { "$ref": "#/components/parameters/ContactSort" },
-          { "$ref": "#/components/parameters/ContactOrder" }
+          { "$ref": "#/components/parameters/ContactOrder" },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "What to add, separated by commas: `total` counts every contact that matches, `properties` adds the contact properties to each contact",
+            "schema": { "type": "string" },
+            "example": "total,properties"
+          }
         ],
         "responses": {
           "200": {
@@ -4986,6 +5074,10 @@
                     "data": {
                       "type": "array",
                       "items": { "$ref": "#/components/schemas/ContactSummary" }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Contacts that match the filters, on every page together. Only with `include=total`"
                     }
                   },
                   "required": ["object", "has_more", "data"]
@@ -5007,9 +5099,16 @@
                       ],
                       "opens": 12,
                       "clicks": 3,
-                      "last_activity_at": "2026-12-20T08:14:00Z"
+                      "last_activity_at": "2026-12-20T08:14:00Z",
+                      "unsubscribed_at": null,
+                      "suppression": {
+                        "reason": "hard_bounce",
+                        "created_at": "2026-12-21T07:30:00Z"
+                      },
+                      "properties": { "plan": { "value": "pro", "type": "string" } }
                     }
-                  ]
+                  ],
+                  "total": 1
                 }
               }
             }
@@ -5740,8 +5839,13 @@
                       "created_at": "2026-12-22T09:30:00Z",
                       "email": {
                         "id": "9d2f7b0e-3a64-4a55-8f52-6b1f4c7e2a90",
-                        "subject": "Your receipt",
-                        "link": "https://acme.com/orders"
+                        "subject": "Spring is here",
+                        "link": "https://acme.com/spring",
+                        "broadcast_id": "3d5c8c1e-0f0b-4a43-9d5e-7b0a6f3b2c18"
+                      },
+                      "broadcast": {
+                        "id": "3d5c8c1e-0f0b-4a43-9d5e-7b0a6f3b2c18",
+                        "name": "Spring sale"
                       }
                     },
                     {
@@ -9108,6 +9212,12 @@
             "in": "query",
             "description": "Id of a person or an API key",
             "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "`results` adds the numbers of the report to each broadcast",
+            "schema": { "type": "string", "enum": ["results"] }
           }
         ],
         "responses": {
@@ -9126,6 +9236,62 @@
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "3d5c8c1e-0f0b-4a43-9d5e-7b0a6f3b2c18",
+                      "name": "Spring sale",
+                      "subject": "Spring is here",
+                      "audience_id": "5e4d5e4d-5e4d-4e4d-8e4d-5e4d5e4d5e4d",
+                      "segment_id": "5e4d5e4d-5e4d-4e4d-8e4d-5e4d5e4d5e4d",
+                      "audience": {
+                        "segment": {
+                          "id": "5e4d5e4d-5e4d-4e4d-8e4d-5e4d5e4d5e4d",
+                          "name": "Newsletter"
+                        },
+                        "topic": null,
+                        "size": null
+                      },
+                      "status": "sent",
+                      "waiting": null,
+                      "created_by": {
+                        "type": "person",
+                        "id": "1f0e8a52-7d4b-4c6e-9f3a-2b5c8d7e6f10",
+                        "name": "Ada Lovelace"
+                      },
+                      "created_at": "2026-12-20T09:00:00Z",
+                      "scheduled_at": "2026-12-21T09:00:00Z",
+                      "started_at": "2026-12-21T09:00:02Z",
+                      "sent_at": "2026-12-21T09:01:40Z",
+                      "updated_at": "2026-12-21T09:01:40Z",
+                      "template_id": "8a7b6c5d-4e3f-4a2b-9c1d-0e9f8a7b6c5d",
+                      "template_version": 2,
+                      "variants": [],
+                      "results": {
+                        "recipients": 1000,
+                        "pending": 0,
+                        "queued": 0,
+                        "skipped": 10,
+                        "failed": 0,
+                        "canceled": 0,
+                        "sent": 990,
+                        "delivered": 980,
+                        "opened": 441,
+                        "clicked": 98,
+                        "bounced": 10,
+                        "complained": 1,
+                        "unsubscribed": 4,
+                        "delivery_rate": 0.9899,
+                        "open_rate": 0.45,
+                        "click_rate": 0.1,
+                        "bounce_rate": 0.0101,
+                        "unsubscribe_rate": 0.0041
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -15724,7 +15890,26 @@
           "created_at": { "type": "string", "format": "date-time" },
           "last_used_at": { "type": ["string", "null"], "format": "date-time" },
           "last_used_ip": { "type": ["string", "null"] },
-          "expires_at": { "type": ["string", "null"], "format": "date-time" }
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "allow_publish": {
+            "type": "boolean",
+            "description": "May publish workflows and templates"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "revoked", "expired"],
+            "description": "`revoked` was ended by a person or a key, `expired` reached its `expires_at`"
+          },
+          "revoked_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the key stopped working: when it was revoked, or when it expired"
+          },
+          "replaced_by": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The key that took over when this one was rotated"
+          }
         },
         "required": [
           "id",
@@ -15739,7 +15924,11 @@
           "created_at",
           "last_used_at",
           "last_used_ip",
-          "expires_at"
+          "expires_at",
+          "allow_publish",
+          "status",
+          "revoked_at",
+          "replaced_by"
         ]
       },
       "ApiKey": {
@@ -15765,7 +15954,26 @@
           "last_used_at": { "type": ["string", "null"], "format": "date-time" },
           "last_used_ip": { "type": ["string", "null"] },
           "expires_at": { "type": ["string", "null"], "format": "date-time" },
-          "object": { "type": "string", "const": "api_key" }
+          "object": { "type": "string", "const": "api_key" },
+          "allow_publish": {
+            "type": "boolean",
+            "description": "May publish workflows and templates"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "revoked", "expired"],
+            "description": "`revoked` was ended by a person or a key, `expired` reached its `expires_at`"
+          },
+          "revoked_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the key stopped working: when it was revoked, or when it expired"
+          },
+          "replaced_by": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The key that took over when this one was rotated"
+          }
         },
         "required": [
           "id",
@@ -15781,7 +15989,11 @@
           "last_used_at",
           "last_used_ip",
           "expires_at",
-          "object"
+          "object",
+          "allow_publish",
+          "status",
+          "revoked_at",
+          "replaced_by"
         ]
       },
       "NewApiKey": {
@@ -15808,7 +16020,26 @@
           "last_used_ip": { "type": ["string", "null"] },
           "expires_at": { "type": ["string", "null"], "format": "date-time" },
           "object": { "type": "string", "const": "api_key" },
-          "token": { "type": "string", "description": "Shown once" }
+          "token": { "type": "string", "description": "Shown once" },
+          "allow_publish": {
+            "type": "boolean",
+            "description": "May publish workflows and templates"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "revoked", "expired"],
+            "description": "`revoked` was ended by a person or a key, `expired` reached its `expires_at`"
+          },
+          "revoked_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the key stopped working: when it was revoked, or when it expired"
+          },
+          "replaced_by": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The key that took over when this one was rotated"
+          }
         },
         "required": [
           "id",
@@ -15825,7 +16056,11 @@
           "last_used_ip",
           "expires_at",
           "object",
-          "token"
+          "token",
+          "allow_publish",
+          "status",
+          "revoked_at",
+          "replaced_by"
         ]
       },
       "ApiKeyRef": {
@@ -16872,6 +17107,35 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "When the contact last opened or clicked"
+          },
+          "unsubscribed_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the contact unsubscribed from everything. Null when subscribed"
+          },
+          "suppression": {
+            "type": ["object", "null"],
+            "description": "Why no email reaches this address: it is on the suppression list. Null when it is not",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": ["manual", "hard_bounce", "soft_bounce", "unknown_bounce", "complaint"]
+              },
+              "created_at": { "type": "string", "format": "date-time" }
+            },
+            "required": ["reason", "created_at"]
+          },
+          "properties": {
+            "type": "object",
+            "description": "The contact properties. Only with `include=properties`",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "value": {},
+                "type": { "$ref": "#/components/schemas/PropertyType" }
+              },
+              "required": ["value", "type"]
+            }
           }
         },
         "required": [
@@ -16885,7 +17149,9 @@
           "segments",
           "opens",
           "clicks",
-          "last_activity_at"
+          "last_activity_at",
+          "unsubscribed_at",
+          "suppression"
         ]
       },
       "PropertyType": { "type": "string", "enum": ["string", "number", "boolean", "date"] },
@@ -16939,6 +17205,23 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "When the contact last opened or clicked"
+          },
+          "unsubscribed_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the contact unsubscribed from everything. Null when subscribed"
+          },
+          "suppression": {
+            "type": ["object", "null"],
+            "description": "Why no email reaches this address: it is on the suppression list. Null when it is not",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": ["manual", "hard_bounce", "soft_bounce", "unknown_bounce", "complaint"]
+              },
+              "created_at": { "type": "string", "format": "date-time" }
+            },
+            "required": ["reason", "created_at"]
           }
         },
         "required": [
@@ -16954,7 +17237,9 @@
           "segments",
           "opens",
           "clicks",
-          "last_activity_at"
+          "last_activity_at",
+          "unsubscribed_at",
+          "suppression"
         ]
       },
       "TopicChoice": {
@@ -17184,6 +17469,15 @@
               }
             },
             "required": ["id"]
+          },
+          "broadcast": {
+            "type": "object",
+            "description": "The broadcast this belongs to. Missing when it belongs to none",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": ["string", "null"] }
+            },
+            "required": ["id", "name"]
           }
         },
         "required": ["id", "type", "created_at"]
@@ -17726,7 +18020,64 @@
             "required": ["segment", "topic", "size"]
           },
           "waiting": { "$ref": "#/components/schemas/BroadcastWaiting" },
-          "created_by": { "$ref": "#/components/schemas/Author" }
+          "created_by": { "$ref": "#/components/schemas/Author" },
+          "started_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the first emails were prepared"
+          },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "template_id": { "type": "string", "format": "uuid" },
+          "template_version": { "type": "integer" },
+          "variants": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Variant" },
+            "description": "The versions of an A/B test, without `html` and `text`"
+          },
+          "results": {
+            "type": ["object", "null"],
+            "description": "The totals of the report. Only with `include=results`. Null for a draft, and when counting takes too long",
+            "properties": {
+              "recipients": { "type": "integer" },
+              "pending": { "type": "integer" },
+              "queued": { "type": "integer" },
+              "skipped": { "type": "integer" },
+              "failed": { "type": "integer" },
+              "canceled": { "type": "integer" },
+              "sent": { "type": "integer" },
+              "delivered": { "type": "integer" },
+              "opened": { "type": "integer" },
+              "clicked": { "type": "integer" },
+              "bounced": { "type": "integer" },
+              "complained": { "type": "integer" },
+              "unsubscribed": { "type": "integer" },
+              "delivery_rate": { "type": ["number", "null"] },
+              "open_rate": { "type": ["number", "null"] },
+              "click_rate": { "type": ["number", "null"] },
+              "bounce_rate": { "type": ["number", "null"] },
+              "unsubscribe_rate": { "type": ["number", "null"] }
+            },
+            "required": [
+              "recipients",
+              "pending",
+              "queued",
+              "skipped",
+              "failed",
+              "canceled",
+              "sent",
+              "delivered",
+              "opened",
+              "clicked",
+              "bounced",
+              "complained",
+              "unsubscribed",
+              "delivery_rate",
+              "open_rate",
+              "click_rate",
+              "bounce_rate",
+              "unsubscribe_rate"
+            ]
+          }
         },
         "required": [
           "id",
@@ -17740,7 +18091,12 @@
           "subject",
           "audience",
           "waiting",
-          "created_by"
+          "created_by",
+          "started_at",
+          "updated_at",
+          "template_id",
+          "template_version",
+          "variants"
         ]
       },
       "Variant": {
