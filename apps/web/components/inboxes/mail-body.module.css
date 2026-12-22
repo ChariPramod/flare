@@ -1,0 +1,129 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.text,
+.quote {
+  max-width: 72ch;
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.quote {
+  padding-left: var(--spacing-3);
+  border-left: 2px solid var(--color-line-strong);
+  color: var(--color-muted);
+  font-size: var(--text-base);
+}
+.link {
+  border-radius: var(--radius-xs);
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--color-line-strong);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--duration-1) var(--ease-soft);
+}
+.link:focus-visible,
+.open:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.formatted {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.frame {
+  overflow: hidden;
+  border-radius: var(--radius-ml);
+  background: var(--color-well);
+  box-shadow: var(--shadow-ring);
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
+  margin-left: calc(-1 * var(--spacing-2));
+}
+.formatted .tools {
+  margin-left: 0;
+}
+.tools:empty {
+  display: none;
+}
+.arrow {
+  transition: transform var(--duration-2) var(--ease-soft);
+}
+[aria-expanded='true'] .arrow {
+  transform: rotate(180deg);
+}
+.note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+.links {
+  width: min(420px, calc(100vw - 2 * var(--spacing-4)));
+}
+.links ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.links li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-height: 44px;
+}
+.linkWords {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.linkLabel,
+.linkAddress {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.linkAddress {
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+}
+.open {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+  .open:hover {
+    background: var(--color-subtle);
+    color: var(--color-ink);
+  }
+}
+@media (pointer: coarse) {
+  .open {
+    width: 44px;
+    height: 44px;
+  }
+}
