@@ -3,7 +3,7 @@
 import { Pencil, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { api, useApi } from '../../lib/api';
+import { api } from '../../lib/api';
 import { day, FormDialog, people } from '../audience-parts';
 import { BulkAction } from '../ds/bulk-bar';
 import { Button } from '../ds/button';
@@ -33,15 +33,9 @@ import {
 import styles from './people.module.css';
 import { contextText, type Member } from './person';
 import { TopicPeople } from './topic-people';
+import { topicPath, useTopic, type Topic } from './topics';
 import { usePeopleReload } from './use-people-reload';
 
-export type Topic = {
-  id: string;
-  key: string;
-  name: string;
-  subscribers: number;
-  created_at: string;
-};
 type Task = 'people' | 'rename' | 'delete' | 'take-out';
 
 const back = { label: 'Topics', href: '/topics' };
@@ -89,10 +83,9 @@ async function everyMember(key: string, search: string) {
 export function TopicDetail({ id, writable }: { id: string; writable: boolean }) {
   const router = useRouter();
   const reload = usePeopleReload();
-  const query = useApi<{ data: Topic[] }>('topics');
+  const { query, topic } = useTopic(id);
   const [task, setTask] = useState<Task>();
   const [leaving, setLeaving] = useState<Chosen<Member> & { search: string; clear: () => void }>();
-  const topic = query.data?.data.find(({ key }) => key === id);
   if (query.isPending) return <DetailSkeleton aside={false} label="Loading this topic" />;
   if (!topic)
     return (
@@ -219,7 +212,7 @@ export function TopicDetail({ id, writable }: { id: string; writable: boolean })
         description="Everyone in it is taken out, and a trigger for its key then reaches nobody. The people themselves stay."
         confirmLabel="Delete topic"
         onConfirm={async () => {
-          await api(`platform/workflow-topics/${encodeURIComponent(key)}`, 'DELETE');
+          await api(topicPath(key), 'DELETE');
           await reload('none');
           toast.success(`${name} deleted`);
           router.push('/topics');
@@ -272,7 +265,7 @@ function Rename({ topic, open, close }: { topic: Topic; open: boolean; close: ()
         setProblem(name ? '' : 'Enter a name.');
         if (!name) return;
         return (async () => {
-          await api(`platform/workflow-topics/${encodeURIComponent(topic.key)}`, 'PATCH', { name });
+          await api(topicPath(topic.key), 'PATCH', { name });
           await reload();
           toast.success('Topic renamed');
         })();

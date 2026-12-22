@@ -83,7 +83,7 @@ export function KeyFace({
               Applications that still use it are refused after that.
             </Banner>
           )}
-          {active && <UsageFacts id={item.id} />}
+          <UsageFacts id={item.id} />
           <KeyValueList>
             <KeyValue label="Access">
               <span className={styles.badges}>
@@ -93,7 +93,7 @@ export function KeyFace({
               </span>
             </KeyValue>
             {item.permission === 'sending_access' && <KeyValue label="Domain">{domain}</KeyValue>}
-            {active ? (
+            {active && (
               <>
                 <KeyValue label="Works from" mono={item.allowed_ips.length > 0}>
                   <span className={styles.value}>{item.allowed_ips.join(', ') || 'Anywhere'}</span>
@@ -102,8 +102,6 @@ export function KeyFace({
                   {item.expires_at ? <When at={item.expires_at} /> : 'Never'}
                 </KeyValue>
               </>
-            ) : (
-              <LastUsed {...item} />
             )}
             <KeyValue label="Created">
               <When at={item.created_at} />
@@ -170,34 +168,10 @@ export function KeyFace({
           await api(`platform/api-keys/${item.id}`, 'DELETE');
           toast.success('API key revoked');
           onClose();
-          void client.invalidateQueries({
-            queryKey: ['api'],
-            predicate: ({ queryKey }) => !String(queryKey[1]).endsWith('/usage'),
-          });
+          void client.invalidateQueries({ queryKey: ['api'] });
         }}
       />
     </>
-  );
-}
-
-function LastUsed({
-  last_used_at: at,
-  last_used_ip: address,
-}: {
-  last_used_at: string | null;
-  last_used_ip: string | null;
-}) {
-  return (
-    <KeyValue label="Last used">
-      {at ? (
-        <>
-          <When at={at} />
-          {address && ` from ${address}`}
-        </>
-      ) : (
-        'Never'
-      )}
-    </KeyValue>
   );
 }
 
@@ -225,7 +199,16 @@ function UsageFacts({ id }: { id: string }) {
                 ? `${formatNumber(usage.requests)} in total, ${usage.errors ? formatNumber(usage.errors) : 'none'} failed`
                 : 'None yet'}
             </KeyValue>
-            <LastUsed {...usage} />
+            <KeyValue label="Last used">
+              {usage.last_used_at ? (
+                <>
+                  <When at={usage.last_used_at} />
+                  {usage.last_used_ip && ` from ${usage.last_used_ip}`}
+                </>
+              ) : (
+                'Never'
+              )}
+            </KeyValue>
             {failure && (
               <KeyValue label="Last failure">
                 <span className={styles.value}>

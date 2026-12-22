@@ -2,36 +2,33 @@
 
 import { Zap } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useState } from 'react';
 import { date, useApi } from '../../lib/api';
 import { shortMoment } from '../campaign-model';
 import { Button } from '../ds/button';
-import { DataTable, TableTitle, type TableColumn } from '../ds/data-table';
+import { TableTitle, type TableColumn } from '../ds/data-table';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { FilterChip, FilterChips } from '../ds/filter-chip';
-import { Pagination } from '../ds/pagination';
 import { TableSearch, TableToolbar } from '../ds/table-toolbar';
-import { useArrivals, writeAddress } from '../sending-list';
-import { message, ProblemBanner } from '../sending-parts';
+import { CursorList, cursorSize, useTyped, writeAddress, type CursorPage } from '../sending-list';
 import { RunStatusPill } from '../workflows/run-steps';
 import { runStatuses } from '../workflows/run-text';
 import table from '../workflows/runs-panel.module.css';
 import { AutomationRunDrawer } from './automation-run';
-import { publicStatus, type RunRow } from './run-text';
+import { runsPath, type RunRow } from './run-text';
 import type { Definition } from './sequence';
 
-const pageSize = 25;
-const newest = 100;
 const names: Record<string, string> = {
   running: 'Running',
   completed: 'Completed',
   failed: 'Failed',
   cancelled: 'Cancelled',
 };
-const whoIs = (run: RunRow) => run.email ?? run.contact_id;
-const isWaiting = ({ status, next_step_at }: RunRow) =>
-  status === 'waiting' && next_step_at && Date.parse(next_step_at) > Date.now();
+const whoIs = ({ contact }: RunRow) => contact.email ?? contact.id ?? 'A deleted contact';
+const waitsUntil = ({ status, next_step_at }: RunRow) =>
+  status === 'running' && next_step_at && Date.parse(next_step_at) > Date.now()
+    ? next_step_at
+    : null;
 
 export function AutomationRuns({
   id,
@@ -46,34 +43,29 @@ export function AutomationRuns({
 }) {
   const params = useSearchParams();
   const status = runStatuses.find((value) => value === params.get('status')) ?? '';
-  const [typed, setTyped] = useState('');
-  const [wanted, setPage] = useState(1);
-  const query = useApi<RunRow[]>(`automation-runs?automation_id=${id}`, 3000);
-  const all = query.data ?? [];
-  const text = typed.trim().toLowerCase();
-  const found = all.filter(
-    (run) =>
-      (!status || publicStatus(run.status) === status) && whoIs(run).toLowerCase().includes(text),
+  const q = params.get('q') ?? '';
+  const after = params.get('after') ?? '';
+  const [typed, type] = useTyped(q, (next) =>
+    writeAddress('', { q: next.slice(0, 100), after: '' }),
   );
-  const page = Math.min(wanted, Math.max(1, Math.ceil(found.length / pageSize)));
-  const rows = found.slice((page - 1) * pageSize, page * pageSize);
-  const arrived = useArrivals(query.data, (run) => run.id);
+  const search = new URLSearchParams({
+    limit: String(cursorSize),
+    ...(status && { status }),
+    ...(q && { q }),
+    ...(after && { after }),
+  });
+  const query = useApi<CursorPage<RunRow>>(`${runsPath(id)}?${search}`, 3000, true);
   const stepNames = new Map(definition.steps.map((step) => [step.id, step.name]));
-  const filtered = Boolean(status || text);
-  const choose = (value: string) => {
-    setPage(1);
-    writeAddress('', { status: value });
-  };
+  const choose = (value: string) => writeAddress('', { status: value, after: '' });
   const clear = () => {
-    setTyped('');
-    choose('');
+    type('');
+    writeAddress('', { q: '', status: '', after: '' });
   };
-  const retry = () => void query.refetch();
   const where = (run: RunRow) => {
     if (run.error) return run.error;
     const step = run.current_step && (stepNames.get(run.current_step) ?? run.current_step);
-    if (!step) return '';
-    return isWaiting(run) ? `${step}, until ${shortMoment(run.next_step_at!)}` : step;
+    const until = waitsUntil(run);
+    return step ? `${step}${until ? `, until ${shortMoment(until)}` : ''}` : '';
   };
   const columns: TableColumn<RunRow>[] = [
     {
@@ -89,8 +81,8 @@ export function AutomationRuns({
       cell: (run) => (
         <RunStatusPill
           run={{
-            status: publicStatus(run.status),
-            next_step_at: isWaiting(run) ? run.next_step_at : null,
+            status: run.status,
+            next_step_at: waitsUntil(run),
           }}
         />
       ),
@@ -118,112 +110,75 @@ export function AutomationRuns({
   ];
   return (
     <div className={table.panel}>
-      {query.error && all.length > 0 && (
-        <ProblemBanner
-          title="These runs may be out of date"
-          error={query.error}
-          busy={query.isFetching}
-          onRetry={retry}
-        />
-      )}
-      <DataTable
+      <CursorList
         label="Runs of this automation"
         noun="runs"
+        query={query}
+        place={String(search)}
+        after={after}
+        onTurn={(next) => writeAddress('', { after: next }, 'push')}
         columns={columns}
-        rows={rows}
-        rowId={(run) => run.id}
         rowName={(run) => `the run for ${whoIs(run)}`}
         onRowOpen={(run) => writeAddress('', { run: run.id })}
-        total={found.length}
-        loading={query.isPending}
-        arrived={arrived}
+        filtered={Boolean(status || q || after)}
         toolbar={
-          (query.isPending || all.length > 0) && (
-            <TableToolbar
-              search={
-                <TableSearch
-                  label="Find a contact"
-                  value={typed}
-                  onValueChange={(next) => {
-                    setPage(1);
-                    setTyped(next);
-                  }}
-                />
-              }
-            >
-              <FilterChips label="Status of the run">
-                <FilterChip selected={!status} onSelectedChange={() => choose('')}>
-                  All
+          <TableToolbar
+            search={
+              <TableSearch
+                label="Find an address"
+                value={typed}
+                onValueChange={type}
+                loading={query.isPlaceholderData}
+              />
+            }
+          >
+            <FilterChips label="Status of the run">
+              <FilterChip selected={!status} onSelectedChange={() => choose('')}>
+                All
+              </FilterChip>
+              {runStatuses.map((value) => (
+                <FilterChip
+                  key={value}
+                  selected={value === status}
+                  onSelectedChange={(on) => choose(on ? value : '')}
+                >
+                  {names[value]}
                 </FilterChip>
-                {runStatuses.map((value) => (
-                  <FilterChip
-                    key={value}
-                    selected={value === status}
-                    onSelectedChange={(on) => choose(on ? value : '')}
-                  >
-                    {names[value]}
-                  </FilterChip>
-                ))}
-              </FilterChips>
-            </TableToolbar>
-          )
+              ))}
+            </FilterChips>
+          </TableToolbar>
+        }
+        nothingFound={
+          <EmptyState
+            kind="no-results"
+            picture={<EmptyPicture name="search" />}
+            title="No run matches"
+            action={
+              <Button variant="outline" size="sm" onClick={clear}>
+                Show all runs
+              </Button>
+            }
+          >
+            Try another status or another address.
+          </EmptyState>
         }
         empty={
-          query.error ? (
-            <EmptyState
-              kind="failure"
-              title="The runs did not load"
-              action={
-                <Button variant="outline" size="sm" loading={query.isFetching} onClick={retry}>
-                  Try again
-                </Button>
-              }
-            >
-              {message(query.error)}
-            </EmptyState>
-          ) : filtered && all.length ? (
-            <EmptyState
-              kind="no-results"
-              picture={<EmptyPicture name="search" />}
-              title="No run matches"
-              action={
-                <Button variant="outline" size="sm" onClick={clear}>
-                  Show all runs
-                </Button>
-              }
-            >
-              {all.length === newest
-                ? `This looks through the newest ${newest} runs.`
-                : 'Try another status or another address.'}
-            </EmptyState>
-          ) : (
-            <EmptyState
-              picture={<EmptyPicture name="events" />}
-              title="Nobody went through this automation yet"
-              action={
-                <Button
-                  variant="primary"
-                  size="sm"
-                  leading={<Zap size={16} aria-hidden="true" />}
-                  onClick={onTest}
-                >
-                  Test it now
-                </Button>
-              }
-            >
-              A run starts for a contact each time <code>{definition.trigger}</code> arrives.
-            </EmptyState>
-          )
-        }
-        footer={
-          found.length > pageSize ? (
-            <Pagination
-              page={page}
-              total={found.length}
-              pageSize={pageSize}
-              onPageChange={setPage}
-            />
-          ) : undefined
+          <EmptyState
+            picture={<EmptyPicture name="events" />}
+            title="Nobody went through this automation yet"
+            action={
+              <Button
+                variant="primary"
+                size="sm"
+                leading={<Zap size={16} aria-hidden="true" />}
+                onClick={onTest}
+              >
+                Test it now
+              </Button>
+            }
+          >
+            A run starts for a contact each time <code>{definition.trigger}</code> arrives.
+          </EmptyState>
         }
       />
       <AutomationRunDrawer

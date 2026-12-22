@@ -19,7 +19,7 @@ import { TextLink } from '../ds/text-link';
 import { WithCode } from '../sending-parts';
 import styles from './people.module.css';
 import type { Integration } from './providers';
-import { outcomeOf, targetOf, type TrialResult } from './trial';
+import { addressRefusal, outcomeOf, targetOf, type TrialResult } from './trial';
 
 export function SendTrial({
   row,
@@ -42,6 +42,7 @@ export function SendTrial({
   const [problem, setProblem] = useState<unknown>();
   const unverified =
     problem instanceof ApiError && problem.body.code === 'domain_unverified' ? problem : undefined;
+  const refused = problem instanceof ApiError && addressRefusal(problem.status, problem.body);
   const email = row.channel === 'email';
   const { label, placeholder, help } = targetOf(row.channel);
   const to = typed ?? (email ? (session.data?.user.email ?? '') : '');
@@ -56,9 +57,10 @@ export function SendTrial({
   const send = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
+    const input = event.currentTarget.querySelector('input');
     setChecked(true);
     if (!to.trim()) {
-      event.currentTarget.querySelector('input')?.focus();
+      input?.focus();
       return;
     }
     setBusy(true);
@@ -70,6 +72,7 @@ export function SendTrial({
       );
     } catch (error) {
       setProblem(error);
+      if (error instanceof ApiError && addressRefusal(error.status, error.body)) input?.focus();
     } finally {
       setBusy(false);
     }
@@ -78,7 +81,10 @@ export function SendTrial({
     value: to,
     placeholder,
     readOnly: busy,
-    onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTyped(event.target.value),
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+      setTyped(event.target.value);
+      if (refused) setProblem(undefined);
+    },
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && leave()}>
@@ -98,7 +104,13 @@ export function SendTrial({
               <Field
                 label={label}
                 help={help}
-                error={checked && !to.trim() && `Enter the ${label.toLowerCase()}.`}
+                error={
+                  checked && !to.trim() ? (
+                    `Enter the ${label.toLowerCase()}.`
+                  ) : refused ? (
+                    <WithCode text={refused} />
+                  ) : undefined
+                }
               >
                 {row.channel === 'chat' ? (
                   <PasswordInput autoComplete="off" {...field} />
@@ -124,7 +136,7 @@ export function SendTrial({
                   }}
                 />
               )}
-              {problem !== undefined && (
+              {problem !== undefined && !refused && (
                 <Banner tone="red" title="The test was not accepted">
                   <WithCode
                     text={unverified ? String(unverified.body.message) : messageOf(problem)}

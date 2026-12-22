@@ -20,6 +20,7 @@ import { Switch } from '../ds/switch';
 import { Field, Input } from '../ds/text-field';
 import { TextLink } from '../ds/text-link';
 import { JsonEditor } from '../json-editor';
+import { cursorSize, type CursorPage } from '../sending-list';
 import { message } from '../sending-parts';
 import { objectProblem } from '../workflows/json-problem';
 import type { StepError } from '../workflows/run-text';
@@ -27,7 +28,7 @@ import { SimulatedSteps, type SimulatedStep } from '../workflows/simulated-steps
 import { SaveFirst } from '../workflows/test-panel';
 import styles from '../workflows/test-panel.module.css';
 import { kindName } from '../workflows/steps';
-import { refusals, type RunRow } from './run-text';
+import { refusals, runsPath, type RunRow } from './run-text';
 import { eventHelp, isEventName, secondsText, type Definition } from './sequence';
 
 type Mode = 'simulate' | 'send';
@@ -106,11 +107,11 @@ function Arrival({
   trigger: string;
   onOpenRun: (run: string) => void;
 }) {
-  const query = useApi<RunRow[]>(`automation-runs?automation_id=${automation}`, 2000);
+  const query = useApi<CursorPage<RunRow>>(`${runsPath(automation)}?limit=${cursorSize}`, 2000);
   const starts = outcome.name === trigger;
-  const run = (query.data ?? []).find(
-    ({ contact_id, created_at }) =>
-      contact_id === outcome.contact && (!created_at || Date.parse(created_at) >= outcome.at),
+  const run = query.data?.data.find(
+    ({ contact, created_at }) =>
+      contact.id === outcome.contact && Date.parse(created_at) >= outcome.at,
   );
   return (
     <section className={styles.result} aria-label="Result">

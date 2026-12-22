@@ -8,14 +8,15 @@ export type Integration = {
   is_primary: boolean;
   priority: number;
   conditions: unknown;
+  credentials: string[] | null;
   created_at: string;
 };
-export type Provider = { id: string; name: string; credentials?: string[] };
+export type Provider = { id: string; name: string; credentials?: string[]; optional?: string[] };
 export type Catalog = { channels: Record<string, Provider[]> };
 export type Credential = {
   name: string;
   label: string;
-  kind: 'text' | 'secret' | 'file';
+  kind: 'text' | 'secret' | 'file' | 'switch';
   optional?: boolean;
   help?: string;
   placeholder?: string;
@@ -56,9 +57,22 @@ const known: Record<string, Omit<Credential, 'name'>> = {
   keyId: { label: 'Key ID', kind: 'text' },
   teamId: { label: 'Team ID', kind: 'text' },
   bundleId: { label: 'Bundle ID', kind: 'text', placeholder: 'com.example.app' },
+  sandbox: {
+    label: 'Use Apple’s test service',
+    kind: 'switch',
+    help: 'For builds you run from Xcode. Leave it off for TestFlight and the App Store.',
+  },
+  webhookUrl: {
+    label: 'Webhook address',
+    kind: 'secret',
+    help: 'Used when neither the step nor the person has one of their own.',
+  },
 };
 
-export function credentialsOf(channel: string, { id, credentials = [] }: Provider): Credential[] {
+export function credentialsOf(
+  channel: string,
+  { id, credentials = [], optional = [] }: Provider,
+): Credential[] {
   if (channel === 'email')
     return [
       {
@@ -69,19 +83,10 @@ export function credentialsOf(channel: string, { id, credentials = [] }: Provide
         help: 'Its domain has to be verified. A step can use another address.',
       },
     ];
-  if (channel === 'chat')
-    return [
-      {
-        name: 'webhookUrl',
-        label: 'Webhook address',
-        kind: 'secret',
-        optional: true,
-        help: `Used when neither the step nor the person has one of their own (data.${id}.webhookUrl).`,
-      },
-    ];
-  return credentials.map((name) => ({
+  return [...credentials, ...optional].map((name) => ({
     name,
     ...(known[name] ?? { label: words(name), kind: 'secret' as const }),
     ...(id === 'plivo' && name === 'accountSid' && { label: 'Auth ID' }),
+    ...(optional.includes(name) && { optional: true }),
   }));
 }

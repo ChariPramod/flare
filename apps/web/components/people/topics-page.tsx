@@ -3,30 +3,29 @@
 import { Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { api, useApi } from '../../lib/api';
+import { api } from '../../lib/api';
 import { day, FormDialog } from '../audience-parts';
 import { Button } from '../ds/button';
-import { TableNumber, TableTitle } from '../ds/data-table';
+import { TableNumber, TableTitle, type TableColumn } from '../ds/data-table';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { PageHeader } from '../ds/page-header';
 import { PageBody } from '../ds/page-layout';
 import { Field, Input } from '../ds/text-field';
 import { toast } from '../ds/toast';
-import { ListTable, type ListColumn } from '../sending-list';
 import { ReadOnly } from '../sending-parts';
+import { CursorTable } from './people-table';
 import styles from './people.module.css';
 import { topicHref } from './person';
 import { slugOf } from './slug';
-import { TopicDetail, type Topic } from './topic-detail';
+import { TopicDetail } from './topic-detail';
+import { topicsPath, type Topic } from './topics';
 import { usePeopleReload } from './use-people-reload';
 
-const columns: ListColumn<Topic>[] = [
+const columns: TableColumn<Topic>[] = [
   {
     id: 'name',
     header: 'Topic',
-    sortable: true,
-    read: (row) => row.name,
     cell: (row) => (
       <TableTitle
         title={<span title={row.name}>{row.name}</span>}
@@ -36,20 +35,15 @@ const columns: ListColumn<Topic>[] = [
   },
   {
     id: 'subscribers',
-    header: 'Subscriptions',
+    header: 'People',
     kind: 'number',
     width: 140,
-    sortable: true,
-    read: (row) => row.subscribers,
     cell: (row) => <TableNumber value={row.subscribers} />,
   },
   {
     id: 'created_at',
     header: 'Created',
     width: 132,
-    sortable: true,
-    firstSort: 'descending',
-    read: (row) => Date.parse(row.created_at),
     cell: (row) => <time dateTime={row.created_at}>{day(row.created_at)}</time>,
   },
 ];
@@ -63,7 +57,6 @@ export function Topics({ id, writable }: { id?: string; writable: boolean }) {
 }
 
 function TopicList({ writable }: { writable: boolean }) {
-  const query = useApi<{ data: Topic[] }>('topics');
   const [creating, setCreating] = useState(false);
   return (
     <PageBody>
@@ -86,19 +79,20 @@ function TopicList({ writable }: { writable: boolean }) {
           role.
         </ReadOnly>
       )}
-      <ListTable
+      <CursorTable<Topic>
         label="Topics"
         noun="topics"
-        lines={2}
-        query={query}
-        rows={query.data?.data}
+        path={topicsPath}
+        include="total"
         columns={columns}
-        rowId={(row) => row.id}
         rowName={(row) => row.name}
         rowHref={(row) => topicHref(row.key)}
-        firstSort={{ column: 'created_at', direction: 'descending' }}
         searchLabel="Search topics"
-        searchText={(row) => `${row.name} ${row.key}`}
+        noMatch={{
+          title: 'No topic matches',
+          text: 'The search looks at the name and the key.',
+          clear: 'Show all topics',
+        }}
         empty={
           <EmptyState
             headingLevel={2}

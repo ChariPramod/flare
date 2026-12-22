@@ -68,6 +68,7 @@ import { Skeleton } from './ds/skeleton';
 import { Field } from './ds/text-field';
 import { toast } from './ds/toast';
 import { PageTrail } from './page-trail';
+import { useQuiet } from './side-panel/sections/data';
 
 type AudiencePreview = {
   total: number;
@@ -535,12 +536,13 @@ function DetailSkeleton() {
 export function CampaignDetail({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<Campaign>(`broadcasts/${id}`, 3000);
   const campaign = query.data;
-  const root = useApi<RootCampaign>(
-    `platform/broadcasts/${id}`,
-    campaign?.error && ['scheduled', 'sending'].includes(campaign.status) ? 5000 : undefined,
-  );
-  const original = root.data?.follow_up;
+  const original = campaign?.follow_up;
   const upcoming = campaign ? ['draft', 'scheduled'].includes(campaign.status) : false;
+  const stuck = campaign?.error && ['scheduled', 'sending'].includes(campaign.status);
+  const root = useQuiet<RootCampaign>(
+    upcoming || stuck ? `platform/broadcasts/${id}` : undefined,
+    stuck ? 5 : 60,
+  );
   const audience = useAudience(id, upcoming || !campaign);
   const topics = useApi<Named[]>('audience-topics');
   const nameOf = useAudienceNames();
@@ -617,9 +619,9 @@ export function CampaignDetail({ id, writable }: { id: string; writable: boolean
     );
 
   const status = statusOf(campaign);
-  const held = root.data?.waiting && waitingText(root.data.waiting, momentText);
+  const held = stuck && root.data?.waiting && waitingText(root.data.waiting, momentText);
   const author = root.data?.created_by && authorName(root.data.created_by);
-  const tags = utmFields.flatMap(({ key }) => root.data?.utm?.[key] ?? []);
+  const tags = utmFields.flatMap(({ key }) => campaign.utm?.[key] ?? []);
   const audienceName = nameOf(campaign);
   const topic = topics.data?.find((item) => item.id === campaign.topic_id);
   const refresh = async () => {

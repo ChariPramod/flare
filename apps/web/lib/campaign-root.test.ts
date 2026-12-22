@@ -3,9 +3,14 @@ import {
   authorName,
   averagesOf,
   bulkTakes,
+  byDate,
+  campaignQuery,
+  campaignSortAddress,
   canPass,
+  readCampaignSort,
   readChecks,
   runCampaignBulk,
+  sortProblem,
   waitingText,
 } from './campaign-root';
 
@@ -94,4 +99,38 @@ it('gives averages in percent, and none without an earlier campaign', () => {
   expect(averagesOf(comparison)).toMatchObject({ opened: 40, clicked: 0, bounced: undefined });
   expect(averagesOf({ ...comparison, compared_with: 0 })).toEqual({});
   expect(averagesOf()).toEqual({});
+});
+
+describe('the address of the campaign list', () => {
+  const read = (address: string) => new URLSearchParams(address);
+  it('asks the server for what the address says', () => {
+    const address = read(
+      'status=failed&audience=all&author=u1&q=sale&after=c1&sort=opened&order=asc',
+    );
+    const asked = campaignQuery(address, readCampaignSort(address), 25);
+    expect(Object.fromEntries(read(asked))).toEqual({
+      include: 'results,total,statuses',
+      limit: '25',
+      status: 'failed',
+      segment_id: 'all',
+      created_by: 'u1',
+      q: 'sale',
+      after: 'c1',
+      sort: 'open_rate',
+      order: 'asc',
+    });
+  });
+  it('leaves out an unknown status and sorts by date without a known column', () => {
+    const address = read('status=lost&sort=constructor');
+    expect(readCampaignSort(address)).toEqual(byDate);
+    expect(read(campaignQuery(address, byDate, 25)).has('status')).toBe(false);
+    expect(campaignSortAddress(byDate)).toEqual({ sort: '', order: '' });
+    const sort = { column: 'name', direction: 'ascending' as const };
+    expect(readCampaignSort(new URLSearchParams(campaignSortAddress(sort)))).toEqual(sort);
+  });
+  it('says in plain words why a sort was refused', () => {
+    expect(
+      sortProblem('Too slow. Sort by `created_at`, or use `status`, `segment_id` or `q`.'),
+    ).toBe('Too slow. Sort by creation date, or use status, audience or search.');
+  });
 });

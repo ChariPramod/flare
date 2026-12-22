@@ -27,7 +27,7 @@ import { hasLeft, useLiveRows } from '../ds/live-rows';
 import live from '../ds/live-rows.module.css';
 import { IconSwap } from '../ds/motion';
 import { SkeletonText } from '../ds/skeleton';
-import { actorText, type Actor } from './actor';
+import { actorText, isFlare, type Actor } from './actor';
 import { ReportCard } from './parts';
 import styles from './live-events.module.css';
 
@@ -72,7 +72,7 @@ function Rows({ events }: { events: Events }) {
         const [name, Icon, tone] = names[item.type] ?? [item.type, Send];
         const page = item.type === 'email.received' ? 'inbound' : 'emails';
         const person = item.data.to?.join(', ') || item.data.subject || '(No subject)';
-        const by = item.actor?.type === 'system' ? undefined : actorText(item.actor);
+        const by = isFlare(item.actor) ? undefined : actorText(item.actor);
         const at = new Date(item.created_at);
         const content = (
           <>

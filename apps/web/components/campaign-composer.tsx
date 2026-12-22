@@ -6,7 +6,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { api, useApi, type Session } from '../lib/api';
 import { cleanUtm } from '../lib/campaign-links';
 import { firstSubject, saveAbTest, versionVariables, type MainEmail } from '../lib/campaign-report';
-import type { RootCampaign } from '../lib/campaign-root';
 import { abTestErrors, AbTestFields, useAbTests } from './campaign-ab';
 import styles from './campaign-composer.module.css';
 import {
@@ -127,7 +126,6 @@ export function CampaignComposer(props: ComposerProps) {
       (templates.data && !templates.data.some((item) => item.id === source.template_id))),
   );
   const [content, setContent] = useState<Content>();
-  const [root, setRoot] = useState<RootCampaign>();
   const [error, setError] = useState<Error>();
   const [attempt, setAttempt] = useState(0);
   const path = owned ? `templates/${source!.template_id}?version=${source!.template_version}` : '';
@@ -143,20 +141,9 @@ export function CampaignComposer(props: ComposerProps) {
       current = false;
     };
   }, [path, attempt]);
-  useEffect(() => {
-    if (!source) return;
-    let current = true;
-    api<RootCampaign>(`platform/broadcasts/${source.id}`).then(
-      (value) => current && setRoot(value),
-      (error) => current && setError(error),
-    );
-    return () => {
-      current = false;
-    };
-  }, [source, attempt]);
   const settled = !source || production || !templates.isPending;
   const failure = session.error ?? error;
-  const waiting = !session.data || !settled || (owned && !content) || Boolean(source && !root);
+  const waiting = !session.data || !settled || (owned && !content);
   const skeleton = useDelayed(waiting && !failure);
   if (failure || waiting || skeleton)
     return (
@@ -198,7 +185,6 @@ export function CampaignComposer(props: ComposerProps) {
       copyFrom={props.copyFrom && source}
       production={session.data.principal.production}
       content={content}
-      root={root}
     />
   );
 }
@@ -208,11 +194,10 @@ function CampaignForm({
   campaign,
   copyFrom,
   content: savedContent,
-  root,
   listId = '',
   close,
   complete,
-}: ComposerProps & { production: boolean; content?: Content; root?: RootCampaign }) {
+}: ComposerProps & { production: boolean; content?: Content }) {
   const client = useQueryClient();
   const drafts = useDrafts();
   const id = useId();
@@ -222,7 +207,7 @@ function CampaignForm({
   const segments = useApi<Named[]>('audience-segments');
   const topics = useApi<Named[]>('audience-topics');
   const source = campaign ?? copyFrom;
-  const initial = initialDraft(production, source, listId, savedContent, root?.utm);
+  const initial = initialDraft(production, source, listId, savedContent);
   if (campaign) initial.updated_at = campaign.updated_at;
   if (copyFrom) initial.name = `${copyFrom.name.slice(0, 111)} — copy`;
   const draft = useEditorDraft<CampaignDraft>(
@@ -874,12 +859,11 @@ function CampaignForm({
               label="Audience"
               detail={
                 [
-                  campaign &&
-                    root?.follow_up &&
-                    `A follow-up, only for ${missedText[root.follow_up.when]}`,
+                  campaign?.follow_up &&
+                    `A follow-up, only for ${missedText[campaign.follow_up.when]}`,
                   value.audience === 'list' &&
                     list &&
-                    !(campaign && root?.follow_up) &&
+                    !campaign?.follow_up &&
                     people(list.contact_count),
                   value.audience === 'segment' && 'Everyone who matches when it goes out',
                   topic && `Topic: ${topic.name}`,

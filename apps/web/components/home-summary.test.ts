@@ -30,6 +30,7 @@ const campaign = (id: string, over: Partial<Campaign> = {}): Campaign => ({
   scheduled_at: null,
   created_at: at(1),
   started_at: at(22),
+  variants: [],
   results,
   ...over,
 });
@@ -77,11 +78,11 @@ describe('the sentence about the last campaign', () => {
     ).toContain('Nobody has opened it yet.');
   });
   it('covers a campaign on its way, a paused one and none at all', () => {
-    const sending = campaign('News', { status: 'sending', results: { ...results, sent: 30 } });
+    const sending = campaign('News', { status: 'queued', results: { ...results, sent: 30 } });
     expect(lastCampaignSentence(sending, now)).toBe(
       'News is going out now. 30 of 100 sent so far.',
     );
-    expect(lastCampaignSentence({ ...sending, error: 'stopped' }, now)).toContain(
+    expect(lastCampaignSentence({ ...sending, status: 'waiting' }, now)).toContain(
       'is waiting to go on',
     );
     expect(lastCampaignSentence(undefined, now)).toContain('Nothing has been sent yet');
@@ -95,16 +96,16 @@ describe('campaign lists', () => {
   const failed = campaign('failed', { results: { ...results, failed: 100, queued: 0, sent: 0 } });
   const old = campaign('old', { started_at: at(3) });
   const soon = campaign('soon', { status: 'scheduled', scheduled_at: at(23) });
-  const later = campaign('later', { status: 'scheduled', scheduled_at: at(29) });
+  const held = campaign('held', { status: 'waiting', started_at: null });
   it('picks the newest campaign that really went out', () => {
-    expect(lastSent([failed, old, campaign('new'), soon])?.id).toBe('new');
-    expect(lastSent([failed, soon])).toBeUndefined();
+    expect(lastSent([held, failed, campaign('new'), old])?.id).toBe('new');
+    expect(lastSent([held, failed])).toBeUndefined();
   });
   it('starts with what goes out next and leaves out the one shown above', () => {
-    expect(recentCampaigns([later, failed, old, soon], old).map(({ id }) => id)).toEqual([
+    expect(recentCampaigns([soon], [failed, old, held], old).map(({ id }) => id)).toEqual([
       'soon',
-      'later',
       'failed',
+      'held',
     ]);
   });
 });
@@ -127,10 +128,17 @@ describe('volume tiles', () => {
 
 describe('activity', () => {
   it('joins what people did with what happened to the emails', () => {
+    const entry = (
+      id: string,
+      action: string,
+      resource_id: string,
+      created_at: string,
+      name: string,
+    ) => ({ id, action, resource_id, created_at, resource: { name } });
     const audit = [
-      { id: '1', action: 'broadcast.created', resource_id: 'c', created_at: at(22, 9) },
-      { id: '2', action: 'api_key.created', resource_id: 'k', created_at: at(21, 9) },
-      { id: '3', action: 'api_key.created', resource_id: 'j', created_at: at(21, 8) },
+      entry('1', 'broadcast.created', 'c', at(22, 9), 'News'),
+      entry('2', 'api_key.created', 'k', at(21, 9), 'Server'),
+      entry('3', 'api_key.created', 'j', at(21, 9), 'Server'),
     ];
     const bounce = (id: string, to: string, hour: number) => ({
       id,
@@ -143,7 +151,7 @@ describe('activity', () => {
       bounce('5', 'b@a.test', 11),
       { id: '6', type: 'broadcast.sent', created_at: at(22, 10), data: { id: 'c', name: 'News' } },
     ];
-    const groups = recentActivity(audit, mail, new Map([['c', 'News']]), now, 8);
+    const groups = recentActivity(audit, mail, now, 8);
     expect(groups.map(({ label }) => label)).toEqual(['Today', 'Yesterday']);
     expect(
       groups[0]!.items.map(({ text, detail, times, href }) => [text, detail, times, href]),
@@ -153,8 +161,13 @@ describe('activity', () => {
       ['Campaign created', 'News', 1, '/broadcasts/c'],
     ]);
     expect(groups[1]!.items).toHaveLength(1);
-    expect(
-      recentActivity(audit, mail, new Map(), now, 1).flatMap(({ items }) => items),
-    ).toHaveLength(1);
+    const gone = recentActivity(
+      [entry('7', 'broadcast.deleted', 'c', at(22, 9), 'News')],
+      [],
+      now,
+      8,
+    );
+    expect(gone[0]!.items[0]).toMatchObject({ detail: 'News', href: undefined });
+    expect(recentActivity(audit, mail, now, 1).flatMap(({ items }) => items)).toHaveLength(1);
   });
 });

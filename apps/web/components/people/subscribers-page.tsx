@@ -3,7 +3,6 @@
 import { Plus, Upload } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { useApi } from '../../lib/api';
 import { day } from '../audience-parts';
 import { Badge } from '../ds/badge';
 import { Button } from '../ds/button';
@@ -22,6 +21,7 @@ import { personHref, turnedOff, type Person } from './person';
 import { allChannels } from './preference-grid';
 import { SubscriberDetail } from './subscriber-detail';
 import { AddManyDialog, SubscriberDialog } from './subscriber-form';
+import { TopicPicker, useTopic } from './topics';
 
 const columns: TableColumn<Person>[] = [
   personColumn,
@@ -68,29 +68,18 @@ function Filters() {
   const params = useSearchParams();
   const topic = params.get('topic') ?? '';
   const off = params.get('off') ?? '';
-  const topics = useApi<{ data: { key: string; name: string }[] }>('topics');
-  const known = topics.data?.data ?? [];
+  const { topic: known } = useTopic(topic);
   const change = (name: string, value: string) =>
     writeAddress('', { [name]: value === any ? '' : value, page: '', after: '', before: '' });
   return (
     <>
-      <Select
+      <TopicPicker
         size="sm"
-        aria-label="Topic"
-        className={styles.pick}
-        value={topic || any}
-        onValueChange={(value) => change('topic', value)}
-      >
-        <SelectItem value={any}>Topic: any</SelectItem>
-        {topic && !known.some(({ key }) => key === topic) && (
-          <SelectItem value={topic}>{topic}</SelectItem>
-        )}
-        {known.map(({ key, name }) => (
-          <SelectItem key={key} value={key}>
-            {name}
-          </SelectItem>
-        ))}
-      </Select>
+        label="Topic"
+        first="Topic: any"
+        chosen={topic ? { key: topic, name: known?.name ?? topic } : undefined}
+        onChoose={(next) => change('topic', next?.key ?? '')}
+      />
       <Select
         size="sm"
         aria-label="Turned off"

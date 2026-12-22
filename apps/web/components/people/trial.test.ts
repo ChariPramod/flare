@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { canTest, outcomeOf, type TrialResult } from './trial';
+import { addressRefusal, canTest, outcomeOf, type TrialResult } from './trial';
 
 const result = (part: Partial<TrialResult>): TrialResult => ({
   status: 'accepted',
@@ -52,4 +52,11 @@ it('keeps a suppressed address apart from a sent one', () => {
   expect(outcomeOf(result({ status: 'queued' }), 'Flare').tone).toBe('sage');
   expect(canTest('in_app')).toBe(false);
   expect(canTest('chat')).toBe(true);
+});
+it('tells a refused address from every other refusal', () => {
+  const body = { message: 'The `to` must be a phone number.', hint: 'Use `+` first.' };
+  expect(addressRefusal(422, body)).toBe('Use `+` first.');
+  expect(addressRefusal(422, { message: body.message })).toBe(body.message);
+  expect(addressRefusal(422, { message: 'The credentials are wrong.' })).toBeUndefined();
+  expect(addressRefusal(500, body)).toBeUndefined();
 });

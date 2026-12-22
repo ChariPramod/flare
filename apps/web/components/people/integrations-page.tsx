@@ -293,6 +293,11 @@ function Connected({
           {rules ? `Only if ${rulesText(rules)}` : 'Has a custom condition'}
         </p>
       )}
+      {!row.credentials && (
+        <p className={styles.text}>
+          Flare can’t read its credentials. Remove it and connect again.
+        </p>
+      )}
       <code className={styles.code}>{row.identifier}</code>
       {writable && canTest(row.channel) && (
         <Button

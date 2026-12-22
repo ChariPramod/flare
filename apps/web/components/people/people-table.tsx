@@ -39,28 +39,57 @@ export const emailColumn: TableColumn<Person> = {
 
 const pageSize = 25;
 const firstPage = { page: '', after: '', before: '' };
-const rowId = ({ id }: Person) => id;
+const rowId = ({ id }: { id: string }) => id;
 
-export function PeopleTable<Row extends Person>({
-  label,
-  path,
-  filters = {},
-  controls,
-  columns,
-  onClearFilters,
-  nothingFound,
-  empty,
-  bulkActions,
-}: {
+type TableProps<Row> = {
   label: string;
   path: string;
   filters?: Record<string, string>;
   controls?: ReactNode;
   columns: TableColumn<Row>[];
   onClearFilters?: () => void;
-  nothingFound: string;
   empty: ReactNode;
   bulkActions?: (chosen: Chosen<Row>, clear: () => void) => ReactNode;
+};
+
+export function PeopleTable<Row extends Person>({
+  nothingFound,
+  ...table
+}: TableProps<Row> & { nothingFound: string }) {
+  return (
+    <CursorTable
+      noun="people"
+      rowName={personName}
+      rowHref={(row) => personHref(row.subscriber_id)}
+      searchLabel="Name, ID, email or phone"
+      noMatch={{ title: 'Nobody matches', text: nothingFound, clear: 'Show everyone' }}
+      {...table}
+    />
+  );
+}
+
+export function CursorTable<Row extends { id: string }>({
+  label,
+  noun,
+  path,
+  include,
+  filters = {},
+  controls,
+  columns,
+  rowName,
+  rowHref,
+  searchLabel,
+  onClearFilters,
+  noMatch,
+  empty,
+  bulkActions,
+}: TableProps<Row> & {
+  noun: string;
+  include?: string;
+  rowName: (row: Row) => string;
+  rowHref: (row: Row) => string;
+  searchLabel: string;
+  noMatch: { title: string; text: string; clear: string };
 }) {
   const params = useSearchParams();
   const search = params.get('q') ?? '';
@@ -72,6 +101,7 @@ export function PeopleTable<Row extends Person>({
     `${path}?${new URLSearchParams([
       ...matching,
       ['limit', String(pageSize)],
+      ...(include ? [['include', include]] : []),
       ...(after ? [['after', after]] : []),
       ...(before ? [['before', before]] : []),
     ])}`,
@@ -118,13 +148,13 @@ export function PeopleTable<Row extends Person>({
       )}
       <DataTable
         label={label}
-        noun="people"
+        noun={noun}
         lines={2}
         columns={columns}
         rows={rows}
         rowId={rowId}
-        rowName={personName}
-        rowHref={(row) => personHref(row.subscriber_id)}
+        rowName={rowName}
+        rowHref={rowHref}
         total={total}
         arrived={arrived}
         loading={query.isPending}
@@ -137,7 +167,7 @@ export function PeopleTable<Row extends Person>({
             <TableToolbar
               search={
                 <TableSearch
-                  label="Name, ID, email or phone"
+                  label={searchLabel}
                   value={text}
                   onValueChange={type}
                   loading={query.isPlaceholderData}
@@ -166,7 +196,7 @@ export function PeopleTable<Row extends Person>({
             <EmptyState
               kind="no-results"
               picture={<EmptyPicture name="search" />}
-              title={narrowed ? 'Nobody matches' : 'Nothing on this page'}
+              title={narrowed ? noMatch.title : 'Nothing on this page'}
               action={
                 <Button
                   size="sm"
@@ -177,11 +207,11 @@ export function PeopleTable<Row extends Person>({
                     onClearFilters?.();
                   }}
                 >
-                  Show everyone
+                  {noMatch.clear}
                 </Button>
               }
             >
-              {narrowed ? nothingFound : 'The list ends before this page.'}
+              {narrowed ? noMatch.text : 'The list ends before this page.'}
             </EmptyState>
           ) : (
             empty

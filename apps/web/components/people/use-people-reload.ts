@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 
-const places = ['subscribers', 'topics'];
+const places = ['subscribers', 'topics', 'workflow-topics'];
 
 export function usePeopleReload() {
   const client = useQueryClient();

@@ -12,6 +12,7 @@ const twilio: Integration = {
   is_primary: true,
   priority: 0,
   conditions: { '==': [{ var: 'subscriber.locale' }, 'fr_FR'] },
+  credentials: ['accountSid', 'token', 'from'],
   created_at: '2026-12-22T08:00:00Z',
 };
 
@@ -23,7 +24,7 @@ it('sends only what changed', () => {
       ...draft,
       name: ' Twilio France ',
       priority: 3,
-      credentials: { token: ' new-token ', from: '', accountSid: null },
+      credentials: { token: ' new-token ', from: '', accountSid: null, keyId: undefined },
     }),
   ).toEqual({
     name: 'Twilio France',

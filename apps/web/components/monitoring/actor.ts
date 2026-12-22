@@ -18,3 +18,6 @@ export function actorText(actor: Actor | null | undefined) {
 
 export const actorHref = (actor: Actor | null) =>
   actor?.type === 'automation' && actor.id ? `/automations/${actor.id}` : undefined;
+
+export const isFlare = (actor: Actor | null | undefined) =>
+  actor?.type === 'system' && actorText(actor) === 'Flare';

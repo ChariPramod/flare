@@ -20,6 +20,18 @@ it('keeps a credential it does not know secret and still says what is needed', (
   ]);
   expect(needsOf(provider)).toBe('New one needs apiSecret.');
 });
+it('marks what may stay empty', () => {
+  const fields = credentialsOf('push', {
+    id: 'apns',
+    name: 'Apple Push',
+    credentials: ['keyId'],
+    optional: ['sandbox'],
+  });
+  expect(fields.map(({ name, kind, optional }) => [name, kind, optional])).toEqual([
+    ['keyId', 'text', undefined],
+    ['sandbox', 'switch', true],
+  ]);
+});
 it('asks nothing for the inbox and an address for email', () => {
   expect(credentialsOf('in_app', { id: 'flare', name: 'Flare Inbox' })).toEqual([]);
   expect(credentialsOf('email', { id: 'smtp', name: 'Email' })).toMatchObject([{ name: 'from' }]);

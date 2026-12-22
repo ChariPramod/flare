@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { actorHref, actorText } from '../monitoring/actor';
+import { actorHref, actorText, isFlare } from '../monitoring/actor';
 import { aboutEvent, eventHref } from './event-text';
 
 it('says what an event is about', () => {
@@ -25,6 +25,9 @@ it('names who did something', () => {
   expect(actorText({ type: 'api_key', id: '1', name: null })).toBe('A deleted API key');
   expect(actorText({ type: 'system', id: null, name: 'Flare' })).toBe('Flare');
   expect(actorText(null)).toBeUndefined();
+  const contact = { type: 'system', id: null, name: 'The contact' } as const;
+  expect(actorText(contact)).toBe('The contact');
+  expect([isFlare(contact), isFlare({ ...contact, name: 'Flare' })]).toEqual([false, true]);
   expect(actorHref({ type: 'automation', id: 'a1', name: 'Welcome' })).toBe('/automations/a1');
   expect(actorHref({ type: 'automation', id: null, name: null })).toBeUndefined();
   expect(actorHref({ type: 'person', id: '1', name: 'Ada' })).toBeUndefined();

@@ -2,6 +2,7 @@
 
 import { useState, type ChangeEvent } from 'react';
 import { Dropzone } from '../ds/dropzone';
+import { Switch } from '../ds/switch';
 import { Field, Input, PasswordInput } from '../ds/text-field';
 import type { Credential } from './providers';
 
@@ -22,6 +23,15 @@ export function CredentialField({
     placeholder,
     onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value),
   };
+  if (kind === 'switch')
+    return (
+      <Switch
+        label={label}
+        description={help}
+        checked={value === 'true'}
+        onCheckedChange={(on) => onChange(on ? 'true' : '')}
+      />
+    );
   return (
     <Field label={label} optional={optional} help={help} error={problem}>
       {kind === 'secret' ? (

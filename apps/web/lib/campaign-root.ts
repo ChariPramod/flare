@@ -1,4 +1,4 @@
-import type { Utm } from './campaign-links';
+import type { TableSort } from '../components/ds/table-logic';
 import type { SavedVersion, Counts } from './campaign-report';
 
 export type WaitingReason = 'limit' | 'pause' | 'approval' | 'problem';
@@ -18,21 +18,73 @@ export type CampaignLine = {
   template_id: string;
   template_version: number;
   audience_id: string | null;
-  audience: { segment: { id: string; name: string } | null };
+  audience: { segment: { id: string; name: string | null } | null; size: number | null };
   waiting: Waiting | null;
   created_by: Author | null;
   variants: SavedVersion[];
-  results: (Counts & Record<Rate, number | null>) | null;
+  results?: (Counts & Record<Rate, number | null>) | null;
 };
-export type RootCampaign = {
-  id: string;
-  name: string;
-  subject: string | null;
-  waiting: Waiting | null;
-  created_by: Author | null;
-  utm: Utm | null;
-  follow_up: { broadcast_id: string; when: FollowUpWhen } | null;
+type Status = 'draft' | 'scheduled' | 'queued' | 'waiting' | 'sent' | 'canceled' | 'failed';
+export type CampaignPage = {
+  data: CampaignLine[];
+  has_more: boolean;
+  total?: number | null;
+  statuses?: Record<Status, number> | null;
 };
+export type RootCampaign = Pick<CampaignLine, 'id' | 'name' | 'waiting' | 'created_by'>;
+
+export const nextCampaigns = (limit: number) =>
+  `platform/broadcasts?${new URLSearchParams({ status: 'scheduled', sort: 'date', order: 'asc', limit: String(limit) })}`;
+
+export const campaignTabs: { value: string; label: string; status: Status }[] = [
+  { value: 'drafts', label: 'Drafts', status: 'draft' },
+  { value: 'scheduled', label: 'Scheduled', status: 'scheduled' },
+  { value: 'sending', label: 'Sending', status: 'queued' },
+  { value: 'sent', label: 'Sent', status: 'sent' },
+  { value: 'waiting', label: 'Waiting', status: 'waiting' },
+  { value: 'cancelled', label: 'Cancelled', status: 'canceled' },
+  { value: 'failed', label: 'Failed', status: 'failed' },
+];
+const campaignSorts: Record<string, string> = {
+  name: 'name',
+  date: 'date',
+  recipients: 'recipients',
+  delivered: 'delivery_rate',
+  opened: 'open_rate',
+  clicked: 'click_rate',
+};
+export const byDate: TableSort = { column: 'date', direction: 'descending' };
+const orderOf = ({ direction }: TableSort) => (direction === 'ascending' ? 'asc' : 'desc');
+
+export function readCampaignSort(params: URLSearchParams): TableSort {
+  const column = params.get('sort') ?? '';
+  if (!Object.hasOwn(campaignSorts, column)) return byDate;
+  return { column, direction: params.get('order') === 'asc' ? 'ascending' : 'descending' };
+}
+export function campaignSortAddress(sort: TableSort) {
+  const usual = sort.column === byDate.column && sort.direction === byDate.direction;
+  return usual ? { sort: '', order: '' } : { sort: sort.column, order: orderOf(sort) };
+}
+export function campaignQuery(params: URLSearchParams, sort: TableSort, limit: number) {
+  const asked = {
+    status: campaignTabs.find(({ value }) => value === params.get('status'))?.status,
+    segment_id: params.get('audience'),
+    created_by: params.get('author'),
+    q: params.get('q'),
+    after: params.get('after'),
+  };
+  return String(
+    new URLSearchParams({
+      include: 'results,total,statuses',
+      limit: String(limit),
+      sort: campaignSorts[sort.column]!,
+      order: orderOf(sort),
+      ...Object.fromEntries(
+        Object.entries(asked).filter((entry): entry is [string, string] => Boolean(entry[1])),
+      ),
+    }),
+  );
+}
 export type SendCheck = { id: string; severity: string; title: string; fix: string };
 
 const waitingTitles: Record<WaitingReason, string> = {
@@ -48,6 +100,15 @@ export const inPlainWords = (text: string) =>
     .replaceAll(/\bbroadcast/g, 'campaign')
     .replaceAll(/\bBroadcast/g, 'Campaign')
     .replaceAll(/\borganization\b/g, 'workspace');
+
+const listWords: Record<string, string> = {
+  created_at: 'creation date',
+  segment_id: 'audience',
+  created_after: 'start date',
+  q: 'search',
+};
+export const sortProblem = (text: string) =>
+  inPlainWords(text.replaceAll(/`(\w+)`/g, (_, name: string) => listWords[name] ?? name));
 
 export function waitingText(
   { reason, message, retry_at }: Waiting,

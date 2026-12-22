@@ -11,6 +11,7 @@ import {
 } from '../lib/campaign-report';
 import type { Tone } from './ds/badge';
 import type { Utm } from '../lib/campaign-links';
+import type { FollowUpWhen } from '../lib/campaign-root';
 import type { SavedDesign } from './email-builder/design';
 
 export type Named = { id: string; name: string };
@@ -43,6 +44,8 @@ export type Campaign = Partial<SavedAbTest> & {
   error: string | null;
   design?: SavedDesign | null;
   results?: Counts | null;
+  utm?: Utm | null;
+  follow_up?: { broadcast_id: string; when: FollowUpWhen } | null;
   stats: BasicStats;
 };
 export type Timing = 'draft' | 'now' | 'later';
@@ -78,7 +81,6 @@ export function initialDraft(
   campaign?: Campaign,
   list = '',
   content?: Content,
-  utm?: Utm | null,
 ): CampaignDraft {
   const ab = campaign && readAbTest(campaign, content?.variables);
   return {
@@ -102,7 +104,7 @@ export function initialDraft(
     day: '',
     time: '',
     ...(ab ? { ab } : {}),
-    ...(utm ? { utm } : {}),
+    ...(campaign?.utm ? { utm: campaign.utm } : {}),
   };
 }
 

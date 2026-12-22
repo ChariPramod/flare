@@ -9,16 +9,15 @@ import type { Definition } from './sequence';
 export type RunRecord = { id: string; automation_id: string; definition: Definition };
 export type RunRow = {
   id: string;
-  automation_id: string;
-  contact_id: string;
-  email?: string;
+  contact: { id: string | null; email: string | null };
   status: string;
   current_step: string | null;
-  revision: number;
   next_step_at: string | null;
   created_at: string;
   error: string | null;
 };
+export const runsPath = (automation: string) =>
+  `platform/automations/${encodeURIComponent(automation)}/runs`;
 export type AutomationRun = {
   id: string;
   status: string;
@@ -44,14 +43,7 @@ export type AutomationRun = {
   }[];
 };
 
-const shown: Record<string, string> = {
-  queued: 'running',
-  waiting: 'running',
-  canceled: 'cancelled',
-};
 export const ownType = (type: string) => (type === 'delay' ? 'wait' : type);
-
-export const publicStatus = (status: string) => shown[status] ?? status;
 
 const passing = ['internal_error', 'webhook_failed'];
 export const canStartAgain = (run: AutomationRun, now = Date.now()) =>

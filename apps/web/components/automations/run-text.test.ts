@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { RunStep } from '../workflows/run-text';
-import { publicStatus, stepText } from './run-text';
+import { stepText } from './run-text';
 
 const step = (change: Partial<RunStep>): RunStep => ({
   id: 'a',
@@ -27,13 +27,4 @@ it('tells what each step of a run did', () => {
   );
   expect(stepText(step({ status: 'skipped', started_at: null }))).toBe('Not on this path');
   expect(stepText(step({ status: 'pending', started_at: null }))).toBe('Not started');
-});
-
-it('uses one set of words for the status of a run', () => {
-  expect(['queued', 'waiting', 'canceled', 'failed'].map(publicStatus)).toEqual([
-    'running',
-    'running',
-    'cancelled',
-    'failed',
-  ]);
 });

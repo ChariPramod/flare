@@ -26,6 +26,7 @@ import {
   type SendingPolicy,
 } from '../lib/campaign-home';
 import { campaignStatus, type Statistics } from '../lib/campaign-report';
+import { nextCampaigns, type CampaignPage } from '../lib/campaign-root';
 import { rateText, sinceSending } from './campaign-report-data';
 import type { DeliverySettings } from './delivery-mode';
 import { ActivityFeed } from './ds/activity-feed';
@@ -61,9 +62,9 @@ import {
   type DayVolume,
   type Fact,
   type MailEvent,
+  type NamedAudit,
 } from './home-summary';
 import styles from './home.module.css';
-import type { AuditRow } from './side-panel/sections/activity';
 import {
   useDays,
   useQuiet,
@@ -213,7 +214,7 @@ function Rate({ label, share, count }: { label: string; share: string; count?: n
 }
 
 function LastCampaign({ campaign }: { campaign: Campaign }) {
-  const sending = campaign.status === 'sending';
+  const sending = ['queued', 'waiting'].includes(campaign.status);
   const query = useApi<Statistics>(
     `platform/broadcasts/${campaign.id}/statistics`,
     sending ? 5000 : 30000,
@@ -306,8 +307,7 @@ function LastCampaign({ campaign }: { campaign: Campaign }) {
   );
 }
 
-function FirstCampaign({ campaigns, writable }: { campaigns: Campaign[]; writable: boolean }) {
-  const started = campaigns.length > 0;
+function FirstCampaign({ started, writable }: { started: boolean; writable: boolean }) {
   return (
     <Card className={`${styles.hero} ${styles.first}`}>
       <EmptyState
@@ -497,6 +497,10 @@ function HomeSkeleton() {
 
 const periods = [7, 14, 30];
 const longestPeriod = Math.max(...periods);
+const newestSent =
+  'platform/broadcasts?status=queued,waiting,sent&sort=date&limit=10&include=results';
+const newestWritten =
+  'platform/broadcasts?status=draft,queued,waiting,sent,canceled&limit=6&include=results';
 
 export function HomePage({ session }: { session: Session }) {
   const now = new Date();
@@ -505,31 +509,29 @@ export function HomePage({ session }: { session: Session }) {
   const settings = useApi<DeliverySettings>('platform/settings');
   const policy = useApi<SendingPolicy>('sending-policy', 30000);
   const domains = useApi<HomeDomain[]>('domains', 30000);
-  const campaigns = useApi<Campaign[]>('broadcasts', 15000);
+  const sent = useApi<CampaignPage>(newestSent, 15000);
+  const written = useApi<CampaignPage>(newestWritten, 15000);
+  const upcoming = useQuiet<CampaignPage>(nextCampaigns(3), 30);
   const volume = useDays(dayStart(now, longestPeriod * 2 - 1));
-  const audit = useQuiet<AuditRow[]>('audit-logs', 30);
+  const audit = useQuiet<Listed<NamedAudit>>('platform/audit-logs?limit=50', 30);
   const mail = useQuiet<Listed<MailEvent>>(
     `platform/activity?limit=50&types=${mailEvents.join(',')}`,
     30,
   );
-  const templates = useQuiet<{ id: string; name: string }[]>('templates');
-  const automations = useQuiet<{ id: string; name: string }[]>('automations');
   const strip = useSetupStrip(session, writable);
 
-  const failed = [policy, domains, volume].filter(
-    (query) => query.error && !isMissing(query.error),
-  );
   const loading =
     strip.pending ||
-    [settings, policy, domains, campaigns, volume, audit, mail].some((query) => query.isPending);
-  const list = campaigns.data ?? [];
-  const hero = lastSent(list);
-  const recent = recentCampaigns(list, hero);
-  const names = new Map(
-    [...list, ...(domains.data ?? []), ...(templates.data ?? []), ...(automations.data ?? [])].map(
-      ({ id, name }) => [id, name],
-    ),
+    [settings, policy, domains, sent, written, upcoming, volume, audit, mail].some(
+      (query) => query.isPending,
+    );
+  const campaigns = [sent, written, upcoming];
+  const campaignError = campaigns.find((query) => !query.data)?.error;
+  const hero = lastSent(sent.data?.data ?? []);
+  const failed = [policy, domains, volume, ...(hero ? campaigns : [])].filter(
+    (query) => query.error && !isMissing(query.error),
   );
+  const recent = recentCampaigns(upcoming.data?.data ?? [], written.data?.data ?? [], hero);
   const state = policy.data && domains.data ? sendingState(policy.data, domains.data) : undefined;
   const askedInStrip = strip.setup !== null && state?.label === 'Domain needed';
   return (
@@ -537,12 +539,9 @@ export function HomePage({ session }: { session: Session }) {
       <PageHeader
         title={greeting(session.user.name, now)}
         description={
-          campaigns.data
-            ? lastCampaignSentence(
-                hero ?? list.find((campaign) => campaign.status === 'sending'),
-                now,
-              )
-            : campaigns.error
+          sent.data
+            ? lastCampaignSentence(hero, now)
+            : sent.error
               ? 'Your campaigns, your contacts and what to do next.'
               : '\u00a0'
         }
@@ -622,8 +621,8 @@ export function HomePage({ session }: { session: Session }) {
           <div className={styles.grid} data-alone={recent.length === 0 || undefined}>
             {hero ? (
               <LastCampaign key={hero.id} campaign={hero} />
-            ) : campaigns.data ? (
-              <FirstCampaign campaigns={list} writable={writable} />
+            ) : !campaignError ? (
+              <FirstCampaign started={recent.length > 0} writable={writable} />
             ) : (
               <Card
                 role="region"
@@ -634,18 +633,21 @@ export function HomePage({ session }: { session: Session }) {
                   kind="failure"
                   title="We could not load your campaigns"
                   action={
-                    <Button variant="outline" onClick={() => void campaigns.refetch()}>
+                    <Button
+                      variant="outline"
+                      onClick={() => campaigns.forEach((query) => void query.refetch())}
+                    >
                       Try again
                     </Button>
                   }
                 >
-                  {campaigns.error?.message}
+                  {campaignError.message}
                 </EmptyState>
               </Card>
             )}
             {recent.length > 0 && <RecentCampaigns campaigns={recent} />}
             <Activity
-              groups={recentActivity(audit.data ?? [], mail.data?.data ?? [], names, now, 8)}
+              groups={recentActivity(audit.data?.data ?? [], mail.data?.data ?? [], now, 8)}
               failed={audit.error !== null && !audit.data}
               onRetry={() => void audit.refetch()}
             />

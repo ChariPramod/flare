@@ -12,6 +12,7 @@ import {
   WebhooksSection,
 } from './sections/developer';
 import { HomeSection, LastDay } from './sections/home';
+import { InboxesSection } from './sections/inboxes';
 import {
   DomainsSection,
   SentSection,
@@ -34,6 +35,7 @@ const sections: Record<string, ComponentType<SectionProps>> = {
   domains: DomainsSection,
   suppressions: SuppressionsSection,
   'test-inbox': TestInboxSection,
+  inboxes: InboxesSection,
   team: TeamSection,
   settings: SettingsSection,
   monitoring: MonitoringSection,

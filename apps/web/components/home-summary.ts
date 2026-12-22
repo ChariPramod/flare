@@ -1,13 +1,13 @@
-import { wasSent, type HomeCampaign } from '../lib/campaign-home';
-import { campaignStatus } from '../lib/campaign-report';
+import { campaignStatus, type Counts } from '../lib/campaign-report';
+import type { CampaignLine } from '../lib/campaign-root';
 import { rateText } from './campaign-report-data';
 import { byDay, sentence, type AuditRow } from './side-panel/sections/activity';
 import { dayStart, type Volume } from './side-panel/sections/numbers';
 
-export type Campaign = HomeCampaign & {
-  started_at?: string | null;
-  variants?: unknown[];
-};
+export type Campaign = Pick<
+  CampaignLine,
+  'id' | 'name' | 'status' | 'scheduled_at' | 'started_at' | 'created_at' | 'variants'
+> & { results?: Counts | null };
 export type DayVolume = Volume & { unique_clicked: number };
 
 const people = (count: number) =>
@@ -26,10 +26,10 @@ type Measure = 'sent' | 'delivered' | 'opened' | 'clicked';
 export const sentAt = (campaign: Campaign) =>
   campaign.started_at ?? campaign.scheduled_at ?? campaign.created_at;
 
-export const lastSent = (campaigns: Campaign[]) =>
-  campaigns
-    .filter((campaign) => wasSent(campaign) && campaignStatus(campaign).label !== 'Failed')
-    .toSorted((a, b) => sentAt(b).localeCompare(sentAt(a)))[0];
+export const lastSent = (newestFirst: Campaign[]) =>
+  newestFirst.find(
+    (campaign) => campaign.started_at && campaignStatus(campaign).label !== 'Failed',
+  );
 
 function sentWhen(value: string, now: Date) {
   const at = new Date(value);
@@ -60,7 +60,7 @@ export function lastCampaignSentence(campaign: Campaign | undefined, now: Date) 
   const results = campaign.results;
   const status = campaignStatus(campaign).label;
   if (status === 'Waiting') return `${name} is waiting to go on. Open it to see why.`;
-  if (campaign.status === 'sending')
+  if (status === 'Sending')
     return results
       ? `${name} is going out now. ${results.sent.toLocaleString()} of ${results.recipients.toLocaleString()} sent so far.`
       : `${name} is going out now.`;
@@ -71,18 +71,8 @@ export function lastCampaignSentence(campaign: Campaign | undefined, now: Date) 
     : `${out} Nobody has opened it yet.`;
 }
 
-export function recentCampaigns(
-  campaigns: Campaign[],
-  hero: Campaign | undefined,
-  limit = 5,
-): Campaign[] {
-  const upcoming = campaigns
-    .filter(({ status }) => status === 'scheduled')
-    .toSorted((a, b) => String(a.scheduled_at).localeCompare(String(b.scheduled_at)))
-    .slice(0, 3);
-  const rest = campaigns.filter(({ id, status }) => status !== 'scheduled' && id !== hero?.id);
-  return [...upcoming, ...rest].slice(0, limit);
-}
+export const recentCampaigns = (upcoming: Campaign[], newest: Campaign[], hero?: Campaign) =>
+  [...upcoming, ...newest.filter(({ id }) => id !== hero?.id)].slice(0, 5);
 
 const dayKey = (at: Date) =>
   [at.getFullYear(), at.getMonth() + 1, at.getDate()]
@@ -132,6 +122,7 @@ export function volumeTiles(rows: DayVolume[], now: Date, days: number) {
   ];
 }
 
+export type NamedAudit = AuditRow & { resource: { name: string | null } | null };
 export type MailEvent = {
   id: string;
   type: string;
@@ -162,16 +153,17 @@ const pages: Record<string, string> = {
   template: 'templates',
 };
 
-function fromAudit({ id, action, resource_id, created_at }: AuditRow, names: Map<string, string>) {
+function fromAudit({ id, action, resource_id, resource, created_at }: NamedAudit) {
   const kind = action.split('.')[0]!;
-  const name = resource_id ? names.get(resource_id) : undefined;
+  const name = resource?.name ?? undefined;
+  const unlinked = action.endsWith('.deleted') || action === 'template.campaign_version_created';
   return {
     id,
     created_at,
     kind,
     text: sentence(action),
     detail: name,
-    href: name && pages[kind] ? `/${pages[kind]}/${resource_id}` : undefined,
+    href: name && pages[kind] && !unlinked ? `/${pages[kind]}/${resource_id}` : undefined,
     failed: /fail|reject|suspend/.test(action),
   };
 }
@@ -191,15 +183,9 @@ function fromMail({ id, type, created_at, data = {} }: MailEvent) {
   return { id, created_at, kind: type, text, detail: to, failed: true };
 }
 
-export function recentActivity(
-  audit: AuditRow[],
-  mail: MailEvent[],
-  names: Map<string, string>,
-  now: Date,
-  limit: number,
-) {
-  const rows = [...audit.map((row) => fromAudit(row, names)), ...mail.map(fromMail)].toSorted(
-    (a, b) => b.created_at.localeCompare(a.created_at),
+export function recentActivity(audit: NamedAudit[], mail: MailEvent[], now: Date, limit: number) {
+  const rows = [...audit.map(fromAudit), ...mail.map(fromMail)].toSorted((a, b) =>
+    b.created_at.localeCompare(a.created_at),
   );
   let left = limit;
   return byDay(rows, now)

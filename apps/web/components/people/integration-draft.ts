@@ -7,7 +7,7 @@ export type IntegrationDraft = {
   primary: boolean;
   priority: number;
   rules: Rules | null;
-  credentials: Record<string, string | null>;
+  credentials: Record<string, string | null | undefined>;
 };
 
 export const savedRules = ({ conditions }: Integration) =>
@@ -31,8 +31,8 @@ export function integrationChange(row: Integration, draft: IntegrationDraft) {
   const rulesChanged = JSON.stringify(before) !== JSON.stringify(draft.rules);
   const credentials = Object.fromEntries(
     Object.entries(draft.credentials)
-      .map(([key, value]) => [key, value?.trim() ?? null] as const)
-      .filter(([, value]) => value !== ''),
+      .map(([key, value]) => [key, value?.trim() ?? value] as const)
+      .filter(([, value]) => value !== '' && value !== undefined),
   );
   return {
     ...(name !== row.name && { name }),

@@ -13,8 +13,14 @@
 .statuses > * {
   max-width: none;
 }
-.author {
+.choice {
   width: 176px;
+}
+@container page (max-width: 639px) {
+  .choice {
+    flex: 1 1 140px;
+    width: auto;
+  }
 }
 .date {
   color: var(--color-ink-soft);

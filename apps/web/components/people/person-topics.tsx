@@ -6,7 +6,6 @@ import { useApi } from '../../lib/api';
 import { messageOf } from '../audience-parts';
 import { Button, IconButton } from '../ds/button';
 import { SectionCard } from '../ds/page-layout';
-import { Select, SelectItem } from '../ds/select';
 import { SkeletonRow, SkeletonSwap } from '../ds/skeleton';
 import { TextLink } from '../ds/text-link';
 import { toast } from '../ds/toast';
@@ -16,16 +15,16 @@ import { changeMembers, type MemberRow } from './change-members';
 import { MembershipText } from './membership-text';
 import styles from './people.module.css';
 import { contextText, topicHref, type Membership } from './person';
+import { TopicPicker, topicsLike, type Topic } from './topics';
 import { usePeopleReload } from './use-people-reload';
 
-type Topic = { id: string; key: string; name: string };
-type Joined = Topic & { subscriptions: Membership[] };
+type Joined = Pick<Topic, 'id' | 'key' | 'name'> & { subscriptions: Membership[] };
 
 export function PersonTopics({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<CursorPage<Joined>>(
     `platform/subscribers/${encodeURIComponent(id)}/topics?limit=100`,
   );
-  const topics = useApi<{ data: Topic[] }>('topics');
+  const topics = useApi<{ data: Topic[] }>(topicsLike());
   const reload = usePeopleReload();
   const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState<string>();
@@ -35,9 +34,8 @@ export function PersonTopics({ id, writable }: { id: string; writable: boolean }
       .filter(({ subscriptions }) => subscriptions.some(({ context }) => !contextText(context)))
       .map(({ key }) => key),
   );
-  const open = topics.data?.data.filter(({ key }) => !everywhere.has(key)) ?? [];
   const change = async (
-    topic: Topic,
+    topic: Pick<Topic, 'key' | 'name'>,
     action: MemberRow['action'],
     context: Membership['context'],
   ) => {
@@ -116,8 +114,8 @@ export function PersonTopics({ id, writable }: { id: string; writable: boolean }
         {writable && topics.data && !topics.data.data.length && (
           <TextLink href="/topics">Create a topic</TextLink>
         )}
-        {writable && query.data && open.length > 0 && (
-          <AddTo open={open} busy={busy} onAdd={(topic) => change(topic, 'add', {})} />
+        {writable && query.data && topics.data && topics.data.data.length > 0 && (
+          <AddTo joined={everywhere} busy={busy} onAdd={(topic) => change(topic, 'add', {})} />
         )}
       </div>
     </SectionCard>
@@ -125,37 +123,32 @@ export function PersonTopics({ id, writable }: { id: string; writable: boolean }
 }
 
 function AddTo({
-  open,
+  joined,
   busy,
   onAdd,
 }: {
-  open: Topic[];
+  joined: Set<string>;
   busy: string;
   onAdd: (topic: Topic) => Promise<void>;
 }) {
-  const [chosen, setChosen] = useState('');
-  const topic = open.find(({ key }) => key === chosen);
+  const [topic, setTopic] = useState<Topic>();
+  const chosen = topic && !joined.has(topic.key) ? topic : undefined;
   return (
     <div className={styles.addTo}>
-      <Select
+      <TopicPicker
         size="sm"
-        aria-label="Topic to add them to"
+        label="Topic to add them to"
         placeholder="Choose a topic"
-        value={topic ? chosen : ''}
-        onValueChange={setChosen}
-      >
-        {open.map(({ key, name }) => (
-          <SelectItem key={key} value={key}>
-            {name}
-          </SelectItem>
-        ))}
-      </Select>
+        hidden={joined}
+        chosen={chosen}
+        onChoose={setTopic}
+      />
       <Button
         size="sm"
         variant="outline"
-        disabled={!topic || busy !== ''}
-        loading={Boolean(topic) && busy === `${chosen} `}
-        onClick={() => void onAdd(topic!)}
+        disabled={!chosen || busy !== ''}
+        loading={Boolean(chosen) && busy === `${chosen?.key} `}
+        onClick={() => void onAdd(chosen!)}
       >
         Add
       </Button>

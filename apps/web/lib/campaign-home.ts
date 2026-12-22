@@ -8,15 +8,6 @@ export type SendingPolicy = {
   usage: { reserved: number; sent_24h: number };
 };
 export type HomeDomain = { id: string; name: string; status: string; sending: boolean };
-export type HomeCampaign = {
-  id: string;
-  name: string;
-  status: string;
-  scheduled_at: string | null;
-  created_at: string;
-  error?: string | null;
-  results?: Counts | null;
-};
 export type ContactSummary = {
   total: number;
   subscribed: number;
@@ -25,8 +16,6 @@ export type ContactSummary = {
   added_30d: number;
   unsubscribed_30d: number;
 };
-const started = new Set(['sending', 'sent']);
-export const wasSent = (campaign: HomeCampaign) => started.has(campaign.status);
 const verified = (domain: HomeDomain) => domain.sending && domain.status === 'verified';
 const canCampaign = (policy: SendingPolicy) =>
   policy.state === 'approved' && policy.marketing_enabled;
@@ -71,7 +60,7 @@ export function sendingState(policy: SendingPolicy, domains: HomeDomain[]) {
   };
 }
 
-export function campaignResults({ results }: HomeCampaign) {
+export function campaignResults({ results }: { results?: Counts | null }) {
   if (!results) return 'Open it to see its results';
   const sent = `${results.sent.toLocaleString()} sent`;
   if (!results.sent) return sent;

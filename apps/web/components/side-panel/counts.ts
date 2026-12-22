@@ -1,7 +1,8 @@
 'use client';
 import { usePathname } from 'next/navigation';
 import { useApi, type Session } from '../../lib/api';
-import type { ContactSummary, HomeCampaign, HomeDomain } from '../../lib/campaign-home';
+import type { ContactSummary, HomeDomain } from '../../lib/campaign-home';
+import type { CampaignPage } from '../../lib/campaign-root';
 import type { NavCount } from '../ds/nav-row';
 import type { WorkspaceView } from '../navigation';
 import {
@@ -52,7 +53,7 @@ export function useNavCounts(view: WorkspaceView): Partial<Record<string, NavCou
   const inInbox = usePathname().startsWith('/test-inbox');
   const developer = view === 'developer';
   const writable = session?.principal.role !== 'viewer';
-  const campaigns = useQuiet<HomeCampaign[]>('broadcasts').data;
+  const campaigns = useQuiet<CampaignPage>('platform/broadcasts?limit=1&include=statuses').data;
   const contacts = useQuiet<ContactSummary>('contacts/summary').data;
   const templates = useQuiet<unknown[]>('templates').data?.length;
   const automations = useQuiet<AutomationRow[]>('automations').data;
@@ -60,6 +61,10 @@ export function useNavCounts(view: WorkspaceView): Partial<Record<string, NavCou
   const hours = useLastDay().data;
   const suppressions = useSuppressions().data;
   const inbox = useTestInbox().data;
+  const teams = useQuiet<{ unread_total: number }>(
+    'platform/inboxes?limit=1&include=unread_total',
+    30,
+  ).data;
   const keys = useQuiet<ApiKey[]>(developer && writable ? 'api-keys' : undefined).data;
   const webhooks = useQuiet<Webhook[]>(developer ? 'webhooks' : undefined).data;
   const alerts = useQuiet<Listed<unknown>>(
@@ -73,11 +78,7 @@ export function useNavCounts(view: WorkspaceView): Partial<Record<string, NavCou
   const seen = session ? inboxSeen(session.principal.environmentId) : '';
   const fresh = inInbox ? 0 : (inbox?.data.filter((email) => email.created_at > seen).length ?? 0);
   const counts = {
-    broadcasts: countOf(
-      campaigns?.filter((campaign) => campaign.status === 'scheduled').length,
-      'scheduled campaign',
-      { variant: 'soft' },
-    ),
+    broadcasts: countOf(campaigns?.statuses?.scheduled, 'scheduled campaign', { variant: 'soft' }),
     audience: countOf(contacts?.subscribed, 'contact'),
     templates: countOf(templates, 'template', { more: templates === page }),
     automations: countOf(
@@ -92,6 +93,7 @@ export function useNavCounts(view: WorkspaceView): Partial<Record<string, NavCou
     'test-inbox': fresh
       ? countOf(fresh, 'new test email', { more: fresh === 25, variant: 'attention' })
       : countOf(inbox?.data.length, 'test email', { more: inbox?.has_more }),
+    inboxes: countOf(teams?.unread_total, 'unread conversation', { variant: 'attention' }),
     'api-keys': countOf(keys?.filter((key) => !key.revoked_at).length, 'API key'),
     webhooks: countOf(webhooks?.length, 'webhook'),
     alerts: countOf(alerts?.data.length, 'open alert', {

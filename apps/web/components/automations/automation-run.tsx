@@ -13,9 +13,16 @@ import { DetailSkeleton, EngineMissing } from '../sending-parts';
 import { RunActions, RunLoad, RunReport } from '../workflows/run-steps';
 import { isOver, type RunStep } from '../workflows/run-text';
 import { kindName } from '../workflows/steps';
-import { canStartAgain, ownType, stepText, type AutomationRun, type RunRecord } from './run-text';
+import {
+  canStartAgain,
+  ownType,
+  runsPath,
+  stepText,
+  type AutomationRun,
+  type RunRecord,
+} from './run-text';
 
-const pathOf = (record: RunRecord) => `platform/automations/${record.automation_id}/runs`;
+const pathOf = (record: RunRecord) => runsPath(record.automation_id);
 
 function Report({ record }: { record: RunRecord }) {
   const query = useApi<AutomationRun>(`${pathOf(record)}/${record.id}`, 3000);

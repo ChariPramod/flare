@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { api } from '../../lib/api';
 import { FormDialog } from '../audience-parts';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ds/accordion';
-import { Checkbox } from '../ds/checkbox';
+import { Banner } from '../ds/banner';
+import { Button } from '../ds/button';
 import { NumberField } from '../ds/number-field';
 import { Switch } from '../ds/switch';
 import { Field, Input } from '../ds/text-field';
@@ -47,34 +48,32 @@ export function ChangeIntegration({
     }
   }
   const change = (part: Partial<IntegrationDraft>) => setDraft((now) => ({ ...now, ...part }));
-  const setCredential = (name: string, value: string | null) =>
+  const setCredential = (name: string, value?: string | null) =>
     setDraft((now) => ({ ...now, credentials: { ...now.credentials, [name]: value } }));
   const labels = new Map(credentials.map(({ name, label }) => [name, label]));
-  const secrets = (
+  const isSaved = (name: string) => Boolean(row.credentials?.includes(name));
+  const isEmpty = ({ name, kind, optional }: Credential) =>
+    kind !== 'switch' &&
+    draft.credentials[name] !== null &&
+    !draft.credentials[name]?.trim() &&
+    (isSaved(name) ? draft.credentials[name] !== undefined : !optional);
+  const secrets = row.credentials ? (
     <div className={styles.fields}>
-      {credentials.map((credential) => {
-        const { name, label, optional } = credential;
-        const value = draft.credentials[name];
-        return (
-          <div key={name} className={styles.fields}>
-            {value !== null && (
-              <CredentialField
-                credential={{ ...credential, optional: false, placeholder: 'Not changed' }}
-                value={value ?? ''}
-                onChange={(next) => setCredential(name, next)}
-              />
-            )}
-            {optional && (
-              <Checkbox
-                label={`Remove the saved ${label.toLowerCase()}`}
-                checked={value === null}
-                onCheckedChange={(remove) => setCredential(name, remove === true ? null : '')}
-              />
-            )}
-          </div>
-        );
-      })}
+      {credentials.map((credential) => (
+        <SavedCredential
+          key={credential.name}
+          credential={credential}
+          saved={isSaved(credential.name)}
+          value={draft.credentials[credential.name]}
+          problem={checked && isEmpty(credential)}
+          onChange={(value) => setCredential(credential.name, value)}
+        />
+      ))}
     </div>
+  ) : (
+    <Banner tone="amber" title="Flare can’t read what was saved">
+      Remove this integration and connect it again.
+    </Banner>
   );
   return (
     <FormDialog
@@ -83,13 +82,14 @@ export function ChangeIntegration({
       title={replacing ? `Change the credentials of ${row.name}` : `Change ${row.name}`}
       description={
         replacing
-          ? 'Fill in only what you want to replace. The rest stays as it is.'
+          ? 'Replace only what changed. The rest stays as it is.'
           : 'The next message already uses what you save here.'
       }
       submitLabel="Save changes"
       submit={() => {
         setChecked(true);
         if (!draft.name.trim() || !isComplete(draft.rules)) return;
+        if (row.credentials && credentials.some(isEmpty)) return;
         return (async () => {
           const body = integrationChange(row, draft);
           if (!Object.keys(body).length) return;
@@ -173,7 +173,7 @@ export function ChangeIntegration({
           {credentials.length > 0 && (
             <Accordion type="single" collapsible>
               <AccordionItem value="credentials">
-                <AccordionTrigger description="Fill in only what you want to replace.">
+                <AccordionTrigger description="What has a value, and what may stay empty.">
                   Credentials
                 </AccordionTrigger>
                 <AccordionContent>{secrets}</AccordionContent>
@@ -183,5 +183,86 @@ export function ChangeIntegration({
         </>
       )}
     </FormDialog>
+  );
+}
+
+function SavedCredential({
+  credential,
+  saved,
+  value,
+  problem,
+  onChange,
+}: {
+  credential: Credential;
+  saved: boolean;
+  value: string | null | undefined;
+  problem: boolean;
+  onChange: (value?: string | null) => void;
+}) {
+  const { label, kind, optional } = credential;
+  const name = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+  if (kind === 'switch')
+    return (
+      <CredentialField
+        credential={credential}
+        value={value === undefined && saved ? 'true' : (value ?? '')}
+        onChange={(next) => onChange(next || (saved ? null : ''))}
+      />
+    );
+  if (saved && typeof value !== 'string')
+    return (
+      <div role="group" aria-label={label} className={styles.saved}>
+        <span className={styles.savedWords}>
+          <strong>{label}</strong>
+          <span>{value === null ? 'Removed when you save' : 'Has a value'}</span>
+        </span>
+        {value === null ? (
+          <Button size="sm" variant="ghost" onClick={() => onChange()}>
+            Keep it
+          </Button>
+        ) : (
+          <>
+            {optional && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Remove the ${name}`}
+                onClick={() => onChange(null)}
+              >
+                Remove
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`Replace the ${name}`}
+              onClick={() => onChange('')}
+            >
+              Replace
+            </Button>
+          </>
+        )}
+      </div>
+    );
+  return (
+    <div className={styles.replacing}>
+      <CredentialField
+        credential={credential}
+        value={value ?? ''}
+        problem={
+          problem
+            ? saved
+              ? `Enter the new ${name}, or keep the saved one.`
+              : `Enter the ${name}.`
+            : undefined
+        }
+        onChange={onChange}
+      />
+      {saved && (
+        <Button size="sm" variant="ghost" onClick={() => onChange()}>
+          Keep the saved one
+        </Button>
+      )}
+    </div>
   );
 }

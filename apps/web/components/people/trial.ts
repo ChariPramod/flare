@@ -28,6 +28,8 @@ const targets: Record<string, { label: string; placeholder: string; help?: strin
 };
 export const targetOf = (channel: string) =>
   targets[channel] ?? { label: 'Address', placeholder: '' };
+export const addressRefusal = (status: number, { message, hint }: Record<string, unknown>) =>
+  status === 422 && String(message).includes('`to`') ? String(hint ?? message) : undefined;
 export const canTest = (channel: string) => channel in targets;
 
 function reasonOf(body: unknown): string | undefined {
