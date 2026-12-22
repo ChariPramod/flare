@@ -2,13 +2,15 @@
   --edge: transparent;
   --halo: transparent;
   --pad: var(--spacing-3);
+  --field-height: 36px;
+  --segment-line: color-mix(in srgb, var(--color-ink) 8%, transparent);
   position: relative;
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
   width: 100%;
   min-width: 0;
-  min-height: 36px;
+  min-height: var(--field-height);
   padding: 0 var(--pad);
   border: 0;
   border-radius: var(--radius-md);
@@ -30,11 +32,11 @@
 }
 .box[data-size='sm'] {
   --pad: 10px;
-  min-height: 32px;
+  --field-height: 32px;
 }
 .box[data-size='lg'] {
   --pad: 14px;
-  min-height: 40px;
+  --field-height: 40px;
 }
 .box[data-tone='well'] {
   background: var(--color-well);
@@ -48,8 +50,14 @@
   color: var(--color-ink-soft);
 }
 .box[data-disabled] {
-  opacity: 0.4;
+  background: color-mix(in srgb, var(--color-well) 50%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+  color: var(--color-muted);
+  opacity: 1;
   cursor: not-allowed;
+}
+.box[data-disabled] :is(.leading, .trailing) > svg {
+  color: var(--color-faint);
 }
 @media (hover: hover) and (pointer: fine) {
   .box:hover:not([data-disabled], [data-readonly]) {
@@ -121,6 +129,41 @@
 .clear:last-child {
   margin-inline-end: calc(var(--spacing-1) - var(--pad));
 }
+.trailing
+  > :global(button[data-size='xs']:not([data-slot='icon-button'], [data-slot='copy-button'])) {
+  --height: calc(var(--field-height) - 8px);
+  border-radius: calc(var(--radius-md) - var(--spacing-1));
+}
+.segment {
+  flex: none;
+  align-content: center;
+  align-self: stretch;
+  max-width: 72%;
+  margin-block: 1px;
+  padding-inline: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-ink) 5%, transparent);
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.segment:first-child {
+  margin-inline-start: calc(1px - var(--pad));
+  border-inline-end: 1px solid var(--segment-line);
+  border-start-start-radius: calc(var(--radius-md) - 1px);
+  border-end-start-radius: calc(var(--radius-md) - 1px);
+}
+.segment:last-child {
+  margin-inline-end: calc(1px - var(--pad));
+  border-inline-start: 1px solid var(--segment-line);
+  border-start-end-radius: calc(var(--radius-md) - 1px);
+  border-end-end-radius: calc(var(--radius-md) - 1px);
+}
+.box[data-mono] .control {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.93em;
+  letter-spacing: 0;
+}
 .clear {
   display: inline-flex;
   flex: none;
@@ -178,6 +221,9 @@
 .field[data-invalid] :is(.label, .message) {
   color: var(--color-red-ink);
 }
+.field:has(> [data-disabled], > * > [data-disabled]):not([data-invalid]) .label {
+  color: var(--color-muted);
+}
 .count {
   flex: none;
   color: var(--color-muted);
@@ -192,8 +238,11 @@
 }
 @media (max-width: 900px), (pointer: coarse) {
   .box.box {
-    min-height: 44px;
+    --field-height: 44px;
     font-size: var(--text-touch-field);
+  }
+  .box[data-mono] .control {
+    font-size: 1em;
   }
 }
 @media (prefers-reduced-motion: reduce) {

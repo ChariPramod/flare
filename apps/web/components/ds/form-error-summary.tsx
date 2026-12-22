@@ -1,6 +1,6 @@
 'use client';
 
-import { CircleAlert } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import styles from './form-error-summary.module.css';
 
@@ -42,7 +42,7 @@ export function FormErrorSummary({
           aria-label={title ?? headline(shown.length)}
           className={styles.box}
         >
-          <CircleAlert size={18} aria-hidden="true" />
+          <TriangleAlert size={18} aria-hidden="true" />
           <div>
             <p className={styles.title}>{title ?? headline(shown.length)}</p>
             <ul className={styles.list}>
@@ -70,5 +70,6 @@ export function FormErrorSummary({
   );
 }
 
+const words = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 const headline = (count: number) =>
-  count === 1 ? 'Fix one thing to go on' : `Fix ${count} things to go on`;
+  count === 1 ? 'One thing needs fixing' : `${words[count - 1] ?? count} things need fixing`;

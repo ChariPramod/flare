@@ -1,9 +1,10 @@
 'use client';
 
 import * as Radix from '@radix-ui/react-select';
-import { Check, ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react';
+import { Check, ChevronDown, ChevronsUpDown, ChevronUp, Lock } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { focusSource } from './input-source';
+import { KeyHints } from './key-hints';
 import popup from './popup.module.css';
 import styles from './select.module.css';
 import { useField, type FieldSize, type FieldTone } from './text-field';
@@ -18,6 +19,7 @@ export type SelectProps = Omit<ComponentProps<typeof Radix.Root>, 'dir'> & {
   placeholder?: string;
   className?: string;
   'aria-label'?: string;
+  'aria-describedby'?: string;
 };
 
 export function Select({
@@ -31,6 +33,7 @@ export function Select({
   disabled,
   children,
   'aria-label': label,
+  'aria-describedby': describedBy,
   ...rest
 }: SelectProps) {
   const control = useField({ id, invalid });
@@ -45,10 +48,10 @@ export function Select({
         data-invalid={control.invalid || undefined}
         aria-label={label}
         aria-invalid={control.invalid || undefined}
-        aria-describedby={control.describedBy}
+        aria-describedby={[control.describedBy, describedBy].filter(Boolean).join(' ') || undefined}
         className={`${field.box} ${styles.trigger} ${className}`}
       >
-        {leading && <span className={field.leading}>{leading}</span>}
+        {leading && <span className={`${field.leading} ${styles.leading}`}>{leading}</span>}
         <span className={styles.value}>
           <Radix.Value placeholder={placeholder} />
         </span>
@@ -72,6 +75,7 @@ export function Select({
           <Radix.ScrollDownButton className={styles.scroll}>
             <ChevronDown size={16} aria-hidden="true" />
           </Radix.ScrollDownButton>
+          <KeyHints />
         </Radix.Content>
       </Radix.Portal>
     </Radix.Root>
@@ -86,16 +90,33 @@ export function SelectItem({
   ...rest
 }: ComponentProps<typeof Radix.Item> & { icon?: ReactNode; hint?: ReactNode }) {
   return (
-    <Radix.Item {...rest} data-slot="select-item" className={`${popup.row} ${className}`}>
-      {icon && <span className={popup.icon}>{icon}</span>}
-      <span className={popup.text}>
-        <Radix.ItemText>{children}</Radix.ItemText>
-      </span>
-      {hint && <span className={styles.hint}>{hint}</span>}
+    <Radix.Item
+      {...rest}
+      data-slot="select-item"
+      className={`${popup.row} ${styles.item} ${className}`}
+    >
+      <Radix.ItemText>
+        {icon && (
+          <span data-slot="select-item-icon" className={popup.icon}>
+            {icon}
+          </span>
+        )}
+        <span className={popup.text}>{children}</span>
+        {hint && (
+          <>
+            {' '}
+            <span className={styles.hint}>{hint}</span>
+          </>
+        )}
+      </Radix.ItemText>
       <span className={popup.end}>
-        <Radix.ItemIndicator>
-          <Check size={16} aria-hidden="true" />
-        </Radix.ItemIndicator>
+        {rest.disabled ? (
+          <Lock size={14} aria-hidden="true" />
+        ) : (
+          <Radix.ItemIndicator>
+            <Check size={16} aria-hidden="true" />
+          </Radix.ItemIndicator>
+        )}
       </span>
     </Radix.Item>
   );

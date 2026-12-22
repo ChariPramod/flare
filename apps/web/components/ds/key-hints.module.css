@@ -1,0 +1,23 @@
+.hints {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-3);
+  overflow: hidden;
+  padding: var(--spacing-1-5) var(--spacing-3);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-label);
+  white-space: nowrap;
+}
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+}
+@media (pointer: coarse) {
+  .hints {
+    display: none;
+  }
+}

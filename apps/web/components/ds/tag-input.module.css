@@ -7,6 +7,7 @@
   padding-inline: var(--pad);
 }
 .tags {
+  position: relative;
   display: flex;
   flex: 1;
   flex-wrap: wrap;
@@ -40,7 +41,18 @@
 .text:last-child {
   padding-inline-end: var(--spacing-2);
 }
-.box[data-tone='well'] .tag:not([data-invalid]) {
+.box[data-overflow='count'] .tags {
+  flex-wrap: nowrap;
+}
+.tag[data-new] {
+  transition: opacity var(--duration-2) var(--ease-soft);
+}
+@starting-style {
+  .tag[data-new] {
+    opacity: 0;
+  }
+}
+:is(.box[data-tone='well'], .line) .tag:not([data-invalid]) {
   background: var(--color-surface);
   box-shadow: var(--shadow-raised);
 }
@@ -48,6 +60,66 @@
   background: var(--color-red-soft);
   box-shadow: inset 0 0 0 1px var(--color-red-line);
   color: var(--color-red-ink);
+}
+.box .tag.tag.tag[data-picked] {
+  background: var(--color-inverse);
+  box-shadow: none;
+  color: var(--color-on-inverse);
+}
+.ruler {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: flex;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.ruler .tag {
+  flex: none;
+}
+.more {
+  position: relative;
+  flex: none;
+  height: 24px;
+  padding: 0 var(--spacing-1-5);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+}
+.more[data-invalid] {
+  color: var(--color-red-ink);
+}
+.more[data-state='open'] {
+  background: var(--color-selected);
+  color: var(--color-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .more:hover:not(:disabled) {
+    background: var(--color-selected);
+    color: var(--color-ink);
+  }
+}
+.more:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.all.all {
+  width: max-content;
+  max-width: min(320px, var(--radix-popover-content-available-width));
+  padding: var(--spacing-2);
+}
+.everyone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
 }
 .remove {
   position: relative;
@@ -106,12 +178,25 @@
   font-weight: var(--font-weight-medium);
 }
 @media (max-width: 900px), (pointer: coarse) {
-  .tags {
-    gap: var(--spacing-1-5);
-    padding-block: var(--spacing-1-5);
+  .tags,
+  .everyone {
+    gap: var(--spacing-3) var(--spacing-1-5);
+  }
+  .remove::after,
+  .more::after {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--spacing-1-5));
+  }
+  .more {
+    min-width: 44px;
+  }
+  .more::after {
+    inset-inline: 0;
   }
   .tag,
   .remove,
+  .more,
   .box .input.input {
     height: 32px;
     line-height: 32px;

@@ -1,156 +1,29 @@
 'use client';
 
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { IconButton } from './button';
+import { Calendar as CalendarIcon, Check, Clock } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Calendar, RangeCalendar } from './calendar';
 import styles from './date-picker.module.css';
 import {
-  addMonths,
-  dayForKey,
   formatDay,
-  formatFullDay,
-  formatMonth,
+  formatRange,
   localToday,
-  monthOf,
-  monthWeeks,
+  rangePresets,
   timesOfDay,
+  type DayRange,
 } from './dates';
 import { focusSource } from './input-source';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
+import popup from './popup.module.css';
 import { Select, SelectItem, type SelectProps } from './select';
 import { useField, type FieldSize, type FieldTone } from './text-field';
 import field from './text-field.module.css';
+import { TimeField, type TimeFieldProps } from './time-field';
 
-const weekdays = [
-  ['Mon', 'Monday'],
-  ['Tue', 'Tuesday'],
-  ['Wed', 'Wednesday'],
-  ['Thu', 'Thursday'],
-  ['Fri', 'Friday'],
-  ['Sat', 'Saturday'],
-  ['Sun', 'Sunday'],
-] as const;
+export { Calendar, RangeCalendar } from './calendar';
+export type { DayRange } from './dates';
 
-export function Calendar({
-  value,
-  onValueChange,
-  min,
-  today = localToday(),
-}: {
-  value: string | null;
-  onValueChange: (day: string) => void;
-  min?: string;
-  today?: string;
-}) {
-  const [cursor, setCursor] = useState(value ?? (min && min > today ? min : today));
-  const grid = useRef<HTMLDivElement>(null);
-  const moved = useRef(false);
-  const month = monthOf(cursor);
-  const allowed = (day: string) => !min || day >= min;
-
-  useEffect(() => {
-    if (!moved.current) return;
-    moved.current = false;
-    grid.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
-  }, [cursor]);
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    const next = dayForKey(cursor, event.key);
-    if (!next) return;
-    event.preventDefault();
-    const target = allowed(next) ? next : min!;
-    moved.current = target !== cursor;
-    setCursor(target);
-  };
-  const turn = (months: number) => {
-    const next = addMonths(cursor, months);
-    setCursor(allowed(next) ? next : min!);
-  };
-
-  return (
-    <div data-slot="calendar" className={styles.calendar}>
-      <div className={styles.header}>
-        <span aria-live="polite" className={styles.month}>
-          {formatMonth(month)}
-        </span>
-        <IconButton
-          label="Previous month"
-          size="xs"
-          disabled={Boolean(min) && month <= monthOf(min!)}
-          onClick={() => turn(-1)}
-        >
-          <ChevronLeft size={16} aria-hidden="true" />
-        </IconButton>
-        <IconButton label="Next month" size="xs" onClick={() => turn(1)}>
-          <ChevronRight size={16} aria-hidden="true" />
-        </IconButton>
-      </div>
-      <div
-        ref={grid}
-        role="grid"
-        aria-label={formatMonth(month)}
-        className={styles.grid}
-        onKeyDown={onKeyDown}
-      >
-        <div role="row" className={styles.row}>
-          {weekdays.map(([short, full]) => (
-            <span key={full} role="columnheader" aria-label={full} className={styles.weekday}>
-              {short}
-            </span>
-          ))}
-        </div>
-        {monthWeeks(month).map((week) => (
-          <div key={week[0]} role="row" className={styles.row}>
-            {week.map((day) => (
-              <span key={day} role="gridcell" aria-selected={day === value}>
-                {monthOf(day) === month ? (
-                  <button
-                    type="button"
-                    tabIndex={day === cursor ? 0 : -1}
-                    aria-label={formatFullDay(day)}
-                    aria-current={day === today ? 'date' : undefined}
-                    data-selected={day === value || undefined}
-                    disabled={!allowed(day)}
-                    className={styles.day}
-                    onClick={() => {
-                      setCursor(day);
-                      onValueChange(day);
-                    }}
-                  >
-                    {Number(day.slice(8))}
-                  </button>
-                ) : (
-                  <span aria-hidden="true" className={styles.outside}>
-                    {Number(day.slice(8))}
-                  </span>
-                )}
-              </span>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function DatePicker({
-  value,
-  onValueChange,
-  min,
-  today,
-  id,
-  label = 'Date',
-  placeholder = 'Pick a date',
-  size = 'md',
-  tone = 'well',
-  invalid,
-  disabled,
-  className = '',
-}: {
-  value: string | null;
-  onValueChange: (day: string) => void;
-  min?: string;
-  today?: string;
+type TriggerProps = {
   id?: string;
   label?: string;
   placeholder?: string;
@@ -159,31 +32,55 @@ export function DatePicker({
   invalid?: boolean;
   disabled?: boolean;
   className?: string;
+};
+type LimitProps = {
+  min?: string;
+  max?: string;
+  today?: string;
+  marked?: string[];
+  markedLabel?: string;
+};
+
+function DateField({
+  text,
+  open,
+  onOpenChange,
+  id,
+  label = 'Date',
+  placeholder,
+  size = 'md',
+  tone = 'well',
+  invalid,
+  disabled,
+  className = '',
+  children,
+}: TriggerProps & {
+  text: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
 }) {
   const control = useField({ id, invalid });
-  const [open, setOpen] = useState(false);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
         {...focusSource}
         id={control.id}
         data-slot="date-picker"
         data-size={size}
         data-tone={tone}
-        data-empty={!value || undefined}
+        data-empty={!text || undefined}
         data-invalid={control.invalid || undefined}
         data-disabled={disabled || undefined}
         disabled={disabled}
-        aria-label={
-          control.labelId ? undefined : `${label}, ${value ? formatDay(value) : placeholder}`
-        }
+        aria-label={control.labelId ? undefined : `${label}, ${text ?? placeholder}`}
         aria-labelledby={control.labelId && `${control.labelId} ${control.id}-value`}
         aria-describedby={control.describedBy}
         className={`${field.box} ${styles.trigger} ${className}`}
       >
         <CalendarIcon size={16} aria-hidden="true" />
         <span id={`${control.id}-value`} className={styles.value}>
-          {value ? formatDay(value) : placeholder}
+          {text ?? placeholder}
         </span>
       </PopoverTrigger>
       <PopoverContent
@@ -196,17 +93,176 @@ export function DatePicker({
             ?.focus();
         }}
       >
-        <Calendar
-          value={value}
-          min={min}
-          today={today}
-          onValueChange={(day) => {
-            onValueChange(day);
-            setOpen(false);
-          }}
-        />
+        {children}
       </PopoverContent>
     </Popover>
+  );
+}
+
+export function DatePicker({
+  value,
+  onValueChange,
+  min,
+  max,
+  today,
+  marked,
+  markedLabel,
+  placeholder = 'Pick a date',
+  ...trigger
+}: TriggerProps &
+  LimitProps & {
+    value: string | null;
+    onValueChange: (day: string) => void;
+  }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <DateField
+      {...trigger}
+      placeholder={placeholder}
+      text={value && formatDay(value)}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <Calendar
+        value={value}
+        min={min}
+        max={max}
+        today={today}
+        marked={marked}
+        markedLabel={markedLabel}
+        onValueChange={(day) => {
+          onValueChange(day);
+          setOpen(false);
+        }}
+      />
+    </DateField>
+  );
+}
+
+export function RangePresets({
+  value,
+  onValueChange,
+  today = localToday(),
+  min,
+  max,
+}: Pick<LimitProps, 'min' | 'max' | 'today'> & {
+  value: DayRange | null;
+  onValueChange: (range: DayRange) => void;
+}) {
+  return (
+    <div role="group" aria-label="Often used" data-slot="range-presets" className={styles.presets}>
+      {rangePresets(today, min, max).map(({ label, range }) => {
+        const chosen = value?.start === range.start && value.end === range.end;
+        return (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={chosen}
+            className={`${popup.row} ${styles.preset}`}
+            onClick={() => onValueChange(range)}
+          >
+            <span className={popup.text}>{label}</span>
+            <span className={popup.end}>{chosen && <Check size={16} aria-hidden="true" />}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function DateRangePicker({
+  value,
+  onValueChange,
+  min,
+  max,
+  today,
+  marked,
+  markedLabel,
+  label = 'Dates',
+  placeholder = 'Pick dates',
+  ...trigger
+}: TriggerProps &
+  LimitProps & {
+    value: DayRange | null;
+    onValueChange: (range: DayRange) => void;
+  }) {
+  const [open, setOpen] = useState(false);
+  const choose = (range: DayRange) => {
+    onValueChange(range);
+    setOpen(false);
+  };
+  return (
+    <DateField
+      {...trigger}
+      label={label}
+      placeholder={placeholder}
+      text={value && formatRange(value)}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <div className={styles.split}>
+        <RangePresets value={value} min={min} max={max} today={today} onValueChange={choose} />
+        <RangeCalendar
+          value={value}
+          min={min}
+          max={max}
+          today={today}
+          marked={marked}
+          markedLabel={markedLabel}
+          onValueChange={choose}
+        />
+      </div>
+    </DateField>
+  );
+}
+
+export function DateTimeField({
+  day,
+  time,
+  onDayChange,
+  onTimeChange,
+  id,
+  invalid,
+  disabled,
+  size,
+  tone,
+  hourCycle,
+  step,
+  label = 'Date',
+  timeLabel = 'Time',
+  className = '',
+  ...limits
+}: LimitProps &
+  Omit<TriggerProps, 'placeholder'> &
+  Pick<TimeFieldProps, 'hourCycle' | 'step'> & {
+    day: string | null;
+    time: string | null;
+    onDayChange: (day: string) => void;
+    onTimeChange: (time: string | null) => void;
+    timeLabel?: string;
+  }) {
+  const control = useField({ id, invalid });
+  const shared = { invalid: control.invalid, disabled, size, tone };
+  return (
+    <div data-slot="date-time" className={`${styles.pair} ${className}`}>
+      <DatePicker
+        {...shared}
+        {...limits}
+        id={control.id}
+        label={label}
+        value={day}
+        onValueChange={onDayChange}
+      />
+      <TimeField
+        {...shared}
+        id={`${control.id}-time`}
+        label={timeLabel}
+        hourCycle={hourCycle}
+        step={step}
+        value={time}
+        onValueChange={onTimeChange}
+      />
+    </div>
   );
 }
 

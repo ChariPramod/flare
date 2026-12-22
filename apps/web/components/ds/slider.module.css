@@ -1,0 +1,96 @@
+.root {
+  --thumb: 18px;
+  --at: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--share));
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+}
+.track {
+  position: absolute;
+  inset-inline: 0;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-well);
+  box-shadow:
+    inset 0 0 0 1px var(--color-line-strong),
+    var(--shadow-well);
+  pointer-events: none;
+}
+.fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--at);
+  background: var(--color-primary);
+}
+.root .input.input {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  opacity: 1;
+  appearance: none;
+  cursor: pointer;
+}
+.input::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--slider-thumb);
+  box-shadow: var(--slider-shadow);
+  appearance: none;
+  transition: box-shadow var(--duration-2) var(--ease-soft);
+}
+.input::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--slider-thumb);
+  box-shadow: var(--slider-shadow);
+  transition: box-shadow var(--duration-2) var(--ease-soft);
+}
+.root {
+  --slider-halo: transparent;
+  --slider-thumb: var(--color-surface);
+  --slider-shadow:
+    inset 0 0 0 1.5px var(--color-primary), var(--shadow-raised), 0 0 0 4px var(--slider-halo);
+}
+@media (hover: hover) and (pointer: fine) {
+  .root:not([data-disabled]):hover {
+    --slider-halo: color-mix(in srgb, var(--color-ink) 8%, transparent);
+  }
+}
+.root:not([data-disabled]) .input:active {
+  --slider-halo: color-mix(in srgb, var(--color-ink) 16%, transparent);
+  --slider-shadow:
+    inset 0 0 0 1.5px var(--color-primary), var(--shadow-raised), 0 0 0 5px var(--slider-halo);
+}
+.root:not([data-pointer]) .input:focus-visible {
+  --slider-shadow: inset 0 0 0 1.5px var(--color-primary), var(--shadow-focus);
+}
+.root[data-disabled] {
+  --slider-shadow: inset 0 0 0 1.5px var(--color-faint);
+}
+.root[data-disabled] .fill {
+  background: var(--color-faint);
+}
+.root[data-disabled] .input.input {
+  cursor: not-allowed;
+}
+@media (max-width: 900px), (pointer: coarse) {
+  .root {
+    --thumb: 24px;
+    height: 44px;
+  }
+}

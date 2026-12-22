@@ -15,8 +15,10 @@ import {
   type ReactNode,
 } from 'react';
 import { IconButton } from './button';
+import { useDelayed } from './delayed';
 import { focusSource } from './input-source';
 import { IconSwap } from './motion';
+import { Spinner } from './spinner';
 import styles from './text-field.module.css';
 
 export type FieldSize = 'sm' | 'md' | 'lg';
@@ -99,7 +101,7 @@ export function ClearButton({ label = 'Clear', onClear }: { label?: string; onCl
   );
 }
 
-export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> &
+export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size' | 'prefix'> &
   Pick<ComponentProps<'input'>, 'ref'> & {
     size?: FieldSize;
     tone?: FieldTone;
@@ -107,6 +109,10 @@ export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> &
     leading?: ReactNode;
     trailing?: ReactNode;
     clearable?: boolean;
+    prefix?: ReactNode;
+    suffix?: ReactNode;
+    loading?: boolean;
+    mono?: boolean;
   };
 
 export function Input({
@@ -116,6 +122,10 @@ export function Input({
   leading,
   trailing,
   clearable = false,
+  prefix,
+  suffix,
+  loading = false,
+  mono = false,
   className = '',
   id,
   disabled,
@@ -124,10 +134,14 @@ export function Input({
   'aria-describedby': describedBy,
   ...rest
 }: InputProps) {
+  const own = useId();
   const field = useField({ id, invalid, describedBy });
+  const waiting = useDelayed(loading);
+  const around = [field.describedBy, prefix && `${own}-prefix`, suffix && `${own}-suffix`];
   return (
     <FieldBox
       data-slot="input"
+      data-mono={mono || undefined}
       size={size}
       tone={tone}
       invalid={field.invalid}
@@ -135,6 +149,11 @@ export function Input({
       readOnly={readOnly}
       className={className}
     >
+      {prefix && (
+        <span id={`${own}-prefix`} data-slot="input-prefix" className={styles.segment}>
+          {prefix}
+        </span>
+      )}
       {leading && (
         <span data-slot="input-leading" className={styles.leading}>
           {leading}
@@ -147,7 +166,8 @@ export function Input({
         readOnly={readOnly}
         placeholder={placeholder ?? (clearable ? ' ' : undefined)}
         aria-invalid={field.invalid || undefined}
-        aria-describedby={field.describedBy}
+        aria-describedby={around.filter(Boolean).join(' ') || undefined}
+        aria-busy={waiting || undefined}
         className={styles.control}
       />
       {clearable && !disabled && !readOnly && (
@@ -159,9 +179,20 @@ export function Input({
           }}
         />
       )}
-      {trailing && (
-        <span data-slot="input-trailing" className={styles.trailing}>
-          {trailing}
+      {waiting ? (
+        <span data-slot="input-loading" className={styles.trailing}>
+          <Spinner size={16} label={null} />
+        </span>
+      ) : (
+        trailing && (
+          <span data-slot="input-trailing" className={styles.trailing}>
+            {trailing}
+          </span>
+        )
+      )}
+      {suffix && (
+        <span id={`${own}-suffix`} data-slot="input-suffix" className={styles.segment}>
+          {suffix}
         </span>
       )}
     </FieldBox>
@@ -171,7 +202,7 @@ export function Input({
 export function PasswordInput({
   autoComplete = 'current-password',
   ...props
-}: Omit<InputProps, 'type' | 'trailing' | 'clearable'>) {
+}: Omit<InputProps, 'type' | 'trailing' | 'clearable' | 'mono'>) {
   const [shown, setShown] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -184,6 +215,7 @@ export function PasswordInput({
     <Input
       {...props}
       type={shown ? 'text' : 'password'}
+      mono={shown}
       autoComplete={autoComplete}
       spellCheck={false}
       autoCapitalize="none"

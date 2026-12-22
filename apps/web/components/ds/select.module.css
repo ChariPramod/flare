@@ -16,6 +16,31 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.value > span,
+.item > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.item > span:first-child {
+  flex: 1;
+  gap: 10px;
+}
+.trigger[data-placeholder] .value > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.leading ~ .value [data-slot='select-item-icon'] {
+  display: none;
+}
+.item[data-state='checked'] {
+  font-weight: var(--font-weight-medium);
+}
+.trigger[data-disabled] > svg {
+  color: var(--color-faint);
+}
 .trigger[data-placeholder] .value {
   color: var(--color-muted);
 }
@@ -32,12 +57,16 @@
 .hint {
   flex: none;
   color: var(--color-muted);
+  font-weight: var(--font-weight-regular);
   font-family: var(--font-mono), monospace;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
-.hint.hint + * {
+.item:has(.hint) > .end {
   margin-inline-start: 0;
+}
+.item[data-disabled] .hint {
+  color: inherit;
 }
 .content .viewport {
   flex: 1;

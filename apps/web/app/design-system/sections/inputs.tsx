@@ -1,11 +1,10 @@
 'use client';
 
-import { AtSign, Copy, Globe, Lock, Mail, Users } from 'lucide-react';
+import { AtSign, Globe, Lock, Mail, Search, Users } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { IconButton } from '../../../components/ds/button';
+import { Button } from '../../../components/ds/button';
 import { Combobox, OptionList, type Option } from '../../../components/ds/combobox';
-import { Calendar, DatePicker, TimeSelect } from '../../../components/ds/date-picker';
-import { Dropzone } from '../../../components/ds/dropzone';
+import { CopyButton } from '../../../components/ds/copy-button';
 import { FormErrorSummary } from '../../../components/ds/form-error-summary';
 import { Kbd } from '../../../components/ds/kbd';
 import { OtpInput } from '../../../components/ds/otp-input';
@@ -17,29 +16,23 @@ import {
   SelectSeparator,
   type SelectProps,
 } from '../../../components/ds/select';
+import { StatusDot } from '../../../components/ds/status-dot';
 import { TagInput } from '../../../components/ds/tag-input';
 import { Field, Input, PasswordInput } from '../../../components/ds/text-field';
 import { Textarea } from '../../../components/ds/textarea';
 import { Specimen, State } from '../specimen';
+import { Both } from './inputs-both';
+import { DateSpecimens, today } from './inputs-dates';
+import { FileSpecimen } from './inputs-files';
 import { TestEmailForm } from './inputs-form';
+import { NumberSpecimens } from './inputs-numbers';
+import { InsideSpecimen } from './inputs-overlays';
+import { SeveralSpecimen } from './inputs-several';
 import styles from './inputs.module.css';
 
-const today = '2026-12-22';
 const fieldMotion = 'border and ring 150ms ease-soft · keyboard ring at once · error colour 150ms';
 const popupMotion =
   'in 150ms ease-panel from scale 0.96 · out 120ms ease-soft · from the field · at once from the keyboard';
-
-function Both({ children }: { children: ReactNode }) {
-  return (
-    <div className={styles.both}>
-      {(['dark', 'light'] as const).map((theme) => (
-        <div key={theme} data-theme={theme} className={styles.theme}>
-          {children}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function PointerFocus({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -53,43 +46,19 @@ function PointerFocus({ children }: { children: ReactNode }) {
   );
 }
 
-function DropDemo({ start, disabled }: { start?: 'over' | 'reject' | 'file'; disabled?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  useEffect(() => {
-    if (!start) return;
-    const zone = ref.current!.querySelector('[data-slot="dropzone"]')!;
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(
-      start === 'reject'
-        ? new File(['x'], 'contacts.pdf')
-        : new File([new Uint8Array(184_320)], 'newsletter-contacts.csv'),
-    );
-    zone.dispatchEvent(
-      new DragEvent(start === 'over' ? 'dragenter' : 'drop', { bubbles: true, dataTransfer }),
-    );
-  }, [start]);
-  return (
-    <div ref={ref} className={styles.zone}>
-      <Dropzone
-        file={file}
-        onFileChange={setFile}
-        disabled={disabled}
-        hint="CSV, up to 10 MB. The first row holds the column names."
-      />
-    </div>
-  );
-}
-
 const senders = (
   <>
     <SelectGroup label="Verified">
-      <SelectItem value="hello">hello@mail.northwind.example</SelectItem>
-      <SelectItem value="news">news@mail.northwind.example</SelectItem>
+      <SelectItem value="hello" icon={<StatusDot tone="sage" />}>
+        hello@mail.northwind.example
+      </SelectItem>
+      <SelectItem value="news" icon={<StatusDot tone="sage" />}>
+        news@mail.northwind.example
+      </SelectItem>
     </SelectGroup>
     <SelectSeparator />
     <SelectGroup label="Pending">
-      <SelectItem value="offers" disabled>
+      <SelectItem value="offers" icon={<StatusDot tone="amber" />} disabled>
         offers@news.northwind.example
       </SelectItem>
     </SelectGroup>
@@ -184,18 +153,6 @@ function Code({
   const [value, setValue] = useState(start);
   return <OtpInput value={value} onValueChange={setValue} {...rest} />;
 }
-function Day({
-  start = null,
-  ...rest
-}: { start?: string | null } & Partial<Parameters<typeof DatePicker>[0]>) {
-  const [value, setValue] = useState(start);
-  return <DatePicker value={value} onValueChange={setValue} min={today} today={today} {...rest} />;
-}
-function Month({ start }: { start: string }) {
-  const [value, setValue] = useState<string | null>(start);
-  return <Calendar value={value} onValueChange={setValue} min="2026-12-07" today={today} />;
-}
-
 function CheckedEmail() {
   const [value, setValue] = useState('maya@northwind');
   const [left, setLeft] = useState(false);
@@ -299,7 +256,38 @@ export default function Inputs() {
           )}
         </State>
         <State label="Prefix">
-          {wide(<Input aria-label="Webhook" leading="https://" defaultValue="northwind.example" />)}
+          {wide(
+            <Input aria-label="Landing page" prefix="https://" defaultValue="northwind.example" />,
+          )}
+        </State>
+        <State label="Suffix">
+          {wide(
+            <Input aria-label="Sending domain" suffix=".northwind.example" defaultValue="news" />,
+          )}
+        </State>
+        <State label="Currency and unit">
+          {wide(
+            <Input
+              aria-label="Monthly budget"
+              inputMode="decimal"
+              prefix="$"
+              suffix="per month"
+              defaultValue="240"
+            />,
+          )}
+        </State>
+        <State label="Action">
+          {wide(
+            <Input
+              aria-label="Webhook"
+              defaultValue="northwind.example/hooks"
+              trailing={
+                <Button size="xs" variant="outline">
+                  Test
+                </Button>
+              }
+            />,
+          )}
         </State>
         <State label="Key cap">
           {wide(<Input aria-label="Filter" placeholder="Filter by name" trailing={<Kbd>/</Kbd>} />)}
@@ -313,13 +301,16 @@ export default function Inputs() {
         <State label="Copy button">
           {wide(
             <Input
-              aria-label="Webhook secret"
+              aria-label="TXT record"
               readOnly
-              defaultValue="whsec_demo_4f81"
+              mono
+              defaultValue="v=spf1 include:flare.example"
               trailing={
-                <IconButton label="Copy the secret" size="xs">
-                  <Copy size={16} aria-hidden="true" />
-                </IconButton>
+                <CopyButton
+                  label="Copy the record"
+                  value="v=spf1 include:flare.example"
+                  size="xs"
+                />
               }
             />,
           )}
@@ -355,10 +346,24 @@ export default function Inputs() {
           </PointerFocus>
         </State>
         <State label="Read only">
-          {wide(<Input aria-label="Read only" readOnly defaultValue="mail.northwind.example" />)}
+          {wide(
+            <Input
+              aria-label="Read only"
+              readOnly
+              mono
+              defaultValue="org_7Kd2mQ"
+              trailing={<Lock size={16} aria-hidden="true" />}
+            />,
+          )}
+        </State>
+        <State label="Checking">
+          {wide(<Input aria-label="Checking" loading defaultValue="news.northwind.example" />)}
         </State>
         <State label="Disabled">
           {wide(<Input aria-label="Disabled" disabled defaultValue="Year in review" />)}
+        </State>
+        <State label="Disabled, empty">
+          {wide(<Input aria-label="Disabled empty" disabled placeholder="Campaign name" />)}
         </State>
       </Specimen>
 
@@ -373,6 +378,9 @@ export default function Inputs() {
           <Preheader />
           <Field label="Reply to" optional help="Leave empty to use the sender.">
             <Input leading={<AtSign size={16} aria-hidden="true" />} />
+          </Field>
+          <Field label="From name" help="Only owners can change this.">
+            <Input disabled defaultValue="Northwind Studio" />
           </Field>
           <Field label="Campaign name" error="Give the campaign a name.">
             <Input placeholder="October product update" />
@@ -485,6 +493,18 @@ export default function Inputs() {
         <State label="Disabled">{wide(<Sender disabled defaultValue="news" />)}</State>
         <State label="Small">{wide(<Sender size="sm" defaultValue="hello" />)}</State>
         <State label="Large">{wide(<Sender size="lg" defaultValue="hello" />)}</State>
+        <State label="In a toolbar">
+          <div className={styles.toolbar}>
+            <Select size="sm" aria-label="Status" leading="Status" defaultValue="all">
+              <SelectItem value="all">All</SelectItem>
+              <SelectItem value="sent">Sent</SelectItem>
+            </Select>
+            <Select size="sm" aria-label="Period" defaultValue="30">
+              <SelectItem value="7">7 days</SelectItem>
+              <SelectItem value="30">30 days</SelectItem>
+            </Select>
+          </div>
+        </State>
         <State label="Icons and counts">
           {wide(
             <Select
@@ -497,6 +517,9 @@ export default function Inputs() {
                   {label}
                 </SelectItem>
               ))}
+              <SelectItem value="suppressed" hint="96" disabled>
+                Suppressed
+              </SelectItem>
             </Select>,
           )}
         </State>
@@ -509,7 +532,16 @@ export default function Inputs() {
       >
         <State label="Rest, live">{wide(<Audience />)}</State>
         <State label="Chosen">{wide(<Audience start="customers" />)}</State>
-        <State label="Can create">{wide(<Audience create placeholder="Type a new name" />)}</State>
+        <State label="Can create">
+          {wide(
+            <Audience
+              create
+              noun="list"
+              leading={<Search size={16} aria-hidden="true" />}
+              placeholder="Type a new name"
+            />,
+          )}
+        </State>
         <State label="Time zone">{wide(<TimeZone />)}</State>
         <State label="Invalid">{wide(<Audience invalid />)}</State>
         <State label="Disabled">{wide(<Audience disabled start="beta" />)}</State>
@@ -532,10 +564,12 @@ export default function Inputs() {
         </State>
       </Specimen>
 
+      <SeveralSpecimen />
+
       <Specimen
         title="Tag input"
-        description="Enter, a comma or a paste adds. Backspace removes the last. The left arrow walks back through them."
-        motion="tags come and go at once · border and ring 150ms ease-soft"
+        description="Enter, a comma or a paste adds. Backspace marks the last, then removes it. The left arrow walks back through them."
+        motion="a new tag fades in 150ms · a removed one goes at once · border and ring 150ms ease-soft"
       >
         <State label="Empty, live">{wide(<Tags />)}</State>
         <State label="Filled">
@@ -543,6 +577,20 @@ export default function Inputs() {
         </State>
         <State label="One is not valid">
           {wide(<Tags start={['tom@northwind.example', 'ines@northwind']} />)}
+        </State>
+        <State label="More than fit, one line">
+          <div className={styles.zone}>
+            <Tags
+              overflow="count"
+              start={[
+                'leo@northwind.example',
+                'ines@northwind.example',
+                'tom@northwind.example',
+                'maya@northwind.example',
+                'press@northwind.example',
+              ]}
+            />
+          </div>
         </State>
         <State label="At its limit">
           {wide(<Tags max={2} start={['leo@northwind.example', 'tom@northwind.example']} />)}
@@ -582,58 +630,11 @@ export default function Inputs() {
         </State>
       </Specimen>
 
-      <Specimen
-        title="Dropzone"
-        description="For a contacts file. Drop it, or press anywhere in the box. Its height never changes."
-        motion="border and fill 150ms ease-soft"
-      >
-        <State label="Rest, live">
-          <DropDemo />
-        </State>
-        <State label="Hover" force="hover">
-          <DropDemo />
-        </State>
-        <State label="A file is over it">
-          <DropDemo start="over" />
-        </State>
-        <State label="Chosen">
-          <DropDemo start="file" />
-        </State>
-        <State label="Rejected">
-          <DropDemo start="reject" />
-        </State>
-        <State label="Disabled">
-          <DropDemo disabled />
-        </State>
-      </Specimen>
+      <NumberSpecimens />
 
-      <Specimen
-        title="Date picker"
-        description="One day, with a time beside it. Arrow keys move by day and week, Page Up and Page Down by month."
-        motion={popupMotion}
-      >
-        <State label="Empty, live">{wide(<Day />)}</State>
-        <State label="Chosen">{wide(<Day start="2026-12-24" />)}</State>
-        <State label="With a time">
-          <div className={`${styles.when} ${styles.zone}`}>
-            <Day start="2026-12-24" />
-            <TimeSelect defaultValue="14:30" />
-          </div>
-        </State>
-        <State label="Hover" force="hover">
-          {wide(<Day />)}
-        </State>
-        <State label="Focus, keyboard" force="focus-visible">
-          {wide(<Day />)}
-        </State>
-        <State label="Invalid">{wide(<Day invalid />)}</State>
-        <State label="Disabled">{wide(<Day disabled start="2026-12-24" />)}</State>
-        <Both>
-          <div className={styles.month}>
-            <Month start="2026-12-24" />
-          </div>
-        </Both>
-      </Specimen>
+      <FileSpecimen />
+
+      <DateSpecimens />
 
       <Specimen
         title="Form error summary"
@@ -662,6 +663,8 @@ export default function Inputs() {
           </div>
         </Both>
       </Specimen>
+
+      <InsideSpecimen today={today} />
 
       <Specimen
         title="In use"

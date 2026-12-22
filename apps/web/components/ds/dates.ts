@@ -22,7 +22,7 @@ export function addMonths(day: string, count: number) {
   return print(date);
 }
 
-const weekday = (day: string) => (parse(day).getUTCDay() + 6) % 7;
+export const weekday = (day: string) => (parse(day).getUTCDay() + 6) % 7;
 export const monthOf = (day: string) => day.slice(0, 7);
 
 export function monthWeeks(month: string) {
@@ -74,6 +74,52 @@ export const formatFullDay = format({
 });
 const formatMonthName = format({ month: 'long', year: 'numeric' });
 export const formatMonth = (month: string) => formatMonthName(`${month}-01`);
+
+const shortDay = format({ month: 'short', day: 'numeric' });
+const shortDayYear = format({ month: 'short', day: 'numeric', year: 'numeric' });
+export const monthNames = Array.from({ length: 12 }, (_, index) => {
+  const day = `2026-${String(index + 1).padStart(2, '0')}-01`;
+  return { short: format({ month: 'short' })(day), full: format({ month: 'long' })(day) };
+});
+
+export type DayRange = { start: string; end: string };
+
+export function clampDay(day: string, min?: string, max?: string) {
+  if (min && day < min) return min;
+  return max && day > max ? max : day;
+}
+
+export function orderRange(first: string, second: string): DayRange {
+  return first <= second ? { start: first, end: second } : { start: second, end: first };
+}
+
+export function formatRange({ start, end }: DayRange) {
+  if (start === end) return shortDayYear(start);
+  if (start.slice(0, 4) !== end.slice(0, 4)) return `${shortDayYear(start)} – ${shortDayYear(end)}`;
+  if (monthOf(start) !== monthOf(end)) return `${shortDay(start)} – ${shortDayYear(end)}`;
+  return `${shortDay(start)} – ${Number(end.slice(8))}, ${end.slice(0, 4)}`;
+}
+
+export function rangePresets(today: string, min?: string, max?: string) {
+  const first = `${monthOf(today)}-01`;
+  return [
+    { label: 'Last 7 days', start: addDays(today, -6), end: today },
+    { label: 'Last 30 days', start: addDays(today, -29), end: today },
+    { label: 'This month', start: first, end: addDays(addMonths(first, 1), -1) },
+  ].map(({ label, start, end }) => ({
+    label,
+    range: { start: clampDay(start, min, max), end: clampDay(end, min, max) },
+  }));
+}
+
+export function bandEdges(day: string, range: DayRange | null) {
+  if (!range || range.start === range.end || day < range.start || day > range.end) return null;
+  const from =
+    day === range.start ? 'middle' : weekday(day) === 0 || day.endsWith('-01') ? 'round' : 'flat';
+  const lastOfMonth = monthOf(addDays(day, 1)) !== monthOf(day);
+  const to = day === range.end ? 'middle' : weekday(day) === 6 || lastOfMonth ? 'round' : 'flat';
+  return { from, to };
+}
 
 export function timesOfDay(step: number) {
   return Array.from({ length: Math.ceil(1440 / step) }, (_, index) => {

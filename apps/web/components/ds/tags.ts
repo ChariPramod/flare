@@ -25,3 +25,15 @@ export function addTags(tags: string[], added: string[], max = Infinity) {
   }
   return { tags: next, rest };
 }
+
+export function fitCount(widths: number[], room: number, gap: number, more: number) {
+  let used = 0;
+  let fits = 0;
+  for (const [index, width] of widths.entries()) {
+    used += width + (index ? gap : 0);
+    const last = index === widths.length - 1;
+    if (used + (last ? 0 : gap + more) <= room) fits = index + 1;
+    if (used > room) break;
+  }
+  return fits;
+}

@@ -32,12 +32,29 @@
 .root[data-state='over'] .actions {
   visibility: hidden;
 }
-.root[data-state='rejected'] {
+.root:is(
+  [data-state='rejected'],
+  [data-state='failed'],
+  [data-state='uploading'],
+  [data-state='done']
+) {
   border-style: solid;
 }
-.root[data-state='rejected'] .icon {
+.root:is([data-state='rejected'], [data-state='failed']) .icon {
   background: var(--color-red-soft);
   box-shadow: none;
+}
+.root[data-state='over'] .icon {
+  background: none;
+  box-shadow: none;
+}
+.root[data-state='uploading'] {
+  cursor: default;
+}
+.root[data-state='done'] .icon {
+  background: var(--color-sage-soft);
+  box-shadow: none;
+  color: var(--color-sage-ink);
 }
 .root[data-state='over'] > * {
   pointer-events: none;
@@ -45,16 +62,19 @@
 .root[data-state='chosen'] {
   border-style: solid;
 }
-.root[data-state='rejected'],
+.root:is([data-state='rejected'], [data-state='failed']),
 .root[data-invalid] {
   border-color: var(--color-red);
 }
 .root[data-disabled] {
-  opacity: 0.4;
+  border-color: var(--color-line);
   cursor: not-allowed;
 }
-.root[data-disabled] button {
-  opacity: 1;
+.root[data-disabled] .first {
+  color: var(--color-muted);
+}
+.root[data-disabled] .icon {
+  color: var(--color-faint);
 }
 .icon {
   display: grid;
@@ -97,14 +117,20 @@
   visibility: hidden;
 }
 .size {
-  font-family: var(--font-mono), monospace;
   font-variant-numeric: tabular-nums;
 }
-.root[data-state='rejected'] :is(.icon, .first) {
+.root:is([data-state='rejected'], [data-state='failed']) .icon {
   color: var(--color-red-ink);
 }
 .actions {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--spacing-1);
+  width: 100%;
+  max-width: 260px;
+  min-height: 32px;
+}
+.actions > button[hidden] {
+  display: none;
 }

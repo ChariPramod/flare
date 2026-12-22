@@ -1,0 +1,111 @@
+.box.box {
+  gap: var(--spacing-1);
+}
+.clock.clock {
+  margin-inline-start: calc(var(--spacing-1) - var(--pad));
+  color: var(--color-muted);
+}
+.parts {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.parts .part.part {
+  width: calc(2ch + 6px);
+  min-width: 0;
+  height: 22px;
+  min-height: 0;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  caret-color: transparent;
+  font: inherit;
+  letter-spacing: 0;
+  line-height: 22px;
+  text-align: center;
+  opacity: 1;
+  cursor: text;
+  transition: none;
+}
+.parts .part::placeholder {
+  color: var(--color-muted);
+}
+.parts .part::selection {
+  background: transparent;
+  color: inherit;
+}
+.parts .part.part:focus {
+  background: var(--color-inverse);
+  color: var(--color-on-inverse);
+}
+.parts .part:focus::placeholder {
+  color: var(--color-on-inverse);
+}
+.parts .half.half {
+  margin-inline-start: var(--spacing-1);
+  cursor: pointer;
+  user-select: none;
+}
+.half[data-empty]:not(:focus) {
+  color: var(--color-muted);
+}
+.half[aria-disabled] {
+  cursor: not-allowed;
+}
+.colon {
+  color: var(--color-muted);
+}
+.box:not([data-pointer]):has(.part:focus-visible) {
+  box-shadow: var(--shadow-focus);
+  transition: none;
+}
+.box[data-invalid]:not([data-pointer]):has(.part:focus-visible) {
+  box-shadow:
+    inset 0 0 0 1px var(--color-red),
+    var(--shadow-focus);
+}
+.box[data-pointer]:has(.part:focus) {
+  --edge: var(--color-ink);
+  --halo: color-mix(in srgb, var(--color-ink) 12%, transparent);
+}
+.box[data-invalid][data-pointer]:has(.part:focus) {
+  --edge: var(--color-red);
+  --halo: color-mix(in srgb, var(--color-red) 20%, transparent);
+}
+.content.content {
+  display: flex;
+  flex-direction: column;
+  width: max(var(--radix-popover-trigger-width), 132px);
+  padding: 0;
+  overflow: hidden;
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 232px;
+  outline: 0;
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.list:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+@media (max-width: 900px), (pointer: coarse) {
+  .parts {
+    font-size: var(--text-touch-field);
+  }
+  .parts .part.part {
+    height: 36px;
+    min-width: 32px;
+    line-height: 36px;
+  }
+}

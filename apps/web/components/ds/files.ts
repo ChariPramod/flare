@@ -18,3 +18,10 @@ export function fileProblem(
   }
   return null;
 }
+
+export function formatSent(sent: number, total: number) {
+  const whole = formatBytes(total);
+  const part = formatBytes(sent);
+  const [size, unit] = part.split(' ');
+  return whole.endsWith(` ${unit}`) ? `${size} of ${whole}` : `${part} of ${whole}`;
+}

@@ -54,3 +54,12 @@ export function stepOption(
   if (key === 'ArrowDown') return open.find((index) => index > from) ?? open[0]!;
   return open.findLast((index) => index < from) ?? open.at(-1)!;
 }
+
+export function toggleValue(values: string[], value: string) {
+  return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+}
+
+export function chooseAll(values: string[], options: Option[]) {
+  const added = options.filter(({ value, disabled }) => !disabled && !values.includes(value));
+  return [...values, ...added.map(({ value }) => value)];
+}

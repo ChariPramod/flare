@@ -9,20 +9,120 @@
   color: var(--color-muted);
   cursor: pointer;
 }
+.anchor > [data-disabled] .chevron {
+  color: var(--color-faint);
+}
+.clear {
+  display: inline-flex;
+  flex: none;
+  margin-inline-end: calc(var(--spacing-1) - var(--pad));
+}
 .content.content {
-  display: block;
+  display: flex;
+  flex-direction: column;
   width: var(--radix-popover-trigger-width);
   min-width: 0;
   padding: 0;
   overflow: hidden;
 }
+.listbox {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
 .list {
-  max-height: min(296px, var(--radix-popover-content-available-height, 296px));
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 296px;
   padding: var(--spacing-1);
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding: var(--spacing-1);
   scrollbar-width: thin;
+}
+.actions {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  padding: var(--spacing-1);
+  border-bottom: 1px solid var(--color-line);
+}
+.action.action {
+  min-height: 28px;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.option[aria-selected='true'] {
+  font-weight: var(--font-weight-medium);
+}
+.mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--color-well);
+  box-shadow:
+    inset 0 0 0 1px var(--color-line-strong),
+    var(--shadow-well);
+  color: var(--color-on-primary);
+}
+.mark > svg {
+  opacity: 0;
+  stroke-width: 2.4;
+}
+.mark[data-checked] {
+  background: var(--color-primary);
+  box-shadow: none;
+}
+.mark[data-checked] > svg {
+  opacity: 1;
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-3) var(--spacing-2) 10px;
+  overflow-wrap: anywhere;
+}
+.emptyTitle {
+  font-weight: var(--font-weight-medium);
+}
+.emptyHelp {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.chosen {
+  composes: line from './tag-input.module.css';
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+  gap: var(--spacing-1);
+}
+.anchor .chosen ~ input {
+  flex: 0 0 40px;
+}
+.anchor > [data-searching] .chosen ~ input {
+  flex-basis: 50%;
+}
+.anchor > span:has(> .chosen:first-child [role='list']) {
+  padding-inline-start: var(--spacing-1-5);
+}
+.tags {
+  display: flex;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+.count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .quiet.quiet {
   color: var(--color-muted);
@@ -39,4 +139,9 @@
 }
 .match {
   font-weight: var(--font-weight-semibold);
+}
+@media (pointer: coarse) {
+  .action.action {
+    min-height: 44px;
+  }
 }
