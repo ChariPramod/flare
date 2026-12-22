@@ -93,6 +93,7 @@ function RateTile({
   value,
   known,
   average,
+  early,
   goodWhen,
   note,
 }: {
@@ -100,6 +101,7 @@ function RateTile({
   value: number;
   known: boolean;
   average?: number;
+  early: boolean;
   goodWhen: 'up' | 'down';
   note: string;
 }) {
@@ -131,11 +133,13 @@ function RateTile({
         {known && average !== undefined ? (
           <>
             <span>Average {formatNumber(average, decimalsOf(average))}%</span>
-            <ChangeChip
-              change={oneDecimal(value) - oneDecimal(average)}
-              goodWhen={goodWhen}
-              unit=" pt"
-            />
+            {!early && (
+              <ChangeChip
+                change={oneDecimal(value) - oneDecimal(average)}
+                goodWhen={goodWhen}
+                unit=" pt"
+              />
+            )}
           </>
         ) : (
           <span>{note}</span>
@@ -171,6 +175,8 @@ function Rates({
 }) {
   const { averages, campaigns } = useAverages(campaign.id, compare);
   const rates = ratesOf(counts);
+  const early =
+    Boolean(campaign.started_at) && Date.now() - Date.parse(campaign.started_at!) < 86_400_000;
   const unsent = counts.skipped + counts.failed + counts.canceled;
   const totals = [
     ['Recipients', counts.recipients],
@@ -188,6 +194,7 @@ function Rates({
             value={rates[key]}
             known={counts[base] > 0}
             average={averages[key]}
+            early={early && (key === 'opened' || key === 'clicked')}
             goodWhen={goodWhen}
             note={`${formatNumber(counts[key])} of ${formatNumber(counts[base])} ${base}`}
           />

@@ -93,6 +93,14 @@ impl Server {
     }
 
     pub async fn run(self, stop: CancellationToken) -> Result<()> {
+        tracing::info!(
+            http = self.http_address().map(tracing::field::display),
+            submission_smtp = self.submission_address().map(tracing::field::display),
+            receiving_smtp = self.inbound_address().map(tracing::field::display),
+            api = self.api,
+            worker = self.worker,
+            "flare-server is running"
+        );
         let Self {
             app,
             api,

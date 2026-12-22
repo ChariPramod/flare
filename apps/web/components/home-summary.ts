@@ -153,6 +153,13 @@ const pages: Record<string, string> = {
   template: 'templates',
 };
 
+const names: Record<string, string> = {
+  'template.campaign_version_created': 'Campaign email saved',
+  'template.version_created': 'Template saved',
+  'contact_property.created': 'Custom field created',
+  'operator.sending_policy.updated': 'Sending approval changed',
+};
+
 function fromAudit({ id, action, resource_id, resource, created_at }: NamedAudit) {
   const kind = action.split('.')[0]!;
   const name = resource?.name ?? undefined;
@@ -161,7 +168,7 @@ function fromAudit({ id, action, resource_id, resource, created_at }: NamedAudit
     id,
     created_at,
     kind,
-    text: sentence(action),
+    text: names[action] ?? sentence(action),
     detail: name,
     href: name && pages[kind] && !unlinked ? `/${pages[kind]}/${resource_id}` : undefined,
     failed: /fail|reject|suspend/.test(action),

@@ -72,6 +72,27 @@ test('designs an email by typing, personalizes it and returns to the same design
   await expect(unsaved(page)).toHaveCount(0);
 });
 
+test('choosing another block while the link box closes keeps that block chosen', async ({
+  page,
+}) => {
+  await create(page, 'Blank');
+  await add(page, 'text');
+  await page.keyboard.type('Read the guide');
+  const footer = page.getByRole('group', { name: /^Footer block/ });
+  const company = settings(page).getByLabel('Company name', { exact: true });
+  for (const apply of [true, false]) {
+    await page.locator('[data-canvas]').getByRole('textbox', { name: 'Text', exact: true }).click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.getByRole('button', { name: 'Link', exact: true }).click();
+    await page.getByLabel('Link address', { exact: true }).fill('https://example.test/guide');
+    if (apply) await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    await footer.click();
+    await expect(page.getByLabel('Link address', { exact: true })).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(company).toBeVisible();
+  }
+});
+
 test('blocks can be moved, copied, deleted, dragged and restored', async ({ page }) => {
   await create(page, 'Blank');
   await add(page, 'image');
