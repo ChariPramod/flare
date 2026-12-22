@@ -1,126 +1,153 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { Mail } from 'lucide-react';
+import { useState } from 'react';
 import { api, useApi } from '../lib/api';
-import { Button, ErrorBox, Loading } from './ui';
-import styles from './public-entry.module.css';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { Checkbox } from './ds/checkbox';
+import { Skeleton, SkeletonSwap } from './ds/skeleton';
+import { EntryPage } from './public-entry';
+import entry from './public-entry.module.css';
+
+type Preferences = {
+  email: string;
+  unsubscribed: boolean;
+  topics: { id: string; name: string; description: string; enabled: boolean }[];
+};
+type Choices = { unsubscribed: boolean; topics: Record<string, boolean> };
+
+const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export function PreferencePage({ token }: { token: string }) {
-  const query = useApi<{
-      email: string;
-      unsubscribed: boolean;
-      topics: { id: string; name: string; description: string; enabled: boolean }[];
-    }>(`preferences/${encodeURIComponent(token)}`),
-    [error, setError] = useState<unknown>(),
-    [busy, setBusy] = useState(false),
-    [saved, setSaved] = useState(false),
-    [draft, setDraft] = useState<{ unsubscribed: boolean; topics: Record<string, boolean> }>();
-  useEffect(() => {
-    setDraft(undefined);
+  return <Preferences key={token} path={`preferences/${encodeURIComponent(token)}`} />;
+}
+
+function Preferences({ path }: { path: string }) {
+  const query = useApi<Preferences>(path);
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState<Choices>();
+  const { data } = query;
+  const choices =
+    draft ??
+    (data && {
+      unsubscribed: data.unsubscribed,
+      topics: Object.fromEntries(data.topics.map((topic) => [topic.id, topic.enabled])),
+    });
+  const change = (next: Choices) => {
+    setSaved(false);
+    setDraft(next);
+  };
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
     setSaved(false);
     setError(undefined);
-  }, [token]);
-  useEffect(() => {
-    if (query.data && !draft)
-      setDraft({
-        unsubscribed: query.data.unsubscribed,
-        topics: Object.fromEntries(query.data.topics.map((topic) => [topic.id, topic.enabled])),
-      });
-  }, [query.data, draft]);
+    setDraft(choices);
+    try {
+      await api(path, 'PATCH', choices);
+      setSaved(true);
+      await query.refetch();
+    } catch (problem) {
+      setError(problem);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const problem = error || (!saved && query.error);
   return (
-    <main className={styles.page}>
-      <header className={styles.header}>
-        <span className={styles.brand}>
-          Flare<span>NOTIFICATION PREFERENCES</span>
-        </span>
-        <span className={styles.eyebrow}>YOUR INBOX, YOUR CHOICE</span>
-      </header>
-      <section className={`${styles.card} ${styles.preferences}`}>
-        <p className={styles.eyebrow}>STAY IN THE LOOP</p>
-        <h1>Email preferences</h1>
-        <p className={styles.description}>Choose the updates you want to receive.</p>
-        <ErrorBox error={error || (!saved && query.error)} />
-        {query.error && !query.data && (
-          <Button type="button" onClick={() => void query.refetch()} disabled={query.isFetching}>
-            Retry preferences
-          </Button>
-        )}
-        {query.isPending || (query.data && !draft) ? (
-          <Loading />
+    <EntryPage
+      home={false}
+      size="wide"
+      icon={<Mail size={18} />}
+      title="Email preferences"
+      description={
+        data ? (
+          <>
+            Choose the updates you want at <strong>{data.email}</strong>.
+          </>
         ) : (
-          query.data &&
-          draft && (
-            <form
-              aria-busy={busy || undefined}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (busy) return;
-                setBusy(true);
-                setSaved(false);
-                setError(undefined);
-                void api(`preferences/${encodeURIComponent(token)}`, 'PATCH', draft)
-                  .then(() => {
-                    setSaved(true);
-                    return query.refetch();
-                  }, setError)
-                  .finally(() => setBusy(false));
-              }}
+          'Choose the updates you want to receive.'
+        )
+      }
+    >
+      <SkeletonSwap
+        loading={query.isPending}
+        label="Loading your preferences"
+        skeleton={
+          <div className={entry.form}>
+            <Skeleton height={44} />
+            <Skeleton height={44} />
+            <Skeleton shape="pill" height={44} />
+          </div>
+        }
+      >
+        {data && choices ? (
+          <form
+            method="post"
+            className={entry.form}
+            aria-busy={busy || undefined}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <div className={entry.choices}>
+              {data.topics.map((topic) => (
+                <Checkbox
+                  key={topic.id}
+                  name={topic.id}
+                  label={topic.name}
+                  description={topic.description || undefined}
+                  disabled={busy}
+                  checked={choices.topics[topic.id] ?? false}
+                  onCheckedChange={(checked) =>
+                    change({
+                      ...choices,
+                      topics: { ...choices.topics, [topic.id]: checked === true },
+                    })
+                  }
+                />
+              ))}
+              <Checkbox
+                name="unsubscribed"
+                label="Unsubscribe from all marketing emails"
+                description="You receive none of the topics above. Account emails, such as receipts, still arrive."
+                disabled={busy}
+                checked={choices.unsubscribed}
+                onCheckedChange={(checked) =>
+                  change({ ...choices, unsubscribed: checked === true })
+                }
+              />
+            </div>
+            {Boolean(problem) && <Banner tone="red">{words(problem)}</Banner>}
+            {saved && (
+              <Banner tone="sage">
+                Your preferences have been saved.
+                {query.error &&
+                  ' The latest view could not be refreshed; your submitted choices are retained.'}
+              </Banner>
+            )}
+            <Button type="submit" variant="primary" size="lg" className={entry.wide} loading={busy}>
+              Save preferences
+            </Button>
+          </form>
+        ) : (
+          <div className={entry.form}>
+            {Boolean(problem) && <Banner tone="red">{words(problem)}</Banner>}
+            <Button
+              variant="outline"
+              size="lg"
+              className={entry.wide}
+              loading={query.isFetching}
+              onClick={() => void query.refetch()}
             >
-              <p className={styles.recipient}>{query.data.email}</p>
-              <fieldset className="form-fields" disabled={busy}>
-                {query.data.topics.map((t) => (
-                  <label className={styles.preferenceRow} key={t.id}>
-                    <span>
-                      <strong>{t.name}</strong>
-                      <small>{t.description}</small>
-                    </span>
-                    <input
-                      aria-label={t.name}
-                      type="checkbox"
-                      name={t.id}
-                      checked={draft.topics[t.id] ?? false}
-                      onChange={(event) => {
-                        setSaved(false);
-                        setDraft({
-                          ...draft,
-                          topics: { ...draft.topics, [t.id]: event.target.checked },
-                        });
-                      }}
-                    />
-                  </label>
-                ))}
-                <label className={styles.preferenceRow}>
-                  <span>
-                    <strong>Unsubscribe from all marketing emails</strong>
-                    <small>
-                      You receive none of the topics above. Account emails, such as receipts, still
-                      arrive.
-                    </small>
-                  </span>
-                  <input
-                    type="checkbox"
-                    name="unsubscribed"
-                    checked={draft.unsubscribed}
-                    onChange={(event) => {
-                      setSaved(false);
-                      setDraft({ ...draft, unsubscribed: event.target.checked });
-                    }}
-                  />
-                </label>
-                <Button className={`primary ${styles.save}`} disabled={busy}>
-                  {busy ? 'Saving preferences…' : 'Save preferences'}
-                </Button>
-              </fieldset>
-              {saved && (
-                <p role="status">
-                  Your preferences have been saved.
-                  {query.error &&
-                    ' The latest view could not be refreshed; your submitted choices are retained.'}
-                </p>
-              )}
-            </form>
-          )
+              Retry preferences
+            </Button>
+          </div>
         )}
-      </section>
-      <footer className={styles.footer}>Thoughtful updates. On your terms.</footer>
-    </main>
+      </SkeletonSwap>
+    </EntryPage>
   );
 }

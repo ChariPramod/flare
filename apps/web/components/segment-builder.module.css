@@ -1,0 +1,109 @@
+.form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+.rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  align-items: flex-start;
+  min-width: 0;
+}
+.match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1-5) var(--spacing-2);
+  color: var(--color-ink);
+  font-weight: var(--font-weight-medium);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.joiner {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.chip {
+  justify-self: start;
+}
+.chip[data-missing] [data-part='value'] {
+  color: var(--color-muted);
+  font-weight: var(--font-weight-regular);
+}
+.valueForm {
+  display: flex;
+  gap: var(--spacing-2);
+}
+.list + .add {
+  margin-inline-start: 40px;
+}
+.longMenu {
+  max-height: min(320px, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: auto;
+}
+.count {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  justify-content: center;
+  min-height: 68px;
+  padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-ml);
+  background: var(--color-well);
+  box-shadow: var(--shadow-well);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.count p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  transition: opacity var(--duration-2) var(--ease-soft);
+}
+.count[data-stale] p {
+  opacity: 0.6;
+}
+.count .missing {
+  color: var(--color-red-ink);
+}
+.total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-4);
+}
+.total strong {
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-subheading);
+}
+.quiet {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}

@@ -1,9 +1,24 @@
 'use client';
-import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+
+import {
+  Ban,
+  CircleDot,
+  Copy,
+  Download,
+  Ellipsis,
+  ListMinus,
+  ListPlus,
+  Plus,
+  Send,
+  Tags,
+  Trash2,
+  Upload,
+  UserRound,
+} from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Download, Plus, Upload } from 'lucide-react';
 import { ApiError, api, date, useApi } from '../lib/api';
+import type { ContactSummary } from '../lib/campaign-home';
 import {
   blockedText,
   contactName,
@@ -13,18 +28,97 @@ import {
   statusLabels,
   type ContactFilters,
   type ContactRow,
+  type ContactStatus,
 } from '../lib/contacts';
-import type { ContactSummary } from '../lib/campaign-home';
+import {
+  AudienceHeader,
+  day,
+  messageOf,
+  people,
+  RetryBanner,
+  useAudienceReload,
+  useOpen,
+} from './audience-parts';
+import { AddContact } from './contact-add';
 import { ContactImport, type ContactList } from './contact-import';
-import { Badge, Button, ConfirmButton, DataTable, ErrorBox, Field, Modal } from './ui';
-import campaignStyles from './campaign-import.module.css';
+import { ContactsAside } from './contacts-aside';
 import styles from './contacts.module.css';
+import { showCustomValue, type CustomFieldRow } from './custom-fields';
+import { Avatar } from './ds/avatar';
+import { StatusPill } from './ds/badge';
+import { Banner } from './ds/banner';
+import { BulkAction } from './ds/bulk-bar';
+import { Button, IconButton } from './ds/button';
+import {
+  DataTable,
+  RowActions,
+  TableTitle,
+  type TableColumn,
+  type TableDensity,
+  type TableSelection,
+} from './ds/data-table';
+import { ConfirmDialog } from './ds/dialog';
+import { EmptyPicture } from './ds/empty-picture';
+import { EmptyState } from './ds/empty-state';
+import { Filters, type Filter, type FilterField } from './ds/filters';
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
+  MenuSub,
+  MenuSubContent,
+  MenuSubTrigger,
+  MenuTrigger,
+} from './ds/menu';
+import { PageColumns } from './ds/page-layout';
+import { Pagination } from './ds/pagination';
+import { Segment, Segmented } from './ds/segmented';
+import { Skeleton } from './ds/skeleton';
+import { StatusDot, type DotTone } from './ds/status-dot';
+import { noSelection } from './ds/table-logic';
+import { TableSearch, TableToolbar, ViewMenu } from './ds/table-toolbar';
+import { toast } from './ds/toast';
+import { SegmentBuilder } from './segment-builder';
 
 const pageSize = 25;
-const statusTone = { subscribed: 'active', unsubscribed: 'inactive', blocked: 'failed' };
+const shownSegments = 4;
+const everyone = 'everyone';
+export const statusTones: Record<ContactStatus, DotTone> = {
+  subscribed: 'sage',
+  unsubscribed: 'faint',
+  blocked: 'red',
+};
+
+const pillTones = { subscribed: 'sage', unsubscribed: 'neutral', blocked: 'red' } as const;
+
 export function ContactBadge({ contact }: { contact: ContactRow }) {
   const status = contactStatus(contact);
-  return <Badge tone={statusTone[status]}>{statusLabels[status]}</Badge>;
+  return <StatusPill tone={pillTones[status]}>{statusLabels[status]}</StatusPill>;
+}
+
+function StatusCell({ contact }: { contact: ContactRow }) {
+  const status = contactStatus(contact);
+  const detail =
+    status === 'blocked'
+      ? blockedText(contact.blocked_reason!)
+      : status === 'unsubscribed' && contact.unsubscribed_at
+        ? `since ${day(contact.unsubscribed_at)}`
+        : '';
+  return (
+    <span className={styles.status} title={status === 'blocked' ? detail : undefined}>
+      <span className={styles.statusName}>
+        <StatusDot tone={statusTones[status]} />
+        {statusLabels[status]}
+      </span>
+      {detail && (
+        <span className={styles.statusDetail} data-words={status === 'blocked' || undefined}>
+          {detail}
+        </span>
+      )}
+    </span>
+  );
 }
 
 async function downloadContacts(query: string) {
@@ -41,21 +135,198 @@ async function downloadContacts(query: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function SegmentPill({ id, name }: { id: string; name: string }) {
+  const { data } = useApi<{ total: number }>(`contacts?limit=1&page=1&segment_id=${id}`);
+  return (
+    <Segment value={id} count={data?.total} className={styles.pill}>
+      {name}
+    </Segment>
+  );
+}
+
+function SegmentRow({
+  total,
+  segments,
+  chosen,
+  writable,
+  onChoose,
+  onCreate,
+}: {
+  total?: number;
+  segments: { id: string; name: string }[];
+  chosen: string;
+  writable: boolean;
+  onChoose: (id: string) => void;
+  onCreate: () => void;
+}) {
+  const first = segments.slice(0, shownSegments);
+  const extra = segments.find(({ id }) => id === chosen && !first.some((item) => item.id === id));
+  const pills = extra ? [...first, extra] : first;
+  const hidden = segments.filter(({ id }) => !pills.some((item) => item.id === id));
+  return (
+    <div className={styles.segments}>
+      {pills.length > 0 && (
+        <div className={styles.pills}>
+          <Segmented
+            label="Segments"
+            value={chosen || everyone}
+            onValueChange={(id) => onChoose(id === everyone ? '' : id)}
+            className={styles.track}
+          >
+            <Segment value={everyone} count={total} className={styles.pill}>
+              Everyone
+            </Segment>
+            {pills.map((segment) => (
+              <SegmentPill key={segment.id} {...segment} />
+            ))}
+          </Segmented>
+        </div>
+      )}
+      {hidden.length > 0 && (
+        <Menu>
+          <MenuTrigger asChild>
+            <Button variant="ghost" size="sm">
+              {hidden.length} more
+            </Button>
+          </MenuTrigger>
+          <MenuContent className={styles.longMenu}>
+            {hidden.map(({ id, name }) => (
+              <MenuItem key={id} onSelect={() => onChoose(id)}>
+                {name}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      )}
+      {writable && (
+        <Button variant="ghost" size="sm" leading={<Plus aria-hidden="true" />} onClick={onCreate}>
+          New segment
+        </Button>
+      )}
+    </div>
+  );
+}
+
+type Chosen = { status: string; list_id: string };
+const chipOf = (field: string, value: string): Filter => ({
+  id: `${field}-1`,
+  field,
+  operator: 'is',
+  values: value ? [value] : [],
+});
+const chipsFrom = ({ status, list_id }: Chosen) => [
+  ...(status ? [chipOf('status', status)] : []),
+  ...(list_id ? [chipOf('list', list_id)] : []),
+];
+const chosenFrom = (chips: Filter[]): Chosen => ({
+  status: chips.find(({ field }) => field === 'status')?.values[0] ?? '',
+  list_id: chips.find(({ field }) => field === 'list')?.values[0] ?? '',
+});
+
+function ContactFilterChips({
+  status,
+  list_id,
+  lists,
+  onChange,
+}: Chosen & { lists: ContactList[]; onChange: (next: Chosen) => void }) {
+  const [chips, setChips] = useState(() => chipsFrom({ status, list_id }));
+  const [turn, setTurn] = useState(0);
+  const current = useRef(chips);
+  useEffect(() => {
+    const mine = chosenFrom(current.current);
+    if (mine.status === status && mine.list_id === list_id) return;
+    current.current = chipsFrom({ status, list_id });
+    setChips(current.current);
+    setTurn((now) => now + 1);
+  }, [status, list_id]);
+  const only = [{ value: 'is', label: 'is' }];
+  const fields: FilterField[] = [
+    {
+      id: 'status',
+      label: 'Status',
+      icon: <CircleDot size={14} aria-hidden="true" />,
+      operators: only,
+      options: Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
+    },
+    {
+      id: 'list',
+      label: 'List',
+      icon: <Tags size={14} aria-hidden="true" />,
+      operators: only,
+      options: lists.map(({ id, name }) => ({ value: id, label: name })),
+    },
+  ];
+  return (
+    <Filters
+      key={turn}
+      fields={fields}
+      value={chips}
+      onValueChange={(next) => {
+        const kept = next
+          .filter((chip, index) => !next.slice(index + 1).some(({ field }) => field === chip.field))
+          .map((chip) => ({ ...chip, values: chip.values.slice(-1) }));
+        current.current = kept;
+        setChips(kept);
+        onChange(chosenFrom(kept));
+      }}
+    />
+  );
+}
+
+type BulkKind = 'unsubscribe' | 'delete' | 'remove_from_list';
+type Ask = { kind: BulkKind; ids: string[]; who: string; list?: ContactList };
+const asks: Record<
+  BulkKind,
+  {
+    title: (ask: Ask) => string;
+    description: (ask: Ask) => string;
+    confirm: string;
+    done: (count: number, ask: Ask) => string;
+  }
+> = {
+  unsubscribe: {
+    title: ({ who }) => `Unsubscribe ${who}?`,
+    description: ({ ids }) =>
+      ids.length === 1
+        ? 'Campaigns will skip this person from now on.'
+        : 'Campaigns will skip them from now on. You can only subscribe people again one at a time.',
+    confirm: 'Unsubscribe',
+    done: (count) => `${people(count)} unsubscribed`,
+  },
+  delete: {
+    title: ({ who }) => `Delete ${who}?`,
+    description: () =>
+      'They leave your contacts and all lists, and imports skip them from now on. Results of past campaigns stay.',
+    confirm: 'Delete',
+    done: (count) => `${people(count)} deleted`,
+  },
+  remove_from_list: {
+    title: ({ who, list }) => `Remove ${who} from “${list?.name}”?`,
+    description: () => 'They stay in your contacts and in their other lists.',
+    confirm: 'Remove from list',
+    done: (count, { list }) => `${people(count)} removed from ${list?.name}`,
+  },
+};
+
 export function Contacts({ writable }: { writable: boolean }) {
   const params = useSearchParams();
+  const router = useRouter();
   const filters = readFilters(params.toString());
   const filtered = filterQuery(filters);
+  const page = Math.max(1, Math.trunc(Number(params.get('page'))) || 1);
   const [search, setSearch] = useState(filters.q);
   const searched = useRef(filters.q);
-  const [position, setPosition] = useState({ filtered, page: 1 });
-  const page = position.filtered === filtered ? position.page : 1;
-  const setPage = (next: number) => setPosition({ filtered, page: next });
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selection, setSelection] = useState<TableSelection>(noSelection);
+  const [density, setDensity] = useState<TableDensity>('comfortable');
+  const [columns, setColumns] = useState<Record<string, boolean>>({});
+  const [exporting, setExporting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState<unknown>();
+  const [segmenting, setSegmenting] = useState(false);
   const [notice, setNotice] = useState('');
+  const ask = useOpen<Ask>({ kind: 'delete', ids: [], who: '' });
+  const reload = useAudienceReload();
+
   const query = useApi<{ data: ContactRow[]; total: number }>(
     `contacts?limit=${pageSize}&page=${page}${filtered ? `&${filtered}` : ''}`,
     undefined,
@@ -64,29 +335,37 @@ export function Contacts({ writable }: { writable: boolean }) {
   const summary = useApi<ContactSummary>('contacts/summary');
   const segments = useApi<{ id: string; name: string }[]>('audience-segments');
   const lists = useApi<ContactList[]>('contact-lists');
+  const custom = useApi<CustomFieldRow[]>('contact-properties');
   const rows = query.data?.data ?? [];
   const total = query.data?.total ?? 0;
   const list = lists.data?.find((item) => item.id === filters.list_id);
-  const change = (next: Partial<ContactFilters>) => {
-    const query = filterQuery({ ...readFilters(location.search), ...next });
-    history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}`);
+  const nobody = !filtered && query.isSuccess && !query.isPlaceholderData && total === 0;
+
+  const write = (next: ContactFilters, nextPage = 1) => {
+    const address = new URLSearchParams(filterQuery(next));
+    if (nextPage > 1) address.set('page', String(nextPage));
+    const text = address.toString();
+    history.replaceState(null, '', `${location.pathname}${text ? `?${text}` : ''}`);
   };
-  const reload = () => {
-    setSelected([]);
-    void query.refetch();
-    void summary.refetch();
-    void lists.refetch();
+  const change = (next: Partial<ContactFilters>) =>
+    write({ ...readFilters(location.search), ...next });
+  const goTo = (next: number) => {
+    setSelection(noSelection);
+    write(readFilters(location.search), next);
   };
+  const showEveryone = () => {
+    setSearch('');
+    change({ q: '', status: '', list_id: '', segment_id: '' });
+    document.querySelector<HTMLElement>('[data-slot="table-search"] input')?.focus();
+  };
+
   const wantsImport = params.get('import') === '1';
   useEffect(() => {
     if (!wantsImport) return;
     change({});
     if (writable) setImporting(true);
   }, [wantsImport, writable]);
-  useEffect(() => {
-    setPosition({ filtered, page: 1 });
-    setSelected([]);
-  }, [filtered]);
+  useEffect(() => setSelection(noSelection), [filtered]);
   useEffect(() => {
     if (searched.current === filters.q) return;
     searched.current = filters.q;
@@ -100,407 +379,483 @@ export function Contacts({ writable }: { writable: boolean }) {
     }, 250);
     return () => clearTimeout(timer);
   }, [search]);
-  const allSelected = rows.length > 0 && rows.every((row) => selected.includes(row.id));
+  const lastPage = Math.max(1, Math.ceil(total / pageSize));
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData && page > lastPage) goTo(lastPage);
+  }, [query.data, query.isPlaceholderData, page, lastPage]);
+
+  const bulk = (action: string, ids: string[], listId?: string) =>
+    api<{ changed: number }>('contacts/bulk', 'POST', {
+      action,
+      ids,
+      ...(listId ? { list_id: listId } : {}),
+    });
+  const addToList = async (ids: string[], target: ContactList) => {
+    try {
+      const { changed } = await bulk('add_to_list', ids, target.id);
+      toast.success(
+        changed
+          ? `${people(changed)} added to ${target.name}`
+          : `Already in ${target.name}. Nothing changed.`,
+      );
+      setSelection(noSelection);
+      await reload();
+    } catch (error) {
+      toast.error('The list did not change', { description: messageOf(error) });
+    }
+  };
+  const confirmAsk = async () => {
+    const { kind, ids, list: from } = ask.item;
+    const { changed } = await bulk(kind, ids, from?.id);
+    toast.success(asks[kind].done(changed, ask.item));
+    setSelection(noSelection);
+    await reload();
+  };
+  const exportRows = async () => {
+    setExporting(true);
+    try {
+      await downloadContacts(filtered);
+    } catch (error) {
+      toast.error('The export did not work', { description: messageOf(error) });
+    } finally {
+      setExporting(false);
+    }
+  };
+  const listItems = (ids: string[]) =>
+    lists.data?.length ? (
+      lists.data.map((item) => (
+        <MenuItem
+          key={item.id}
+          disabled={item.id === filters.list_id}
+          onSelect={() => void addToList(ids, item)}
+        >
+          {item.name}
+        </MenuItem>
+      ))
+    ) : (
+      <MenuItem disabled>No lists yet</MenuItem>
+    );
+
+  const isShown = (id: string, usual: boolean) => columns[id] ?? usual;
+  const fields = custom.data ?? [];
+  const optional: (TableColumn<ContactRow> & { usual: boolean })[] = [
+    {
+      id: 'status',
+      header: 'Status',
+      width: 136,
+      usual: true,
+      cell: (contact) => <StatusCell contact={contact} />,
+    },
+    ...fields.map(({ name, type }, index) => ({
+      id: `properties.${name}`,
+      header: name.charAt(0).toUpperCase() + name.slice(1),
+      width: 96,
+      usual: index === 0,
+      kind: type === 'number' ? ('number' as const) : ('text' as const),
+      cell: (contact: ContactRow) => showCustomValue(contact.properties[name]),
+    })),
+    {
+      id: 'added',
+      header: 'Added',
+      width: 80,
+      usual: true,
+      cell: ({ created_at }) => (
+        <time dateTime={created_at} title={date(created_at)} className={styles.day}>
+          {day(created_at)}
+        </time>
+      ),
+    },
+  ];
+  const tableColumns: TableColumn<ContactRow>[] = [
+    {
+      id: 'contact',
+      header: 'Contact',
+      cell: (contact) => {
+        const name = contactName(contact);
+        return (
+          <TableTitle
+            leading={<Avatar name={name || contact.email} decorative />}
+            title={name || contact.email}
+            detail={name ? contact.email : 'No name'}
+          />
+        );
+      },
+    },
+    ...optional.filter(({ id, usual }) => isShown(id, usual)),
+    {
+      id: 'actions',
+      header: 'Actions',
+      kind: 'actions',
+      width: 48,
+      cell: (contact) => {
+        const one = { ids: [contact.id], who: contactName(contact) || contact.email };
+        return (
+          <RowActions>
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton label={`Actions for ${contact.email}`} size="sm">
+                  <Ellipsis aria-hidden="true" />
+                </IconButton>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem
+                  icon={<UserRound size={16} />}
+                  onSelect={() => router.push(`/audience/contacts/${contact.id}`)}
+                >
+                  Open
+                </MenuItem>
+                <MenuItem
+                  icon={<Copy size={16} />}
+                  onSelect={() =>
+                    void navigator.clipboard.writeText(contact.email).then(
+                      () => toast.success('Email address copied'),
+                      () => toast.error('Your browser did not allow the copy'),
+                    )
+                  }
+                >
+                  Copy email address
+                </MenuItem>
+                {writable && (
+                  <>
+                    <MenuSub>
+                      <MenuSubTrigger icon={<ListPlus size={16} />}>Add to list</MenuSubTrigger>
+                      <MenuSubContent className={styles.longMenu}>
+                        {listItems(one.ids)}
+                      </MenuSubContent>
+                    </MenuSub>
+                    {list && (
+                      <MenuItem
+                        icon={<ListMinus size={16} />}
+                        onSelect={() => ask.show({ ...one, kind: 'remove_from_list', list })}
+                      >
+                        Remove from this list
+                      </MenuItem>
+                    )}
+                    <MenuSeparator />
+                    {!contact.unsubscribed && (
+                      <MenuItem
+                        icon={<Ban size={16} />}
+                        onSelect={() => ask.show({ ...one, kind: 'unsubscribe' })}
+                      >
+                        Unsubscribe
+                      </MenuItem>
+                    )}
+                    <MenuItem
+                      tone="danger"
+                      icon={<Trash2 size={16} />}
+                      onSelect={() => ask.show({ ...one, kind: 'delete' })}
+                    >
+                      Delete
+                    </MenuItem>
+                  </>
+                )}
+              </MenuContent>
+            </Menu>
+          </RowActions>
+        );
+      },
+    },
+  ];
+  const ids = [...selection.ids];
+  const chosen = { ids, who: people(ids.length) };
+  const importAction = {
+    label: 'Import contacts',
+    icon: <Upload size={16} />,
+    onSelect: () => setImporting(true),
+  };
+
+  const table = (
+    <DataTable
+      label="Contacts"
+      columns={tableColumns}
+      rows={rows}
+      rowId={({ id }) => id}
+      rowName={({ email }) => email}
+      rowHref={({ id }) => `/audience/contacts/${id}`}
+      noun="contacts"
+      lines={2}
+      density={density}
+      loading={query.isPending}
+      refreshing={query.isFetching && !query.isPending}
+      selection={writable ? selection : undefined}
+      onSelectionChange={setSelection}
+      bulkActions={
+        <>
+          <Menu>
+            <MenuTrigger asChild>
+              <BulkAction icon={<ListPlus aria-hidden="true" />}>Add to list</BulkAction>
+            </MenuTrigger>
+            <MenuContent side="top" className={styles.longMenu}>
+              <MenuLabel>Add {people(ids.length)} to</MenuLabel>
+              {listItems(ids)}
+            </MenuContent>
+          </Menu>
+          {list && (
+            <BulkAction
+              icon={<ListMinus aria-hidden="true" />}
+              onClick={() => ask.show({ ...chosen, kind: 'remove_from_list', list })}
+            >
+              Remove from list
+            </BulkAction>
+          )}
+          <BulkAction
+            icon={<Ban aria-hidden="true" />}
+            onClick={() => ask.show({ ...chosen, kind: 'unsubscribe' })}
+          >
+            Unsubscribe
+          </BulkAction>
+          <BulkAction
+            icon={<Trash2 aria-hidden="true" />}
+            onClick={() => ask.show({ ...chosen, kind: 'delete' })}
+          >
+            Delete
+          </BulkAction>
+        </>
+      }
+      empty={
+        query.isError ? (
+          <EmptyState
+            kind="failure"
+            title="Your contacts did not load"
+            action={
+              <Button variant="outline" onClick={() => void query.refetch()}>
+                Try again
+              </Button>
+            }
+            secondary={
+              filtered ? (
+                <Button variant="ghost" onClick={showEveryone}>
+                  Show everyone
+                </Button>
+              ) : undefined
+            }
+          >
+            {messageOf(query.error)}
+          </EmptyState>
+        ) : (
+          <EmptyState
+            kind="no-results"
+            title="Nobody matches"
+            action={
+              <Button variant="outline" onClick={showEveryone}>
+                Clear search and show all
+              </Button>
+            }
+          >
+            Try another word, or remove a filter.
+          </EmptyState>
+        )
+      }
+      toolbar={
+        <TableToolbar
+          className={styles.toolbar}
+          search={
+            <TableSearch
+              label="Search contacts"
+              value={search}
+              onValueChange={setSearch}
+              loading={search !== filters.q || (query.isPlaceholderData && query.isFetching)}
+            />
+          }
+          view={
+            <ViewMenu
+              columns={optional.map(({ id, header, usual }) => ({
+                id,
+                label: header,
+                shown: isShown(id, usual),
+              }))}
+              onColumnChange={(id, shown) => setColumns({ ...columns, [id]: shown })}
+              density={density}
+              onDensityChange={setDensity}
+            />
+          }
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              leading={<Download aria-hidden="true" />}
+              loading={exporting}
+              disabled={!total}
+              onClick={() => void exportRows()}
+            >
+              Export CSV
+            </Button>
+          }
+        >
+          <ContactFilterChips
+            status={filters.status}
+            list_id={filters.list_id}
+            lists={lists.data ?? []}
+            onChange={change}
+          />
+        </TableToolbar>
+      }
+      footer={
+        total > 0 && (
+          <Pagination
+            page={page}
+            total={total}
+            pageSize={pageSize}
+            selected={ids.length}
+            onPageChange={goTo}
+          />
+        )
+      }
+    />
+  );
+
   return (
     <>
-      <div className={`panel-heading ${campaignStyles.contactToolbar}`}>
-        <div className="actions">
-          <select
-            aria-label="Subscription"
-            value={filters.status}
-            onChange={(event) => change({ status: event.target.value })}
-          >
-            <option value="">Everyone{summary.data ? ` · ${summary.data.total}` : ''}</option>
-            {Object.entries(statusLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-                {summary.data ? ` · ${summary.data[value as keyof typeof statusLabels]}` : ''}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Contact list filter"
-            value={filters.list_id}
-            onChange={(event) => change({ list_id: event.target.value })}
-          >
-            <option value="">All lists</option>
-            {lists.data?.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} · {item.contact_count}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Contact segment"
-            value={filters.segment_id}
-            onChange={(event) => change({ segment_id: event.target.value })}
-          >
-            <option value="">All segments</option>
-            {segments.data?.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          {list && writable && (
-            <Link
-              className="button"
-              href={`/broadcasts?create=1&list_id=${encodeURIComponent(list.id)}`}
-            >
-              Create campaign for list
-            </Link>
-          )}
-        </div>
-        <div className="actions">
-          <Button
-            disabled={exporting || !total}
-            onClick={() => {
-              setExporting(true);
-              setError(undefined);
-              void downloadContacts(filtered)
-                .catch(setError)
-                .finally(() => setExporting(false));
-            }}
-          >
-            <Download size={15} aria-hidden="true" />
-            {exporting ? 'Exporting…' : 'Export CSV'}
-          </Button>
-          <Button disabled={!writable} onClick={() => setImporting(true)}>
-            <Upload size={15} aria-hidden="true" />
-            Import contacts
-          </Button>
-          <Button className="primary" disabled={!writable} onClick={() => setAdding(true)}>
-            <Plus size={15} aria-hidden="true" />
-            Add contact
-          </Button>
-        </div>
-      </div>
-      <ErrorBox error={error} />
+      <AudienceHeader
+        section="contacts"
+        description={
+          summary.data && lists.data ? (
+            summary.data.total ? (
+              <Reach summary={summary.data} lists={lists.data.length} />
+            ) : (
+              'The people you write to, and how you group them for campaigns.'
+            )
+          ) : summary.isPending || lists.isPending ? (
+            <span className={styles.summary}>
+              <Skeleton shape="text" width={320} />
+            </span>
+          ) : (
+            'The people you write to, and how you group them for campaigns.'
+          )
+        }
+        actions={
+          writable
+            ? [
+                ...(list
+                  ? [
+                      {
+                        label: 'Create campaign for list',
+                        icon: <Send size={16} />,
+                        href: `/broadcasts?create=1&list_id=${encodeURIComponent(list.id)}`,
+                      },
+                    ]
+                  : []),
+                {
+                  label: 'Add contact',
+                  icon: <Plus size={16} />,
+                  onSelect: () => setAdding(true),
+                },
+              ]
+            : []
+        }
+        primary={writable ? importAction : undefined}
+      />
       {notice && (
-        <p className={styles.notice} role="status">
+        <Banner tone="amber" onDismiss={() => setNotice('')}>
           {notice}
-        </p>
+        </Banner>
       )}
-      {selected.length > 0 && (
-        <BulkBar
-          ids={selected}
-          lists={lists.data ?? []}
-          list={list}
-          clear={() => setSelected([])}
-          done={(message) => {
-            setNotice(message);
-            reload();
-          }}
-        />
+      {query.isError && rows.length > 0 && (
+        <RetryBanner error={query.error} retry={() => void query.refetch()}>
+          These contacts may be out of date
+        </RetryBanner>
       )}
-      <div className={writable ? styles.selectable : undefined}>
-        <DataTable
-          label="Contacts"
-          searchMode="external"
-          searchPlaceholder="Search contacts"
-          searchValue={search}
-          onSearchChange={setSearch}
-          loading={query.isPending}
-          refreshing={query.isFetching && !query.isPending}
-          error={query.error}
-          onRetry={() => void query.refetch()}
-          onRefresh={reload}
-          paginate={false}
-          data={rows}
-          columns={[
-            ...(writable
-              ? [
-                  {
-                    id: 'select',
-                    header: () => (
-                      <input
-                        type="checkbox"
-                        aria-label="Select every contact on this page"
-                        checked={allSelected}
-                        onChange={() => setSelected(allSelected ? [] : rows.map((row) => row.id))}
-                      />
-                    ),
-                    cell: ({ row }: { row: { original: ContactRow } }) => (
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${row.original.email}`}
-                        checked={selected.includes(row.original.id)}
-                        onChange={(event) =>
-                          setSelected(
-                            event.target.checked
-                              ? [...selected, row.original.id]
-                              : selected.filter((id) => id !== row.original.id),
-                          )
-                        }
-                      />
-                    ),
-                  },
-                ]
-              : []),
-            {
-              id: 'email',
-              header: 'Email',
-              cell: ({ row }) => (
-                <Link className="strong" href={`/audience/contacts/${row.original.id}`}>
-                  {row.original.email}
-                </Link>
-              ),
-            },
-            { id: 'name', header: 'Name', cell: ({ row }) => contactName(row.original) || '—' },
-            {
-              id: 'status',
-              header: 'Subscription',
-              cell: ({ row }) => (
-                <>
-                  <ContactBadge contact={row.original} />
-                  {contactStatus(row.original) === 'blocked' && (
-                    <small className={styles.reason}>
-                      {blockedText(row.original.blocked_reason!)}
-                    </small>
-                  )}
-                  {row.original.unsubscribed && row.original.unsubscribed_at && (
-                    <small className={styles.reason}>{date(row.original.unsubscribed_at)}</small>
-                  )}
-                </>
-              ),
-            },
-            { id: 'added', header: 'Added', cell: ({ row }) => date(row.original.created_at) },
-          ]}
-        />
-      </div>
-      <div className="server-pages">
-        <span>
-          {total
-            ? `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + rows.length} of ${total.toLocaleString()} ${total === 1 ? 'contact' : 'contacts'}`
-            : 'No contacts to show'}
-        </span>
-        <Button
-          disabled={page === 1 || query.isFetching}
-          onClick={() => {
-            setSelected([]);
-            setPage(page - 1);
-          }}
+      {nobody ? (
+        <EmptyState
+          picture={<EmptyPicture name="contacts" />}
+          title={writable ? 'Add the people you write to' : 'No contacts yet'}
+          headingLevel={2}
+          action={
+            writable && (
+              <Button
+                variant="primary"
+                leading={<Upload aria-hidden="true" />}
+                onClick={() => setImporting(true)}
+              >
+                Import a file
+              </Button>
+            )
+          }
+          secondary={
+            writable && (
+              <Button variant="outline" onClick={() => setAdding(true)}>
+                Add one person
+              </Button>
+            )
+          }
         >
-          Previous
-        </Button>
-        <Button
-          disabled={query.isFetching || page * pageSize >= total}
-          onClick={() => {
-            setSelected([]);
-            setPage(page + 1);
-          }}
-        >
-          Next
-        </Button>
-      </div>
-      {adding && (
-        <AddContact
-          lists={lists.data ?? []}
-          listId={filters.list_id}
-          close={() => setAdding(false)}
-          done={(contact) => {
-            setAdding(false);
-            setNotice(
-              contact.unsubscribed
-                ? `${contact.email} was already in your contacts and has unsubscribed, so campaigns skip this person.`
-                : '',
-            );
-            reload();
-          }}
-        />
+          {writable
+            ? 'Bring in a CSV or Excel file, or add people one at a time. Only add people who agreed to hear from you.'
+            : 'Someone who can edit this workspace has to add people first.'}
+        </EmptyState>
+      ) : (
+        <div className={styles.body}>
+          <SegmentRow
+            total={summary.data?.total}
+            segments={segments.data ?? []}
+            chosen={filters.segment_id}
+            writable={writable}
+            onChoose={(id) => change({ segment_id: id })}
+            onCreate={() => setSegmenting(true)}
+          />
+          <PageColumns
+            asideLabel="Your audience"
+            aside={<ContactsAside summary={summary} lists={lists} />}
+          >
+            {table}
+          </PageColumns>
+        </div>
       )}
+      <AddContact
+        open={adding}
+        close={() => setAdding(false)}
+        lists={lists.data ?? []}
+        listId={filters.list_id}
+        done={(contact) => {
+          setNotice(
+            contact.unsubscribed
+              ? `${contact.email} was already in your contacts and has unsubscribed, so campaigns skip this person.`
+              : '',
+          );
+          if (!contact.unsubscribed) toast.success(`${contact.email} saved`);
+          void reload();
+        }}
+      />
       {importing && (
         <ContactImport
           close={() => setImporting(false)}
           complete={(listId) => {
             setSearch('');
             change({ q: '', status: '', segment_id: '', list_id: listId ?? '' });
-            reload();
+            void reload();
           }}
         />
       )}
+      {segmenting && (
+        <SegmentBuilder
+          segment={null}
+          close={() => setSegmenting(false)}
+          saved={() => {
+            setSegmenting(false);
+            void reload();
+          }}
+        />
+      )}
+      <ConfirmDialog
+        open={ask.open}
+        onOpenChange={(open) => !open && ask.hide()}
+        onConfirm={confirmAsk}
+        title={asks[ask.item.kind].title(ask.item)}
+        description={asks[ask.item.kind].description(ask.item)}
+        confirmLabel={asks[ask.item.kind].confirm}
+        icon={
+          ask.item.kind === 'delete' ? undefined : ask.item.kind === 'unsubscribe' ? (
+            <Ban size={18} aria-hidden="true" />
+          ) : (
+            <ListMinus size={18} aria-hidden="true" />
+          )
+        }
+      />
     </>
   );
 }
 
-function BulkBar({
-  ids,
-  lists,
-  list,
-  clear,
-  done,
-}: {
-  ids: string[];
-  lists: ContactList[];
-  list?: ContactList;
-  clear: () => void;
-  done: (message: string) => void;
-}) {
-  const [target, setTarget] = useState('');
-  const [error, setError] = useState<unknown>();
-  const [busy, setBusy] = useState(false);
-  const people = (count: number) => `${count} ${count === 1 ? 'contact' : 'contacts'}`;
-  const run = async (action: string, message: (changed: number) => string, listId?: string) => {
-    const { changed } = await api<{ changed: number }>('contacts/bulk', 'POST', {
-      action,
-      ids,
-      ...(listId ? { list_id: listId } : {}),
-    });
-    done(message(changed));
-  };
-  const targetName = lists.find((item) => item.id === target)?.name;
-  return (
-    <section className={styles.bulk} aria-label="Selected contacts">
-      <strong role="status">{people(ids.length)} selected</strong>
-      <div className="actions">
-        <select
-          aria-label="List to add to"
-          value={target}
-          disabled={!lists.length || busy}
-          onChange={(event) => setTarget(event.target.value)}
-        >
-          <option value="">{lists.length ? 'Choose a list' : 'No lists yet'}</option>
-          {lists.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <Button
-          className="compact"
-          disabled={!target || busy}
-          onClick={() => {
-            setBusy(true);
-            setError(undefined);
-            void run(
-              'add_to_list',
-              (changed) =>
-                changed
-                  ? `${people(changed)} added to ${targetName}.`
-                  : `Already in ${targetName}. Nothing changed.`,
-              target,
-            )
-              .catch(setError)
-              .finally(() => setBusy(false));
-          }}
-        >
-          Add to list
-        </Button>
-        {list && (
-          <ConfirmButton
-            className="compact"
-            title={`Remove ${people(ids.length)} from “${list.name}”?`}
-            description="They stay in your contacts and in their other lists."
-            onConfirm={() =>
-              run(
-                'remove_from_list',
-                (changed) => `${people(changed)} removed from ${list.name}.`,
-                list.id,
-              )
-            }
-          >
-            Remove from list
-          </ConfirmButton>
-        )}
-        <ConfirmButton
-          className="compact"
-          title={`Unsubscribe ${people(ids.length)}?`}
-          description="Campaigns will skip them from now on. You can only subscribe people again one at a time."
-          onConfirm={() => run('unsubscribe', (changed) => `${people(changed)} unsubscribed.`)}
-        >
-          Unsubscribe
-        </ConfirmButton>
-        <ConfirmButton
-          className="compact danger"
-          title={`Delete ${people(ids.length)}?`}
-          description="They leave your contacts and all lists, and imports skip them from now on. Results of past campaigns stay."
-          onConfirm={() => run('delete', (changed) => `${people(changed)} deleted.`)}
-        >
-          Delete
-        </ConfirmButton>
-        <Button className="compact" onClick={clear}>
-          Clear selection
-        </Button>
-      </div>
-      <ErrorBox error={error} />
-    </section>
-  );
-}
-
-function AddContact({
-  lists,
-  listId,
-  close,
-  done,
-}: {
-  lists: ContactList[];
-  listId: string;
-  close: () => void;
-  done: (contact: ContactRow) => void;
-}) {
-  const [error, setError] = useState<unknown>();
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal
-      open
-      onOpenChange={(open) => !open && close()}
-      pending={busy}
-      title="Add contact"
-      description="Only add people who agreed to hear from you. An address you already have is updated, and an earlier opt-out stays."
-    >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const target = String(form.get('list') ?? '');
-          setBusy(true);
-          setError(undefined);
-          void api<ContactRow>('contacts', 'POST', {
-            email: form.get('email'),
-            first_name: form.get('first_name'),
-            last_name: form.get('last_name'),
-          })
-            .then(async (contact) => {
-              if (target)
-                await api('contacts/bulk', 'POST', {
-                  action: 'add_to_list',
-                  ids: [contact.id],
-                  list_id: target,
-                });
-              done(contact);
-            })
-            .catch(setError)
-            .finally(() => setBusy(false));
-        }}
-      >
-        <Field label="Email address">
-          <input name="email" required type="email" />
-        </Field>
-        <Field label="First name">
-          <input name="first_name" maxLength={120} />
-        </Field>
-        <Field label="Last name">
-          <input name="last_name" maxLength={120} />
-        </Field>
-        {lists.length > 0 && (
-          <Field label="Add to a list">
-            <select name="list" defaultValue={listId}>
-              <option value="">No list</option>
-              {lists.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        <ErrorBox error={error} />
-        <div className="dialog-actions">
-          <Button disabled={busy} className="primary">
-            Save contact
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  );
+function Reach({ summary, lists }: { summary: ContactSummary; lists: number }) {
+  const on = lists ? ` on ${lists} ${lists === 1 ? 'list' : 'lists'}` : '';
+  return `${people(summary.total)}${on}. ${summary.subscribed.toLocaleString('en')} of them can get your email.`;
 }
