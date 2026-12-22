@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  renderText,
-  templateSchema,
-  validateTemplate,
-} from '../../../../packages/shared/src/audience';
-import {
   afterBlock,
   allBlocks,
   createBlock,
@@ -170,6 +165,8 @@ describe('rendered HTML', () => {
 });
 
 describe('template variables', () => {
+  const accepted =
+    /^(\{\{\{FLARE_UNSUBSCRIBE_URL\}\}\}|\{\{(?!constructor\}|prototype\})[a-zA-Z]\w*(\.[a-zA-Z]\w*)*\}\})$/;
   const typed =
     'a {{ {{ first_name }} }} {% if %} {# x #} {{{ raw }}} {{bad name}} {{constructor}} }}{';
   it.each([
@@ -178,9 +175,12 @@ describe('template variables', () => {
     ...starters.map((starter) => [starter.name, starter.create()] as [string, Design]),
   ])('pass the server checks for %s', (_name, value) => {
     const rendered = renderDesign(value, 'Hi {{first_name}}');
-    const content = templateSchema.parse({ subject: 'x', ...rendered });
-    expect(() => validateTemplate(content)).not.toThrow();
+    for (const name of Object.keys(rendered.variables)) expect(name).toMatch(/^[a-zA-Z]\w{0,63}$/);
     for (const source of [rendered.html, rendered.text]) {
+      expect(source.length).toBeGreaterThan(0);
+      expect(source.length).toBeLessThanOrEqual(500000);
+      for (const [token] of source.matchAll(/\{{2,3}[^{}]*\}{2,3}/g))
+        expect(token).toMatch(accepted);
       expect(source).not.toMatch(/\{%|\{#/);
       expect(source.replace(/\{\{\{?[A-Za-z_.]+\}?\}\}/g, '')).not.toMatch(/[{}]{2}/);
     }
@@ -189,8 +189,8 @@ describe('template variables', () => {
     const value = design(heading('h', '{{{first_name}}}'), footer);
     const { html, text } = renderDesign(value);
     const values = { first_name: 'Ada', FLARE_UNSUBSCRIBE_URL: 'https://x.example/u' };
-    expect(renderText(html, values, true)).toContain('&#123;Ada&#125;');
-    expect(renderText(text, values)).toContain('{ Ada }');
+    expect(fillFields(html, values, true)).toContain('&#123;Ada&#125;');
+    expect(fillFields(text, values, false)).toContain('{ Ada }');
   });
   it('sends only the fallbacks in use, including the ones in the subject', () => {
     const value = {
@@ -210,7 +210,12 @@ describe('template variables', () => {
       company: 'Pareto',
       FLARE_UNSUBSCRIBE_URL: 'https://x.example/u',
     };
-    expect(fillFields(html, values, true)).toBe(renderText(html, values, true));
+    const filled = fillFields(html, values, true);
+    expect(filled).toContain('>Hello &lt;Ada&gt;</h1>');
+    expect(filled).toContain('href="https://pareto.ci/news?for=a@x.example&amp;x=1"');
+    expect(filled).toContain('>Open Pareto</a>');
+    expect(filled).toContain('<a href="https://x.example/u"');
+    expect(filled).not.toMatch(/[{}]{2}/);
   });
 });
 
@@ -413,8 +418,7 @@ it('reads a contact detail in an address whatever its spacing', () => {
       full: false,
     }),
   );
-  expect(renderText(html, { email: 'a@x.example' }, true)).toContain(
-    'href="https://pareto.ci/?e=a@x.example"',
-  );
-  expect(renderText(text, { email: 'a@x.example' })).toBe('Open: https://pareto.ci/?e=a@x.example');
+  const values = { email: 'a@x.example' };
+  expect(fillFields(html, values, true)).toContain('href="https://pareto.ci/?e=a@x.example"');
+  expect(fillFields(text, values, false)).toBe('Open: https://pareto.ci/?e=a@x.example');
 });

@@ -9,7 +9,7 @@ The sidebar has a switch between **Campaigns** and **Developer**. Everyone start
 | View      | Menu                                                                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Campaigns | Home, Campaigns, Contacts, Templates, Automations, Results; then Domains, Sent emails, Suppressions and Test inbox; then Team and Settings |
-| Developer | Every page: workflows, subscribers, the email pages, monitoring, alerts, webhooks, logs, API keys, environments, bridge, team and settings |
+| Developer | Every page: workflows, subscribers, the email pages, monitoring, alerts, webhooks, logs, API keys, environments, team and settings         |
 
 The view is not a permission. No address changed, old links open in either view, and page search (`Ctrl K` or `⌘K`) finds every page from both. Roles decide what a person may change: a viewer can read everything and change nothing. The role stored as `developer` is shown as "Editor".
 

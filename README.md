@@ -59,7 +59,7 @@ pnpm docs:check
 | ------------- | ------------------------------------------------------------------------------- |
 | `crates/`     | The server, the `flare` command line tool with its MCP server, and the Rust SDK |
 | `apps/web`    | The dashboard                                                                   |
-| `packages/`   | The TypeScript SDK and code shared with the dashboard                           |
+| `packages/`   | The TypeScript SDK                                                              |
 | `migrations/` | The database schema, one SQL file for each change                               |
 | `ops/`        | Settings for staging, Postal, alerts and Grafana                                |
 | `scripts/`    | Checks, the acceptance run, staging checks and the backup tool                  |

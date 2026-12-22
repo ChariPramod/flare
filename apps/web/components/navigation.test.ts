@@ -17,12 +17,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('keeps the campaign menu short and every page searchable once in both views', () => {
   expect(ids(menuGroups('campaigns'))).toHaveLength(12);
-  expect(ids(menuGroups('developer'))).toHaveLength(30);
+  expect(ids(menuGroups('developer'))).toHaveLength(29);
   const campaigns = ids(searchGroups('campaigns')),
     developer = ids(searchGroups('developer'));
   expect(new Set(campaigns).size).toBe(campaigns.length);
   expect([...campaigns].sort()).toEqual([...developer].sort());
-  expect(campaigns).toHaveLength(31);
+  expect(campaigns).toHaveLength(30);
   expect(searchGroups('campaigns').find((group) => group.name === 'ACCOUNT')?.items).toHaveLength(
     2,
   );

@@ -1,5 +1,4 @@
 import { expect, it } from 'vitest';
-import { segmentSchema } from '../../../packages/shared/src/audience.js';
 import {
   cleanSegment,
   describeSegment,
@@ -18,21 +17,38 @@ const fields = segmentFields([
   { name: 'renews', type: 'date' },
 ]);
 
-it('produces definitions the engine accepts for every field and operator', () => {
-  const values = {
-    string: 'pro',
-    number: '3',
-    boolean: true,
-    date: '2026-01-02',
-    subscription: false,
-  };
-  for (const field of fields)
-    for (const { id } of operatorsOf(field)) {
-      const rule = { ...withOperator(newRule(field), id, field) };
-      if (id !== 'exists') rule.value = values[field.kind];
-      const segment = cleanSegment({ mode: 'all', rules: [rule] }, fields);
-      expect(segmentSchema.safeParse(segment).success, `${field.id} ${id}`).toBe(true);
-    }
+it.each([
+  ['email', ['eq', 'neq', 'contains'], 'ada@acme.com', 'ada@acme.com'],
+  ['first_name', ['eq', 'neq', 'contains'], 'Ada', 'Ada'],
+  ['last_name', ['eq', 'neq', 'contains'], 'Obi', 'Obi'],
+  ['unsubscribed', ['eq'], false, false],
+  ['properties.plan', ['eq', 'neq', 'contains', 'exists'], 'pro', 'pro'],
+  ['properties.seats', ['eq', 'neq', 'gt', 'lt', 'exists'], '3', 3],
+  ['properties.vip', ['eq', 'neq', 'exists'], true, true],
+  ['properties.renews', ['eq', 'neq', 'exists'], '2026-01-02', '2026-01-02'],
+])('produces only definitions the server accepts for %s', (id, operators, typed, stored) => {
+  const field = fieldOf(fields, id);
+  expect(operatorsOf(field).map((operator) => operator.id)).toEqual(operators);
+  for (const { id: op } of operatorsOf(field)) {
+    const rule = { ...withOperator(newRule(field), op, field) };
+    if (op !== 'exists') rule.value = typed;
+    expect(cleanSegment({ mode: 'all', rules: [rule] }, fields)).toEqual({
+      mode: 'all',
+      rules: [op === 'exists' ? { field: id, op } : { field: id, op, value: stored }],
+    });
+  }
+});
+it('covers every field of the segment builder', () => {
+  expect(fields.map(({ id }) => id)).toEqual([
+    'email',
+    'first_name',
+    'last_name',
+    'unsubscribed',
+    'properties.plan',
+    'properties.seats',
+    'properties.vip',
+    'properties.renews',
+  ]);
 });
 it('waits for complete rules and stores typed, normalized values', () => {
   const seats = { field: 'properties.seats', op: 'gt' as const, value: '' };

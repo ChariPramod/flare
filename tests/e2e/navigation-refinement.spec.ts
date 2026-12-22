@@ -24,7 +24,7 @@ test('page search includes all modules, announces selection and navigates using 
   const dialog = page.getByRole('dialog', { name: 'Search workspace', exact: true });
   const search = dialog.getByRole('combobox', { name: 'Search pages', exact: true });
   await expect(search).toBeFocused();
-  await expect(dialog.getByRole('option')).toHaveCount(31);
+  await expect(dialog.getByRole('option')).toHaveCount(30);
   await expect(dialog.getByRole('group', { name: 'NOTIFICATIONS', exact: true })).toBeVisible();
   await expect(dialog.getByRole('group', { name: 'EMAIL', exact: true })).toBeAttached();
   await expect(dialog.getByRole('group', { name: 'CONFIGURATION', exact: true })).toBeAttached();
@@ -79,7 +79,7 @@ test('page search handles no matches, resets on reopen and returns keyboard focu
   await expect(dialog).toBeVisible();
   await search.fill('');
   await expect(search).toBeFocused();
-  await expect(dialog.getByRole('option')).toHaveCount(31);
+  await expect(dialog.getByRole('option')).toHaveCount(30);
   await search.fill('preferences');
   await expect(dialog.getByRole('option', { name: 'Subscribers', exact: true })).toBeVisible();
   await search.press('Escape');
@@ -87,7 +87,7 @@ test('page search handles no matches, resets on reopen and returns keyboard focu
   await expect(trigger).toBeFocused();
   await trigger.click();
   await expect(search).toHaveValue('');
-  await expect(dialog.getByRole('option')).toHaveCount(31);
+  await expect(dialog.getByRole('option')).toHaveCount(30);
   await page.keyboard.press('ControlOrMeta+k');
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();

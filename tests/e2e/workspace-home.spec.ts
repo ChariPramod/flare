@@ -32,13 +32,13 @@ test('everyone starts in Campaigns, and the chosen view survives a reload', asyn
   await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Search pages', exact: true }).click();
   const search = page.getByRole('dialog', { name: 'Search workspace', exact: true });
-  await expect(search.getByRole('option')).toHaveCount(31);
+  await expect(search.getByRole('option')).toHaveCount(30);
   await search.getByRole('combobox').fill('webhooks');
   await search.getByRole('option', { name: 'Webhooks', exact: true }).click();
   await expect(page).toHaveURL(/\/webhooks$/);
   await views.getByRole('button', { name: 'Developer' }).click();
   await expect(page).toHaveURL(/\/webhooks$/);
-  await expect(menu.getByRole('link')).toHaveCount(6);
+  await expect(menu.getByRole('link')).toHaveCount(5);
   await openPageGroup(page, 'Notifications');
   await expect(menu.getByRole('link')).toHaveCount(8);
   await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toBeVisible();
@@ -48,6 +48,17 @@ test('everyone starts in Campaigns, and the chosen view survives a reload', asyn
   await expect(
     page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ }),
   ).toBeVisible();
+});
+
+test('the address of the old bridge page opens Environments', async ({ page }) => {
+  await login(page);
+  await page.goto('/bridge');
+  await expect(page).toHaveURL(/\/environments$/);
+  await expect(page.getByRole('heading', { name: 'Environments', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Development', exact: true })).toContainText(
+    'Environment ID',
+  );
+  await expect(page.getByRole('button', { name: /^Configure/ })).toHaveCount(0);
 });
 
 test('the setup strip says what is done, what is next, and leaves when all is done', async ({

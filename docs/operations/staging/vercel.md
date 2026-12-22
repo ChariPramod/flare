@@ -6,14 +6,14 @@ The dashboard can run on Vercel while `flare-server`, PostgreSQL and the object 
 
 Import the repository as one Next.js project:
 
-| Setting                                         | Value                                                              |
-| ----------------------------------------------- | ------------------------------------------------------------------ |
-| Root directory                                  | `apps/web`                                                         |
-| Include source files outside the root directory | On, because the dashboard uses `packages/shared` and the lock file |
-| Node.js                                         | 22.x                                                               |
-| Install command                                 | `pnpm install --frozen-lockfile`                                   |
-| Build command                                   | `cd ../.. && pnpm exec turbo run build --filter=@flare/web...`     |
-| Output directory                                | The default of Next.js                                             |
+| Setting                                         | Value                                                             |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| Root directory                                  | `apps/web`                                                        |
+| Include source files outside the root directory | On, because the build needs the workspace files and the lock file |
+| Node.js                                         | 22.x                                                              |
+| Install command                                 | `pnpm install --frozen-lockfile`                                  |
+| Build command                                   | `cd ../.. && pnpm exec turbo run build --filter=@flare/web...`    |
+| Output directory                                | The default of Next.js                                            |
 
 ## Settings of the dashboard
 

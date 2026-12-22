@@ -136,7 +136,7 @@ test('folds what was said before and marks the conversation as read', async ({ p
   await start(page);
   await page.goto(`/inboxes/${support}`);
   await row(page, order).click();
-  const conversation = page.getByRole('region', { name: 'Conversation' });
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(conversation.getByText('The two blue ones.')).toBeVisible();
   await expect(conversation.getByText('On Monday Acme wrote:')).toBeHidden();
   await button(page, 'Show quoted text').click();

@@ -110,7 +110,6 @@ export function WorkspacePage({ section, id }: { section: string; id?: string })
       return <AlertsPage writable={writable} />;
     case 'api-keys':
     case 'environments':
-    case 'bridge':
     case 'team':
     case 'settings':
       return <SettingsPages section={section} session={session} />;

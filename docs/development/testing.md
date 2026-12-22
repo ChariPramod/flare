@@ -2,17 +2,17 @@
 
 Use the smallest suite that can show the behavior.
 
-| What you want to check                                | Where                                            | Command                                      |
-| ----------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
-| A rule or a calculation in the backend                | Next to the code, in `crates/*/src`              | `cargo test -p flare-mail --lib`             |
-| Routes, the database, jobs, SMTP                      | `crates/*/tests`                                 | `cargo test -p flare-delivery --test engine` |
-| The whole server in one process                       | `crates/flare-server/tests/server`               | `cargo test -p flare-server --test server`   |
-| Logic of the dashboard or the TypeScript SDK          | `apps/web/**/*.test.ts`, `packages/**/*.test.ts` | `pnpm test`                                  |
-| Compose files, staging checks, backup tool, documents | `tests/unit`                                     | `pnpm exec vitest run tests/unit`            |
-| Pages of the dashboard with a made-up API             | `tests/e2e`                                      | `pnpm test:e2e`                              |
-| Pages of the dashboard with a real server             | `tests/live`                                     | [The acceptance run](acceptance.md)          |
-| The built images together: upgrade, crash, backup     | `scripts/acceptance`                             | `bash scripts/acceptance.sh`                 |
-| A server that is already deployed                     | `tests/python`                                   | [Python tests](testing-python.md)            |
+| What you want to check                                                    | Where                               | Command                                      |
+| ------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------- |
+| A rule or a calculation in the backend                                    | Next to the code, in `crates/*/src` | `cargo test -p flare-mail --lib`             |
+| Routes, the database, jobs, SMTP                                          | `crates/*/tests`                    | `cargo test -p flare-delivery --test engine` |
+| The whole server in one process                                           | `crates/flare-server/tests/server`  | `cargo test -p flare-server --test server`   |
+| Logic of the dashboard                                                    | `apps/web/**/*.test.ts`             | `pnpm test`                                  |
+| The TypeScript SDK, Compose files, staging checks, backup tool, documents | `tests/unit`                        | `pnpm exec vitest run tests/unit`            |
+| Pages of the dashboard with a made-up API                                 | `tests/e2e`                         | `pnpm test:e2e`                              |
+| Pages of the dashboard with a real server                                 | `tests/live`                        | [The acceptance run](acceptance.md)          |
+| The built images together: upgrade, crash, backup                         | `scripts/acceptance`                | `bash scripts/acceptance.sh`                 |
+| A server that is already deployed                                         | `tests/python`                      | [Python tests](testing-python.md)            |
 
 ## Backend
 

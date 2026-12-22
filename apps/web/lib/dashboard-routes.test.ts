@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { verifyDashboardForwarding } from '@flare/shared/dashboard-forwarding';
+import { verifyDashboardForwarding } from './forwarded-client.verify';
 
 const { jar, values } = vi.hoisted(() => {
   const values = new Map<string, string>();

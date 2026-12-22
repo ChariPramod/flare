@@ -4,7 +4,7 @@ import { isIP } from 'node:net';
 export type ForwardedRequest = {
   method: string;
   target: string;
-  body?: string;
+  body?: string | Uint8Array;
   headers: Readonly<Record<string, string | undefined>>;
 };
 
@@ -55,7 +55,7 @@ function boundValues(headers: ForwardedRequest['headers']) {
 
 function checkRequest({ method, target, body }: ForwardedRequest) {
   if (!/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(method)) throw invalid();
-  if (body && /^(GET|HEAD|OPTIONS)$/.test(method)) throw invalid();
+  if (body?.length && /^(GET|HEAD|OPTIONS)$/.test(method)) throw invalid();
   if (
     !/^\/(?!\/)[^#\\]*$/.test(target) ||
     /%(?![0-9a-f]{2})/i.test(target) ||

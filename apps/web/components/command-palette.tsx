@@ -110,12 +110,8 @@ const details: Record<string, { description: string; keywords: string }> = {
     keywords: 'tokens access authentication scope',
   },
   environments: {
-    description: 'Configure Development and Production',
-    keywords: 'application id settings',
-  },
-  bridge: {
-    description: 'Configure the workflow engine connection',
-    keywords: 'endpoint url workflow code',
+    description: 'See the IDs of Development and Production',
+    keywords: 'application id',
   },
   team: {
     description: 'Invite teammates and manage their roles',

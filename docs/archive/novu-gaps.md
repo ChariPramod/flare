@@ -16,7 +16,7 @@ Topics and subscription conditions are stored and expanded in Flare before trigg
 
 ## Inbox React lifecycle patch
 
-The lockfile applies [a pinned patch to `@novu/react@3.19.0`](../../patches/@novu__react@3.19.0.patch). Its upstream provider constructs the SDK during render, which immediately starts a native session request. An abandoned concurrent render reproduced two initial session requests from one access-token read, despite only one committed socket. Explicit reconnect added exactly one request; the extra request came from initial rendering.
+The lockfile applies a pinned patch to `@novu/react@3.19.0`. Its upstream provider constructs the SDK during render, which immediately starts a native session request. An abandoned concurrent render reproduced two initial session requests from one access-token read, despite only one committed socket. Explicit reconnect added exactly one request; the extra request came from initial rendering.
 
 The patch creates the SDK only after a committed effect and a guarded microtask. A discarded render or immediate StrictMode effect replay starts no abandoned session. Children remain hidden while a new configuration is pending, constructor errors return through React's error boundary, and cleanup retains bounded guards for late session/socket completion. Flare's own session, tenant, subscriber and retired-client checks remain in place. Both ESM and CommonJS entrypoints are patched; pinned native Novu server image versions and public SDK props remain unchanged.
 

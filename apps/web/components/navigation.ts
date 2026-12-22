@@ -2,7 +2,6 @@ import {
   Activity,
   Bell,
   Boxes,
-  Cable,
   ChartColumn,
   Gauge,
   Globe,
@@ -68,7 +67,6 @@ const pages = {
   webhooks: ['Webhooks', Webhook],
   'api-keys': ['API keys', KeyRound],
   environments: ['Environments', Boxes],
-  bridge: ['Bridge', Cable],
   team: ['Team', UsersRound],
   settings: ['Settings', Settings],
 } satisfies Record<string, [string, LucideIcon]>;
@@ -104,7 +102,7 @@ const views: Record<WorkspaceView, { name: string; items: PageId[] }[]> = {
     { name: 'MONITORING', items: ['monitoring', 'metrics', 'alerts', 'logs', 'dead-letters'] },
     {
       name: 'CONFIGURATION',
-      items: ['api-keys', 'webhooks', 'environments', 'bridge', 'team', 'settings'],
+      items: ['api-keys', 'webhooks', 'environments', 'team', 'settings'],
     },
   ],
 };

@@ -32,7 +32,7 @@ test('navigation breakpoints and mobile policy status remain usable', async ({ p
           .getByRole('link')
           .count();
       }
-      expect(links).toBe(30);
+      expect(links).toBe(29);
       await page.keyboard.press('Escape');
       await expect(drawer).toBeHidden();
     }

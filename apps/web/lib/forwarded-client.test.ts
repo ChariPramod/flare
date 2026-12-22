@@ -35,6 +35,15 @@ describe('dashboard forwarding proof', () => {
     });
   });
 
+  it('signs the exact bytes of an upload', () => {
+    const body = new TextEncoder().encode(String(request().body));
+    expect(signature({ body })).toBe(signature({}));
+    const bytes = new Uint8Array([0, 128, 255]);
+    expect(signature({ body: bytes })).not.toBe(
+      signature({ body: new TextDecoder().decode(bytes) }),
+    );
+  });
+
   it('uses a new nonce for every request', () => {
     const nonces = [1, 2].map(
       () => signDashboardForwarding(secret, request(), clientIp)['x-flare-proxy-nonce'],

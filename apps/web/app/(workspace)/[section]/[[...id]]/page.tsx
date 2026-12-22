@@ -3,7 +3,11 @@ import { notFound, redirect } from 'next/navigation';
 import { WorkspacePage } from '../../../../components/workspace-page';
 import { isPrivateDashboardPath } from '../../../../lib/private-paths';
 
-const renamed: Record<string, string> = { contacts: 'audience', campaigns: 'broadcasts' };
+const renamed: Record<string, string> = {
+  contacts: 'audience',
+  campaigns: 'broadcasts',
+  bridge: 'environments',
+};
 
 export default async function Page({
   params,

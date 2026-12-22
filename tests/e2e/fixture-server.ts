@@ -1,16 +1,16 @@
 /** Isolated browser-contract fixture. Never imported by or deployed with a Flare service. */
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { webhookSecret } from '../../packages/shared/src/webhooks.js';
-import { contactSchema, templateSchema } from '../../packages/shared/src/audience.js';
+import { recipientValues, renderContentPreview } from './campaign-preview.js';
+import { parseContactFile } from './contact-file.js';
 import {
-  campaignRecipientValues,
-  renderContentPreview,
-} from '../../packages/platform/src/campaign-content.js';
-import { parseContactFile } from '../../packages/platform/src/contact-import.js';
+  parseAutomation,
+  parseContact,
+  parseTemplate,
+  parseWorkflow,
+  type Contact,
+} from './contract.js';
 import { testerId } from './workspace-view.js';
-import { automationSchema } from '../../packages/shared/src/automations.js';
-import { workflowSchema } from '../../packages/shared/src/workflows.js';
 import { audienceFixture, notReady, resetAudienceFixture } from './audience-fixture.js';
 import {
   contentFixture,
@@ -18,7 +18,7 @@ import {
   resetContentFixture,
   setImageFailures,
 } from './content-fixture.js';
-import { operationsFixture, resetOperationsFixture } from './operations-fixture.js';
+import { operationsFixture, resetOperationsFixture, webhookSecret } from './operations-fixture.js';
 import {
   changeOperatorKey,
   operatorFixture,
@@ -1227,13 +1227,7 @@ const server = createServer(async (req, res) => {
     if (path === '/emails/receiving/rules')
       return reply({ object: 'list', has_more: false, data: [...forwardingRules.values()] });
     if (path === 'auth/logout') return reply({ success: true });
-    if (path === 'environments')
-      return reply(
-        organizations[0]!.environments.map((e) => ({
-          ...e,
-          bridge_url: null,
-        })),
-      );
+    if (path === 'environments') return reply(organizations[0]!.environments);
     const edited = editorFixture(
       method!,
       path,
@@ -1251,7 +1245,7 @@ const server = createServer(async (req, res) => {
     if (people) return reply(...people);
     if (path === 'workflows' && method === 'POST') {
       if (production) return reply({ message: 'Production is read-only' }, 403);
-      const definition = workflowSchema.parse(body),
+      const definition = parseWorkflow(body),
         row = {
           id: randomUUID(),
           identifier: definition.workflowId,
@@ -1269,7 +1263,7 @@ const server = createServer(async (req, res) => {
       if (!row) return reply({ message: 'Not found' }, 404);
       if (method === 'PUT') {
         if (production) return reply({ message: 'Production is read-only' }, 403);
-        row.definition = workflowSchema.parse(body);
+        row.definition = parseWorkflow(body);
         row.revision = Number(row.revision) + 1;
       }
       return reply(row);
@@ -1490,7 +1484,7 @@ const server = createServer(async (req, res) => {
       )
         return reply({ message: 'Map one email column and distinct contact fields' }, 422);
       const errors: { row: number; message: string }[] = [];
-      const mapped = new Map<string, ReturnType<typeof contactSchema.parse>>();
+      const mapped = new Map<string, Contact>();
       let valid = 0,
         duplicates = 0,
         optOuts = 0;
@@ -1512,21 +1506,20 @@ const server = createServer(async (req, res) => {
             };
           else value[target] = cell;
         }
-        const result = contactSchema.safeParse(value);
-        if (!result.success) {
-          errors.push({
-            row: parsed.rowNumbers[i]!,
-            message: result.error.issues.map((issue) => issue.message).join('; '),
-          });
+        let contact: Contact;
+        try {
+          contact = parseContact(value);
+        } catch (error) {
+          errors.push({ row: parsed.rowNumbers[i]!, message: (error as Error).message });
           continue;
         }
         valid++;
-        const previous = mapped.get(result.data.email);
+        const previous = mapped.get(contact.email);
         if (previous) {
           duplicates++;
-          if (previous.unsubscribed) result.data.unsubscribed = true;
+          if (previous.unsubscribed) contact.unsubscribed = true;
         }
-        mapped.set(result.data.email, result.data);
+        mapped.set(contact.email, contact);
       }
       const old = [...contacts.values()].filter((contact) => mapped.has(String(contact.email)));
       const validation = {
@@ -1692,7 +1685,7 @@ const server = createServer(async (req, res) => {
         identifier: body.identifier,
         current_version: 1,
         version: 1,
-        ...templateSchema.parse(body.content),
+        ...parseTemplate(body.content),
         text_body: body.content.text ?? null,
         design: body.design ?? null,
         versions: [{ version: 1, created_at: new Date().toISOString() }],
@@ -1702,22 +1695,12 @@ const server = createServer(async (req, res) => {
     }
     if (path === 'templates') return reply([...templates.values()]);
     if (path === 'template-preview') {
-      const content = templateSchema.parse(body.content);
+      const content = parseTemplate(body.content);
       const contact = body.contact_id ? contacts.get(body.contact_id) : undefined;
       if (body.contact_id && (!contact || contact.deleted_at))
         return reply({ message: 'Preview contact not found in this environment' }, 404);
       const values = contact
-        ? campaignRecipientValues(
-            content.variables,
-            {},
-            {
-              email: contact.email,
-              first_name: contact.first_name,
-              last_name: contact.last_name,
-              properties: (contact.properties ?? {}) as Record<string, unknown>,
-            },
-            'https://example.test/preferences/preview',
-          )
+        ? recipientValues(content.variables, contact)
         : { ...content.variables, ...(body.variables ?? {}) };
       return reply(renderContentPreview(content, values));
     }
@@ -1754,7 +1737,7 @@ const server = createServer(async (req, res) => {
           identifier: `campaign-${campaignId}`,
           current_version: 1,
           version: 1,
-          ...templateSchema.parse(body.content),
+          ...parseTemplate(body.content),
           text_body: body.content.text ?? null,
           design: body.design ?? null,
           versions: [{ version: 1, created_at: new Date().toISOString() }],
@@ -1840,7 +1823,7 @@ const server = createServer(async (req, res) => {
         if (row.status !== 'draft') return reply({ message: 'Only drafts can be edited' }, 409);
         if (body.content) {
           const template = templates.get(String(row.template_id))!;
-          Object.assign(template, templateSchema.parse(body.content), {
+          Object.assign(template, parseTemplate(body.content), {
             text_body: body.content.text ?? null,
             design: body.design ?? null,
             version: Number(template.current_version) + 1,
@@ -1863,7 +1846,7 @@ const server = createServer(async (req, res) => {
       const row = {
         id: randomUUID(),
         ...body,
-        definition: automationSchema.parse(body.definition),
+        definition: parseAutomation(body.definition),
         revision: 1,
       };
       automations.set(row.id, row);
@@ -1875,14 +1858,14 @@ const server = createServer(async (req, res) => {
       if (!row) return reply({ message: 'Not found' }, 404);
       if (method === 'PUT')
         Object.assign(row, body, {
-          definition: automationSchema.parse(body.definition),
+          definition: parseAutomation(body.definition),
           revision: Number(row.revision) + 1,
         });
       return reply(row);
     }
     if (path === 'automation-events') {
       for (const a of automations.values()) {
-        const definition = automationSchema.parse(a.definition);
+        const definition = parseAutomation(a.definition);
         if (!a.enabled || definition.trigger !== body.name) continue;
         const step = definition.steps.find((s) => s.id === definition.entry)!;
         const row = {
