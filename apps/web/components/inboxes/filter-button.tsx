@@ -96,10 +96,12 @@ export function FilterButton({
               onCheckedChange={(next) => onChange({ attachment: next === true })}
             />
           </div>
-          <TextFilter label="From" value={view.from} onValue={(from) => onChange({ from })} />
-          <TextFilter label="To" value={view.to} onValue={(to) => onChange({ to })} />
+          <div className={styles.pair}>
+            <TextFilter label="From" value={view.from} onValue={(from) => onChange({ from })} />
+            <TextFilter label="To" value={view.to} onValue={(to) => onChange({ to })} />
+          </div>
           <AssigneeFilter value={view.assignee} onValue={(assignee) => onChange({ assignee })} />
-          <div className={styles.dates}>
+          <div className={styles.pair}>
             <Field label="Received after">
               <DatePicker
                 size="sm"
