@@ -1,252 +1,169 @@
 'use client';
-import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { LayoutGrid, List, Mail, Plus } from 'lucide-react';
-import { api, useApi } from '../lib/api';
-import { shortMoment } from './campaign-model';
-import { Failure, NothingFound, useRows, Waiting } from './content-parts';
-import { Banner } from './ds/banner';
-import { Button } from './ds/button';
-import { DataTable, TableNumber, TableTitle, type TableColumn } from './ds/data-table';
-import { useDelayed } from './ds/delayed';
+import { useSearchParams } from 'next/navigation';
+import { useState } from 'react';
 import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-} from './ds/dialog';
+  ArchiveRestore,
+  Ellipsis,
+  LayoutGrid,
+  List,
+  Mail,
+  Plus,
+  Trash2,
+  Waypoints,
+} from 'lucide-react';
+import { useApi } from '../lib/api';
+import { shortMoment } from './campaign-model';
+import { authorName } from './content-author';
+import { CursorPages, Failure, NothingFound } from './content-parts';
+import { Badge, StatusPill } from './ds/badge';
+import { Button, IconButton } from './ds/button';
+import {
+  DataTable,
+  RowActions,
+  TableNumber,
+  TableTitle,
+  type TableColumn,
+  type TableSort,
+} from './ds/data-table';
+import { useDelayed } from './ds/delayed';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
+import { FilterChip, FilterChips } from './ds/filter-chip';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './ds/menu';
 import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
-import { Pagination } from './ds/pagination';
 import { Segment, Segmented } from './ds/segmented';
 import { Skeleton } from './ds/skeleton';
 import { TableSearch, TableToolbar } from './ds/table-toolbar';
-import { Field, Input } from './ds/text-field';
-import type { SavedDesign } from './email-builder/design';
 import { EmailThumb } from './email-builder/email-thumb';
 import { fillFields } from './email-builder/render';
-import { words } from './save-dock';
+import { useTyped, writeAddress, type CursorPage } from './sending-list';
+import { ProblemBanner } from './sending-parts';
+import { CreateTemplate } from './template-create';
 import styles from './template-list.module.css';
+import type { TemplateRow } from './template-model';
+import { DeleteTemplate, TemplateUsage, useBringBack } from './template-usage';
 
-const StarterPicker = dynamic(() => import('./email-builder/starter-picker'), {
-  ssr: false,
-  loading: () => (
-    <Waiting>
-      <Skeleton width="100%" height={420} />
-    </Waiting>
-  ),
-});
-
-type Row = {
-  id: string;
-  name: string;
-  identifier: string;
-  current_version: number;
-  updated_at?: string;
-  created_at?: string;
+const shows = [
+  { value: '', label: 'All' },
+  { value: 'published', label: 'Published' },
+  { value: 'draft', label: 'Drafts' },
+  { value: 'deleted', label: 'Deleted' },
+];
+const sorts: Record<string, TableSort> = {
+  name: { column: 'name', direction: 'ascending' },
+  '-name': { column: 'name', direction: 'descending' },
+  updated: { column: 'updated_at', direction: 'ascending' },
+  '-updated': { column: 'updated_at', direction: 'descending' },
 };
-type Content = { html: string; variables: Record<string, unknown> };
-
-const htmlStarter = {
-  subject: 'Hello {{first_name}}',
-  html: '<h1>Hello {{first_name}}</h1><p>Your update goes here.</p><a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Manage preferences</a>',
-};
-const identifierFrom = (name: string) =>
-  name
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^[^a-z]+|-+$/g, '')
-    .slice(0, 100);
-const fromCampaign = (row: Row) => /^campaign-[0-9a-f]{8}-[0-9a-f-]{27}$/.test(row.identifier);
-const detailOf = (row: Row) => (fromCampaign(row) ? 'Written in a campaign' : row.identifier);
+const usualSort = '-updated';
+const sortName = ({ column, direction }: TableSort) =>
+  `${direction === 'descending' ? '-' : ''}${column === 'name' ? 'name' : 'updated'}`;
 const sampleValues = { first_name: 'Alex', last_name: 'Morgan', email: 'alex@example.test' };
+const detailOf = (row: TemplateRow) => row.alias ?? row.subject ?? 'No identifier';
+const picture = (html: string) =>
+  fillFields(html.replace(/\{%[^%]*%\}/g, ''), sampleValues, true).replace(/\{\{[^}]*\}\}/g, '');
 
-function CreateTemplate({ onClose }: { onClose: () => void }) {
-  const client = useQueryClient();
-  const router = useRouter();
-  const [name, setName] = useState('');
-  const [typed, setTyped] = useState<string>();
-  const [start, setStart] = useState('announcement');
-  const [checked, setChecked] = useState(false);
-  const [error, setError] = useState<unknown>();
-  const [busy, setBusy] = useState(false);
-  const identifier = typed ?? identifierFrom(name);
-  const nameError = name.trim() ? undefined : 'Give the template a name.';
-  const identifierError = /^[a-z][a-z0-9_-]{1,99}$/.test(identifier)
-    ? undefined
-    : 'Use small letters, numbers, - and _, starting with a letter.';
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (busy) return;
-    setChecked(true);
-    if (nameError || identifierError) {
-      event.currentTarget
-        .querySelector<HTMLInputElement>(`[name="${nameError ? 'name' : 'identifier'}"]`)
-        ?.focus();
-      return;
-    }
-    setBusy(true);
-    setError(undefined);
-    try {
-      let design: SavedDesign | null = null;
-      let content: Record<string, unknown> = htmlStarter;
-      if (start !== 'html') {
-        const { startFrom } = await import('./email-builder/prepare');
-        ({ design, ...content } = startFrom(start));
-      }
-      const created = await api<{ id: string }>('templates', 'POST', {
-        name,
-        identifier,
-        content,
-        design,
-      });
-      await client.invalidateQueries({ queryKey: ['api', 'templates'] });
-      router.push(`/templates/${created.id}`);
-    } catch (problem) {
-      setError(problem);
-      setBusy(false);
-    }
-  };
+type Asked = { row: TemplateRow; what: 'usage' | 'delete' };
+
+function TemplateMenu({
+  row,
+  writable,
+  ask,
+}: {
+  row: TemplateRow;
+  writable: boolean;
+  ask: (what: Asked['what']) => void;
+}) {
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent size="wide" onInteractOutside={(event) => event.preventDefault()}>
-        <DialogHeader
-          title="Create email template"
-          description="Pick a starting point. You can change everything afterwards."
-          closeDisabled={busy}
-        />
-        <form noValidate className={styles.form} onSubmit={(event) => void submit(event)}>
-          <DialogBody>
-            <div className={styles.stack}>
-              <StarterPicker value={start} onChange={setStart} html />
-              <div className={styles.pair}>
-                <Field label="Template name" error={checked ? nameError : undefined}>
-                  <Input
-                    name="name"
-                    maxLength={120}
-                    value={name}
-                    placeholder="Monthly update"
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </Field>
-                <Field
-                  label="Template identifier"
-                  help="Filled in for you. Developers use it to find this template."
-                  error={checked && !nameError ? identifierError : undefined}
-                >
-                  <Input
-                    mono
-                    name="identifier"
-                    maxLength={100}
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    value={identifier}
-                    placeholder="monthly-update"
-                    onChange={(event) => setTyped(event.target.value)}
-                  />
-                </Field>
-              </div>
-              {Boolean(error) && <Banner tone="red">{words(error)}</Banner>}
-            </div>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline" disabled={busy}>
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button type="submit" variant="primary" loading={busy}>
-              Create template
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <Menu>
+      <MenuTrigger asChild>
+        <IconButton label={`More for ${row.name}`} size="xs">
+          <Ellipsis size={16} aria-hidden="true" />
+        </IconButton>
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuItem icon={<Waypoints />} onSelect={() => ask('usage')}>
+          Where it is used
+        </MenuItem>
+        {writable && (
+          <>
+            <MenuSeparator />
+            <MenuItem icon={<Trash2 />} tone="danger" onSelect={() => ask('delete')}>
+              Delete
+            </MenuItem>
+          </>
+        )}
+      </MenuContent>
+    </Menu>
   );
 }
 
-function Picture({ row }: { row: Row }) {
-  const query = useApi<Content>(`templates/${row.id}`);
-  const values = {
-    ...Object.fromEntries(
-      Object.entries(query.data?.variables ?? {}).map(([name, value]) => [
-        name,
-        String(value ?? ''),
-      ]),
-    ),
-    ...sampleValues,
-  };
-  if (query.data) return <EmailThumb title="" html={fillFields(query.data.html, values, true)} />;
-  return query.error ? <Mail size={24} aria-hidden="true" /> : null;
-}
-
-function TemplateCard({ row }: { row: Row }) {
-  const card = useRef<HTMLAnchorElement>(null);
-  const [near, setNear] = useState(false);
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry!.isIntersecting) return;
-        setNear(true);
-        observer.disconnect();
-      },
-      { rootMargin: '300px' },
-    );
-    observer.observe(card.current!);
-    return () => observer.disconnect();
-  }, []);
+function TemplateCard({ row }: { row: TemplateRow }) {
   return (
-    <Link ref={card} href={`/templates/${row.id}`} className={styles.card}>
-      <span className={styles.thumb}>{near && <Picture row={row} />}</span>
+    <Link href={`/templates/${row.id}`} className={styles.card}>
+      <span className={styles.thumb}>
+        {row.html ? (
+          <EmailThumb title="" html={picture(row.html)} />
+        ) : (
+          <Mail size={24} aria-hidden="true" />
+        )}
+      </span>
       <span className={styles.words}>
         <span className={styles.name} title={row.name}>
           {row.name}
         </span>
         <span className={styles.detail}>
           <span>{detailOf(row)}</span>
-          <span className={styles.version}>v{row.current_version}</span>
+          {row.status === 'draft' ? (
+            <Badge>Draft</Badge>
+          ) : (
+            <span className={styles.version}>v{row.versions}</span>
+          )}
         </span>
       </span>
     </Link>
   );
 }
 
-function Moment({ value }: { value?: string }) {
-  if (!value) return <TableNumber value={null} />;
-  return (
-    <time dateTime={value} className={styles.date}>
-      {shortMoment(value)}
-    </time>
-  );
-}
+const Moment = ({ value }: { value: string }) => (
+  <time dateTime={value} className={styles.date}>
+    {shortMoment(value)}
+  </time>
+);
 
-const columns: TableColumn<Row>[] = [
+const nameColumn: TableColumn<TemplateRow> = {
+  id: 'name',
+  header: 'Template',
+  sortable: true,
+  cell: (row) => (
+    <TableTitle title={<span title={row.name}>{row.name}</span>} detail={detailOf(row)} />
+  ),
+};
+const versionColumn: TableColumn<TemplateRow> = {
+  id: 'version',
+  header: 'Versions',
+  kind: 'number',
+  width: 104,
+  cell: (row) => <TableNumber value={row.versions} />,
+};
+const columns: TableColumn<TemplateRow>[] = [
+  nameColumn,
   {
-    id: 'name',
-    header: 'Template',
-    sortable: true,
+    id: 'status',
+    header: 'Status',
+    kind: 'pill',
+    width: 124,
     cell: (row) => (
-      <TableTitle title={<span title={row.name}>{row.name}</span>} detail={detailOf(row)} />
+      <StatusPill tone={row.status === 'draft' ? 'neutral' : 'sage'}>
+        {row.status === 'draft' ? 'Draft' : 'Published'}
+      </StatusPill>
     ),
   },
+  versionColumn,
   {
-    id: 'version',
-    header: 'Version',
-    kind: 'number',
-    width: 104,
-    sortable: true,
-    cell: (row) => <TableNumber value={row.current_version} />,
-  },
-  {
-    id: 'updated',
+    id: 'updated_at',
     header: 'Last saved',
     width: 148,
     sortable: true,
@@ -254,36 +171,49 @@ const columns: TableColumn<Row>[] = [
     cell: (row) => <Moment value={row.updated_at} />,
   },
   {
-    id: 'created',
-    header: 'Created',
-    width: 148,
-    sortable: true,
-    firstSort: 'descending',
-    cell: (row) => <Moment value={row.created_at} />,
+    id: 'author',
+    header: 'Saved by',
+    width: 160,
+    cell: (row) => authorName(row.saved_by) ?? <TableNumber value={null} />,
   },
 ];
 
-export function TemplateList({ editable }: { editable: boolean }) {
-  const query = useApi<Row[]>('templates');
+export function TemplateList({ writable, editable }: { writable: boolean; editable: boolean }) {
+  const params = useSearchParams();
+  const read = (name: string) => params.get(name) ?? '';
   const [creating, setCreating] = useState(false);
-  const view = useSearchParams().get('view') === 'list' ? 'list' : 'gallery';
+  const [asked, setAsked] = useState<Asked>();
+  const [open, setOpen] = useState(false);
+  const [returning, setReturning] = useState('');
+  const bringBack = useBringBack();
+  const show = shows.some(({ value }) => value === read('show')) ? read('show') : '';
+  const deleted = show === 'deleted';
+  const view = read('view') === 'list' ? 'list' : 'gallery';
+  const gallery = view === 'gallery' && !deleted;
+  const sortKey = read('sort') in sorts ? read('sort') : usualSort;
+  const sort = sorts[gallery ? usualSort : sortKey]!;
+  const after = read('after');
+  const search = read('q');
+  const query = useApi<CursorPage<TemplateRow>>(
+    `platform/templates?${new URLSearchParams({
+      limit: gallery ? '20' : '25',
+      sort: sort.column,
+      order: sort.direction === 'ascending' ? 'asc' : 'desc',
+      ...(gallery && { include: 'html' }),
+      ...(search && { search }),
+      ...(deleted ? { archived: 'true' } : show && { status: show }),
+      ...(after && { after }),
+    })}`,
+    undefined,
+    true,
+  );
+  const [text, type] = useTyped(search, (q) => writeAddress('', { q, after: '' }));
   const waiting = useDelayed(query.isPending);
-  const rows = useRows(query.data ?? [], {
-    text: (row) => `${row.name} ${detailOf(row)}`,
-    sorts: {
-      name: (row) => row.name,
-      version: (row) => row.current_version,
-      updated: (row) => (row.updated_at ? Date.parse(row.updated_at) : null),
-      created: (row) => (row.created_at ? Date.parse(row.created_at) : null),
-    },
-    first: { column: 'updated', direction: 'descending' },
-    pageSize: 24,
-  });
-  const show = (next: string) => {
-    const url = new URL(location.href);
-    if (next === 'list') url.searchParams.set('view', next);
-    else url.searchParams.delete('view');
-    history.replaceState(null, '', url);
+  const rows = query.data?.data ?? [];
+  const narrowed = Boolean(search || show);
+  const ask = (row: TemplateRow) => (what: Asked['what']) => {
+    setAsked({ row, what });
+    setOpen(true);
   };
   const create = {
     label: 'Create template',
@@ -293,53 +223,132 @@ export function TemplateList({ editable }: { editable: boolean }) {
   const retry = () => void query.refetch();
   const nothing = query.error ? (
     <Failure error={query.error} what="Your templates" onRetry={retry} />
+  ) : search ? (
+    <NothingFound text={search} onClear={() => writeAddress('', { q: '', after: '' })} />
   ) : (
-    <NothingFound text={rows.text} onClear={() => rows.setText('')} />
+    <EmptyState
+      kind="no-results"
+      title={
+        deleted
+          ? 'No deleted templates'
+          : show === 'draft'
+            ? 'Every template is published'
+            : 'Nothing is published yet'
+      }
+      action={
+        <Button variant="outline" onClick={() => writeAddress('', { show: '', after: '' })}>
+          Show all templates
+        </Button>
+      }
+    >
+      {deleted
+        ? 'A template you delete waits here, and you can bring it back.'
+        : show === 'draft'
+          ? 'A template stays a draft until you publish it for the first time.'
+          : 'Open a draft and publish it to use it in a campaign.'}
+    </EmptyState>
   );
-  const pages = rows.total > rows.pageSize && (
-    <Pagination
-      page={rows.page}
-      total={rows.total}
-      pageSize={rows.pageSize}
-      onPageChange={rows.setPage}
+  const pages = (
+    <CursorPages
+      noun="templates"
+      after={after}
+      last={rows.at(-1)?.id}
+      hasMore={Boolean(query.data?.has_more) && !query.isPlaceholderData}
+      onTurn={(next) => writeAddress('', { after: next }, 'push')}
     />
   );
+  const paged = Boolean(after || query.data?.has_more);
+  const tableColumns: TableColumn<TemplateRow>[] = deleted
+    ? [
+        { ...nameColumn, sortable: false },
+        versionColumn,
+        {
+          id: 'updated_at',
+          header: 'Deleted',
+          width: 148,
+          cell: (row) => <Moment value={row.updated_at} />,
+        },
+        ...(writable
+          ? [
+              {
+                id: 'back',
+                header: 'Bring back',
+                kind: 'actions' as const,
+                width: 148,
+                cell: (row: TemplateRow) => (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    leading={<ArchiveRestore size={16} aria-hidden="true" />}
+                    aria-label={`Bring back ${row.name}`}
+                    loading={returning === row.id}
+                    onClick={() => {
+                      setReturning(row.id);
+                      void bringBack(row).finally(() => setReturning(''));
+                    }}
+                  >
+                    Bring back
+                  </Button>
+                ),
+              },
+            ]
+          : []),
+      ]
+    : [
+        ...columns,
+        {
+          id: 'actions',
+          header: 'Actions',
+          kind: 'actions',
+          width: 56,
+          cell: (row) => (
+            <RowActions>
+              <TemplateMenu row={row} writable={writable} ask={ask(row)} />
+            </RowActions>
+          ),
+        },
+      ];
   return (
     <PageBody>
       <PageHeader
         title="Templates"
-        description="Reusable emails you design once and send again. Every save keeps the earlier version."
-        primary={editable ? create : undefined}
+        description="Reusable emails you design once and send again. Every version you publish is kept."
+        primary={writable ? create : undefined}
       />
-      {query.error && query.data && (
-        <Banner
-          tone="red"
-          action={
-            <Button variant="outline" size="sm" onClick={retry}>
-              Try again
-            </Button>
-          }
-        >
-          The list could not be refreshed. {query.error.message}
-        </Banner>
+      {query.error && rows.length > 0 && (
+        <ProblemBanner
+          title="The list could not be refreshed"
+          error={query.error}
+          onRetry={retry}
+        />
       )}
-      {query.data?.length === 0 ? (
+      {query.data && !query.isPlaceholderData && !rows.length && !narrowed && !after ? (
         <EmptyState
           className={styles.first}
           headingLevel={2}
           picture={<EmptyPicture name="campaigns" />}
           title="Design your first template"
           action={
-            editable && (
+            writable && (
               <Button variant="primary" leading={create.icon} onClick={create.onSelect}>
-                Design a template
+                {editable ? 'Design a template' : 'Create a template'}
               </Button>
             )
+          }
+          secondary={
+            <Button
+              variant="ghost"
+              onClick={() => writeAddress('', { show: 'deleted', after: '' }, 'push')}
+            >
+              See deleted templates
+            </Button>
           }
         >
           {editable
             ? 'Start from a ready design, make it yours, then use it in every campaign.'
-            : 'Templates show up here as soon as someone on your team makes one.'}
+            : writable
+              ? 'Write one in HTML here, or design it in Development and publish it to Production.'
+              : 'Templates show up here as soon as someone on your team makes one.'}
         </EmptyState>
       ) : (
         <div className={styles.list}>
@@ -347,44 +356,71 @@ export function TemplateList({ editable }: { editable: boolean }) {
             search={
               <TableSearch
                 label="Search templates"
-                value={rows.text}
-                onValueChange={rows.setText}
+                value={text}
+                loading={query.isFetching && query.isPlaceholderData}
+                onValueChange={type}
               />
             }
             view={
-              <Segmented label="Show templates as" value={view} onValueChange={show}>
-                <Segment
-                  value="gallery"
-                  label="Gallery"
-                  icon={<LayoutGrid size={16} aria-hidden="true" />}
-                />
-                <Segment value="list" label="List" icon={<List size={16} aria-hidden="true" />} />
-              </Segmented>
+              !deleted && (
+                <Segmented
+                  label="Show templates as"
+                  value={view}
+                  onValueChange={(next) =>
+                    writeAddress('', { view: next === 'list' ? next : '', after: '' })
+                  }
+                >
+                  <Segment
+                    value="gallery"
+                    label="Gallery"
+                    icon={<LayoutGrid size={16} aria-hidden="true" />}
+                  />
+                  <Segment value="list" label="List" icon={<List size={16} aria-hidden="true" />} />
+                </Segmented>
+              )
             }
-          />
-          {view === 'list' ? (
+          >
+            <FilterChips label="Show">
+              {shows.map(({ value, label }) => (
+                <FilterChip
+                  key={label}
+                  selected={show === value}
+                  onSelectedChange={() => writeAddress('', { show: value, after: '' })}
+                >
+                  {label}
+                </FilterChip>
+              ))}
+            </FilterChips>
+          </TableToolbar>
+          {!gallery ? (
             <DataTable
-              label="Templates"
+              label={deleted ? 'Deleted templates' : 'Templates'}
               noun="templates"
               lines={2}
               loading={query.isPending}
-              columns={columns}
-              rows={rows.shown}
+              refreshing={query.isPlaceholderData}
+              columns={tableColumns}
+              rows={rows}
               rowId={(row) => row.id}
               rowName={(row) => row.name}
-              rowHref={(row) => `/templates/${row.id}`}
-              total={rows.total}
-              sort={rows.sort}
-              onSortChange={rows.setSort}
+              rowHref={deleted ? undefined : (row) => `/templates/${row.id}`}
+              sort={deleted ? undefined : sort}
+              onSortChange={(next) => {
+                const name = sortName(next);
+                writeAddress('', { sort: name === usualSort ? '' : name, after: '' });
+              }}
               empty={nothing}
-              footer={pages || undefined}
+              footer={paged && pages}
             />
-          ) : rows.shown.length ? (
+          ) : rows.length ? (
             <>
-              <ul className={styles.gallery} aria-label="Templates">
-                {rows.shown.map((row) => (
+              <ul className={styles.gallery} aria-label="Templates" aria-busy={query.isFetching}>
+                {rows.map((row) => (
                   <li key={row.id}>
                     <TemplateCard row={row} />
+                    <span className={styles.menu}>
+                      <TemplateMenu row={row} writable={writable} ask={ask(row)} />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -402,7 +438,21 @@ export function TemplateList({ editable }: { editable: boolean }) {
           )}
         </div>
       )}
-      {creating && <CreateTemplate onClose={() => setCreating(false)} />}
+      {creating && <CreateTemplate visual={editable} onClose={() => setCreating(false)} />}
+      {asked && (
+        <>
+          <TemplateUsage
+            template={asked.row}
+            open={open && asked.what === 'usage'}
+            onClose={() => setOpen(false)}
+          />
+          <DeleteTemplate
+            template={asked.row}
+            open={open && asked.what === 'delete'}
+            onClose={() => setOpen(false)}
+          />
+        </>
+      )}
     </PageBody>
   );
 }

@@ -12,6 +12,7 @@ import { fonts, limits, type Align, type Block, type Design } from './design';
 import { PersonalField } from './personal-field';
 import { usedFields } from './render';
 import { fieldLabel } from './field-label';
+import { ChooseImage } from './image-library';
 import styles from './inspector.module.css';
 
 export type Change = (change: (design: Design) => Design, tag?: string) => void;
@@ -212,7 +213,8 @@ export function BlockSettings({
       )}
       {block.type === 'image' && (
         <>
-          <Field label="Image address" help="A web address that starts with https://">
+          <ChooseImage taken={Boolean(block.src)} onChoose={(src) => update({ src })} />
+          <Field label="Image address" help="Or paste one that starts with https://">
             <Input
               value={block.src}
               maxLength={2000}

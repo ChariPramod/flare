@@ -83,6 +83,7 @@ export function editorFixture(
   automations: Store,
   automationRuns: Store,
   triggers: Store,
+  query: URLSearchParams,
 ): Reply | undefined {
   const [section, id = '', part, run = '', action] = path
     .split('/')
@@ -102,6 +103,29 @@ export function editorFixture(
   const automation = automations.get(id);
   if (!automation) return [{ message: 'Automation not found' }, 404];
   const runs = [...automationRuns.values()].filter((row) => row.automation_id === id);
+  if (part === 'runs' && !run) {
+    const limit = Number(query.get('limit') ?? 20);
+    const rows = runs
+      .toReversed()
+      .map((row) => {
+        const { id, status, error, contact, created_at, completed_at, next_step_at } = runOf(row);
+        const current_step = status === 'running' ? row.current_step : null;
+        return { id, status, error, contact, created_at, completed_at, next_step_at, current_step };
+      })
+      .filter(
+        ({ status, contact }) =>
+          (!query.get('status') || query.get('status') === status) &&
+          String(contact.email).includes((query.get('q') ?? '').toLowerCase()),
+      );
+    const start = rows.findIndex(({ id }) => id === query.get('after')) + 1;
+    return [
+      {
+        object: 'list',
+        has_more: rows.length > start + limit,
+        data: rows.slice(start, start + limit),
+      },
+    ];
+  }
   if (part === 'runs') {
     const found = automationRuns.get(run);
     if (!found) return [{ message: 'Run not found' }, 404];

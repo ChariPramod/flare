@@ -6,9 +6,6 @@
     display: inline-flex;
   }
 }
-.versions {
-  min-width: 152px;
-}
 .ways {
   display: flex;
   flex-wrap: wrap;
@@ -77,4 +74,16 @@
 }
 .saveState.saveState {
   justify-items: start;
+}
+.form {
+  display: contents;
+}
+.missing {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.missing code {
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
 }

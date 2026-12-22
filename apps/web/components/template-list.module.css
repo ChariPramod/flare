@@ -33,7 +33,13 @@
   list-style: none;
 }
 .gallery > li {
+  position: relative;
   min-width: 0;
+}
+.menu {
+  position: absolute;
+  right: var(--spacing-2);
+  bottom: 34px;
 }
 .card {
   display: flex;
@@ -86,6 +92,7 @@
   padding: var(--spacing-3) var(--spacing-2) var(--spacing-2);
 }
 .name {
+  padding-right: var(--spacing-8);
   overflow: hidden;
   font-size: var(--text-base);
   font-weight: var(--font-weight-semibold);

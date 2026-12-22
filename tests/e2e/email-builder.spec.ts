@@ -137,7 +137,8 @@ test('switching to HTML is confirmed first and a new design can replace HTML', a
   await expect(page.getByText('Version 2 · autumn-news', { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('textbox', { name: 'HTML', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Use the visual editor', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Use the visual editor', exact: true }).click();
   await page.getByRole('button', { name: 'Start designing', exact: true }).click();
   await expect(page.locator('[data-canvas]')).toContainText('Something new is here');
 });
