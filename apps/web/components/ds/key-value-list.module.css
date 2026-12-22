@@ -52,6 +52,11 @@
 }
 @container (max-width: 479px) {
   .list > .row {
+    grid-template-columns: 128px minmax(0, 1fr);
+  }
+}
+@container (max-width: 359px) {
+  .list > .row {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--spacing-0-5);
     padding-block: 10px;

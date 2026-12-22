@@ -1,6 +1,6 @@
 'use client';
 import { Download } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import { useAction } from '../lib/api';
 import { StatusPill } from './ds/badge';
 import { Banner } from './ds/banner';
@@ -14,9 +14,9 @@ import {
   DialogFooter,
   DialogHeader,
 } from './ds/dialog';
-import { SettingList, SettingRow } from './ds/form-layout';
+import { SettingRow } from './ds/form-layout';
 import { OtpInput } from './ds/otp-input';
-import { SectionCard } from './ds/page-layout';
+import { SecretOnce } from './ds/secret-once';
 import { StepPanel, Stepper } from './ds/stepper';
 import { Field, Input, PasswordInput } from './ds/text-field';
 import { ProblemBanner } from './sending-parts';
@@ -28,39 +28,44 @@ export function TwoFactor({ enabled }: { enabled: boolean }) {
   const [adding, setAdding] = useState(false);
   const [holding, setHolding] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   return (
-    <SectionCard
-      id="security"
-      role="region"
-      aria-label="Two-factor authentication"
-      title="Two-factor authentication"
-      className={styles.anchor}
-      action={
-        <StatusPill tone={enabled ? 'sage' : 'neutral'}>
-          {enabled ? 'Enabled' : 'Not enabled'}
-        </StatusPill>
-      }
-    >
-      <SettingList>
+    <>
+      <SettingRow
+        label={
+          <span className={styles.labelled}>
+            Two-factor authentication
+            <StatusPill tone={enabled ? 'sage' : 'neutral'}>
+              {enabled ? 'Enabled' : 'Not enabled'}
+            </StatusPill>
+          </span>
+        }
+        description={
+          enabled
+            ? 'You sign in with your password and a code from your app. Turn it off, then on again, to move to a new phone.'
+            : 'Ask for a code from your phone after your password, so a stolen password is not enough.'
+        }
+      >
+        {enabled ? (
+          <Button variant="outline" onClick={() => setRemoving(true)}>
+            Turn off
+          </Button>
+        ) : (
+          <Button variant="outline" onClick={() => setAdding(true)}>
+            Set up two-factor
+          </Button>
+        )}
+      </SettingRow>
+      {enabled && (
         <SettingRow
-          label="Authenticator app"
-          description={
-            enabled
-              ? 'You sign in with your password and a code from your app. Turn it off, then on again, to move to a new phone or get new recovery codes.'
-              : 'Ask for a code from your phone after your password, so a stolen password is not enough.'
-          }
+          label="Recovery codes"
+          description="Each code signs you in once without your phone. Get new ones if you lost them or used most of them."
         >
-          {enabled ? (
-            <Button variant="outline" onClick={() => setRemoving(true)}>
-              Turn off
-            </Button>
-          ) : (
-            <Button variant="outline" onClick={() => setAdding(true)}>
-              Set up two-factor
-            </Button>
-          )}
+          <Button variant="outline" onClick={() => setReplacing(true)}>
+            Get new codes
+          </Button>
         </SettingRow>
-      </SettingList>
+      )}
       <Dialog
         open={adding}
         onOpenChange={(open) => {
@@ -86,7 +91,27 @@ export function TwoFactor({ enabled }: { enabled: boolean }) {
           <TurnOff onDone={() => setRemoving(false)} />
         </DialogContent>
       </Dialog>
-    </SectionCard>
+      <Dialog
+        open={replacing}
+        onOpenChange={(open) => {
+          if (!holding) setReplacing(open);
+        }}
+      >
+        <DialogContent
+          onOpenAutoFocus={focusFirstField}
+          size="wide"
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <NewCodes
+            onHold={setHolding}
+            onDone={() => {
+              setHolding(false);
+              setReplacing(false);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -237,11 +262,10 @@ function Connect({ secret, uri }: { secret: string; uri: string }) {
 }
 
 function RecoveryCodes({ codes }: { codes: string[] }) {
-  const list = useRef<HTMLUListElement>(null);
-  useEffect(() => list.current?.focus({ preventScroll: true }), []);
-  const all = codes.join('\n');
   const download = () => {
-    const address = URL.createObjectURL(new Blob([`${all}\n`], { type: 'text/plain' }));
+    const address = URL.createObjectURL(
+      new Blob([`${codes.join('\n')}\n`], { type: 'text/plain' }),
+    );
     const link = document.createElement('a');
     link.href = address;
     link.download = 'flare-recovery-codes.txt';
@@ -250,13 +274,8 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
   };
   return (
     <div className={styles.fields}>
-      <ul ref={list} tabIndex={-1} aria-label="Recovery codes" className={styles.recovery}>
-        {codes.map((code) => (
-          <li key={code}>{code}</li>
-        ))}
-      </ul>
+      <SecretOnce defaultShown label="Recovery codes" noun="list" value={codes} />
       <div className={styles.buttons}>
-        <CopyButton value={all} label="Copy all codes" labelled variant="outline" size="sm" />
         <Button
           variant="outline"
           size="sm"
@@ -270,6 +289,117 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
         Keep them in a password manager, not on the phone that has your authenticator app.
       </Banner>
     </div>
+  );
+}
+
+function NewCodes({ onHold, onDone }: { onHold: (holding: boolean) => void; onDone: () => void }) {
+  const replace = useAction<{ recovery_codes: string[] }>(
+    'platform/me/recovery-codes',
+    'POST',
+    false,
+    { successMessage: false },
+  );
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const codes = replace.data?.recovery_codes;
+  if (codes)
+    return (
+      <>
+        <DialogHeader
+          title="Save these recovery codes"
+          description="Each code signs you in once if you lose your phone. They are shown only now."
+          close={false}
+        />
+        <DialogBody>
+          <RecoveryCodes codes={codes} />
+        </DialogBody>
+        <DialogFooter>
+          <Button autoFocus variant="primary" onClick={onDone}>
+            I’ve saved my codes
+          </Button>
+        </DialogFooter>
+      </>
+    );
+  return (
+    <form
+      method="post"
+      noValidate
+      className={styles.dialogForm}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!password || !code || replace.isPending) return;
+        replace.mutate(
+          { password, code: code.trim() },
+          {
+            onSuccess: () => {
+              setPassword('');
+              setCode('');
+              onHold(true);
+            },
+          },
+        );
+      }}
+    >
+      <DialogHeader
+        title="Get new recovery codes"
+        description="You get ten new codes, and the old ones stop working at once."
+        closeDisabled={replace.isPending}
+      />
+      <DialogBody>
+        <div className={styles.fields}>
+          <Proof password={password} code={code} onPassword={setPassword} onCode={setCode} />
+          <ProblemBanner title="Your codes were not replaced" error={replace.error} />
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="outline" disabled={replace.isPending}>
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={!password || !code}
+          loading={replace.isPending}
+        >
+          Replace my codes
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function Proof({
+  password,
+  code,
+  onPassword,
+  onCode,
+}: {
+  password: string;
+  code: string;
+  onPassword: (password: string) => void;
+  onCode: (code: string) => void;
+}) {
+  return (
+    <>
+      <Field label="Current password">
+        <PasswordInput value={password} onChange={(event) => onPassword(event.target.value)} />
+      </Field>
+      <Field
+        label="Authenticator or recovery code"
+        help="A code you just used to sign in does not work twice. Wait for the next one."
+      >
+        <Input
+          mono
+          autoComplete="one-time-code"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={code}
+          onChange={(event) => onCode(event.target.value)}
+        />
+      </Field>
+    </>
   );
 }
 
@@ -297,22 +427,7 @@ function TurnOff({ onDone }: { onDone: () => void }) {
       />
       <DialogBody>
         <div className={styles.fields}>
-          <Field label="Current password">
-            <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} />
-          </Field>
-          <Field
-            label="Authenticator or recovery code"
-            help="A code you just used to sign in does not work twice. Wait for the next one."
-          >
-            <Input
-              mono
-              autoComplete="one-time-code"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-            />
-          </Field>
+          <Proof password={password} code={code} onPassword={setPassword} onCode={setCode} />
           <ProblemBanner title="Two-factor is still on" error={disable.error} />
         </div>
       </DialogBody>

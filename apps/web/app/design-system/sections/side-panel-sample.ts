@@ -9,6 +9,7 @@ import type {
 import { dayStart, type Volume } from '../../../components/side-panel/sections/numbers';
 import type { Session } from '../../../lib/api';
 import type { ContactSummary, HomeDomain, SendingPolicy } from '../../../lib/campaign-home';
+import { nextCampaigns } from '../../../lib/campaign-root';
 
 const minute = 60000;
 const hour = 60 * minute;
@@ -36,7 +37,13 @@ export function sampleSession(id: string, production: boolean): Session {
     { id: production ? `${id}-development` : id, name: 'Development' },
   ];
   return {
-    user: { id, name: 'Maya Okafor', email: 'maya@northwind.example', mfa_enabled: true },
+    user: {
+      id,
+      name: 'Maya Okafor',
+      email: 'maya@northwind.example',
+      mfa_enabled: true,
+      staff: false,
+    },
     principal: { orgId: 'northwind', environmentId: id, role: 'owner', production },
     organizations: [{ id: 'northwind', name: 'Northwind Studio', role: 'owner', environments }],
   };
@@ -102,13 +109,10 @@ const rates = {
   })),
 };
 
-const campaign = (id: string, name: string, status: string, rest: object) => ({
+const campaign = <T>(id: string, name: string, size: number | null, rest: T) => ({
   id,
   name,
-  status,
-  scheduled_at: null,
-  created_at: before(9 * day),
-  results: null,
+  audience: { segment: null, size },
   ...rest,
 });
 const step = (id: string, type: string, next?: string) => ({ id, type, next });
@@ -186,20 +190,17 @@ export function sampleAnswers(verified: boolean): Record<string, unknown> {
       added_30d: 318,
       unsubscribed_30d: 12,
     } satisfies ContactSummary,
-    broadcasts: [
-      campaign('welcome', 'Welcome to Northwind', 'scheduled', {
-        scheduled_at: coming(4, 14, 30),
-        results: { recipients: 8240 },
-      }),
-      campaign('webinar', 'Webinar invitation', 'scheduled', {
-        scheduled_at: coming(1, 9, 0),
-        results: { recipients: 3120 },
-      }),
-      campaign('review', 'Year in review', 'draft', { updated_at: before(2 * hour) }),
-      campaign('holiday', 'Holiday hours', 'draft', { updated_at: before(day) }),
-      campaign('october', 'October product update', 'sent', {}),
-      campaign('autumn', 'Autumn sale, last call', 'sent', {}),
-    ],
+    'platform/broadcasts?limit=1&include=statuses': { ...list([]), statuses: { scheduled: 2 } },
+    [nextCampaigns(3)]: list(
+      [
+        campaign('welcome', 'Welcome to Northwind', 8240, { scheduled_at: coming(4, 14, 30) }),
+        campaign('webinar', 'Webinar invitation', 3120, { scheduled_at: coming(1, 9, 0) }),
+      ].toSorted((a, b) => a.scheduled_at.localeCompare(b.scheduled_at)),
+    ),
+    'platform/broadcasts?status=draft&sort=date&limit=3': list([
+      campaign('review', 'Year in review', null, { updated_at: before(2 * hour) }),
+      campaign('holiday', 'Holiday hours', null, { updated_at: before(day) }),
+    ]),
     'contact-lists': [
       { id: 'newsletter', name: 'Newsletter', contact_count: 8240 },
       { id: 'customers', name: 'Customers', contact_count: 3120 },

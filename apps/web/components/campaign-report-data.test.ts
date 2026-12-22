@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  averageRates,
   deviceOf,
-  earlierCampaigns,
+  deviceSlices,
   linkNames,
-  openDevices,
   overTime,
   personEvents,
   ratesOf,
   sinceSending,
-  type SentCampaign,
 } from './campaign-report-data';
 
 const counts = {
@@ -22,16 +19,6 @@ const counts = {
   opened: 45,
   clicked: 9,
 };
-const campaign = (id: string, started_at: string, over: Partial<SentCampaign> = {}) => ({
-  id,
-  name: id,
-  status: 'sent',
-  scheduled_at: null,
-  created_at: started_at,
-  started_at,
-  results: counts,
-  ...over,
-});
 const statistics = {
   ...counts,
   skipped: 0,
@@ -58,32 +45,6 @@ describe('rates', () => {
   });
 });
 
-describe('comparison with earlier campaigns', () => {
-  const list = [
-    campaign('later', '2026-12-05T10:00:00Z'),
-    campaign('now', '2026-12-04T10:00:00Z'),
-    campaign('one', '2026-12-03T10:00:00Z'),
-    campaign('draft', '2026-12-02T10:00:00Z', { status: 'draft', results: null }),
-    campaign('empty', '2026-12-02T10:00:00Z', { results: { ...counts, sent: 0 } }),
-    campaign('two', '2026-12-01T10:00:00Z', { results: { ...counts, opened: 27 } }),
-  ];
-  it('takes only campaigns that went out before this one, newest first', () => {
-    expect(earlierCampaigns(list, 'now').map(({ id }) => id)).toEqual(['one', 'two']);
-    expect(earlierCampaigns(list, 'now', 1).map(({ id }) => id)).toEqual(['one']);
-    expect(earlierCampaigns(list, 'unknown')).toEqual([]);
-  });
-  it('gives every campaign the same weight', () => {
-    const averages = averageRates(earlierCampaigns(list, 'now'), new Map([['one', 9]]));
-    expect(averages.opened).toBeCloseTo(40);
-    expect(averages.bounced).toBeCloseTo(10);
-    expect(averages.unsubscribed).toBeCloseTo(5);
-  });
-  it('has no averages without earlier campaigns or unsubscribe numbers', () => {
-    expect(averageRates([])).toEqual({});
-    expect(averageRates(earlierCampaigns(list, 'now'))).not.toHaveProperty('unsubscribed');
-  });
-});
-
 describe('devices', () => {
   const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148';
   const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0';
@@ -103,26 +64,17 @@ describe('devices', () => {
   ])('reads %s as %s', (userAgent, device) => {
     expect(deviceOf(userAgent)).toBe(device);
   });
-  it('counts each person of this campaign once and leaves out automated opens', () => {
-    const open = (email_id: string, userAgent: string, over = {}) => ({
-      data: { broadcast_id: 'c', email_id, open: { userAgent }, ...over },
-    });
-    const events = [
-      open('a', 'Mozilla/5.0'),
-      open('a', iphone),
-      open('a', windows),
-      open('b', windows),
-      open('d', windows, { automated: true }),
-      open('e', windows, { broadcast_id: 'other' }),
-      {},
-    ];
-    expect(openDevices(events, 'c')).toEqual({
-      people: 2,
-      phone: 1,
-      computer: 1,
-      tablet: 0,
-      unknown: 0,
-    });
+  it('names the devices in plain words and leaves out empty ones', () => {
+    expect(
+      deviceSlices([
+        { device: 'desktop', opened: 20, clicked: 11 },
+        { device: 'mobile', opened: 16, clicked: 0 },
+        { device: 'tablet', opened: 0, clicked: 0 },
+      ]).map(({ name, value }) => [name, value]),
+    ).toEqual([
+      ['Phone', 16],
+      ['Computer', 20],
+    ]);
   });
 });
 

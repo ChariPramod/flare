@@ -1,9 +1,10 @@
 'use client';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Card } from '../ds/card';
-import { BarChart, HeatGrid, counts, type Series } from '../ds/chart';
+import { BarChart, LineChart, counts, type Series } from '../ds/chart';
 import { vars } from '../ds/chart/parts';
 import { EmptyState } from '../ds/empty-state';
+import { Segment, Segmented } from '../ds/segmented';
 import { Skeleton } from '../ds/skeleton';
 import { ChangeChip } from '../ds/stat-tile';
 import { StatusDot } from '../ds/status-dot';
@@ -13,18 +14,15 @@ import { AlertList } from './alert-list';
 import type { Alert, Rule } from './alerts';
 import styles from './board.module.css';
 import {
-  busyHours,
   confirmed,
   errorsOf,
   fineOf,
-  hours,
   isHour,
-  longWeekdays,
+  measured,
   periodLabel,
   periodTitle,
   speedScale,
   tryingOf,
-  weekdays,
   type Counted,
   type Latency,
   type Listed,
@@ -112,12 +110,22 @@ export const sendsAndErrors = ({ totals, data }: Volume): Series[] => [
   },
 ];
 
-export function RateCard({ query, change }: { query: UseQueryResult<Volume>; change?: number }) {
+export function RateCard({
+  query,
+  change,
+  before,
+}: {
+  query: UseQueryResult<Volume>;
+  change?: number;
+  before: string;
+}) {
+  const compared = change !== undefined && query.data && confirmed(query.data.totals);
   return (
     <ReportCard
       title="Delivery rate"
+      description={compared ? `Compared with ${before}.` : undefined}
       query={query}
-      action={change === undefined ? undefined : <ChangeChip change={change} />}
+      action={compared ? <ChangeChip change={change} unit=" points" /> : undefined}
       skeleton={
         <div className={styles.rateShape}>
           <Skeleton width={246} height={123} className={styles.arch} />
@@ -161,7 +169,51 @@ function Rate({ totals }: { totals: Counted }) {
   );
 }
 
+const speeds = {
+  axis: duration,
+  tooltip: duration,
+  full: duration,
+  whole: false,
+};
+
+function SpeedLine({ series }: { series: Latency['series'] }) {
+  const now = new Date();
+  const points = measured(series);
+  const unit = points[0] && isHour(points[0].period) ? 'hour' : 'day';
+  if (points.length < 2)
+    return (
+      <EmptyState size="compact" title={`Not enough ${unit}s to compare`}>
+        A line needs email on two {unit}s at least.
+      </EmptyState>
+    );
+  return (
+    <LineChart
+      name={`Time to deliver per ${unit}`}
+      summary={
+        points.length < series!.length
+          ? `Only the ${points.length} ${unit}s with email are shown.`
+          : `One point per ${unit}.`
+      }
+      pointName={unit === 'hour' ? 'Hour' : 'Day'}
+      labels={points.map(({ period }) => periodLabel(period))}
+      titles={points.map(({ period }) => periodTitle(period, now))}
+      numbers={speeds}
+      series={[
+        { key: 'p50', name: 'Median', color: 'sage', values: points.map(({ p50_ms }) => p50_ms) },
+        {
+          key: 'p95',
+          name: 'Slowest 5%',
+          color: 'ink',
+          values: points.map(({ p95_ms }) => p95_ms),
+        },
+      ]}
+      height={180}
+    />
+  );
+}
+
 export function SpeedCard({ query }: { query: UseQueryResult<Latency> }) {
+  const [view, setView] = useState('provider');
   const totals = query.data?.totals;
   return (
     <ReportCard
@@ -189,9 +241,15 @@ export function SpeedCard({ query }: { query: UseQueryResult<Latency> }) {
         ) : undefined
       }
     >
-      {({ data }) =>
+      {({ data, series }) =>
         data.length ? (
-          <Speeds rows={data} />
+          <div className={styles.speedViews}>
+            <Segmented label="Show time to deliver" size="sm" value={view} onValueChange={setView}>
+              <Segment value="provider">By provider</Segment>
+              <Segment value="time">Over time</Segment>
+            </Segmented>
+            {view === 'time' ? <SpeedLine series={series} /> : <Speeds rows={data} />}
+          </div>
         ) : (
           <EmptyState size="compact" title="Nothing was sent in this period">
             Delivery times appear after the first email is accepted.
@@ -287,32 +345,5 @@ export function AlertsCard({
         </div>
       )}
     </ReportCard>
-  );
-}
-
-export function BusyCard({ query }: { query: UseQueryResult<Volume> }) {
-  const summary = 'Last 7 days, in your local time.';
-  if (query.error && !query.data)
-    return <FailedCard name="Busiest hours" summary={summary} query={query} />;
-  return (
-    <Card role="region" aria-label="Busiest hours" className={styles.card}>
-      <ReadError query={query} />
-      {(query.data || query.isPending) && (
-        <HeatGrid
-          size="lg"
-          name="Busiest hours"
-          summary={summary}
-          unit="Sent"
-          corner="Day"
-          rows={weekdays}
-          columns={hours}
-          ticks={[0, 3, 6, 9, 12, 15, 18, 21].map((column) => ({ column, text: hours[column]! }))}
-          title={(row, column) => `${longWeekdays[row]}, ${hours[column]}:00`}
-          values={query.data ? busyHours(query.data.data) : []}
-          loading={query.isPending}
-          empty="No email in the last 7 days"
-        />
-      )}
-    </Card>
   );
 }

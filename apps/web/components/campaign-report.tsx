@@ -12,19 +12,15 @@ import {
   type SavedAbTest,
   type Statistics,
 } from '../lib/campaign-report';
+import { averagesOf, type Comparison, type Devices } from '../lib/campaign-root';
 import { RecipientTable } from './campaign-recipients';
 import {
-  averageRates,
-  earlierCampaigns,
+  deviceSlices,
   linkNames,
-  openDevices,
   overTime,
   ratesOf,
-  type BreakdownRow,
   type ClickedLink,
-  type OpenEvent,
   type RateKey,
-  type SentCampaign,
 } from './campaign-report-data';
 import type { DeliverySettings } from './delivery-mode';
 import { Badge } from './ds/badge';
@@ -44,7 +40,7 @@ import { Select, SelectItem } from './ds/select';
 import { Skeleton, SkeletonSwap, SkeletonText, SkeletonTile } from './ds/skeleton';
 import { ChangeChip } from './ds/stat-tile';
 import { TextLink } from './ds/text-link';
-import { useQuiet, type Listed } from './side-panel/sections/data';
+import { useQuiet } from './side-panel/sections/data';
 import { clock } from './side-panel/sections/numbers';
 import styles from './campaign-report.module.css';
 
@@ -158,20 +154,8 @@ const rateTiles: [RateKey, string, 'up' | 'down', 'sent' | 'delivered'][] = [
 ];
 
 function useAverages(id: string, on: boolean) {
-  const campaigns = useQuiet<SentCampaign[]>(on ? 'broadcasts' : undefined);
-  const earlier = earlierCampaigns(campaigns.data ?? [], id);
-  const oldest = earlier.at(-1);
-  const left = useQuiet<{ data: BreakdownRow[] }>(
-    oldest &&
-      `platform/metrics/breakdown?${new URLSearchParams({
-        by: 'broadcast',
-        metrics: 'sent,unsubscribed',
-        start_date: oldest.started_at ?? oldest.created_at,
-      })}`,
-  );
-  const rows =
-    left.data && new Map(left.data.data.map((row) => [row.broadcast_id, row.unsubscribed]));
-  return { averages: averageRates(earlier, rows), campaigns: earlier.length };
+  const { data } = useQuiet<Comparison>(on ? `platform/broadcasts/${id}/comparison` : undefined);
+  return { averages: averagesOf(data), campaigns: data?.compared_with ?? 0 };
 }
 
 function Rates({
@@ -230,14 +214,14 @@ function Rates({
 
 function SendingProgress({ campaign, counts }: { campaign: Campaign; counts: Statistics }) {
   if (campaign.status !== 'sending') return null;
-  const paused = campaignStatus(campaign).label === 'Paused';
+  const waiting = campaignStatus(campaign).label === 'Waiting';
   const testing = Boolean(campaign.test_percent) && campaign.winner == null;
   return (
     <Card role="status" className={styles.progress}>
       <Progress
         labelled
-        label={paused ? 'Sending is paused' : 'Sending'}
-        tone={paused ? 'amber' : 'sage'}
+        label={waiting ? 'Waiting to go on' : 'Sending'}
+        tone={waiting ? 'amber' : 'sage'}
         value={counts.recipients - counts.pending}
         max={counts.recipients || 1}
       />
@@ -401,44 +385,22 @@ function OverTime({ activity }: { activity: NonNullable<Statistics['activity']> 
   );
 }
 
-function OpenedOn({
-  campaign,
-  opened,
-  live,
-}: {
-  campaign: Campaign;
-  opened: number;
-  live: number;
-}) {
-  const query = useQuiet<Listed<OpenEvent>>(
-    `platform/activity?${new URLSearchParams({
-      types: 'email.opened',
-      limit: '100',
-      ...(campaign.started_at ? { from: campaign.started_at } : {}),
-    })}`,
-    Math.max(30, live / 1000),
-  );
-  const devices = openDevices(query.data?.data ?? [], campaign.id);
-  const all = !query.data?.has_more || devices.people >= opened;
+function OpenedOn({ id, live }: { id: string; live: number }) {
+  const query = useApi<Devices>(`platform/broadcasts/${id}/devices`, live);
+  const { devices = [], clients = [], machine_opened: machines = 0 } = query.data ?? {};
+  const slices = deviceSlices(devices);
+  const apps = clients
+    .filter(({ opened }) => opened > 0)
+    .toSorted((one, other) => other.opened - one.opened)
+    .slice(0, 4);
   return (
     <Card role="region" aria-label="Opened on" className={styles.chart}>
       <SkeletonSwap loading={query.isPending} skeleton={<Skeleton height={300} width="100%" />}>
         <DonutChart
           name="Opened on"
-          summary={
-            devices.people
-              ? all
-                ? 'The device of everyone who opened'
-                : `The latest ${formatNumber(devices.people)} people who opened`
-              : 'The device people read it on'
-          }
-          unit={devices.people === 1 ? 'person' : 'people'}
-          slices={[
-            { key: 'phone', name: 'Phone', value: devices.phone, color: 'sage' as const },
-            { key: 'computer', name: 'Computer', value: devices.computer, color: 'ink' as const },
-            { key: 'tablet', name: 'Tablet', value: devices.tablet, color: 'amber' as const },
-            { key: 'unknown', name: 'Hidden', value: devices.unknown, color: 'quiet' as const },
-          ].filter(({ value }) => value > 0)}
+          summary="The device and the app of everyone who opened"
+          unit={query.data?.opened === 1 ? 'person' : 'people'}
+          slices={slices}
           empty={
             query.error ? (
               <>
@@ -446,10 +408,18 @@ function OpenedOn({
                 <TextLink onClick={() => void query.refetch()}>Try again</TextLink>
               </>
             ) : (
-              'No recent opens to read a device from.'
+              'Nobody has opened it yet.'
             )
           }
         />
+        {apps.length > 0 && (
+          <p className={styles.apps}>
+            Read in{' '}
+            {apps.map(({ client, opened }) => `${client} (${formatNumber(opened)})`).join(', ')}.
+            {machines > 0 &&
+              ` ${formatNumber(machines)} more ${machines === 1 ? 'open was' : 'opens were'} made by mail apps, not by people.`}
+          </p>
+        )}
       </SkeletonSwap>
     </Card>
   );
@@ -595,7 +565,7 @@ export function CampaignReport({ campaign }: { campaign: Campaign }) {
                     empty="No email has gone out yet."
                   />
                 </Card>
-                {!missing && <OpenedOn campaign={campaign} opened={counts.opened} live={live} />}
+                {!missing && <OpenedOn id={campaign.id} live={live} />}
               </div>
             </section>
             {query.data && (

@@ -26,6 +26,7 @@ import { Field } from './ds/text-field';
 import { TextLink } from './ds/text-link';
 import { Textarea } from './ds/textarea';
 import { useDrafts, useEditorDraft } from './drafts';
+import { useApiPlace } from './send-samples';
 
 type Preflight = {
   revision: string;
@@ -52,6 +53,21 @@ type TestDraft = {
   };
   result?: TestResult;
 };
+
+const testCode = (
+  id: string,
+  { revision, sandbox }: Preflight,
+  { address = '$FLARE_API_URL', environment, email }: ReturnType<typeof useApiPlace>,
+) => `curl "${address}/v1/broadcasts/${id}/preflight" \\
+  -H "Authorization: Bearer $FLARE_API_KEY" \\
+  -H "X-Environment-Id: ${environment}"
+
+curl "${address}/v1/broadcasts/${id}/test" \\
+  -H "Authorization: Bearer $FLARE_API_KEY" \\
+  -H "X-Environment-Id: ${environment}" \\
+  -H "Content-Type: application/json" \\
+  -H "Idempotency-Key: $(uuidgen)" \\
+  -d '${JSON.stringify({ revision, sandbox, recipients: [email] })}'`;
 
 type CheckStatus = Preflight['checks'][number]['status'];
 const looks: Record<CheckStatus, { word: string; tone: Tone; Icon: typeof CircleCheck }> = {
@@ -171,6 +187,7 @@ export function CampaignPreflight({ id, writable }: { id: string; writable: bool
   const [open, setOpen] = useState(false);
   const checks = query.data;
   const testMode = useTestModeText();
+  const place = useApiPlace();
   return (
     <>
       <SectionCard
@@ -228,14 +245,11 @@ export function CampaignPreflight({ id, writable }: { id: string; writable: bool
               <AccordionContent>
                 <div className={styles.stack}>
                   <p className={styles.quiet}>
-                    Use your API origin and a full-access key of this environment. Fetch the
-                    checklist first and copy its revision into the test request. Fetching a
-                    checklist never sends.
+                    Set FLARE_API_KEY to a full-access key of this environment. The first request
+                    fetches the checklist and never sends. The second sends a test of the revision
+                    you see here. After a change, use the revision of a new checklist.
                   </p>
-                  <CodeBlock
-                    language="curl"
-                    code={`curl "$FLARE_API_URL/v1/broadcasts/${id}/preflight" \\\n  -H "Authorization: Bearer $FLARE_API_KEY" \\\n  -H "X-Environment-Id: $FLARE_ENVIRONMENT_ID"\n\ncurl -X POST "$FLARE_API_URL/v1/broadcasts/${id}/test" \\\n  -H "Authorization: Bearer $FLARE_API_KEY" \\\n  -H "X-Environment-Id: $FLARE_ENVIRONMENT_ID" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: <unique-test-intent>" \\\n  -d '{"revision":"<revision-from-checklist>","sandbox":${checks.sandbox},"recipients":["you@example.com"]}'`}
-                  />
+                  <CodeBlock language="curl" code={testCode(id, checks, place)} />
                 </div>
               </AccordionContent>
             </AccordionItem>

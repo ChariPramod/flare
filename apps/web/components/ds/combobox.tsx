@@ -205,6 +205,7 @@ export function OptionList({
 type SharedProps = {
   options: Option[];
   onCreate?: (text: string) => void;
+  createWord?: string;
   onQueryChange?: (query: string) => void;
   id?: string;
   label?: string;
@@ -222,6 +223,7 @@ type SharedProps = {
 function Shell({
   options,
   onCreate,
+  createWord = 'Create',
   onQueryChange,
   id,
   label = 'Options',
@@ -454,7 +456,7 @@ function Shell({
                 : 'Check the spelling.'
               : undefined
           }
-          createLabel={creates ? `Create “${text}”` : undefined}
+          createLabel={creates ? `${createWord} “${text}”` : undefined}
           actions={actions}
           onActive={setActive}
           onPick={pick}

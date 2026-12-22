@@ -2,6 +2,7 @@
 
 import { RotateCcw } from 'lucide-react';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Button } from '../../components/ds/button';
 import { prepareForcedStates } from './force-states';
 import styles from './specimen.module.css';
 
@@ -36,15 +37,15 @@ export function Specimen({
           <p>{description}</p>
         </div>
         {replay && (
-          <button
-            type="button"
-            className="button ghost compact pressable"
+          <Button
+            variant="ghost"
+            size="sm"
+            leading={<RotateCcw size={16} aria-hidden="true" />}
             aria-label={`Replay ${title}`}
             onClick={() => setRun(run + 1)}
           >
-            <RotateCcw size={16} aria-hidden="true" />
             Replay
-          </button>
+          </Button>
         )}
       </header>
       <div className={styles.stage} data-layout={layout}>

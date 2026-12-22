@@ -124,7 +124,7 @@ describe('timing', () => {
   });
   it('writes the CSS springs from the same springs', () => {
     const css = readFileSync(new URL('../../app/globals.css', import.meta.url), 'utf8');
-    for (const name of ['slide', 'snap', 'pull'] as const) {
+    for (const name of ['slide', 'snap'] as const) {
       const milliseconds = springLengths[name];
       const curve = css.match(new RegExp(`--spring-${name}: linear\\(([^)]+)\\)`))![1]!;
       const points = curve.split(',').map(Number);

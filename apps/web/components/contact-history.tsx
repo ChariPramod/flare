@@ -1,66 +1,44 @@
 'use client';
 
-import { date, useApi } from '../lib/api';
-import { deliveryLabel } from '../lib/email-status';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { api, date } from '../lib/api';
+import { eventStory, visibleEvents, type ContactEvent } from '../lib/contact-activity';
 import { day, RetryBanner } from './audience-parts';
 import styles from './contact-detail.module.css';
+import { Button } from './ds/button';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { EventTimeline, TimelineEvent } from './ds/event-timeline';
 import { SectionCard } from './ds/page-layout';
 import { SkeletonRow, SkeletonSwap } from './ds/skeleton';
-import type { DotTone } from './ds/status-dot';
 import { TextLink } from './ds/text-link';
 
-type Sent = {
-  id: string;
-  subject: string;
-  created_at: string;
-  broadcast_id: string | null;
-  campaign: string | null;
-  automated: boolean;
-  status: string;
-  sent_at?: string | null;
-  delivered_at?: string | null;
-  opened_at: string | null;
-  clicked_at: string | null;
-  bounced_at?: string | null;
-  complained_at?: string | null;
-};
-
-const activityLimit = 50;
-
-function outcome(email: Sent): { tone: DotTone; text: string; at?: string | null } {
-  if (email.complained_at) return { tone: 'red', text: 'Marked as spam', at: email.complained_at };
-  if (email.bounced_at) return { tone: 'red', text: 'Bounced', at: email.bounced_at };
-  if (email.clicked_at) return { tone: 'sage', text: 'Clicked', at: email.clicked_at };
-  if (email.opened_at) return { tone: 'sage', text: 'Opened', at: email.opened_at };
-  const label = deliveryLabel(email.status);
-  const text = label.charAt(0).toUpperCase() + label.slice(1);
-  if (['failed', 'bounced', 'complained', 'suppressed', 'rejected'].includes(email.status))
-    return { tone: 'red', text };
-  if (['held', 'delivery_delayed'].includes(email.status)) return { tone: 'amber', text };
-  return {
-    tone: email.status === 'delivered' ? 'blue' : 'faint',
-    text,
-    at: email.status === 'delivered' ? email.delivered_at : undefined,
-  };
-}
+type Page = { data: ContactEvent[]; has_more: boolean };
 
 export function ContactHistory({ id }: { id: string }) {
-  const query = useApi<Sent[]>(`contacts/${id}/activity`);
-  const emails = query.data;
+  const path = `platform/contacts/${id}/activity`;
+  const query = useInfiniteQuery({
+    queryKey: ['api', path, 'pages'],
+    queryFn: ({ pageParam, signal }) =>
+      api<Page>(
+        `${path}?limit=25${pageParam ? `&after=${pageParam}` : ''}`,
+        'GET',
+        undefined,
+        undefined,
+        signal,
+      ),
+    initialPageParam: '',
+    getNextPageParam: ({ data, has_more }) => (has_more ? data.at(-1)?.id : undefined),
+    retry: false,
+  });
+  const events = query.data && visibleEvents(query.data.pages.flatMap(({ data }) => data));
   return (
-    <SectionCard
-      title="What this person received"
-      note={
-        emails && emails.length >= activityLimit
-          ? `The latest ${activityLimit} emails are shown.`
-          : undefined
-      }
-    >
+    <SectionCard title="What happened">
       {query.isError && (
-        <RetryBanner error={query.error} retry={() => void query.refetch()}>
+        <RetryBanner
+          error={query.error}
+          retry={() => void (events ? query.fetchNextPage() : query.refetch())}
+        >
           The history did not load
         </RetryBanner>
       )}
@@ -75,49 +53,75 @@ export function ContactHistory({ id }: { id: string }) {
           </>
         }
       >
-        {emails &&
-          (emails.length ? (
-            <EventTimeline aria-label="Emails to this contact">
-              {emails.map((email) => {
-                const { tone, text, at } = outcome(email);
-                return (
-                  <TimelineEvent
-                    key={email.id}
-                    tone={tone}
-                    name={
-                      <TextLink variant="quiet" href={`/emails/${email.id}`}>
-                        {email.subject || 'No subject'}
-                      </TextLink>
-                    }
-                    detail={
-                      <span className={styles.event}>
-                        <span>
-                          {text}
-                          {at ? ` ${date(at)}` : ''}
-                        </span>
-                        {email.broadcast_id ? (
-                          <TextLink variant="quiet" href={`/broadcasts/${email.broadcast_id}`}>
-                            {email.campaign || 'Campaign'}
-                          </TextLink>
-                        ) : (
-                          <span>{email.automated ? 'Automation' : 'Single email'}</span>
-                        )}
-                      </span>
-                    }
-                    time={day(email.created_at)}
-                    dateTime={email.created_at}
-                    exactTime={date(email.created_at)}
-                  />
-                );
-              })}
-            </EventTimeline>
+        {events &&
+          (events.length ? (
+            <>
+              <EventTimeline aria-label="What happened to this contact">
+                {events.map((event) => {
+                  const { tone, before, subject, after, href, detail } = eventStory(event);
+                  return (
+                    <TimelineEvent
+                      key={event.id}
+                      tone={tone}
+                      name={
+                        <>
+                          {before}{' '}
+                          {subject &&
+                            (href ? (
+                              <TextLink variant="quiet" href={href}>
+                                {subject}
+                              </TextLink>
+                            ) : (
+                              subject
+                            ))}{' '}
+                          {after}
+                        </>
+                      }
+                      detail={
+                        (detail || event.broadcast?.name) && (
+                          <span className={styles.event}>
+                            {event.broadcast?.name && (
+                              <span>
+                                Campaign{' '}
+                                <TextLink
+                                  variant="quiet"
+                                  href={`/broadcasts/${event.broadcast.id}`}
+                                >
+                                  {event.broadcast.name}
+                                </TextLink>
+                              </span>
+                            )}
+                            {detail}
+                          </span>
+                        )
+                      }
+                      time={day(event.created_at)}
+                      dateTime={event.created_at}
+                      exactTime={date(event.created_at)}
+                    />
+                  );
+                })}
+              </EventTimeline>
+              {query.hasNextPage && (
+                <div className={styles.earlier}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={query.isFetchingNextPage}
+                    onClick={() => void query.fetchNextPage()}
+                  >
+                    Show earlier
+                  </Button>
+                </div>
+              )}
+            </>
           ) : (
             <EmptyState
               size="compact"
               picture={<EmptyPicture name="events" />}
-              title="Nothing sent yet"
+              title="Nothing happened yet"
             >
-              Emails to this person show up here, with what happened to each one.
+              Emails, opens, clicks and changes of lists or topics show up here.
             </EmptyState>
           ))}
       </SkeletonSwap>

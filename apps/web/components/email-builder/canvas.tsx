@@ -322,7 +322,7 @@ function CanvasImage({ src, alt, width }: { src: string; alt: string; width: num
     return (
       <div className={styles.imageGap}>
         <ImageIcon size={22} aria-hidden="true" />
-        {failed ? 'This image could not be loaded' : 'Add an image address in the settings'}
+        {failed ? 'This image could not be loaded' : 'Choose an image in the settings'}
       </div>
     );
   return (

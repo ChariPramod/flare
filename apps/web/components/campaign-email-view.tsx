@@ -20,7 +20,13 @@ const samplePerson = {
   FLARE_UNSUBSCRIBE_URL: 'https://example.test/preferences/preview',
 };
 
-export function CampaignEmailView({ campaign, close }: { campaign: Campaign; close: () => void }) {
+export function CampaignEmailView({
+  campaign,
+  close,
+}: {
+  campaign: Pick<Campaign, 'status' | 'template_id' | 'template_version' | 'variants'>;
+  close: () => void;
+}) {
   const query = useApi<Content>(
     `templates/${campaign.template_id}?version=${campaign.template_version}`,
   );

@@ -50,11 +50,15 @@ async function handler(req: NextRequest, context: { params: Promise<{ path: stri
       );
   }
   const jar = await cookies();
+  const sent = req.headers.get('content-type') ?? '';
+  const form = sent.startsWith('multipart/form-data;');
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    'Content-Type': form ? sent : 'application/json',
   };
   const token = jar.get(names.token)?.value;
   if (token) headers.Authorization = `Bearer ${token}`;
+  const agent = req.headers.get('user-agent');
+  if (agent) headers['User-Agent'] = agent;
   const org = jar.get(names.org)?.value,
     env = jar.get(names.env)?.value;
   if (org) headers['x-org-id'] = org;
@@ -72,9 +76,9 @@ async function handler(req: NextRequest, context: { params: Promise<{ path: stri
     (path.length === 2 && path[0] === 'preferences' && ['GET', 'PATCH'].includes(req.method));
   if (!publicRoute && !token)
     return NextResponse.json({ message: 'Sign in to continue' }, { status: 401 });
-  let body: string | undefined;
+  let body: string | Uint8Array<ArrayBuffer> | undefined;
   if (!['GET', 'HEAD'].includes(req.method)) {
-    body = await req.text();
+    body = form ? new Uint8Array(await req.arrayBuffer()) : await req.text();
     if (Buffer.byteLength(body) > backend.maxRequestBytes)
       return NextResponse.json(
         { message: 'This request exceeds the dashboard transfer limit.' },
@@ -114,7 +118,10 @@ async function handler(req: NextRequest, context: { params: Promise<{ path: stri
       );
     }
     if (joined === 'session/switch') {
-      const selection = JSON.parse(body ?? '{}') as { orgId?: string; environmentId?: string };
+      const selection = JSON.parse(String(body ?? '{}')) as {
+        orgId?: string;
+        environmentId?: string;
+      };
       if (
         !/^[0-9a-f-]{36}$/i.test(selection.orgId ?? '') ||
         !/^[0-9a-f-]{36}$/i.test(selection.environmentId ?? '')

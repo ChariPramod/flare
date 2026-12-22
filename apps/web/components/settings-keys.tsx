@@ -1,59 +1,27 @@
 'use client';
+import { useQuery } from '@tanstack/react-query';
 import { KeyRound, Plus } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
-import { api, useAction, useApi, type Session } from '../lib/api';
-import { momentText } from './campaign-model';
+import { useState } from 'react';
+import { api, useApi, type Session } from '../lib/api';
 import { Badge, StatusPill } from './ds/badge';
 import { Button } from './ds/button';
-import { Checkbox } from './ds/checkbox';
-import { CodeBlock } from './ds/code-block';
-import { CopyButton } from './ds/copy-button';
 import { TableTitle } from './ds/data-table';
-import {
-  ConfirmDialog,
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-} from './ds/dialog';
+import { Drawer, DrawerBody, DrawerContent, DrawerHeader } from './ds/drawer';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
-import { SecretOnce } from './ds/secret-once';
 import { Segment, Segmented } from './ds/segmented';
-import { Select, SelectItem } from './ds/select';
-import { Tab, TabPanel, Tabs, TabsList } from './ds/tabs';
-import { Field, Input } from './ds/text-field';
-import { toast } from './ds/toast';
-import { ListTable, writeAddress, type ListColumn } from './sending-list';
-import { ProblemBanner, ReadOnly, When } from './sending-parts';
-import { firstRequest } from './settings-samples';
-import { focusFirstField } from './first-field';
+import { SkeletonText } from './ds/skeleton';
+import { TextLink } from './ds/text-link';
+import { useAddressItem } from './operations/address';
+import { ListTable, writeAddress, type CursorPage, type ListColumn } from './sending-list';
+import { ReadOnly, When } from './sending-parts';
+import { CreateKey, type Domain } from './settings-key-create';
+import { KeyFace } from './settings-key-drawer';
+import { accessName, endName, endsSoon, worksFrom, type ApiKey } from './settings-key-parts';
 import styles from './settings.module.css';
-
-type ApiKey = {
-  id: string;
-  name: string;
-  prefix: string;
-  permission: string;
-  domain_id: string | null;
-  allow_publish?: boolean;
-  created_at: string;
-  last_used_at: string | null;
-  revoked_at: string | null;
-};
-type NewKey = ApiKey & { token: string };
-type Domain = { id: string; name: string; status?: string; sending?: boolean };
-
-const access: Record<string, string> = {
-  full_access: 'Full access',
-  sending_access: 'Sending only',
-};
-const everyDomain = 'all';
 
 export function ApiKeys({
   session,
@@ -87,7 +55,7 @@ export function ApiKeys({
         }
       />
       {canManage ? (
-        <KeyList onCreate={() => change(true)} />
+        <KeyList session={session} onCreate={() => change(true)} />
       ) : (
         <ReadOnly>
           Viewers cannot see API keys. Ask an owner or admin for the editor role if you need one.
@@ -98,18 +66,38 @@ export function ApiKeys({
   );
 }
 
-function KeyList({ onCreate }: { onCreate: () => void }) {
-  const query = useApi<ApiKey[]>('api-keys');
+async function everyKey(signal: AbortSignal, after = ''): Promise<ApiKey[]> {
+  const { data, has_more } = await api<CursorPage<ApiKey>>(
+    `platform/api-keys?status=all&limit=100${after && `&after=${after}`}`,
+    'GET',
+    undefined,
+    undefined,
+    signal,
+  );
+  return has_more ? [...data, ...(await everyKey(signal, data.at(-1)!.id))] : data;
+}
+
+function KeyList({ session, onCreate }: { session: Session; onCreate: () => void }) {
+  const query = useQuery({
+    queryKey: ['api', 'platform/api-keys', 'all'],
+    queryFn: ({ signal }) => everyKey(signal),
+    retry: false,
+  });
   const domains = useApi<Domain[]>('domains');
+  const item = useAddressItem('key');
   const [shown, setShown] = useState('active');
-  const [revoking, setRevoking] = useState<ApiKey>();
-  const [asking, setAsking] = useState(false);
   const domainName = ({ domain_id }: ApiKey) =>
     domain_id
       ? (domains.data?.find(({ id }) => id === domain_id)?.name ?? 'One domain')
       : 'All domains';
   const rows = query.data;
-  const active = (rows ?? []).filter(({ revoked_at }) => !revoked_at).length;
+  const active = rows?.filter(({ status }) => status === 'active').length ?? 0;
+  const ended = (rows?.length ?? 0) - active;
+  const open = rows?.find(({ id }) => id === item.id);
+  const replacement = ({ replaced_by }: ApiKey) => {
+    const next = replaced_by && rows?.find(({ id }) => id === replaced_by);
+    return next && <TextLink href={`/api-keys?key=${next.id}`}>{next.prefix}…</TextLink>;
+  };
   const columns: ListColumn<ApiKey>[] = [
     {
       id: 'name',
@@ -127,15 +115,16 @@ function KeyList({ onCreate }: { onCreate: () => void }) {
     {
       id: 'permission',
       header: 'Access',
-      width: 200,
+      width: 220,
       cell: (key) => (
-        <span className={styles.buttons}>
-          {access[key.permission] ?? key.permission}
+        <span className={styles.badges}>
+          {accessName(key.permission)}
+          {key.domain_id && <span className={styles.quiet}>{domainName(key)}</span>}
           {key.allow_publish && <Badge>Can publish</Badge>}
+          {key.can_manage_keys && <Badge>Manages keys</Badge>}
         </span>
       ),
     },
-    { id: 'domain', header: 'Domain', width: 180, cell: domainName },
     {
       id: 'last_used_at',
       header: 'Last used',
@@ -145,37 +134,54 @@ function KeyList({ onCreate }: { onCreate: () => void }) {
       read: ({ last_used_at }) => (last_used_at ? Date.parse(last_used_at) : 0),
       cell: ({ last_used_at }) => (last_used_at ? <When at={last_used_at} /> : 'Never'),
     },
-    {
-      id: 'created_at',
-      header: 'Created',
-      width: 132,
-      sortable: true,
-      firstSort: 'descending',
-      read: ({ created_at }) => Date.parse(created_at),
-      cell: ({ created_at }) => <When at={created_at} />,
-    },
-    {
-      id: 'revoke',
-      header: 'Revoke',
-      kind: 'actions',
-      width: 112,
-      cell: (key) =>
-        key.revoked_at ? (
-          <StatusPill tone="neutral">Revoked</StatusPill>
-        ) : (
-          <Button
-            size="xs"
-            variant="danger-outline"
-            aria-label={`Revoke ${key.name}`}
-            onClick={() => {
-              setRevoking(key);
-              setAsking(true);
-            }}
-          >
-            Revoke
-          </Button>
-        ),
-    },
+    ...(shown === 'ended'
+      ? [
+          {
+            id: 'revoked_at',
+            header: 'Ended',
+            width: 200,
+            sortable: true,
+            read: ({ revoked_at }: ApiKey) => Date.parse(revoked_at!),
+            cell: ({ status, revoked_at }: ApiKey) => (
+              <span className={styles.badges}>
+                <StatusPill tone="neutral">{endName(status)}</StatusPill>
+                <When at={revoked_at} />
+              </span>
+            ),
+          },
+          {
+            id: 'replaced_by',
+            header: 'Replaced by',
+            width: 152,
+            cell: (key: ApiKey) => replacement(key) || '–',
+          },
+        ]
+      : [
+          {
+            id: 'from',
+            header: 'Works from',
+            width: 160,
+            cell: ({ allowed_ips }: ApiKey) => worksFrom(allowed_ips),
+          },
+          {
+            id: 'expires_at',
+            header: 'Expires',
+            width: 152,
+            sortable: true,
+            read: ({ expires_at }: ApiKey) =>
+              expires_at ? Date.parse(expires_at) : Number.MAX_SAFE_INTEGER,
+            cell: ({ expires_at }: ApiKey) =>
+              endsSoon(expires_at, new Date()) ? (
+                <StatusPill tone="amber">
+                  <When at={expires_at} />
+                </StatusPill>
+              ) : expires_at ? (
+                <When at={expires_at} />
+              ) : (
+                'Never'
+              ),
+          },
+        ]),
   ];
   return (
     <>
@@ -188,23 +194,24 @@ function KeyList({ onCreate }: { onCreate: () => void }) {
         columns={columns}
         rowId={({ id }) => id}
         rowName={({ name }) => name}
+        onRowOpen={({ id }) => item.show(id)}
         searchLabel="Search API keys…"
         searchText={(key) =>
-          `${key.name} ${key.prefix} ${access[key.permission] ?? key.permission} ${domainName(key)}`
+          `${key.name} ${key.prefix} ${accessName(key.permission)} ${domainName(key)} ${key.allowed_ips.join(' ')}`
         }
         filters={
-          Boolean(rows?.length) && (
+          ended > 0 && (
             <Segmented label="Keys to show" size="sm" value={shown} onValueChange={setShown}>
               <Segment value="active" count={active}>
                 Active
               </Segment>
-              <Segment value="revoked" count={(rows?.length ?? 0) - active}>
-                Revoked
+              <Segment value="ended" count={ended}>
+                Ended
               </Segment>
             </Segmented>
           )
         }
-        keep={({ revoked_at }) => Boolean(revoked_at) === (shown === 'revoked')}
+        keep={({ status }) => (status === 'active') === (shown === 'active')}
         filtered
         onClearFilters={() => setShown('active')}
         empty={
@@ -221,263 +228,33 @@ function KeyList({ onCreate }: { onCreate: () => void }) {
           </EmptyState>
         }
       />
-      <ConfirmDialog
-        open={asking}
-        onOpenChange={setAsking}
-        icon={<KeyRound size={18} aria-hidden="true" />}
-        title={`Revoke “${revoking?.name}”?`}
-        description={
-          <>
-            Every application that uses this key ({revoking?.prefix}…) is refused from its next
-            request, and a revoked key cannot be brought back.{' '}
-            {revoking?.last_used_at
-              ? `It was last used ${momentText(revoking.last_used_at)}.`
-              : 'It has never been used.'}
-          </>
-        }
-        confirmLabel="Revoke key"
-        cancelLabel="Keep it"
-        onConfirm={async () => {
-          await api(`api-keys/${revoking!.id}`, 'DELETE');
-          await query.refetch();
-          toast.success('API key revoked');
-        }}
-      />
-    </>
-  );
-}
-
-function CreateKey({
-  session,
-  canPublish,
-  open,
-  onOpenChange,
-}: {
-  session: Session;
-  canPublish: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [created, setCreated] = useState(false);
-  const [busy, setBusy] = useState(false);
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (busy) return;
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent
-        onOpenAutoFocus={focusFirstField}
-        size={created ? 'wide' : 'default'}
-        onInteractOutside={(event) => {
-          if (created) event.preventDefault();
-        }}
-      >
-        <KeyForm
-          session={session}
-          canPublish={canPublish}
-          onBusy={setBusy}
-          onCreated={setCreated}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function KeyForm({
-  session,
-  canPublish,
-  onBusy,
-  onCreated,
-}: {
-  session: Session;
-  canPublish: boolean;
-  onBusy: (busy: boolean) => void;
-  onCreated: (created: boolean) => void;
-}) {
-  const domains = useApi<Domain[]>('domains');
-  const create = useAction<NewKey>('api-keys', 'POST', false, {
-    successMessage: 'API key created',
-  });
-  const [name, setName] = useState('');
-  const [problem, setProblem] = useState('');
-  const [permission, setPermission] = useState('sending_access');
-  const [domain, setDomain] = useState(everyDomain);
-  const [publish, setPublish] = useState(false);
-  const sending = permission === 'sending_access';
-  const environment = session.organizations
-    .find(({ id }) => id === session.principal.orgId)
-    ?.environments.find(({ id }) => id === session.principal.environmentId);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (create.isPending) return;
-    if (!name.trim()) return setProblem('Name the application that will use this key.');
-    onBusy(true);
-    create.mutate(
-      {
-        name: name.trim(),
-        permission,
-        domain_id: sending && domain !== everyDomain ? domain : undefined,
-        allow_publish: !sending && publish,
-      },
-      { onSuccess: () => onCreated(true), onSettled: () => onBusy(false) },
-    );
-  };
-  if (create.data)
-    return (
-      <SaveKey
-        created={create.data}
-        environment={environment?.name ?? 'this environment'}
-        session={session}
-        domains={domains.data ?? []}
-        onLeave={() => onCreated(false)}
-      />
-    );
-  return (
-    <form noValidate className={styles.dialogForm} onSubmit={submit}>
-      <DialogHeader
-        title="Create an API key"
-        description={`It works in ${environment?.name ?? 'this environment'} only. What it may do is fixed once it is created.`}
-        closeDisabled={create.isPending}
-      />
-      <DialogBody>
-        <div className={styles.fields}>
-          <Field label="Name" error={problem}>
-            <Input
-              autoComplete="off"
-              maxLength={120}
-              placeholder="Production application"
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-                setProblem('');
-              }}
+      <Drawer open={item.open} onOpenChange={(next) => !next && item.close()}>
+        <DrawerContent>
+          {open ? (
+            <KeyFace
+              key={open.id}
+              item={open}
+              domain={domainName(open)}
+              replacement={replacement(open)}
+              session={session}
+              onClose={item.close}
             />
-          </Field>
-          <Field
-            label="Permission"
-            help={
-              sending
-                ? 'Sends email and nothing else. Right for most applications.'
-                : 'Reads and changes everything in this environment, contacts included.'
-            }
-          >
-            <Select value={permission} onValueChange={setPermission}>
-              <SelectItem value="sending_access">Sending only</SelectItem>
-              <SelectItem value="full_access">Full access</SelectItem>
-            </Select>
-          </Field>
-          {sending && (
-            <Field label="Domain" help="Limit the key to one sending domain, if you can.">
-              <Select value={domain} onValueChange={setDomain}>
-                <SelectItem value={everyDomain}>All domains</SelectItem>
-                {domains.data?.map(({ id, name: label }) => (
-                  <SelectItem key={id} value={id}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </Select>
-            </Field>
+          ) : (
+            <>
+              <DrawerHeader title="API key" />
+              <DrawerBody>
+                {query.isPending ? (
+                  <SkeletonText lines={6} />
+                ) : (
+                  <EmptyState size="compact" title="This key is not here">
+                    It may belong to another environment.
+                  </EmptyState>
+                )}
+              </DrawerBody>
+            </>
           )}
-          {!sending && canPublish && (
-            <Checkbox
-              label="Allow publication"
-              description="Let this key publish changes from Development to Production."
-              checked={publish}
-              onCheckedChange={(checked) => setPublish(checked === true)}
-            />
-          )}
-          <ProblemBanner title="The key was not created" error={create.error} />
-        </div>
-      </DialogBody>
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="outline" disabled={create.isPending}>
-            Cancel
-          </Button>
-        </DialogClose>
-        <Button type="submit" variant="primary" loading={create.isPending}>
-          Create key
-        </Button>
-      </DialogFooter>
-    </form>
-  );
-}
-
-function SaveKey({
-  created,
-  environment,
-  session,
-  domains,
-  onLeave,
-}: {
-  created: NewKey;
-  environment: string;
-  session: Session;
-  domains: Domain[];
-  onLeave: () => void;
-}) {
-  const domain =
-    domains.find(({ id }) => id === created.domain_id) ??
-    domains.find(({ status, sending }) => status === 'verified' && sending !== false);
-  const samples = firstRequest({
-    environment: session.principal.environmentId,
-    from: `hello@${domain?.name ?? 'yourcompany.com'}`,
-    to: session.user.email,
-  });
-  return (
-    <>
-      <DialogHeader
-        title="Save your API key"
-        description={`“${created.name}” is ready in ${environment}. This is the only time the full key is shown.`}
-      />
-      <DialogBody>
-        <div className={styles.stack}>
-          <SecretOnce label="API key" value={created.token} prefix={created.prefix} />
-          <section aria-label="Send your first email" className={styles.samples}>
-            <Tabs variant="pill" defaultValue="Node" className={styles.samples}>
-              <div className={styles.samplesHead}>
-                <div>
-                  <h3>Send your first email</h3>
-                  <p className={styles.quiet}>
-                    Set <code className={styles.code}>FLARE_API_KEY</code> to this key and{' '}
-                    <code className={styles.code}>FLARE_API_URL</code> to your Flare API address,
-                    then run it.
-                    {!domain && ' Change the sender to an address on a domain you have verified.'}
-                  </p>
-                </div>
-                <TabsList label="Language">
-                  {samples.map(({ name }) => (
-                    <Tab key={name} value={name}>
-                      {name}
-                    </Tab>
-                  ))}
-                </TabsList>
-              </div>
-              {samples.map(({ name, code }) => (
-                <TabPanel key={name} value={name}>
-                  <CodeBlock code={code} language={name} className={styles.sample} />
-                </TabPanel>
-              ))}
-            </Tabs>
-          </section>
-        </div>
-      </DialogBody>
-      <DialogFooter>
-        <CopyButton
-          labelled
-          variant="outline"
-          label="Copy as .env lines"
-          value={`FLARE_API_KEY=${created.token}\nFLARE_ENVIRONMENT_ID=${session.principal.environmentId}\n`}
-        />
-        <DialogClose asChild>
-          <Button variant="primary" onClick={onLeave}>
-            I’ve saved my key
-          </Button>
-        </DialogClose>
-      </DialogFooter>
+        </DrawerContent>
+      </Drawer>
     </>
   );
 }

@@ -1,8 +1,9 @@
 'use client';
-import { Paperclip, Send } from 'lucide-react';
+import { ListChecks, Paperclip, Send } from 'lucide-react';
+import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent } from 'react';
-import { useAction, useApi } from '../lib/api';
+import { api, useAction, useApi } from '../lib/api';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from './ds/dialog';
@@ -13,6 +14,7 @@ import { emailProblem } from './ds/tags';
 import { Field, Input } from './ds/text-field';
 import { Textarea } from './ds/textarea';
 import { UploadList } from './ds/upload-list';
+import { EmailCheck, type CheckResult } from './email-check';
 import { ProblemBanner, Quiet } from './sending-parts';
 import styles from './sending.module.css';
 
@@ -90,7 +92,7 @@ function copiedNote({ request }: EmailDraft) {
     request.html && request.text && 'Only the HTML part is copied, not the plain-text part.',
     (Object.keys(request.headers ?? {}).length > 0 || Boolean(request.tags?.length)) &&
       'Custom headers and tags are not copied.',
-    request.attachments.length > 0 && 'Flare does not keep attachments, so add them again.',
+    request.attachments.length > 0 && 'Attachments are not copied, so add them again.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -129,7 +131,12 @@ function ComposeForm({
   const send = useAction<{ id: string }>('emails', 'POST', true, {
     successMessage: 'Email accepted for processing',
   });
+  const check = useMutation({
+    meta: { successMessage: false },
+    mutationFn: (email: unknown) => api<CheckResult>('platform/emails/check', 'POST', email),
+  });
   const router = useRouter();
+  const root = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const nextFile = useRef(0);
   const [format, setFormat] = useState(draft?.request.html ? 'html' : 'text');
@@ -151,11 +158,10 @@ function ComposeForm({
       : maxBytes !== undefined && totalBytes > maxBytes
         ? `Combined attachments exceed the ${fileSize(maxBytes)} limit. Remove files before sending.`
         : null;
+  const blocked = Boolean(attachmentProblem) || limitsMissing;
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (pending || attachmentProblem || limitsMissing) return;
-    const element = event.currentTarget;
+  const read = async () => {
+    const element = root.current!;
     const form = Object.fromEntries(new FormData(element));
     const found = findProblems(form);
     setProblems(found);
@@ -164,44 +170,69 @@ function ComposeForm({
       element.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
       return;
     }
+    const attachments = await Promise.all(
+      files.map(async ({ file }) => ({
+        filename: file.name,
+        content_type: file.type || 'application/octet-stream',
+        content: await readFile(file),
+      })),
+    );
+    const cc = listOf(form.cc);
+    const bcc = listOf(form.bcc);
+    return {
+      from: form.from,
+      subject: form.subject,
+      to: listOf(form.to),
+      ...(cc.length && { cc }),
+      ...(bcc.length && { bcc }),
+      ...(draft?.request.reply_to?.length && { reply_to: draft.request.reply_to }),
+      [html ? 'html' : 'text']: form.body,
+      ...(form.scheduled_at && { scheduled_at: form.scheduled_at }),
+      ...(traffic !== 'default' && { traffic_class: traffic }),
+      attachments,
+    };
+  };
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending || blocked) return;
     setError(undefined);
     send.reset();
     onPending(true);
     try {
-      const attachments = await Promise.all(
-        files.map(async ({ file }) => ({
-          filename: file.name,
-          content_type: file.type || 'application/octet-stream',
-          content: await readFile(file),
-        })),
-      );
-      const cc = listOf(form.cc);
-      const bcc = listOf(form.bcc);
-      const result = await send.mutateAsync({
-        from: form.from,
-        subject: form.subject,
-        to: listOf(form.to),
-        ...(cc.length && { cc }),
-        ...(bcc.length && { bcc }),
-        ...(draft?.request.reply_to?.length && { reply_to: draft.request.reply_to }),
-        [html ? 'html' : 'text']: form.body,
-        ...(form.scheduled_at && { scheduled_at: form.scheduled_at }),
-        ...(traffic !== 'default' && { traffic_class: traffic }),
-        attachments,
-      });
-      router.push(`/emails/${result.id}`);
+      const email = await read();
+      if (email) router.push(`/emails/${(await send.mutateAsync(email)).id}`);
     } catch (problem) {
       setError(problem);
     } finally {
       onPending(false);
     }
   };
+  const runCheck = async () => {
+    setError(undefined);
+    try {
+      const email = await read();
+      if (!email) return;
+      check.mutate(email);
+    } catch (problem) {
+      setError(problem);
+    }
+  };
+  const outdated = () => {
+    if (check.data || check.error) check.reset();
+  };
   const fixed = (name: keyof Problems) => () => {
     if (problems[name]) setProblems({ ...problems, [name]: '' });
   };
 
   return (
-    <form noValidate className={styles.dialogForm} aria-busy={pending} onSubmit={submit}>
+    <form
+      ref={root}
+      noValidate
+      className={styles.dialogForm}
+      aria-busy={pending}
+      onChange={outdated}
+      onSubmit={submit}
+    >
       <DialogHeader
         title={draft ? 'Send this email again' : 'Send an email'}
         description="Send now or schedule for later. Your sender domain must be verified."
@@ -391,14 +422,25 @@ function ComposeForm({
             error={attachmentProblem ?? error}
             title={attachmentProblem ? 'Too much to attach' : 'The email was not sent'}
           />
+          <ProblemBanner error={check.error} title="The email could not be checked" />
+          {check.data && <EmailCheck result={check.data} />}
         </fieldset>
       </DialogBody>
       <DialogFooter>
         <Button
+          variant="outline"
+          loading={check.isPending}
+          disabled={pending || blocked}
+          leading={<ListChecks size={16} aria-hidden="true" />}
+          onClick={() => void runCheck()}
+        >
+          Check first
+        </Button>
+        <Button
           type="submit"
           variant="primary"
           loading={pending}
-          disabled={Boolean(attachmentProblem) || limitsMissing}
+          disabled={blocked}
           leading={<Send size={16} aria-hidden="true" />}
         >
           Send email

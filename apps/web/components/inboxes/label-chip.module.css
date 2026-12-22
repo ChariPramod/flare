@@ -1,0 +1,59 @@
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--label-color);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  min-width: 0;
+  max-width: 180px;
+  height: 20px;
+  padding-inline: var(--spacing-1-5);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--label-color) 14%, transparent);
+  color: var(--color-ink-soft);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+.name {
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remove {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-right: -4px;
+  border-radius: var(--radius-xs);
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: color var(--duration-1) var(--ease-soft);
+}
+.remove::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.remove:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+@media (hover: hover) and (pointer: fine) {
+  .remove:hover {
+    color: var(--color-ink);
+  }
+}
+@media (pointer: coarse) {
+  .remove::after {
+    inset: -14px -10px;
+  }
+}

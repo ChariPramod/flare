@@ -69,6 +69,9 @@
   text-align: center;
   white-space: nowrap;
 }
+.short[data-only] {
+  display: block;
+}
 @media (hover: hover) and (pointer: fine) {
   .root .page:hover {
     color: var(--color-ink);

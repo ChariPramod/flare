@@ -100,6 +100,12 @@
 .picker {
   width: auto;
 }
+.apps {
+  margin: var(--spacing-4) 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
 .mono {
   color: var(--color-muted);
   font-family: var(--font-mono), monospace;

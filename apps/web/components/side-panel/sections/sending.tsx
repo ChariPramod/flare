@@ -1,9 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import type { ContactSummary, HomeDomain } from '../../../lib/campaign-home';
-import { useAction, useApi, type Session } from '../../../lib/api';
-import { Button, ErrorBox, Field, Modal } from '../../ui';
+import { useApi, type Session } from '../../../lib/api';
+import { AddDomain } from '../../add-domain';
 import { Flag, Hand, Mail, MailX, UserMinus } from 'lucide-react';
 import {
   inboxSeen,
@@ -63,53 +62,8 @@ export function DomainsSection({ id, writable }: SectionProps) {
           </>
         )}
       </QuerySection>
-      {adding && <NewDomain close={() => setAdding(false)} />}
+      <AddDomain open={adding} onOpenChange={setAdding} />
     </>
-  );
-}
-
-function NewDomain({ close }: { close: () => void }) {
-  const router = useRouter();
-  const create = useAction<HomeDomain>('domains', 'POST', false, {
-    successMessage: 'Domain added',
-  });
-  return (
-    <Modal
-      open
-      onOpenChange={(open) => !open && close()}
-      pending={create.isPending}
-      title="Add a sending domain"
-      description="Use a domain or subdomain you own. We’ll generate the DNS records you need."
-    >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          create.mutate(Object.fromEntries(new FormData(event.currentTarget)), {
-            onSuccess: (domain) => {
-              close();
-              router.push(`/domains/${domain.id}`);
-            },
-          });
-        }}
-      >
-        <Field label="Domain name">
-          <input required name="name" placeholder="notifications.yourcompany.com" />
-        </Field>
-        <Field label="Region">
-          <select name="region">
-            <option value="us-east-1">US East (N. Virginia)</option>
-            <option value="eu-west-1">Europe (Ireland)</option>
-            <option value="ap-south-1">Asia Pacific (Mumbai)</option>
-          </select>
-        </Field>
-        <ErrorBox error={create.error} />
-        <div className="dialog-actions">
-          <Button className="primary" disabled={create.isPending}>
-            Add domain
-          </Button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 

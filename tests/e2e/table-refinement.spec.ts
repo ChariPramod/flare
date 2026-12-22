@@ -33,7 +33,7 @@ test('table page size restores after loading and browser history preserves indep
   const ready = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route('**/api/forwarding-rules', async (route) => {
+  await page.route('**/api/platform/emails/receiving/rules', async (route) => {
     await ready;
     await route.continue();
   });
@@ -125,10 +125,10 @@ test('shrinking data clamps a restored page without losing its chosen size', asy
   await request.post(`${fixtureUrl}/fixtures/inbound-pagination`);
   await login(page);
   let limit = 31;
-  await page.route('**/api/forwarding-rules', async (route) => {
+  await page.route('**/api/platform/emails/receiving/rules', async (route) => {
     const response = await route.fetch();
-    const rows = await response.json();
-    await route.fulfill({ response, json: rows.slice(0, limit) });
+    const rules = await response.json();
+    await route.fulfill({ response, json: { ...rules, data: rules.data.slice(0, limit) } });
   });
   await page.goto('/inbound?forwarding_page=4&forwarding_page_size=10');
   const panel = rulesPanel(page);

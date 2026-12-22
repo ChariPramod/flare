@@ -48,6 +48,117 @@ function withRates(row: ReturnType<typeof counts>) {
     unsubscribe_rate: rate(row.unsubscribed, row.delivered),
   };
 }
+function overview(params: URLSearchParams) {
+  const { totals, start_date, end_date } = timeseries(params);
+  const before = Object.fromEntries(
+    Object.entries(totals).map(([key, value]) => [
+      key,
+      key.endsWith('_rate') ? Math.max(0, value - 1) : Math.round(value * 0.8),
+    ]),
+  ) as typeof totals;
+  return {
+    object: 'metrics_overview',
+    start_date,
+    end_date,
+    totals,
+    previous: { start_date, end_date: start_date, totals: before },
+    change: Object.fromEntries(
+      Object.entries(totals).map(([key, value]) => {
+        const old = before[key as keyof typeof totals];
+        if (key.endsWith('_rate')) return [key, Math.round((value - old) * 100) / 100];
+        return [key, old ? Math.round(((value - old) / old) * 10000) / 100 : null];
+      }),
+    ),
+  };
+}
+function heatmap(params: URLSearchParams) {
+  const [weekday, hour] = params.get('metric') === 'opened' ? [2, 9] : [4, 14];
+  const data = Array.from({ length: 7 * 24 }, (_, index) => ({
+    weekday: Math.floor(index / 24) + 1,
+    hour: index % 24,
+    count: index % 24 < 7 ? 0 : (index * 7) % 40,
+  })).map((cell) =>
+    cell.weekday === weekday && cell.hour === hour ? { ...cell, count: 90 } : cell,
+  );
+  return {
+    object: 'metrics_heatmap',
+    metric: params.get('metric'),
+    timezone: params.get('timezone'),
+    total: data.reduce((sum, { count }) => sum + count, 0),
+    busiest: { weekday, hour, count: 90 },
+    data,
+  };
+}
+const heldBack = {
+  object: 'metrics_destinations',
+  data: [
+    {
+      provider: 'gmail.com',
+      recipients: 2210,
+      sent: 2210,
+      delivered: 2141,
+      deferred: 0,
+      waiting: 0,
+      bounced: 60,
+      deferral_rate: 0,
+      usual_reason: null,
+    },
+    {
+      provider: 'outlook.com',
+      recipients: 890,
+      sent: 870,
+      delivered: 850,
+      deferred: 267,
+      waiting: 20,
+      bounced: 8,
+      deferral_rate: 30,
+      usual_reason: {
+        code: '4.7.650',
+        meaning: 'The server limits how much email it takes from you right now.',
+        message: '451 4.7.650 The mail server has been temporarily rate limited.',
+        count: 260,
+      },
+    },
+  ],
+};
+function speeds(params: URLSearchParams) {
+  if (!params.get('granularity')) return latency;
+  const series = timeseries(params).data.map(({ period }, index) => ({
+    period,
+    recipients: 40,
+    p50_ms: index === 1 ? null : 700 + index * 20,
+    p90_ms: index === 1 ? null : 1900,
+    p95_ms: index === 1 ? null : 4000,
+    p99_ms: index === 1 ? null : 9000,
+  }));
+  return { ...latency, granularity: params.get('granularity'), series };
+}
+function ruleTest(rule: Row) {
+  const unit = units[String(rule.metric)] ?? 'percent';
+  const highest = unit === 'percent' ? 2.4 : unit === 'seconds' ? 412 : 1300;
+  const count = Number(rule.threshold) > highest ? 0 : Number(rule.threshold) < 1 ? 9 : 1;
+  return {
+    object: 'alert_rule_test',
+    metric: rule.metric,
+    threshold: rule.threshold,
+    unit,
+    start_date: ago(7 * 1440),
+    end_date: ago(0),
+    alert_count: count,
+    alerts: Array.from({ length: count }, (_, index) => ({
+      triggered_at: ago(900 * (index + 1)),
+      resolved_at: ago(900 * (index + 1) - 70),
+      highest_value: highest,
+      message: 'The limit was reached.',
+    })),
+    highest_value: highest,
+    highest_at: ago(900),
+    note:
+      rule.metric === 'queue_depth'
+        ? 'Flare keeps no history of this value, so this is an estimate.'
+        : null,
+  };
+}
 function timeseries(params: URLSearchParams) {
   const hourly = params.get('granularity') === 'hourly';
   const start = new Date(params.get('start_date')!);
@@ -244,6 +355,13 @@ const usage = () => ({
   domains: { used: 2, limit: null },
   rate_limit: { limit: 10, duration: '1000ms' },
 });
+const actors = [
+  { type: 'system', id: null, name: 'Flare' },
+  { type: 'person', id: platformIds.rule, name: 'Ana Tester' },
+  { type: 'api_key', id: platformIds.testEmail, name: 'Production key' },
+  { type: 'automation', id: platformIds.domain, name: 'Welcome series' },
+  { type: 'system', id: null, name: 'The contact' },
+];
 const activity = (types: string) => {
   const events: [string, string, string][] = [
     ['email.delivered', 'Your receipt from Acme', 'sam@gmail.com'],
@@ -254,11 +372,12 @@ const activity = (types: string) => {
   ];
   return list(
     events
-      .filter(([type]) => types.includes('*') || types.includes(type))
+      .filter(([type]) => types === '*' || types.includes('email.*') || types.includes(type))
       .map(([type, subject, to], index) => ({
         id: `00000000-0000-4000-8000-00000000010${index}`,
         type,
         created_at: ago(index * 2),
+        actor: actors[index]!,
         data: {
           email_id: platformIds.bouncedEmail,
           from: 'Acme <hello@mail.acme.test>',
@@ -460,6 +579,8 @@ const initialDomain = () => ({
       status: 'failed',
       value: 'v=spf1 include:spf.flare.test ~all',
       found: ['v=spf1 include:_spf.google.com ~all'],
+      expected: 'v=spf1 include:_spf.google.com include:spf.flare.test ~all',
+      change: 'replace',
       problem:
         'The SPF record does not allow our servers. Change it to `v=spf1 include:_spf.google.com include:spf.flare.test ~all`.',
     },
@@ -587,11 +708,17 @@ export function platformFixture() {
     body: Row,
     viewer: boolean,
   ): readonly [unknown, number?] => {
+    const [, section, id, action] = path.split('/');
+    const rule = section === 'alerts' && rules.find((item) => item.id === action);
+    if (path === '/alerts/rules/test') return [ruleTest(body)];
+    if (rule && path === `/alerts/rules/${rule.id}/test`) return [ruleTest({ ...rule, ...body })];
     if (method !== 'GET' && viewer)
       return refuse(403, 'invalid_access', 'Your role can read but not change this.');
-    const [, section, id, action] = path.split('/');
     if (path === '/metrics/timeseries') return [timeseries(params)];
-    if (path === '/metrics/latency') return [latency];
+    if (path === '/metrics/latency') return [speeds(params)];
+    if (path === '/metrics') return [overview(params)];
+    if (path === '/metrics/heatmap') return [heatmap(params)];
+    if (path === '/metrics/destinations') return [heldBack];
     if (path === '/metrics/breakdown') return [breakdown()];
     if (path === '/metrics/bounces') return [bounces];
     if (path === '/metrics/links') return [links];
@@ -689,7 +816,6 @@ export function platformFixture() {
       }
       return [list(rules)];
     }
-    const rule = section === 'alerts' && rules.find((item) => item.id === action);
     if (rule && method === 'PATCH') {
       if (Number(body.window_minutes) < 5)
         return refuse(422, 'validation_error', 'The `window_minutes` must be between 5 and 1440.');

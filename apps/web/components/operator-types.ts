@@ -21,6 +21,21 @@ export type OrganizationSummary = {
   verified_domains: number;
   members: number;
 };
+export type OrganizationList = { has_more: boolean; total: number; data: OrganizationSummary[] };
+export type OrganizationKey = {
+  id: string;
+  name: string;
+  prefix: string;
+  environment: string;
+  permission: string;
+  domain: string | null;
+  traffic_class: 'transactional' | 'marketing' | null;
+  critical_sending: boolean;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+};
 export type OrganizationDomain = {
   id: string;
   name: string;
@@ -86,6 +101,16 @@ export type MailRoute = {
   verified_at: string | null;
   disabled_at: string | null;
   created_at: string;
+};
+export type RouteUsers = {
+  total: number;
+  data: {
+    id: string;
+    name: string;
+    state: SendingState;
+    purposes: ('transactional' | 'marketing' | 'critical')[];
+    waiting_emails: number;
+  }[];
 };
 export const stateLabels: Record<SendingState, string> = {
   pending_review: 'Not approved',

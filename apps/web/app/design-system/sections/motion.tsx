@@ -17,6 +17,7 @@ import {
   useSprings,
   type SpringName,
 } from '../../../components/ds/motion';
+import { Button, IconButton } from '../../../components/ds/button';
 import { developerGroups, menuGroups } from '../../../components/navigation';
 import { Specimen, State } from '../specimen';
 import styles from './motion.module.css';
@@ -131,15 +132,14 @@ function SwapButton({
 }) {
   const [active, setActive] = useState(false);
   return (
-    <button
-      type="button"
-      className={`icon-button raised pressable ${styles.iconButton}`}
-      aria-label={label}
+    <IconButton
+      variant="outline"
+      label={label}
       aria-pressed={active}
       onClick={() => setActive(!active)}
     >
       <IconSwap active={active} icon={icon} activeIcon={activeIcon} />
-    </button>
+    </IconButton>
   );
 }
 
@@ -148,14 +148,14 @@ function GrowingCount() {
   return (
     <div className={styles.stepper}>
       <AnimatedNumber value={count} className={styles.stat} />
-      <button
-        type="button"
-        className={`icon-button raised compact pressable ${styles.iconButton}`}
-        aria-label="Add 36 contacts"
+      <IconButton
+        variant="outline"
+        size="xs"
+        label="Add 36 contacts"
         onClick={() => setCount(count + 36)}
       >
         <Plus size={16} aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   );
 }
@@ -164,23 +164,23 @@ function Counter({ start, step }: { start: number; step: number }) {
   const [count, setCount] = useState(start);
   return (
     <div className={styles.stepper}>
-      <button
-        type="button"
-        className={`icon-button raised compact pressable ${styles.iconButton}`}
-        aria-label={`Take away ${step}`}
+      <IconButton
+        variant="outline"
+        size="xs"
+        label={`Take away ${step}`}
         onClick={() => setCount(count - step)}
       >
         <Minus size={16} aria-hidden="true" />
-      </button>
+      </IconButton>
       <AnimatedNumber value={count} motion="change" className={styles.count} />
-      <button
-        type="button"
-        className={`icon-button raised compact pressable ${styles.iconButton}`}
-        aria-label={`Add ${step}`}
+      <IconButton
+        variant="outline"
+        size="xs"
+        label={`Add ${step}`}
         onClick={() => setCount(count + step)}
       >
         <Plus size={16} aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   );
 }
@@ -407,21 +407,18 @@ export default function Motion() {
         <State label="From 16px outside its edge">
           <span className={styles.field}>
             <Magnetic>
-              <button type="button" className="button primary large pressable">
-                <span data-magnetic-label="">
-                  <Send size={18} aria-hidden="true" />
-                  Create campaign
-                </span>
-              </button>
+              <Button variant="primary" size="lg" leading={<Send size={18} aria-hidden="true" />}>
+                <span data-magnetic-label="">Create campaign</span>
+              </Button>
             </Magnetic>
           </span>
         </State>
         <State label="Disabled: stays put">
           <span className={styles.field}>
             <Magnetic disabled>
-              <button type="button" className="button primary large pressable" disabled>
+              <Button variant="primary" size="lg" disabled>
                 <span data-magnetic-label="">Create campaign</span>
-              </button>
+              </Button>
             </Magnetic>
           </span>
         </State>
@@ -449,28 +446,18 @@ export default function Motion() {
         motion="100ms ease-soft · scale 0.97, icon buttons 0.95 · hover colour 150ms ease-soft"
       >
         <State label="Default">
-          <button type="button" className="button pressable">
-            Send a test
-          </button>
+          <Button>Send a test</Button>
         </State>
         <State label="Pressed" force="active">
-          <button type="button" className="button pressable">
-            Send a test
-          </button>
+          <Button>Send a test</Button>
         </State>
         <State label="Icon button">
-          <button
-            type="button"
-            className={`icon-button raised pressable ${styles.iconButton}`}
-            aria-label="Add"
-          >
+          <IconButton label="Add" variant="outline">
             <Plus size={18} aria-hidden="true" />
-          </button>
+          </IconButton>
         </State>
         <State label="Disabled: no press">
-          <button type="button" className="button pressable" disabled>
-            Send a test
-          </button>
+          <Button disabled>Send a test</Button>
         </State>
       </Specimen>
       <Specimen title="Rules" description="What every animation in Flare keeps to." layout="block">

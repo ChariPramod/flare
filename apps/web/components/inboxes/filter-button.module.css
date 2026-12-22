@@ -1,0 +1,76 @@
+.panel {
+  width: min(340px, calc(100vw - 2 * var(--spacing-4)));
+}
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+.switches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-3);
+  padding-bottom: var(--spacing-2);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-2);
+}
+.labels {
+  max-height: 180px;
+  overflow-y: auto;
+}
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  overflow-wrap: anywhere;
+}
+.applied {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.applied li {
+  max-width: 100%;
+}
+.applied button {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  max-width: 100%;
+  height: 24px;
+  padding-inline: var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-ring);
+  color: var(--color-ink-soft);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-1) var(--ease-soft);
+}
+.applied span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.applied button:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+@media (hover: hover) and (pointer: fine) {
+  .applied button:hover {
+    color: var(--color-ink);
+  }
+}
+@media (pointer: coarse) {
+  .applied button {
+    height: 44px;
+    padding-inline: var(--spacing-3);
+  }
+}

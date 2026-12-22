@@ -10,9 +10,10 @@ import { TableNumber, TableTitle } from '../ds/data-table';
 import { EmptyState } from '../ds/empty-state';
 import { Progress } from '../ds/progress';
 import { Skeleton, SkeletonText } from '../ds/skeleton';
+import { ChangeChip } from '../ds/stat-tile';
 import { TextLink } from '../ds/text-link';
 import { VolumeChart } from './board';
-import { isHour, type Counted, type Volume } from './data';
+import { changeOf, isHour, type Counted, type Overview, type Volume } from './data';
 import styles from './details.module.css';
 import { Figures, ReportCard, withCode } from './parts';
 import { TableCard } from './table-card';
@@ -26,19 +27,27 @@ const ofDelivered = ({ delivered }: Counted, rate: number) =>
 export const outcomes = [
   { key: 'sent', label: 'Sent', note: (t) => `of ${counts.full(t.received)} accepted by Flare` },
   { key: 'delivered', label: 'Delivered', note: (t) => `${percent(t.delivery_rate)} of sent` },
-  { key: 'delivery_delayed', label: 'Delayed', note: () => 'needed another try' },
-  { key: 'bounced', label: 'Bounced', note: (t) => `${percent(t.bounce_rate)} of sent`, bad: true },
+  { key: 'delivery_delayed', label: 'Delayed', note: () => 'needed another try', fewer: true },
+  {
+    key: 'bounced',
+    label: 'Bounced',
+    note: (t) => `${percent(t.bounce_rate)} of sent`,
+    bad: true,
+    fewer: true,
+  },
   {
     key: 'failed',
     label: 'Failed',
     note: (t) => `and ${counts.full(t.suppressed)} suppressed`,
     bad: true,
+    fewer: true,
   },
   {
     key: 'complained',
     label: 'Marked as spam',
     note: (t) => ofDelivered(t, t.complaint_rate),
     bad: true,
+    fewer: true,
   },
   { key: 'unique_opened', label: 'Opened', note: (t) => ofDelivered(t, t.open_rate) },
   { key: 'unique_clicked', label: 'Clicked', note: (t) => ofDelivered(t, t.click_rate) },
@@ -47,16 +56,19 @@ export const outcomes = [
   label: string;
   note: (totals: Counted) => string;
   bad?: boolean;
+  fewer?: boolean;
 }[];
 export type Outcome = (typeof outcomes)[number];
 
 export function Outcomes({
   query,
+  overview,
   chosen,
   hourly,
   onChoose,
 }: {
   query: UseQueryResult<Volume>;
+  overview?: Overview;
   chosen: Outcome;
   hourly: boolean;
   onChoose: (key: string) => void;
@@ -67,8 +79,9 @@ export function Outcomes({
     <div className={styles.outcomes}>
       {(totals || query.isPending) && (
         <div className={styles.tiles} role="group" aria-label="Totals">
-          {outcomes.map((item) =>
-            totals ? (
+          {outcomes.map((item) => {
+            const change = changeOf(overview, item.key);
+            return totals ? (
               <Card
                 key={item.key}
                 className={styles.tile}
@@ -76,7 +89,12 @@ export function Outcomes({
                 onClick={() => onChoose(item.key)}
               >
                 <span>{item.label}</span>
-                <strong>{counts.full(totals[item.key])}</strong>
+                <span className={styles.figure}>
+                  <strong>{counts.full(totals[item.key])}</strong>
+                  {change !== undefined && (
+                    <ChangeChip change={change} goodWhen={'fewer' in item ? 'down' : 'up'} />
+                  )}
+                </span>
                 <small>{item.note(totals)}</small>
               </Card>
             ) : (
@@ -85,8 +103,8 @@ export function Outcomes({
                 <Skeleton width={72} height={28} />
                 <Skeleton shape="text" width="80%" />
               </Card>
-            ),
-          )}
+            );
+          })}
         </div>
       )}
       <VolumeChart

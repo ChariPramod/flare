@@ -15,17 +15,6 @@ async function login(page: Page) {
 const post = (page: Page, path: string, data: unknown) =>
   page.request.post(`/api/${path}`, { headers: { Origin: webUrl }, data });
 
-const results = {
-  recipients: 100,
-  pending: 0,
-  failed: 0,
-  queued: 0,
-  sent: 0,
-  delivered: 0,
-  opened: 0,
-  clicked: 0,
-};
-
 test.beforeEach(async ({ request }) => {
   await request.post(`${fixtureUrl}/reset`);
 });
@@ -38,12 +27,12 @@ test('everyone starts in Campaigns, and the chosen view survives a reload', asyn
     'aria-pressed',
     'true',
   );
-  await expect(menu.getByRole('link')).toHaveCount(10);
+  await expect(menu.getByRole('link')).toHaveCount(12);
   await expect(menu.getByRole('link', { name: 'Workflows', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Search pages', exact: true }).click();
   const search = page.getByRole('dialog', { name: 'Search workspace', exact: true });
-  await expect(search.getByRole('option')).toHaveCount(29);
+  await expect(search.getByRole('option')).toHaveCount(31);
   await search.getByRole('combobox').fill('webhooks');
   await search.getByRole('option', { name: 'Webhooks', exact: true }).click();
   await expect(page).toHaveURL(/\/webhooks$/);
@@ -102,6 +91,7 @@ test('the setup strip says what is done, what is next, and leaves when all is do
       json: [{ id: 'one', name: 'example.test', status: 'verified', sending: true }],
     }),
   );
+  let launched = '';
   await page.route('**/api/api-keys', (route) =>
     route.fulfill({ json: [{ id: 'one', name: 'Server', created_at: '2026-10-20T12:00:00Z' }] }),
   );
@@ -115,28 +105,17 @@ test('the setup strip says what is done, what is next, and leaves when all is do
       },
     }),
   );
-  await page.route('**/api/broadcasts', (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: 'one',
-          name: 'Launch',
-          status: 'sent',
-          scheduled_at: null,
-          created_at: '2026-10-20T12:00:00Z',
-          results: { ...results, sent: 100, delivered: 50, opened: 25, clicked: 5, queued: 100 },
-        },
-        {
-          id: 'two',
-          name: 'Broken',
-          status: 'sent',
-          scheduled_at: null,
-          created_at: '2026-10-19T12:00:00Z',
-          results: { ...results, failed: 100 },
-        },
-      ],
-    }),
-  );
+  for (const [name, counts] of [
+    ['Broken', { failed: 100 }],
+    ['Launch', { sent: 100, delivered: 50, opened: 25, clicked: 5, queued: 100 }],
+  ] as const) {
+    const made = await post(page, 'broadcasts', { name, results: { recipients: 100, ...counts } });
+    launched = (await made.json()).id;
+    await page.request.patch(`/api/platform/broadcasts/${launched}`, {
+      headers: { Origin: webUrl },
+      data: { status: 'sent', started_at: new Date().toISOString() },
+    });
+  }
   await page.reload();
   const launch = page.getByRole('region', { name: 'Last campaign', exact: true });
   await expect(launch).toContainText('Launch');
@@ -146,7 +125,7 @@ test('the setup strip says what is done, what is next, and leaves when all is do
   await expect(launch).toContainText(/Clicked\s*10%\s*5/);
   await expect(launch.getByRole('link', { name: 'See report' })).toHaveAttribute(
     'href',
-    '/broadcasts/one',
+    `/broadcasts/${launched}`,
   );
   await expect(
     page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Broken' }) }),
@@ -311,9 +290,7 @@ test('only a platform operator sees the way to the platform console', async ({ p
   await expect(page.getByRole('menuitem', { name: 'Platform console', exact: true })).toHaveCount(
     0,
   );
-  await page.route('**/api/operator/session', (route) =>
-    route.fulfill({ json: { user: {}, step_up_required: true, verified_until: null } }),
-  );
+  await page.request.post(`${fixtureUrl}/fixtures/operator`, { data: { allowed: true } });
   await page.reload();
   await page.getByRole('button', { name: /, Browser test workspace$/ }).click();
   await page.getByRole('menuitem', { name: 'Platform console', exact: true }).click();

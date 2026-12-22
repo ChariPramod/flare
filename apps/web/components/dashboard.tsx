@@ -55,7 +55,6 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
   const address = `${path}?${useSearchParams()}`;
   const id = rest?.join('/');
   const session = useApi<Session>('session');
-  const operator = useApi<unknown>('operator/session');
   const [chosenView, setChosenView] = useState<WorkspaceView>();
   const view = chosenView ?? (session.data ? savedView(session.data.user.id) : 'campaigns');
   const router = useRouter();
@@ -225,7 +224,6 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
   const account = {
     session: data,
     switching,
-    operator: operator.isSuccess,
     changeOrganization: (orgId: string) => {
       const next = data.organizations.find((value) => value.id === orgId);
       if (next?.environments[0]) void change(next.id, next.environments[0].id);
@@ -261,7 +259,12 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
     afterNavigation.current = next;
     setNavigationOpen(false);
   };
-  const editing = Boolean(id && section === 'workflows');
+  const editing = Boolean(
+    id &&
+    (section === 'workflows' ||
+      section === 'inboxes' ||
+      (section === 'automations' && !id.startsWith('runs/'))),
+  );
   return (
     <div
       className={`${styles.shell} ${editing ? styles.editorShell : ''}`}

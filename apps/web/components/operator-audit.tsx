@@ -22,6 +22,15 @@ type Entry = {
     after?: Record<string, unknown> | null;
   };
 };
+const after = ({ action, metadata }: Entry) =>
+  action === 'operator.credential.updated'
+    ? {
+        mail_traffic_class: metadata.traffic_class,
+        critical_sending: metadata.critical_sending,
+      }
+    : metadata.after;
+const about = ({ metadata }: Entry) =>
+  [metadata.owner_email, metadata.email].find((value) => typeof value === 'string');
 const actions: Record<string, string> = {
   'operator.organization.created': 'Created the organization',
   'operator.owner.invited': 'Invited an owner',
@@ -43,6 +52,8 @@ const fields: Record<string, string> = {
   default_traffic_class: 'Default mail type',
   trust_tier: 'Trust tier',
   route_bindings: 'Routes',
+  mail_traffic_class: 'Kind of mail',
+  critical_sending: 'Critical sending',
 };
 function shown(value: unknown): string {
   if (typeof value === 'string' && value in stateLabels)
@@ -111,14 +122,12 @@ export function OperatorAudit({ org }: { org: string }) {
                       </time>
                     </span>
                   </div>
-                  {changes(entry.metadata.before, entry.metadata.after).map((change) => (
+                  {changes(entry.metadata.before, after(entry)).map((change) => (
                     <p key={change} className={styles.text}>
                       {change}
                     </p>
                   ))}
-                  {typeof entry.metadata.owner_email === 'string' && (
-                    <p className={styles.text}>{entry.metadata.owner_email}</p>
-                  )}
+                  {about(entry) && <p className={styles.text}>{about(entry)}</p>}
                   {entry.metadata.reason && (
                     <p className={`${styles.text} ${styles.muted}`}>{entry.metadata.reason}</p>
                   )}

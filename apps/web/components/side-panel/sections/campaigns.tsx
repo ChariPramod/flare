@@ -1,7 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
-import type { HomeCampaign } from '../../../lib/campaign-home';
+import { nextCampaigns, type CampaignLine, type CampaignPage } from '../../../lib/campaign-root';
 import { Clock, PenLine } from 'lucide-react';
 import { Sparkline } from '../../ds/chart';
 import { useDays, useQuiet } from './data';
@@ -10,49 +10,46 @@ import { AddLink, More, QuerySection, Row, Rows } from './parts';
 import type { SectionProps } from './types';
 import styles from './sections.module.css';
 
-type Campaign = HomeCampaign & { updated_at?: string };
+const newestDrafts = 'platform/broadcasts?status=draft&sort=date&limit=3';
 
 export function CampaignsSection({ id, writable }: SectionProps) {
-  const query = useQuiet<Campaign[]>('broadcasts', 30);
-  const pick = (status: string) => (query.data ?? []).filter((row) => row.status === status);
-  const scheduled = pick('scheduled').toSorted((a, b) =>
-    String(a.scheduled_at).localeCompare(String(b.scheduled_at)),
-  );
-  const drafts = newestFirst(pick('draft'));
-  const row = (campaign: Campaign, icon: ReactNode, detail?: string) => (
+  const scheduled = useQuiet<CampaignPage>(nextCampaigns(3), 30);
+  const drafts = useQuiet<CampaignPage>(newestDrafts, 30);
+  const row = (campaign: CampaignLine, icon: ReactNode, detail?: string) => (
     <Row
       key={campaign.id}
       href={`/broadcasts/${campaign.id}`}
       selected={campaign.id === id}
       leading={icon}
       title={campaign.name}
-      trailing={campaign.results?.recipients ? whole(campaign.results.recipients) : undefined}
+      trailing={campaign.audience.size ? whole(campaign.audience.size) : undefined}
       detail={detail && <span className={styles.mono}>{detail}</span>}
     />
   );
   return (
     <>
       <QuerySection
-        query={query}
+        query={scheduled}
         label="Scheduled"
         empty="Nothing scheduled"
-        isEmpty={() => !scheduled.length}
+        isEmpty={({ data }) => !data.length}
         action={writable && <AddLink label="Create a campaign" href="/broadcasts?create=1" />}
       >
-        {() => (
+        {({ data }) => (
           <Rows>
-            {scheduled
-              .slice(0, 3)
-              .map((item) =>
-                row(item, <Clock />, item.scheduled_at ? when(item.scheduled_at) : 'No date'),
-              )}
+            {data.map((item) =>
+              row(item, <Clock />, item.scheduled_at ? when(item.scheduled_at) : 'No date'),
+            )}
           </Rows>
         )}
       </QuerySection>
-      <QuerySection query={query} label="Drafts" empty="No drafts" isEmpty={() => !drafts.length}>
-        {() => (
-          <Rows>{drafts.slice(0, 3).map((item) => row(item, <PenLine />, edited(item)))}</Rows>
-        )}
+      <QuerySection
+        query={drafts}
+        label="Drafts"
+        empty="No drafts"
+        isEmpty={({ data }) => !data.length}
+      >
+        {({ data }) => <Rows>{data.map((item) => row(item, <PenLine />, edited(item)))}</Rows>}
       </QuerySection>
     </>
   );

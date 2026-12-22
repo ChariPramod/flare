@@ -7,6 +7,7 @@ import {
   Gauge,
   Globe,
   House,
+  Images,
   Inbox,
   KeyRound,
   Languages,
@@ -16,6 +17,7 @@ import {
   Mail,
   MailOpen,
   MailX,
+  MessagesSquare,
   PanelsTopLeft,
   Plug,
   ScrollText,
@@ -50,10 +52,12 @@ const pages = {
   broadcasts: ['Campaigns', Send],
   audience: ['Contacts', Users],
   templates: ['Templates', LayoutTemplate],
+  images: ['Images', Images],
   automations: ['Automations', Workflow],
   emails: ['Emails', Mail],
   domains: ['Domains', Globe],
   inbound: ['Received email', MailOpen],
+  inboxes: ['Inboxes', MessagesSquare],
   suppressions: ['Suppressions', ShieldBan],
   'test-inbox': ['Test inbox', Inbox],
   metrics: ['Metrics', ChartColumn],
@@ -74,9 +78,9 @@ const views: Record<WorkspaceView, { name: string; items: PageId[] }[]> = {
   campaigns: [
     {
       name: 'CAMPAIGNS',
-      items: ['home', 'broadcasts', 'audience', 'templates', 'automations', 'metrics'],
+      items: ['home', 'broadcasts', 'audience', 'templates', 'images', 'automations', 'metrics'],
     },
-    { name: 'SENDING', items: ['domains', 'emails', 'suppressions', 'test-inbox'] },
+    { name: 'SENDING', items: ['domains', 'emails', 'inboxes', 'suppressions', 'test-inbox'] },
   ],
   developer: [
     {
@@ -92,8 +96,11 @@ const views: Record<WorkspaceView, { name: string; items: PageId[] }[]> = {
         'translations',
       ],
     },
-    { name: 'CAMPAIGNS', items: ['broadcasts', 'audience', 'templates', 'automations'] },
-    { name: 'EMAIL', items: ['emails', 'domains', 'inbound', 'suppressions', 'test-inbox'] },
+    { name: 'CAMPAIGNS', items: ['broadcasts', 'audience', 'templates', 'images', 'automations'] },
+    {
+      name: 'EMAIL',
+      items: ['emails', 'domains', 'inboxes', 'inbound', 'suppressions', 'test-inbox'],
+    },
     { name: 'MONITORING', items: ['monitoring', 'metrics', 'alerts', 'logs', 'dead-letters'] },
     {
       name: 'CONFIGURATION',

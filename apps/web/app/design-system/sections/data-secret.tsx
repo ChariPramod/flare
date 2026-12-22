@@ -138,6 +138,12 @@ export function DataSecret() {
             value={madeUp('whsec_')}
             prefix="whsec_"
           />
+          <SecretOnce
+            defaultShown
+            label="Recovery codes"
+            noun="list"
+            value={[0, 1, 2, 3].map((index) => madeUp('', 48).slice(index * 8, index * 8 + 24))}
+          />
         </Themes>
       </div>
     </Specimen>

@@ -1,18 +1,39 @@
 const sections = new Set([
   'activity',
   'alerts',
+  'api-keys',
+  'audit-logs',
+  'automations',
   'broadcasts',
+  'contacts',
   'domains',
   'emails',
   'health',
+  'images',
+  'inbox',
+  'inboxes',
+  'integrations',
+  'invitations',
+  'layouts',
   'logs',
+  'me',
   'metrics',
+  'operator',
+  'segments',
+  'sessions',
   'settings',
+  'subscribers',
+  'suppressions',
+  'templates',
   'test-inbox',
+  'topics',
+  'translations',
   'usage',
   'webhooks',
+  'workflow-topics',
+  'workflows',
 ]);
-const servicePaths = new Set(['health', 'metrics']);
+const servicePaths = new Set(['health']);
 
 export function platformPath(segments: readonly string[]): string | undefined {
   const [prefix, section, ...rest] = segments;

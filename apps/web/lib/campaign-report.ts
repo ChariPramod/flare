@@ -33,7 +33,7 @@ export type BasicStats = {
   messages: { status: string; count: number }[];
   events: { type: string; count: number }[];
 };
-type Progress = {
+export type Progress = {
   status: string;
   error?: string | null;
   results?: Counts | null;
@@ -47,11 +47,14 @@ export function campaignStatus(campaign: Progress) {
   const queued = campaign.results?.queued ?? count('queued');
   if (campaign.status === 'sent' && failed > 0 && queued === 0)
     return { label: 'Failed', tone: 'failed' };
-  if (campaign.status === 'sending' && campaign.error) return { label: 'Paused', tone: 'pending' };
+  if (['scheduled', 'sending'].includes(campaign.status) && campaign.error)
+    return { label: 'Waiting', tone: 'pending' };
   const known: Record<string, { label: string; tone: string }> = {
     draft: { label: 'Draft', tone: 'draft' },
     scheduled: { label: 'Scheduled', tone: 'scheduled' },
     sending: { label: 'Sending', tone: 'accepted' },
+    queued: { label: 'Sending', tone: 'accepted' },
+    waiting: { label: 'Waiting', tone: 'pending' },
     sent: { label: 'Sent', tone: 'sent' },
     canceled: { label: 'Cancelled', tone: 'canceled' },
   };

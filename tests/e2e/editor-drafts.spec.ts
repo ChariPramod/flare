@@ -66,6 +66,11 @@ async function template(page: Page, identifier: string) {
   expect(response.ok()).toBe(true);
   return (await response.json()) as { id: string };
 }
+async function openStepJson(page: Page) {
+  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  const section = page.getByRole('button', { name: /^All settings as JSON/ });
+  if ((await section.getAttribute('aria-expanded')) === 'false') await section.click();
+}
 async function replaceMonaco(page: Page, text: string) {
   const editor = page.getByRole('textbox', { name: 'Editor content', exact: true });
   await editor.focus();
@@ -84,6 +89,19 @@ function nextDialog(page: Page, action: (dialog: Dialog) => Promise<void>) {
   // Keep the listener registered until the protocol command has handled the
   // dialog; removing the final listener first can race automatic dismissal.
   page.on('dialog', handle);
+}
+async function openVersions(page: Page) {
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Versions', exact: true }).click();
+}
+async function openVersion(page: Page, version: number) {
+  await openVersions(page);
+  await page.getByRole('button', { name: `Open version ${version}`, exact: true }).click();
+}
+async function addLanguage(page: Page, locale: string) {
+  await page.getByRole('button', { name: 'Add a language', exact: true }).click();
+  await page.getByLabel('Language', { exact: true }).fill(locale);
+  await page.getByRole('button', { name: 'Add language', exact: true }).click();
 }
 const unsaved = (page: Page) => page.getByRole('group', { name: 'Changes not saved' });
 const problem = (page: Page) => page.locator('[data-slot="banner-body"][data-tone="red"]');
@@ -143,7 +161,7 @@ test('layout drafts survive failed saves and guarded navigation, restore through
   await expect(unsaved(page)).toHaveCount(0);
 });
 
-test('locale typing is inert, explicit switches preserve raw invalid JSON by workflow and locale', async ({
+test('typing a language is inert, and unsaved texts are kept by workflow and language', async ({
   page,
 }) => {
   await login(page);
@@ -151,34 +169,48 @@ test('locale typing is inert, explicit switches preserve raw invalid JSON by wor
   await workflow(page, 'other-workflow');
   await page.goto('/translations');
   await choose(page, 'Translation workflow', 'Draft workflow draft-workflow');
-  const json = page.getByRole('textbox', { name: 'Dictionary JSON', exact: true });
-  await json.fill('{"unfinished":');
-  await page.getByLabel('Locale', { exact: true }).fill('fr_FR');
-  await expect(json).toHaveValue('{"unfinished":');
-  await expect(page.getByText('Active locale:', { exact: false })).toContainText('en_US');
+  const english = page.getByLabel('greeting in American English', { exact: true });
+  const french = page.getByLabel('greeting in French (France)', { exact: true });
+  await page.getByLabel('New key', { exact: true }).fill('greeting');
+  await page.getByRole('button', { name: 'Add key', exact: true }).click();
+  await expect(english).toBeFocused();
+  await english.fill('Unsaved hello');
+  await page.getByRole('button', { name: 'Add a language', exact: true }).click();
+  await page.getByLabel('Language', { exact: true }).fill('french');
+  await page.getByRole('button', { name: 'Add language', exact: true }).click();
+  await expect(page.getByText(/^Write a language and a country/)).toBeVisible();
+  await page.getByLabel('Language', { exact: true }).fill('fr_FR');
   nextDialog(page, (dialog) => dialog.dismiss());
-  await page.getByRole('button', { name: 'Load locale', exact: true }).click();
-  await expect(json).toHaveValue('{"unfinished":');
+  await page.getByRole('button', { name: 'Add language', exact: true }).click();
+  await expect(english).toHaveValue('Unsaved hello');
+  await expect(page).not.toHaveURL(/fr_FR/);
+  await page.getByRole('button', { name: 'Save American English', exact: true }).click();
+  await expect(unsaved(page)).toHaveCount(0);
+
+  await addLanguage(page, 'fr_FR');
+  await french.fill('Bonjour non enregistré');
+  await page.route('**/api/platform/translations/draft-workflow/fr_FR', (route) =>
+    route.fulfill({ status: 503, json: { message: 'Texts cannot be saved' } }),
+  );
+  await page.getByRole('button', { name: 'Save French (France)', exact: true }).click();
+  await expect(problem(page)).toContainText('Texts cannot be saved');
+  await expect(french).toHaveValue('Bonjour non enregistré');
   acceptNextDialog(page);
-  await page.getByRole('button', { name: 'Load locale', exact: true }).click();
-  await expect(json).toHaveValue('{}');
-  await json.fill('{"greeting":"Bonjour"}');
-  await page.getByLabel('Locale', { exact: true }).fill('en_US');
-  acceptNextDialog(page);
-  await page.getByRole('button', { name: 'Load locale', exact: true }).click();
-  await expect(json).toHaveValue('{"unfinished":');
-  await page.getByRole('button', { name: 'Save dictionary version', exact: true }).click();
-  await expect(problem(page)).toBeVisible();
-  await expect(json).toHaveValue('{"unfinished":');
+  await page.getByRole('button', { name: /^American English/ }).click();
+  await expect(english).toHaveValue('Unsaved hello');
+  await english.fill('Changed hello');
   acceptNextDialog(page);
   await choose(page, 'Translation workflow', 'Draft workflow other-workflow');
-  await expect(json).toHaveValue('{}');
+  await expect(page.getByText('No texts yet', { exact: true })).toBeVisible();
   await choose(page, 'Translation workflow', 'Draft workflow draft-workflow');
-  await expect(json).toHaveValue('{"unfinished":');
-  await json.fill('{"greeting":"Hello"}');
-  await page.getByRole('button', { name: 'Save dictionary version', exact: true }).click();
+  await expect(english).toHaveValue('Changed hello');
+  acceptNextDialog(page);
+  await addLanguage(page, 'fr_FR');
+  await expect(french).toHaveValue('Bonjour non enregistré');
+  await page.unroute('**/api/platform/translations/draft-workflow/fr_FR');
+  await page.getByRole('button', { name: 'Save French (France)', exact: true }).click();
   await expect(unsaved(page)).toHaveCount(0);
-  await expect(json).toHaveValue(/Hello/);
+  await expect(french).toHaveValue('Bonjour non enregistré');
 });
 
 test('templates retain raw JSON and field edits across version selection and failed save', async ({
@@ -198,21 +230,22 @@ test('templates retain raw JSON and field edits across version selection and fai
   await page.goto(`/templates/${id}`);
   await page.getByLabel('Subject', { exact: true }).fill('Unsaved template subject');
   await page.getByLabel('Variable fallbacks (JSON)', { exact: true }).fill('{"unfinished":');
-  acceptNextDialog(page);
-  await choose(page, 'Template version', 'Version 1');
+  await openVersion(page, 1);
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Saved subject');
-  await choose(page, 'Template version', 'Latest version');
+  await page.getByRole('button', { name: 'Back to the draft', exact: true }).click();
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Unsaved template subject');
   await expect(page.getByLabel('Variable fallbacks (JSON)', { exact: true })).toHaveValue(
     '{"unfinished":',
   );
-  await page.getByRole('button', { name: 'Save new version', exact: true }).click();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(problem(page)).toBeVisible();
   await page.getByLabel('Variable fallbacks (JSON)', { exact: true }).fill('{}');
-  await page.route(`**/api/templates/${id}/versions`, (route) =>
-    route.fulfill({ status: 503, json: { message: 'Template save unavailable' } }),
+  await page.route(`**/api/platform/templates/${id}`, (route) =>
+    route.request().method() === 'PATCH'
+      ? route.fulfill({ status: 503, json: { message: 'Template save unavailable' } })
+      : route.continue(),
   );
-  await page.getByRole('button', { name: 'Save new version', exact: true }).click();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(problem(page)).toContainText('Template save unavailable');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Unsaved template subject');
 });
@@ -223,22 +256,25 @@ test('workflow raw JSON survives tabs, steps and history and still prevents savi
   await login(page);
   await workflow(page);
   await page.goto('/workflows/draft-workflow');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"unfinished":');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
   await page.getByRole('tab', { name: 'Configure', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('Saved Inbox');
-  await page.getByRole('button', { name: /STEP 1.*Welcome email/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 1.*Welcome email/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('unfinished');
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Back to workflows', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Breadcrumb' })
+    .getByRole('link', { name: 'Workflows', exact: true })
+    .click();
   await expect(page).toHaveURL(/\/workflows$/);
   await page.goBack();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('unfinished');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
   await replaceMonaco(page, '{"subject":"New subject","body":"<p>Valid draft</p>"}');
@@ -275,7 +311,7 @@ test('failed environment switch preserves draft and a successful switch clears i
   await expect(
     page.getByLabel('Environment', { exact: true }).locator('option:checked'),
   ).toHaveText('Development');
-  await page.getByRole('link', { name: 'Draft layout', exact: true }).click();
+  await page.getByRole('link', { name: 'Draft layout draft-layout', exact: true }).click();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(
     '<main>{{{body}}}</main>',
   );
@@ -430,19 +466,22 @@ test('duplicate step identifiers cannot overwrite another step’s invalid JSON 
   await login(page);
   await workflow(page);
   await page.goto('/workflows/draft-workflow');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"firstDraft":');
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"secondDraft":');
-  await page.getByRole('button', { name: /STEP 1.*Welcome email/ }).click();
+  await page.getByRole('button', { name: /^Step 1.*Welcome email/ }).click();
+  await page.getByRole('tab', { name: 'Configure', exact: true }).click();
   await page.getByLabel('Step identifier', { exact: true }).fill('inbox');
   await expect(page.getByLabel('Step identifier', { exact: true })).toHaveValue('welcome');
-  await expect(page.locator('.error-box[role="alert"]')).toContainText('unique identifier');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await expect(
+    page.getByText('Each step needs a unique identifier. Your draft was kept.', { exact: true }),
+  ).toBeVisible();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('firstDraft');
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('secondDraft');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
 });
@@ -451,17 +490,17 @@ test('clearing and retyping a step identifier preserves its unfinished JSON', as
   await login(page);
   await workflow(page);
   await page.goto('/workflows/draft-workflow');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await replaceMonaco(page, '{"renamedDraft":');
   await page.getByRole('tab', { name: 'Configure', exact: true }).click();
   await page.getByLabel('Step identifier', { exact: true }).fill('');
   await expect(page.getByLabel('Step identifier', { exact: true })).toHaveValue('');
   await page.getByLabel('Step identifier', { exact: true }).fill('renamed-step');
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('renamedDraft');
-  await page.getByRole('button', { name: /STEP 2.*Inbox follow-up/ }).click();
-  await page.getByRole('button', { name: /STEP 1.*Welcome email/ }).click();
-  await page.getByRole('tab', { name: 'Content', exact: true }).click();
+  await page.getByRole('button', { name: /^Step 2.*Inbox follow-up/ }).click();
+  await page.getByRole('button', { name: /^Step 1.*Welcome email/ }).click();
+  await openStepJson(page);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('renamedDraft');
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled();
 });
@@ -537,13 +576,14 @@ test('a delayed template save cannot change the version URL of another editor', 
     release = resolve;
   });
   let started = false;
-  await page.route(`**/api/templates/${first.id}/versions`, async (route) => {
+  await page.route(`**/api/platform/templates/${first.id}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
     started = true;
     await delayed;
     return route.continue();
   });
   await page.getByLabel('Subject', { exact: true }).fill('Accepted first template');
-  await page.getByRole('button', { name: 'Save new version', exact: true }).click();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect.poll(() => started).toBe(true);
   acceptNextDialog(page);
   await page
@@ -551,7 +591,7 @@ test('a delayed template save cannot change the version URL of another editor', 
     .getByRole('link', { name: 'Templates', exact: true })
     .click();
   await page.locator('#main-content').getByRole('link', { name: 'second-template' }).click();
-  await choose(page, 'Template version', 'Version 1');
+  await openVersion(page, 1);
   await expect(page).toHaveURL(new RegExp(`/templates/${second.id}\\?version=1$`));
   const refreshed = page.waitForResponse(
     (response) =>
@@ -568,34 +608,40 @@ test('a delayed template save cannot change the version URL of another editor', 
       ),
   );
   await expect(page).toHaveURL(new RegExp(`/templates/${second.id}\\?version=1$`));
-  await expect(page.getByLabel('Template version', { exact: true })).toHaveText('Version 1');
+  await expect(page.getByText(/^This is version 1/)).toBeVisible();
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Original second-template');
 });
 
-test('saving from an immutable template version never replaces that historical content', async ({
+test('using an old template version again never replaces that historical content', async ({
   page,
 }) => {
   await login(page);
   const { id } = await template(page, 'historical-template');
-  const original = await (await page.request.get(`/api/templates/${id}`)).json();
-  // The fixture keeps only latest content; this route models the API's immutable
-  // historical-version response while all saves and latest reads stay real.
-  await page.route(`**/api/templates/${id}?version=1`, (route) =>
-    route.fulfill({ json: original }),
-  );
   await page.goto(`/templates/${id}`);
-  await choose(page, 'Template version', 'Version 1');
-  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue(
-    'Original historical-template',
-  );
-  await page.getByLabel('Subject', { exact: true }).fill('Accepted new version');
-  await page.getByRole('button', { name: 'Save new version', exact: true }).click();
-  await expect(page.getByLabel('Template version', { exact: true })).toHaveText('Latest version');
-  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Accepted new version');
+  const subject = page.getByLabel('Subject', { exact: true });
+  await subject.fill('Accepted new version');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(unsaved(page)).toHaveCount(0);
-  await choose(page, 'Template version', 'Version 1');
-  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue(
-    'Original historical-template',
-  );
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const publish = page.getByRole('dialog');
+  await publish.getByLabel('What changed').fill('A clearer subject');
+  await publish.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByText('Version 2 · historical-template', { exact: true })).toBeVisible();
+
+  await openVersions(page);
+  await expect(page.getByRole('dialog').getByText('A clearer subject')).toBeVisible();
+  await page.getByRole('button', { name: 'Open version 1', exact: true }).click();
+  await expect(subject).toHaveValue('Original historical-template');
+  await expect(subject).not.toBeEditable();
+  await page.getByRole('button', { name: 'Use this version again', exact: true }).click();
+  await page.getByRole('button', { name: 'Put it in the draft', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/templates/${id}$`));
+  await expect(subject).toHaveValue('Original historical-template');
+  await expect(subject).toBeEditable();
+  await expect(
+    page.getByText('Draft, version 2 is published · historical-template', { exact: true }),
+  ).toBeVisible();
+  await openVersion(page, 2);
+  await expect(subject).toHaveValue('Accepted new version');
   await expect(unsaved(page)).toHaveCount(0);
 });

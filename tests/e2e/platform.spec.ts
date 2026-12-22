@@ -238,7 +238,9 @@ test('alert rules can be created, changed and deleted', async ({ page, request }
   await people.press('Enter');
   await people.fill('on-call@acme.test');
   await people.press('Enter');
-  const created = page.waitForRequest((sent) => sent.method() === 'POST');
+  const created = page.waitForRequest(
+    (sent) => sent.method() === 'POST' && sent.url().endsWith('/alerts/rules'),
+  );
   await dialog.getByRole('button', { name: 'Create rule' }).click();
   expect((await created).postDataJSON()).toEqual({
     metric: 'queue_depth',

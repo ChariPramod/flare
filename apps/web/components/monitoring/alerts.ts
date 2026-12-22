@@ -22,6 +22,14 @@ export type Rule = {
   evaluated_at: string | null;
   unit: Unit;
 };
+export type RuleTest = {
+  unit: Unit;
+  alert_count: number;
+  alerts: { triggered_at: string; resolved_at: string | null; highest_value: number }[];
+  highest_value: number | null;
+  highest_at: string | null;
+  note: string | null;
+};
 export type Measure = {
   label: string;
   hint: string;
@@ -89,6 +97,30 @@ export function ruleText({ metric, threshold, unit, window_minutes }: Rule) {
   }`;
 }
 
+const noisyFrom = 7;
+export function testVerdict({ alert_count, highest_value, unit }: RuleTest) {
+  if (highest_value === null)
+    return {
+      tone: 'neutral',
+      text: 'There was not enough email in the last 7 days to judge this rule.',
+    } as const;
+  if (!alert_count)
+    return {
+      tone: 'sage',
+      text: `Quiet. It would not have alerted, the value reached ${amount(highest_value, unit)} at most.`,
+    } as const;
+  const times = `It would have alerted ${alert_count === 1 ? 'once' : `${alert_count.toLocaleString('en-US')} times`}`;
+  return alert_count > noisyFrom
+    ? ({
+        tone: 'amber',
+        text: `Noisy. ${times}, more than once a day. A higher limit makes it quieter.`,
+      } as const)
+    : ({
+        tone: 'blue',
+        text: `${times}. The value reached ${amount(highest_value, unit)}.`,
+      } as const);
+}
+
 export function alertName(alert: Alert, rules: Rule[] = []) {
   const words = alert.kind.replaceAll(/[._-]/g, ' ');
   return (
@@ -98,7 +130,7 @@ export function alertName(alert: Alert, rules: Rule[] = []) {
   );
 }
 
-export function openFor({ created_at, resolved_at }: Alert) {
+export function openFor({ created_at, resolved_at }: Pick<Alert, 'created_at' | 'resolved_at'>) {
   if (!resolved_at) return '';
   const minutes = Math.max(1, Math.round((Date.parse(resolved_at) - Date.parse(created_at)) / 6e4));
   if (minutes < 90) return plural(minutes, 'minute');
