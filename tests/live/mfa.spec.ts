@@ -143,7 +143,10 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
     await fillPrivate(page.getByLabel('Create password'), password);
     await page.getByRole('button', { name: 'Accept invitation', exact: true }).click();
     await openDeveloperView(page);
-    await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: 'Workspace pages' })
+      .getByRole('link', { name: 'Workflows', exact: true })
+      .click();
     await expect(page.getByRole('button', { name: 'Create workflow', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toBeHidden();
     const write = await page.request.post('/api/workflows', {

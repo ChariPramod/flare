@@ -13,7 +13,10 @@ test('live login → workflow → Novu activity', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await openDeveloperView(page);
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Development' });
-  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Workspace pages' })
+    .getByRole('link', { name: 'Workflows', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Create workflow', exact: true }).click();
   await page.getByLabel('Workflow name').fill(`Acceptance ${suffix}`);
   const [created] = await Promise.all([
@@ -55,13 +58,19 @@ test('live domain DNS screen → email → provider acceptance', async ({ page }
     .getByRole('group', { name: 'Page groups' })
     .getByRole('button', { name: 'Email', exact: true })
     .click();
-  await page.getByRole('link', { name: 'Domains', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Workspace pages' })
+    .getByRole('link', { name: 'Domains', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Add domain', exact: true }).click();
   await page.getByLabel('Domain name').fill(`acceptance-${Date.now()}.example.test`);
   await page.getByRole('dialog').getByRole('button', { name: 'Add domain', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'DNS records' })).toBeVisible();
   // Use a separately verified real domain; this test never bypasses DNS verification.
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Workspace pages' })
+    .getByRole('link', { name: 'Emails', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Send email', exact: true }).click();
   await page.getByLabel('From', { exact: true }).fill(required('E2E_FROM'));
   await page.getByRole('textbox', { name: 'To', exact: true }).fill(required('E2E_TO'));
