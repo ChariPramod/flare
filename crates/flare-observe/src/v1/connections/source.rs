@@ -25,8 +25,9 @@ const WORKFLOW_RUN: &str = "case when workflow_executions.status in ('queued', '
 const SWITCH: &str = "case when enabled then 'enabled' else 'disabled' end";
 const PERSON: &str = "coalesce(nullif(concat_ws(' ', nullif(profile ->> 'firstName', ''), nullif(profile ->> 'lastName', '')), ''),
     nullif(profile ->> 'email', ''), subscriber_id)";
-const DELIVERIES: &str =
-    "webhook_deliveries join event_outbox on event_outbox.id = webhook_deliveries.event_id";
+const DELIVERIES: &str = "webhook_deliveries
+    join event_outbox on event_outbox.id = webhook_deliveries.event_id
+    join webhook_endpoints on webhook_endpoints.id = webhook_deliveries.endpoint_id";
 const RUNS: &str =
     "automation_runs join automations on automations.id = automation_runs.automation_id";
 const EXECUTIONS: &str = "workflow_executions left join workflows
@@ -134,7 +135,7 @@ fn described(kind: Kind) -> Source {
             parent: "webhook_deliveries.endpoint_id",
             ..source(
                 "webhook_deliveries",
-                "event_outbox.type",
+                "event_outbox.type || ' to ' || coalesce(nullif(webhook_endpoints.name, ''), webhook_endpoints.url)",
                 "webhook_deliveries.status",
             )
         },
