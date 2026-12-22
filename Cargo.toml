@@ -17,6 +17,9 @@ flare-audience = { path = "crates/flare-audience" }
 flare-observe = { path = "crates/flare-observe" }
 flare-automation = { path = "crates/flare-automation" }
 flare-inbox = { path = "crates/flare-inbox" }
+flare-identity = { path = "crates/flare-identity" }
+flare-operator = { path = "crates/flare-operator" }
+flare-notify = { path = "crates/flare-notify" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

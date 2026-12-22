@@ -240,6 +240,9 @@ pub fn background_jobs(app: &App) -> Vec<Job> {
         flare_observe::jobs(app),
         flare_automation::jobs(app),
         flare_inbox::jobs(app),
+        flare_identity::jobs(app),
+        flare_operator::jobs(app),
+        flare_notify::jobs(app),
     ]
     .concat()
 }

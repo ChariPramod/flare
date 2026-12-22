@@ -37,6 +37,7 @@ pub fn principal(tenant: Tenant) -> Principal {
         sending_only: false,
         domain_id: None,
         can_manage_keys: false,
+        allow_publish: false,
         production: false,
     }
 }

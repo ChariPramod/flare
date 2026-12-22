@@ -348,6 +348,7 @@ async fn email(app: &App, notice: &Notice) -> anyhow::Result<()> {
         sending_only: false,
         domain_id: None,
         can_manage_keys: false,
+        allow_publish: false,
         production: notice.production,
     };
     let submission = Submission {

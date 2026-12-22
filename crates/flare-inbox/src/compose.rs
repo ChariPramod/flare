@@ -1,6 +1,5 @@
 use crate::{
     events::Source,
-    idempotency::{self, Request},
     inboxes::{self, Inbox},
     input::{Segments, addresses, check_addresses},
     message::display,
@@ -17,7 +16,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use flare_core::{ApiError, App, Body, Id, Principal, Result, db::Tx, extract::parse_value};
+use flare_core::{
+    ApiError, App, Body, Id, Principal, Result,
+    db::Tx,
+    extract::parse_value,
+    idempotency::{self, Request},
+};
 use flare_delivery::{Prepared, Submission, commit, prepare};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

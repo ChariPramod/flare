@@ -1,7 +1,6 @@
 use crate::{
     compose::{self, Outgoing, check_subject, custom_headers, has_body, prefixed},
     events::{self, Source},
-    idempotency::{self, Claim, Request},
     inboxes::{self, Inbox},
     input::{Segments, addresses, check_addresses, nullable},
     reply_text::plain_text,
@@ -23,6 +22,7 @@ use flare_core::{
     db::Tx,
     extract::parse_value,
     http::SafeRequest,
+    idempotency::{self, Claim, Request},
     page::{Cursor, PageQuery},
 };
 use flare_delivery::{Submission, prepare};

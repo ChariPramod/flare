@@ -6,7 +6,6 @@ mod drafts;
 mod events;
 mod files;
 mod forward;
-mod idempotency;
 mod inboxes;
 mod input;
 mod labels;

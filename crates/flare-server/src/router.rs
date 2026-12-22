@@ -42,6 +42,9 @@ fn authenticated() -> Router<App> {
         .merge(flare_observe::router())
         .merge(flare_automation::router())
         .merge(flare_inbox::router())
+        .merge(flare_identity::router())
+        .merge(flare_operator::router())
+        .merge(flare_notify::router())
 }
 
 fn public() -> Router<App> {
@@ -51,6 +54,9 @@ fn public() -> Router<App> {
         .merge(flare_observe::public_router())
         .merge(flare_automation::public_router())
         .merge(flare_inbox::public_router())
+        .merge(flare_identity::public_router())
+        .merge(flare_operator::public_router())
+        .merge(flare_notify::public_router())
 }
 
 pub fn guarded(router: Router<App>, stop: &CancellationToken) -> Router<App> {

@@ -54,10 +54,59 @@ pub struct Principal {
     pub sending_only: bool,
     pub domain_id: Option<Uuid>,
     pub can_manage_keys: bool,
+    pub allow_publish: bool,
     pub production: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Read,
+    Write,
+    ManageKeys,
+    ManageTeam,
+    ManageIntegrations,
+    Publish,
+}
+
 impl Principal {
+    pub fn can(&self, action: Action) -> bool {
+        if self.sending_only {
+            return false;
+        }
+        if matches!(self.actor, Actor::ApiKey { .. }) {
+            match action {
+                Action::Publish => return self.allow_publish && self.domain_id.is_none(),
+                Action::ManageKeys | Action::ManageTeam => return false,
+                Action::Read | Action::Write | Action::ManageIntegrations => {}
+            }
+        }
+        match self.role {
+            Role::Owner | Role::Admin => true,
+            Role::Developer => !matches!(action, Action::ManageTeam | Action::Publish),
+            Role::Viewer => action == Action::Read,
+        }
+    }
+
+    pub fn require(&self, action: Action) -> Result<()> {
+        if self.can(action) {
+            return Ok(());
+        }
+        Err(ApiError::forbidden(
+            "invalid_permission",
+            "Your role or API key does not allow this action.",
+        ))
+    }
+
+    pub fn require_session(&self) -> Result<Uuid> {
+        match self.actor {
+            Actor::Session { user_id, .. } => Ok(user_id),
+            Actor::ApiKey { .. } => Err(ApiError::forbidden(
+                "invalid_permission",
+                "Sign in to the dashboard to do this.",
+            )),
+        }
+    }
+
     pub fn actor_id(&self) -> Uuid {
         match self.actor {
             Actor::Session { user_id, .. } => user_id,
@@ -184,6 +233,7 @@ struct KeyRow {
     permission: String,
     domain_id: Option<Uuid>,
     can_manage_keys: bool,
+    allow_publish: bool,
     production: bool,
     rate_limit: Option<i32>,
     rate_burst: Option<i32>,
@@ -216,7 +266,7 @@ pub async fn authenticate_token(
 async fn authenticate_key(app: &App, token: &str) -> Result<Authenticated> {
     let row: KeyRow = sqlx::query_as(
         "select k.id, k.org_id, k.environment_id, k.permission, k.domain_id, k.can_manage_keys,
-            e.name = 'Production' as production, k.rate_limit, k.rate_burst
+            k.allow_publish, e.name = 'Production' as production, k.rate_limit, k.rate_burst
          from api_keys k join environments e on e.id = k.environment_id and e.org_id = k.org_id
          where k.token_hash = $1 and k.revoked_at is null
             and (k.expires_at is null or k.expires_at > now())",
@@ -243,6 +293,7 @@ async fn authenticate_key(app: &App, token: &str) -> Result<Authenticated> {
             sending_only: row.permission != "full_access",
             domain_id: row.domain_id,
             can_manage_keys: row.can_manage_keys,
+            allow_publish: row.allow_publish,
             production: row.production,
         },
         rate_limit: row
@@ -308,6 +359,7 @@ async fn authenticate_session(
             sending_only: false,
             domain_id: None,
             can_manage_keys: role != Role::Viewer,
+            allow_publish: matches!(role, Role::Owner | Role::Admin),
             production,
         },
         rate_limit: app.config.rate_limit.max(50),
