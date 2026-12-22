@@ -1,6 +1,7 @@
 'use client';
 
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Eye } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { ApiError, duration, isMissing, useApi } from '../lib/api';
 import { outcomes, type Statistics } from '../lib/campaign-report';
@@ -15,12 +16,13 @@ import { DataTable, TableNumber, TableTitle, type TableColumn } from './ds/data-
 import { Drawer, DrawerBody, DrawerContent, DrawerFooter, DrawerHeader } from './ds/drawer';
 import { EmptyState } from './ds/empty-state';
 import { EventTimeline, TimelineEvent } from './ds/event-timeline';
-import { FilterChip, FilterChips } from './ds/filter-chip';
+import { AppliedFilter, FilterChip, FilterChips } from './ds/filter-chip';
 import { KeyValue, KeyValueList } from './ds/key-value-list';
 import { formatNumber } from './ds/motion';
 import { Skeleton, SkeletonSwap, SkeletonText } from './ds/skeleton';
 import { TableSearch, TableToolbar } from './ds/table-toolbar';
 import { byDay } from './side-panel/sections/activity';
+import { useTyped, writeAddress } from './sending-list';
 import { useQuiet } from './side-panel/sections/data';
 
 export type Recipient = {
@@ -61,6 +63,12 @@ const filters: [string, string, (counts: Statistics) => number][] = [
   ['complained', 'Marked as spam', (counts) => counts.complained],
   ['unsent', 'Not sent', (counts) => counts.skipped + counts.failed + counts.canceled],
 ];
+
+export const peopleHref = (
+  id: string,
+  type: string,
+  only: { link?: string; reason?: string } = {},
+) => `/broadcasts/${id}?${new URLSearchParams({ people: type || 'all', ...only })}#recipients`;
 
 async function downloadRecipients(id: string, filter: URLSearchParams) {
   const response = await fetch(
@@ -139,41 +147,59 @@ export function RecipientTable({
   versions: boolean;
 }) {
   const { id } = campaign;
-  const [type, setType] = useState('');
-  const [email, setEmail] = useState('');
-  const [cursors, setCursors] = useState<string[]>([]);
+  const address = useSearchParams();
+  const asked = address.get('people') ?? '';
+  const type = filters.some(([value]) => value === asked) ? asked : '';
+  const email = (address.get('q') ?? '').slice(0, 254);
+  const link = address.get('link') ?? '';
+  const reason = address.get('reason') ?? '';
+  const change = (values: Record<string, string>) => writeAddress('', values);
+  const [text, search] = useTyped(email, (q) => change({ q }));
+  const place = [type, email, link, reason].join('?');
+  const [pages, setPages] = useState({ place, cursors: [] as string[] });
+  const cursors = pages.place === place ? pages.cursors : [];
+  const setCursors = (next: string[]) => setPages({ place, cursors: next });
   const [open, setOpen] = useState<string>();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const filter = new URLSearchParams();
   if (type) filter.set('type', type);
-  if (email.trim()) filter.set('email', email.trim());
+  if (email) filter.set('email', email);
+  if (link) filter.set('link', link);
+  if (reason) filter.set('reason', reason);
   const params = new URLSearchParams([...filter, ['limit', String(pageSize)]]);
   if (cursors.length) params.set('after', cursors.at(-1)!);
   const query = useApi<Recipients>(`platform/broadcasts/${id}/recipients?${params}`, live, true);
   const rows = query.data?.data ?? [];
   const chosen = filters.find(([value]) => value === type)!;
-  const known = email.trim() ? undefined : chosen[2](counts);
+  const known = email || link || reason ? undefined : chosen[2](counts);
   const first = cursors.length * pageSize + 1;
   const last = first + rows.length - 1;
   const total = known === undefined || known < last ? undefined : known;
   const index = rows.findIndex((row) => row.id === open);
   const person = rows[index];
   const clear = () => {
-    setType('');
-    setEmail('');
-    setCursors([]);
+    search('');
+    change({ people: '', q: '', link: '', reason: '' });
   };
   const exportRows = () => {
     setExporting(true);
     setExportError('');
-    void downloadRecipients(id, filter)
+    const shown = new URLSearchParams(filter);
+    if (text.trim()) shown.set('email', text.trim());
+    else shown.delete('email');
+    void downloadRecipients(id, shown)
       .catch((error: Error) => setExportError(error.message))
       .finally(() => setExporting(false));
   };
   const paged = cursors.length > 0 || query.data?.has_more;
   return (
-    <section aria-label="Recipients" className={styles.recipients}>
+    <section
+      id="recipients"
+      aria-label="Recipients"
+      data-tour="broadcasts-people"
+      className={styles.recipients}
+    >
       <h2 className="visually-hidden">Recipients</h2>
       {exportError && <Banner tone="red">{exportError}</Banner>}
       {query.error && (
@@ -206,11 +232,8 @@ export function RecipientTable({
               search={
                 <TableSearch
                   label="Search recipients by email"
-                  value={email}
-                  onValueChange={(value) => {
-                    setEmail(value.slice(0, 254));
-                    setCursors([]);
-                  }}
+                  value={text}
+                  onValueChange={(value) => search(value.slice(0, 254))}
                 />
               }
               action={
@@ -233,19 +256,26 @@ export function RecipientTable({
                       key={value}
                       selected={value === type}
                       count={count(counts)}
-                      onSelectedChange={() => {
-                        setType(value);
-                        setCursors([]);
-                      }}
+                      onSelectedChange={() => change({ people: value, link: '', reason: '' })}
                     >
                       {label}
                     </FilterChip>
                   ))}
               </FilterChips>
+              {link && (
+                <AppliedFilter name="Link" operator="is" onRemove={() => change({ link: '' })}>
+                  {link.replace(/^https?:\/\//, '')}
+                </AppliedFilter>
+              )}
+              {reason && (
+                <AppliedFilter name="Reason" operator="is" onRemove={() => change({ reason: '' })}>
+                  {reason}
+                </AppliedFilter>
+              )}
             </TableToolbar>
           }
           empty={
-            type || email.trim() ? (
+            type || email || link || reason ? (
               <EmptyState
                 kind="no-results"
                 size="compact"

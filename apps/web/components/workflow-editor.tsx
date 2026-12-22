@@ -24,12 +24,13 @@ import { StepPicker } from './workflows/step-picker';
 import { kindName, newStep, stepKinds } from './workflows/steps';
 import { TestPanel } from './workflows/test-panel';
 import { useWide } from './workflows/use-wide';
+import { TriggerPanel } from './workflows/trigger-panel';
 import { maxSteps, useWorkflowDraft } from './workflows/use-workflow-draft';
 import { WorkflowCanvas } from './workflows/workflow-canvas';
 import { WorkflowSettings } from './workflows/workflow-settings';
 import styles from './workflows/workflow-editor.module.css';
 
-const tabs = ['steps', 'runs', 'settings'] as const;
+const tabs = ['steps', 'trigger', 'runs', 'settings'] as const;
 
 export function WorkflowEditor({
   id,
@@ -51,8 +52,20 @@ export function WorkflowEditor({
   const [insertAt, setInsertAt] = useState<number | null>(null);
   const [testing, setTesting] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [opened, setOpened] = useState('');
   const wanted = useRef<number | null>(null);
   const { query, workflow, saving, dirty, invalid } = draft;
+  const asked = params.get('step') ?? '';
+  if (workflow && asked !== opened) {
+    setOpened(asked);
+    const index = workflow.steps.findIndex((item) => item.stepId === asked);
+    if (index >= 0) {
+      setSelected(index);
+      setFocused(index);
+      setStepTab('content');
+      setEditing(true);
+    }
+  }
 
   useEffect(() => {
     if (wanted.current === null) return;
@@ -89,6 +102,7 @@ export function WorkflowEditor({
   const showTab = (next: string) =>
     writeAddress('', {
       tab: next === 'steps' ? '' : next,
+      step: '',
       ...(next === 'runs' ? {} : { run: '', status: '', person: '', trigger: '', after: '' }),
     });
   const actions: StepActions = {
@@ -189,7 +203,12 @@ export function WorkflowEditor({
                 <Tab value="steps" count={steps.length}>
                   Steps
                 </Tab>
-                <Tab value="runs">Runs</Tab>
+                <Tab value="trigger" data-tour="workflows-trigger">
+                  Trigger
+                </Tab>
+                <Tab value="runs" data-tour="workflows-runs">
+                  Runs
+                </Tab>
                 <Tab value="settings">Settings</Tab>
               </TabsList>
             }
@@ -220,8 +239,9 @@ export function WorkflowEditor({
                 editable={canEdit}
                 full={full}
                 actions={actions}
+                onCode={() => showTab('trigger')}
               />
-              <aside className={styles.side} aria-label="Selected step">
+              <aside className={styles.side} aria-label="Selected step" data-tour="workflows-step">
                 {step && at !== null ? (
                   <>
                     <div className={styles.sideHead}>
@@ -262,6 +282,7 @@ export function WorkflowEditor({
                 editable={canEdit}
                 full={full}
                 actions={actions}
+                onCode={() => showTab('trigger')}
               />
               <Drawer open={editing && Boolean(step)} onOpenChange={setEditing}>
                 <DrawerContent aria-describedby={undefined}>
@@ -286,6 +307,17 @@ export function WorkflowEditor({
               </Drawer>
             </div>
           )}
+        </TabPanel>
+        <TabPanel value="trigger" className={styles.scroll}>
+          <div className={styles.inner}>
+            <TriggerPanel
+              id={workflow.workflowId}
+              workflow={workflow}
+              revision={query.data?.revision ?? 1}
+              onEdit={editStep}
+              onTab={showTab}
+            />
+          </div>
         </TabPanel>
         <TabPanel value="runs" className={styles.scroll}>
           <div className={styles.inner}>

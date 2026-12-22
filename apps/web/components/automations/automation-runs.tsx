@@ -3,7 +3,9 @@
 import { Zap } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { date, useApi } from '../../lib/api';
+import { connectedFilter } from '../../lib/connections';
 import { shortMoment } from '../campaign-model';
+import { ConnectedFilters } from '../connected-filters';
 import { Button } from '../ds/button';
 import { TableTitle, type TableColumn } from '../ds/data-table';
 import { EmptyPicture } from '../ds/empty-picture';
@@ -45,6 +47,7 @@ export function AutomationRuns({
   const status = runStatuses.find((value) => value === params.get('status')) ?? '';
   const q = params.get('q') ?? '';
   const after = params.get('after') ?? '';
+  const connected = connectedFilter(params, ['contact_id']);
   const [typed, type] = useTyped(q, (next) =>
     writeAddress('', { q: next.slice(0, 100), after: '' }),
   );
@@ -52,6 +55,7 @@ export function AutomationRuns({
     limit: String(cursorSize),
     ...(status && { status }),
     ...(q && { q }),
+    ...connected,
     ...(after && { after }),
   });
   const query = useApi<CursorPage<RunRow>>(`${runsPath(id)}?${search}`, 3000, true);
@@ -59,7 +63,7 @@ export function AutomationRuns({
   const choose = (value: string) => writeAddress('', { status: value, after: '' });
   const clear = () => {
     type('');
-    writeAddress('', { q: '', status: '', after: '' });
+    writeAddress('', { q: '', status: '', contact_id: '', after: '' });
   };
   const where = (run: RunRow) => {
     if (run.error) return run.error;
@@ -120,7 +124,7 @@ export function AutomationRuns({
         columns={columns}
         rowName={(run) => `the run for ${whoIs(run)}`}
         onRowOpen={(run) => writeAddress('', { run: run.id })}
-        filtered={Boolean(status || q || after)}
+        filtered={Boolean(status || q || connected.contact_id || after)}
         toolbar={
           <TableToolbar
             search={
@@ -146,6 +150,10 @@ export function AutomationRuns({
                 </FilterChip>
               ))}
             </FilterChips>
+            <ConnectedFilters
+              filter={connected}
+              onRemove={(key) => writeAddress('', { [key]: '', after: '' })}
+            />
           </TableToolbar>
         }
         nothingFound={

@@ -108,6 +108,7 @@ export function useTyped(value: string, onChange: (value: string) => void) {
 }
 
 export function ListTable<Row>({
+  tour,
   label,
   noun,
   query,
@@ -134,6 +135,7 @@ export function ListTable<Row>({
   actions,
   bulkActions,
 }: {
+  tour?: string;
   label: string;
   noun: string;
   query: Query;
@@ -163,15 +165,18 @@ export function ListTable<Row>({
   const root = useRef<HTMLDivElement>(null);
   const params = useSearchParams();
   const read = (key: string) => params.get(nameOf(prefix, key)) ?? '';
-  const [search, setSearch] = useState(paged ? read('q') : '');
+  const asking = read('q');
+  const [typed, type] = useTyped(asking, (q) => writeAddress(prefix, { q, page: '' }));
+  const [written, setWritten] = useState(asking);
+  const search = paged ? written : typed;
   const [sort, setSort] = useState<TableSort | null>(firstSort);
   useEffect(() => {
     if (!paged) return;
-    setSearch(new URLSearchParams(location.search).get(nameOf(prefix, 'q')) ?? '');
+    setWritten(new URLSearchParams(location.search).get(nameOf(prefix, 'q')) ?? '');
   }, [paged, params, prefix]);
 
   const all = rows ?? [];
-  const words = search.trim().toLocaleLowerCase();
+  const words = paged ? search.trim().toLocaleLowerCase() : '';
   const matches = all.filter(
     (row) =>
       (!keep || keep(row)) && (!words || searchText(row).toLocaleLowerCase().includes(words)),
@@ -196,11 +201,13 @@ export function ListTable<Row>({
   }, [beyond, page, prefix]);
 
   const changeSearch = (value: string) => {
-    setSearch(value);
-    if (paged) writeAddress(prefix, { q: value, page: '' });
+    if (!paged) return type(value);
+    setWritten(value);
+    writeAddress(prefix, { q: value, page: '' });
   };
   const clear = () => {
     changeSearch('');
+    writeAddress(prefix, { q: '', page: '' });
     onClearFilters?.();
     root.current?.querySelector<HTMLElement>('input[type="search"]')?.focus();
   };
@@ -216,10 +223,11 @@ export function ListTable<Row>({
   );
   const failed = Boolean(query.error);
   const hasRows = all.length > 0;
-  const looking = Boolean(words) || filtered;
+  const looking = Boolean(words) || Boolean(asking) || filtered;
+  const unmatched = hasRows || (!paged && askedPage === 1 && looking);
 
   return (
-    <div ref={root} role="group" aria-label={label} className={styles.list}>
+    <div ref={root} role="group" aria-label={label} data-tour={tour} className={styles.list}>
       {failed && hasRows && (
         <Banner tone="red" title="Refresh failed, showing previously loaded results" action={retry}>
           {message(query.error)}
@@ -228,7 +236,7 @@ export function ListTable<Row>({
       <span role="status" className="visually-hidden">
         {words &&
           rows &&
-          `${formatNumber(matches.length)} ${matches.length === 1 ? 'match' : 'matches'} from ${formatNumber(all.length)} loaded results${paged ? '' : ' on this page'}`}
+          `${formatNumber(matches.length)} ${matches.length === 1 ? 'match' : 'matches'} from ${formatNumber(all.length)} loaded results`}
       </span>
       <DataTable
         label={label}
@@ -292,7 +300,7 @@ export function ListTable<Row>({
             >
               {message(query.error)}
             </EmptyState>
-          ) : hasRows ? (
+          ) : unmatched ? (
             <EmptyState
               kind="no-results"
               picture={<EmptyPicture name="search" />}
@@ -303,7 +311,9 @@ export function ListTable<Row>({
                 </Button>
               }
             >
-              {`None of the ${formatNumber(all.length)} loaded ${noun} match.`}
+              {hasRows
+                ? `None of the ${formatNumber(all.length)} loaded ${noun} match.`
+                : `No ${noun} match the search and filters.`}
             </EmptyState>
           ) : (
             empty
@@ -379,6 +389,7 @@ export type CursorPage<Row> = { has_more: boolean; data: Row[] };
 export const cursorSize = 25;
 
 export function CursorList<Row extends { id: string }>({
+  tour,
   label,
   noun,
   query,
@@ -391,6 +402,7 @@ export function CursorList<Row extends { id: string }>({
   empty,
   ...table
 }: {
+  tour?: string;
   label: string;
   noun: string;
   query: UseQueryResult<CursorPage<Row>>;
@@ -411,7 +423,7 @@ export function CursorList<Row extends { id: string }>({
   const arrived = useArrivals(query.isPlaceholderData ? undefined : query.data?.data, rowId, place);
   const more = query.data?.has_more && last && !query.isPlaceholderData;
   return (
-    <div role="group" aria-label={label} className={styles.list}>
+    <div role="group" aria-label={label} data-tour={tour} className={styles.list}>
       {Boolean(query.error) && rows.length > 0 && (
         <ProblemBanner
           title="Refresh failed, showing previously loaded results"

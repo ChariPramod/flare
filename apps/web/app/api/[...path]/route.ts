@@ -70,6 +70,7 @@ async function handler(req: NextRequest, context: { params: Promise<{ path: stri
       'auth/login',
       'auth/exchange',
       'auth/accept-invite',
+      'auth/invitation',
       'auth/password-reset',
       'auth/password-reset/confirm',
     ].includes(joined) ||

@@ -15,7 +15,7 @@ export function AutomationsPage({
   writable: boolean;
 }) {
   const router = useRouter();
-  if (!id) return <AutomationList editable={editable} />;
+  if (!id) return <AutomationList editable={editable} writable={writable} />;
   if (id.startsWith('runs/')) {
     const run = id.slice(5);
     return (

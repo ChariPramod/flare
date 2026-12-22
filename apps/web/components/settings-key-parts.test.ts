@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { addressProblem, endsSoon, expiryOf, worksFrom } from './settings-key-parts';
+import { addressProblem, endsSoon, expiryOf, overlapEnd, worksFrom } from './settings-key-parts';
 
 const now = new Date(2026, 11, 22, 12, 0);
 
@@ -37,4 +37,9 @@ it('says where a key works', () => {
   expect(worksFrom([])).toBe('Anywhere');
   expect(worksFrom(['203.0.113.9'])).toBe('203.0.113.9');
   expect(worksFrom(['203.0.113.9', '::1'])).toBe('2 addresses');
+});
+
+it('says when the old key stops', () => {
+  expect(overlapEnd('0s', now)).toBe(now.toISOString());
+  expect(overlapEnd('24h', now)).toBe(new Date(2026, 11, 23, 12, 0).toISOString());
 });

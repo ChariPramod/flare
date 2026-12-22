@@ -1,6 +1,6 @@
 'use client';
-import { Bot, Keyboard, Pencil, SquarePen, Tags, Trash2 } from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { SquarePen } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import {
   useEffect,
   useLayoutEffect,
@@ -26,14 +26,14 @@ import { toast } from '../ds/toast';
 import { PageTrail } from '../page-trail';
 import { useTyped, writeAddress } from '../sending-list';
 import { message, NotFound, ProblemBanner } from '../sending-parts';
-import { Assistant } from './assistant';
 import { Composer } from './composer';
 import { Conversation, type Move } from './conversation';
 import { inboxPath, threadPath, type DraftSummary, type Inbox, type Listed } from './data';
 import styles from './desk.module.css';
 import { FilterButton, FilterList } from './filter-button';
-import { DeleteInbox, EditInbox, ForwardingSteps, LabelsDialog } from './inbox-dialogs';
-import { KeyHelp } from './key-help';
+import { deskActions, DeskPanels, type Panel } from './desk-panels';
+import { Failed, Nothing, RowsSkeleton } from './desk-parts';
+import { ForwardingSteps } from './inbox-dialogs';
 import type { AppliedLabel } from './labels';
 import { listNames } from './people';
 import list from './thread-list.module.css';
@@ -52,24 +52,7 @@ import {
 } from './view';
 import { plural } from './words';
 
-type Panel = 'assistant' | 'labels' | 'edit' | 'delete' | 'keys' | null;
 type Entry = { id: string; patch: Partial<View> };
-
-const empties: Record<Folder, [string, string]> = {
-  inbox: ['Nothing to answer', 'New mail appears here by itself.'],
-  approve: [
-    'No answers to approve',
-    'Answers your assistant writes wait here until you send them.',
-  ],
-  drafts: ['No drafts', 'What you write is kept here until you send it.'],
-  sent: ['Nothing sent yet', 'Conversations you answered or started are listed here.'],
-  archive: [
-    'Nothing archived',
-    'Archive a conversation when it is done. A new answer brings it back.',
-  ],
-  spam: ['No spam', 'Mail that looks like spam is kept here, away from the inbox.'],
-  trash: ['The trash is empty', 'Deleted conversations stay here for 30 days.'],
-};
 
 const narrowPage = '(max-width: 900px)';
 const twoPanes = 720;
@@ -158,24 +141,6 @@ export function InboxDesk({ id, writable }: { id: string; writable: boolean }) {
   );
 }
 
-function RowsSkeleton() {
-  const shown = useDelayed(true);
-  return (
-    <div className={list.waiting} data-shown={shown || undefined} aria-hidden="true">
-      {[62, 48, 70, 55, 66, 44].map((width) => (
-        <div key={width} className={list.waitingRow}>
-          <Skeleton width={28} height={28} />
-          <span>
-            <Skeleton shape="text" width={`${width - 20}%`} />
-            <Skeleton shape="text" width={`${width + 20}%`} />
-            <Skeleton shape="text" width={`${width + 10}%`} />
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function Desk({
   inbox,
   error,
@@ -187,7 +152,6 @@ function Desk({
   retry: () => void;
   writable: boolean;
 }) {
-  const router = useRouter();
   const client = useQueryClient();
   const params = useSearchParams();
   const view = readView(params);
@@ -465,41 +429,14 @@ function Desk({
                 }
               : undefined
           }
-          actions={[
-            { label: 'Assistant', icon: <Bot size={16} />, onSelect: () => setPanel('assistant') },
-            { label: 'Labels', icon: <Tags size={16} />, onSelect: () => setPanel('labels') },
-            ...(writable
-              ? [
-                  {
-                    label: 'Edit inbox',
-                    icon: <Pencil size={16} />,
-                    onSelect: () => setPanel('edit'),
-                  },
-                ]
-              : []),
-            {
-              label: 'Keyboard shortcuts',
-              icon: <Keyboard size={16} />,
-              shortcut: '?',
-              onSelect: () => setPanel('keys'),
-            },
-            ...(writable
-              ? [
-                  {
-                    label: 'Delete inbox',
-                    icon: <Trash2 size={16} />,
-                    danger: true,
-                    onSelect: () => setPanel('delete'),
-                  },
-                ]
-              : []),
-          ]}
+          actions={deskActions(writable, setPanel)}
+          data-tour="inboxes-actions"
           tabs={
             <Tabs
               value={view.folder}
               onValueChange={(folder) => go({ ...closed, folder: folder as Folder })}
             >
-              <TabsList label="Folders">
+              <TabsList label="Folders" data-tour="inboxes-folders">
                 {folders
                   .filter(
                     ([name]) => name !== 'approve' || toApprove.length || view.folder === name,
@@ -527,7 +464,16 @@ function Desk({
           <EmptyState
             picture={<EmptyPicture name="campaigns" />}
             title="Waiting for the first mail"
-            action={<CopyButton labelled value={inbox.email_address} label="Copy the address" />}
+            action={
+              <span className={styles.pair}>
+                <CopyButton labelled value={inbox.email_address} label="Copy the address" />
+                {writable && (
+                  <Button variant="outline" onClick={() => setPanel('simulate')}>
+                    Simulate an email
+                  </Button>
+                )}
+              </span>
+            }
           >
             Write to {inbox.email_address} from any mailbox. It appears here within seconds.
           </EmptyState>
@@ -540,7 +486,7 @@ function Desk({
         </div>
       ) : (
         <div className={styles.panes}>
-          <section aria-label="Conversations" className={styles.list}>
+          <section aria-label="Conversations" data-tour="inboxes-list" className={styles.list}>
             {!drafting && (
               <div className={styles.tools}>
                 <TableSearch
@@ -563,7 +509,11 @@ function Desk({
               {content}
             </div>
           </section>
-          <section aria-label={composing ? 'New message' : 'Conversation'} className={styles.card}>
+          <section
+            aria-label={composing ? 'New message' : 'Conversation'}
+            data-tour="inboxes-conversation"
+            className={styles.card}
+          >
             {view.thread ? (
               <Conversation
                 key={view.thread}
@@ -614,72 +564,14 @@ function Desk({
           </section>
         </div>
       )}
-      <Assistant
+      <DeskPanels
         inbox={inbox}
         labels={known}
         writable={writable}
-        open={panel === 'assistant'}
-        onOpenChange={(on) => setPanel(on ? 'assistant' : null)}
-      />
-      <LabelsDialog
-        inbox={inbox.id}
-        labels={known}
-        writable={writable}
-        open={panel === 'labels'}
-        onOpenChange={(on) => setPanel(on ? 'labels' : null)}
-      />
-      <EditInbox
-        inbox={inbox}
-        open={panel === 'edit'}
-        onOpenChange={(on) => setPanel(on ? 'edit' : null)}
-      />
-      <DeleteInbox
-        inbox={inbox}
-        open={panel === 'delete'}
-        onOpenChange={(on) => setPanel(on ? 'delete' : null)}
-        onDeleted={() => router.replace('/inboxes')}
-      />
-      <KeyHelp
-        writable={writable}
-        open={panel === 'keys'}
-        onOpenChange={(on) => setPanel(on ? 'keys' : null)}
+        panel={panel}
+        onPanel={setPanel}
+        onThread={(thread) => go({ ...closed, thread })}
       />
     </div>
-  );
-}
-
-function Nothing({ folder }: { folder: Folder }) {
-  const [title, words] = empties[folder];
-  return (
-    <EmptyState size="compact" title={title}>
-      {words}
-    </EmptyState>
-  );
-}
-
-function Failed({
-  title,
-  error,
-  busy,
-  onRetry,
-}: {
-  title: string;
-  error: unknown;
-  busy: boolean;
-  onRetry: () => void;
-}) {
-  return (
-    <EmptyState
-      kind="failure"
-      size="compact"
-      title={title}
-      action={
-        <Button size="sm" variant="outline" loading={busy} onClick={onRetry}>
-          Retry
-        </Button>
-      }
-    >
-      {message(error)}
-    </EmptyState>
   );
 }

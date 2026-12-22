@@ -16,6 +16,9 @@ export type ApiKey = {
   status: 'active' | 'revoked' | 'expired';
   revoked_at: string | null;
   replaced_by: string | null;
+  requests?: number;
+  errors?: number;
+  sends?: number;
 };
 export type NewKey = ApiKey & {
   token: string;
@@ -40,12 +43,16 @@ export const lifetimes = [
   { value: 'date', label: 'On a date' },
 ];
 export const overlaps = [
-  { value: '0s', label: 'Stop it at once' },
-  { value: '1h', label: 'One hour' },
-  { value: '24h', label: 'One day' },
-  { value: '7 days', label: 'Seven days' },
-  { value: '30 days', label: '30 days' },
+  { value: '0s', label: 'Stop it at once', hours: 0 },
+  { value: '1h', label: 'One hour', hours: 1 },
+  { value: '24h', label: 'One day', hours: 24 },
+  { value: '7 days', label: 'Seven days', hours: 168 },
+  { value: '30 days', label: '30 days', hours: 720 },
 ];
+export const overlapEnd = (overlap: string, now: Date) =>
+  new Date(
+    now.getTime() + (overlaps.find(({ value }) => value === overlap)?.hours ?? 0) * 3_600_000,
+  ).toISOString();
 
 export function expiryOf(lifetime: string, day: string | null, now: Date) {
   if (lifetime === 'never') return undefined;

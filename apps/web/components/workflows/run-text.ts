@@ -37,6 +37,8 @@ export type RunDetail = RunSummary & {
   overrides: Record<string, unknown>;
   context: Record<string, unknown>;
   merged_into: string | null;
+  trigger_id?: string | null;
+  log_id?: string | null;
   steps: RunStep[];
 };
 
@@ -147,10 +149,22 @@ export function fixFor({ code }: StepError, step?: string) {
   return fixes[code];
 }
 
+const removed = /^deleted-[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/;
+export const isDeleted = (subscriber: string) => removed.test(subscriber);
+export const runPerson = ({ subscriber_id }: Pick<RunSummary, 'subscriber_id'>) =>
+  isDeleted(subscriber_id) ? 'a deleted person' : subscriber_id;
+export const personTitle = ({ subscriber_id }: Pick<RunSummary, 'subscriber_id'>) =>
+  isDeleted(subscriber_id) ? 'Deleted person' : subscriber_id;
+
 export const isOver = (status: string) => status !== 'running' && status !== 'queued';
 const month = 30 * 86_400_000;
-export const canRetry = (run: Pick<RunSummary, 'status' | 'completed_at'>, now = Date.now()) =>
-  run.status === 'failed' && (!run.completed_at || now - Date.parse(run.completed_at) < month);
+export const canRetry = (
+  run: Pick<RunSummary, 'status' | 'completed_at'> & { subscriber_id?: string },
+  now = Date.now(),
+) =>
+  run.status === 'failed' &&
+  !isDeleted(run.subscriber_id ?? '') &&
+  (!run.completed_at || now - Date.parse(run.completed_at) < month);
 
 export function lasted(from: string | null, to: string | null) {
   if (!from || !to) return undefined;

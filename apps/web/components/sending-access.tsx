@@ -51,7 +51,7 @@ export function SendingAccess({ onlyProblems = false }: { onlyProblems?: boolean
   const policy = query.error ? undefined : query.data;
   if (onlyProblems && (query.isPending || policy?.state === 'approved')) return null;
   return (
-    <section aria-label="Organization sending access">
+    <section aria-label="Organization sending access" data-tour="sending-access">
       <Card className={styles.access}>
         <div className={styles.accessHead}>
           <h2 className={styles.accessTitle}>Sending access</h2>

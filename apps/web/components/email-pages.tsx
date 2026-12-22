@@ -6,23 +6,22 @@ import { useState } from 'react';
 import { api, date, isMissing, useApi } from '../lib/api';
 import { countEmails } from '../lib/email-bulk';
 import { holdReason } from '../lib/hold-reasons';
+import { ApiRequestButton } from './api-request';
 import { Compose } from './compose-email';
 import { BulkAction } from './ds/bulk-bar';
 import { Button } from './ds/button';
 import { TableTitle, type TableColumn } from './ds/data-table';
-import { DateRangePicker } from './ds/date-picker';
-import { localToday } from './ds/dates';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
-import { Select, SelectItem } from './ds/select';
 import { TableSearch, TableToolbar } from './ds/table-toolbar';
 
 import { useEmailBulk } from './email-bulk';
 import { EmailDetail } from './email-detail';
+import { emailPlace, noEmailFilter, readEmailFilter, tagText, type EmailTag } from './email-filter';
+import { EmailFilterBar } from './email-filter-bar';
 import { ExportMenu } from './export-menu';
-import { rangeTimes, readRange } from './operations/address';
 import { SendingAccess } from './sending-access';
 import {
   CursorList,
@@ -32,14 +31,7 @@ import {
   writeAddress,
   type CursorPage,
 } from './sending-list';
-import {
-  deliveryName,
-  DeliveryPill,
-  EngineMissing,
-  ReadOnly,
-  waitingToLeave,
-  When,
-} from './sending-parts';
+import { DeliveryPill, EngineMissing, ReadOnly, waitingToLeave, When } from './sending-parts';
 import styles from './sending.module.css';
 
 export { Domains } from './domain-pages';
@@ -55,23 +47,8 @@ type EmailRow = {
   hold_reason?: string | null;
   scheduled_at: string | null;
   created_at: string;
+  tags?: EmailTag[] | null;
 };
-const statuses = [
-  'scheduled',
-  'queued',
-  'held',
-  'sent',
-  'delivered',
-  'opened',
-  'clicked',
-  'delivery_delayed',
-  'bounced',
-  'complained',
-  'suppressed',
-  'failed',
-  'canceled',
-];
-const anyStatus = 'any';
 const shownStatus = ({ status, last_event }: EmailRow) => (status === 'held' ? status : last_event);
 const people = (to: string[]) =>
   to.length > 2 ? `${to.slice(0, 2).join(', ')} and ${to.length - 2} more` : to.join(', ');
@@ -88,7 +65,12 @@ const columns: TableColumn<EmailRow>[] = [
     id: 'from',
     header: 'From',
     width: 240,
-    cell: (email) => <span title={email.from}>{email.from}</span>,
+    cell: ({ from, tags }) => (
+      <TableTitle
+        title={<span title={from}>{from}</span>}
+        detail={tags?.length ? tags.map(tagText).join(' · ') : undefined}
+      />
+    ),
   },
   {
     id: 'status',
@@ -121,38 +103,39 @@ export function Emails({ id, writable }: { id?: string; writable: boolean }) {
 function EmailList({ writable }: { writable: boolean }) {
   const params = useSearchParams();
   const [composing, setComposing] = useState(false);
-  const search = params.get('q') ?? '';
-  const status = statuses.find((value) => value === params.get('status')) ?? '';
   const after = params.get('after') ?? '';
-  const range = readRange(params);
+  const asked = readEmailFilter(params);
+  const { search, status, filter } = asked;
+  const place = emailPlace(params);
   const change = (values: Record<string, string>) => writeAddress('', { ...values, after: '' });
   const [typed, type] = useTyped(search, (q) => change({ q }));
-  const times = range && rangeTimes(range, new Date(`${range.end}T23:59:59.999`));
-  const filter: Record<string, string> = {
-    ...(search && { q: search }),
-    ...(status && { status }),
-    ...(times && { created_after: times.from, created_before: times.to }),
-  };
   const request = new URLSearchParams({
     limit: String(cursorSize),
     ...filter,
     ...(after && { after }),
   });
   const query = useApi<CursorPage<EmailRow>>(`platform/emails?${request}`, 5000, true);
-  const filtered = Boolean(search || status || range);
+  const filtered = Object.keys(filter).length > 0;
   const clear = () => {
     type('');
-    change({ q: '', status: '', from: '', to: '' });
+    change(noEmailFilter);
   };
   const [selection, select, unselect] = useSelection(request.toString());
   const rows = query.data?.data ?? [];
   const more = Boolean(query.data?.has_more || after);
-  const pageKind = waitingToLeave.includes(status) ? 'cancel' : 'resend';
+  const kinds = new Set(
+    status.split(',').map((one) => (waitingToLeave.includes(one) ? 'cancel' : 'resend')),
+  );
+  const [pageKind = 'resend'] = kinds;
   const matching = useQuery({
     queryKey: ['api', 'platform/emails', pageKind, filter],
     queryFn: () => countEmails(pageKind, filter, api),
     enabled:
-      Boolean(status) && more && rows.length > 0 && rows.every(({ id }) => selection.ids.has(id)),
+      Boolean(status) &&
+      kinds.size === 1 &&
+      more &&
+      rows.length > 0 &&
+      rows.every(({ id }) => selection.ids.has(id)),
   });
   const bulk = useEmailBulk(unselect);
   const chosen = rows.filter(({ id }) => selection.ids.has(id));
@@ -165,6 +148,7 @@ function EmailList({ writable }: { writable: boolean }) {
       <PageHeader
         title="Emails"
         description="Every email this environment sent, with where it is now."
+        data-tour="emails-head"
         primary={
           writable
             ? {
@@ -185,6 +169,7 @@ function EmailList({ writable }: { writable: boolean }) {
         <EngineMissing />
       ) : (
         <CursorList
+          tour="emails-list"
           label="Emails"
           noun="emails"
           query={query}
@@ -194,7 +179,7 @@ function EmailList({ writable }: { writable: boolean }) {
           filtered={filtered}
           columns={columns}
           rowName={(email) => email.subject || '(No subject)'}
-          rowHref={(email) => `/emails/${email.id}`}
+          rowHref={(email) => `/emails/${email.id}${place}`}
           total={matching.data}
           selection={writable ? selection : undefined}
           onSelectionChange={select}
@@ -235,12 +220,19 @@ function EmailList({ writable }: { writable: boolean }) {
           toolbar={
             <TableToolbar
               action={
-                <ExportMenu
-                  path="platform/emails/export"
-                  params={filter}
-                  file="emails"
-                  what={filtered ? 'Matching emails' : 'Every email'}
-                />
+                <>
+                  <ApiRequestButton
+                    title="Read this list with the API"
+                    description="The same filters as on the page. For the next page, add after with the last id you got."
+                    call={{ path: '/emails', query: { limit: cursorSize, ...filter } }}
+                  />
+                  <ExportMenu
+                    path="platform/emails/export"
+                    params={filter}
+                    file="emails"
+                    what={filtered ? 'Matching emails' : 'Every email'}
+                  />
+                </>
               }
               search={
                 <TableSearch
@@ -251,37 +243,7 @@ function EmailList({ writable }: { writable: boolean }) {
                 />
               }
             >
-              <Select
-                size="sm"
-                tone="surface"
-                aria-label="Status"
-                className={styles.status}
-                value={status || anyStatus}
-                onValueChange={(next) => change({ status: next === anyStatus ? '' : next })}
-              >
-                <SelectItem value={anyStatus}>Any status</SelectItem>
-                {statuses.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {deliveryName(value)}
-                  </SelectItem>
-                ))}
-              </Select>
-              <span className={styles.dates}>
-                <DateRangePicker
-                  size="sm"
-                  tone="surface"
-                  label="Created between"
-                  placeholder="Any date"
-                  value={range}
-                  max={localToday()}
-                  onValueChange={({ start, end }) => change({ from: start, to: end })}
-                />
-              </span>
-              {filtered && (
-                <Button size="sm" variant="ghost" onClick={clear}>
-                  Clear all
-                </Button>
-              )}
+              <EmailFilterBar params={params} asked={asked} onChange={change} onClear={clear} />
             </TableToolbar>
           }
           nothingFound={

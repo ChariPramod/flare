@@ -2,12 +2,14 @@
 
 import type { ReactNode } from 'react';
 import { Switch } from '../ds/switch';
+import { TextLink } from '../ds/text-link';
 import { kindName } from '../workflows/steps';
 import styles from './preference-grid.module.css';
 
 export type PreferenceRow = {
   id: string;
   name: string;
+  href?: string;
   detail?: ReactNode;
   channels: Record<string, boolean>;
 };
@@ -45,7 +47,13 @@ export function PreferenceGrid({
           {rows.map((row) => (
             <tr key={row.id}>
               <th scope="row">
-                <span>{row.name}</span>
+                {row.href ? (
+                  <TextLink variant="quiet" href={row.href}>
+                    {row.name}
+                  </TextLink>
+                ) : (
+                  <span>{row.name}</span>
+                )}
                 {row.detail && <small>{row.detail}</small>}
               </th>
               {channels.map((channel) => {

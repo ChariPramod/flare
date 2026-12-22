@@ -5,6 +5,8 @@ export type Alert = {
   kind: string;
   message: string;
   rule_id: string | null;
+  resource_id?: string | null;
+  details?: { window_minutes?: number } | null;
   created_at: string;
   resolved_at: string | null;
 };
@@ -70,7 +72,7 @@ export const measures: Record<string, Measure> = {
     threshold: 1000,
   },
   webhook_failures: {
-    label: 'Failed webhook deliveries',
+    label: 'Failed webhook attempts',
     hint: 'Attempts your endpoints did not accept.',
     unit: 'count',
     threshold: 10,
@@ -84,13 +86,32 @@ export const measures: Record<string, Measure> = {
   },
 };
 
+export const withoutRule = (rules: Pick<Rule, 'metric'>[]) =>
+  Object.keys(measures).filter((metric) => !rules.some((rule) => rule.metric === metric));
+
+export function readyRule(metric: string) {
+  const { threshold, window, rate, unit } = measures[metric]!;
+  return {
+    metric,
+    unit,
+    threshold,
+    window_minutes: window ?? 0,
+    minimum_sent: rate ? 100 : 0,
+  };
+}
+
 export const units = { percent: '%', seconds: ' seconds', count: '' };
 export const amount = (value: number, unit: Unit) =>
   `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}${units[unit]}`;
 const spell = (value: number) =>
   value % 60 ? `${value} minutes` : value === 60 ? 'hour' : `${value / 60} hours`;
 
-export function ruleText({ metric, threshold, unit, window_minutes }: Rule) {
+export function ruleText({
+  metric,
+  threshold,
+  unit,
+  window_minutes,
+}: Pick<Rule, 'metric' | 'threshold' | 'unit' | 'window_minutes'>) {
   const measure = measures[metric];
   return `${measure?.label ?? metric} reaches ${amount(threshold, unit)}${
     measure?.window ? ` over the last ${spell(window_minutes)}` : ''

@@ -8,6 +8,7 @@ import styles from './table-card.module.css';
 
 export function TableCard<Row>({
   id,
+  tour,
   title,
   note,
   action,
@@ -16,6 +17,7 @@ export function TableCard<Row>({
   ...table
 }: Omit<DataTableProps<Row>, 'label' | 'toolbar' | 'loading' | 'refreshing' | 'empty'> & {
   id?: string;
+  tour?: string;
   title: string;
   note?: ReactNode;
   action?: ReactNode;
@@ -27,7 +29,7 @@ export function TableCard<Row>({
 }) {
   const failed = Boolean(query.error) && query.data === undefined;
   return (
-    <section id={id} aria-label={title} className={styles.section}>
+    <section id={id} aria-label={title} data-tour={tour} className={styles.section}>
       <DataTable
         {...table}
         label={title}

@@ -20,6 +20,12 @@
   margin-left: var(--spacing-1);
   vertical-align: middle;
 }
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-2);
+}
 .panes {
   display: grid;
   flex: 1;

@@ -31,6 +31,7 @@ export function SubscriberInbox({ id, writable }: { id: string; writable: boolea
       role="region"
       aria-label="In-app inbox"
       title="In-app inbox"
+      data-tour="subscribers-inbox"
       description={
         changes
           ? 'What this person sees in your product. Reading or archiving here changes it for them too.'

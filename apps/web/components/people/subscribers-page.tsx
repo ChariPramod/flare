@@ -1,10 +1,14 @@
 'use client';
 
-import { Plus, Upload } from 'lucide-react';
+import { Code, Layers, Plus, Upload } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
+import { connectedFilter } from '../../lib/connections';
+import { ApiRequestDialog } from '../api-request';
 import { day } from '../audience-parts';
+import { ConnectedFilters } from '../connected-filters';
 import { Badge } from '../ds/badge';
+import { BulkAction } from '../ds/bulk-bar';
 import { Button } from '../ds/button';
 import type { TableColumn } from '../ds/data-table';
 import { EmptyPicture } from '../ds/empty-picture';
@@ -15,6 +19,7 @@ import { Select, SelectItem } from '../ds/select';
 import { writeAddress } from '../sending-list';
 import { ReadOnly } from '../sending-parts';
 import { kindName } from '../workflows/steps';
+import { AddToTopic, type Picked } from './add-to-topic';
 import { emailColumn, nobody, PeopleTable, personColumn } from './people-table';
 import styles from './people.module.css';
 import { personHref, turnedOff, type Person } from './person';
@@ -94,6 +99,11 @@ function Filters() {
           </SelectItem>
         ))}
       </Select>
+      <ConnectedFilters
+        filter={connectedFilter(params, ['workflow'])}
+        kinds={{ workflow: 'workflow' }}
+        onRemove={(key) => change(key, '')}
+      />
     </>
   );
 }
@@ -103,8 +113,18 @@ function SubscriberList({ writable }: { writable: boolean }) {
   const params = useSearchParams();
   const topic = params.get('topic') ?? '';
   const off = params.get('off') ?? '';
+  const workflow = params.get('workflow') ?? '';
   const [adding, setAdding] = useState(false);
   const [many, setMany] = useState(false);
+  const [code, setCode] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [picked, setPicked] = useState<Picked>();
+  const filter = {
+    ...(topic && { topic }),
+    ...(off && { turned_off: off }),
+    ...(workflow && { workflow }),
+  };
+  const search = params.get('q') ?? '';
   const add = {
     label: 'Add subscriber',
     icon: <Plus size={16} />,
@@ -116,11 +136,12 @@ function SubscriberList({ writable }: { writable: boolean }) {
         title="Subscribers"
         description="The people your workflows write to, by the ID your product knows them by."
         primary={writable ? add : undefined}
-        actions={
-          writable
+        actions={[
+          ...(writable
             ? [{ label: 'Add many', icon: <Upload size={16} />, onSelect: () => setMany(true) }]
-            : []
-        }
+            : []),
+          { label: 'API request', icon: <Code size={16} />, onSelect: () => setCode(true) },
+        ]}
       />
       {!writable && (
         <ReadOnly>
@@ -128,12 +149,32 @@ function SubscriberList({ writable }: { writable: boolean }) {
         </ReadOnly>
       )}
       <PeopleTable
+        tour="subscribers-list"
         label="Subscribers"
         path="platform/subscribers"
-        filters={{ ...(topic && { topic }), ...(off && { turned_off: off }) }}
+        filters={filter}
         controls={<Filters />}
         columns={columns}
-        onClearFilters={() => writeAddress('', { topic: '', off: '' })}
+        bulkActions={
+          writable
+            ? (chosen, clear) => (
+                <BulkAction
+                  icon={<Layers size={16} aria-hidden="true" />}
+                  onClick={() => {
+                    setPicked({
+                      ...chosen,
+                      clear,
+                      filter: { ...filter, ...(search && { search }) },
+                    });
+                    setJoining(true);
+                  }}
+                >
+                  Add to a topic
+                </BulkAction>
+              )
+            : undefined
+        }
+        onClearFilters={() => writeAddress('', { topic: '', off: '', workflow: '' })}
         nothingFound={
           off
             ? 'This finds people who turned the channel off for every workflow. A choice for one workflow is on their own page.'
@@ -163,6 +204,14 @@ function SubscriberList({ writable }: { writable: boolean }) {
         done={(added) => router.push(personHref(added))}
       />
       <AddManyDialog open={many} close={() => setMany(false)} />
+      <AddToTopic picked={picked} open={joining} close={() => setJoining(false)} />
+      <ApiRequestDialog
+        open={code}
+        onOpenChange={setCode}
+        title="Read this list with the API"
+        description="The filters and the search of this page are in the request. Read further with after and the ID of the last person."
+        call={{ path: '/subscribers', query: { ...filter, search, limit: 25 } }}
+      />
     </PageBody>
   );
 }

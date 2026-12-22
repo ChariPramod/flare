@@ -1,13 +1,12 @@
 'use client';
 
 import { CircleCheck, FlaskConical, Send } from 'lucide-react';
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
-import { api, isMissing, useAction, useApi } from '../../lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { api, isMissing, pretty, useAction } from '../../lib/api';
 import { momentText } from '../campaign-model';
 import { Banner } from '../ds/banner';
 import { Button } from '../ds/button';
 import { ChoiceCard, ChoiceCards } from '../ds/choice-card';
-import { Combobox } from '../ds/combobox';
 import {
   Drawer,
   DrawerBody,
@@ -18,9 +17,7 @@ import {
 } from '../ds/drawer';
 import { Switch } from '../ds/switch';
 import { Field, Input } from '../ds/text-field';
-import { TextLink } from '../ds/text-link';
 import { JsonEditor } from '../json-editor';
-import { cursorSize, type CursorPage } from '../sending-list';
 import { message } from '../sending-parts';
 import { objectProblem } from '../workflows/json-problem';
 import type { StepError } from '../workflows/run-text';
@@ -28,11 +25,13 @@ import { SimulatedSteps, type SimulatedStep } from '../workflows/simulated-steps
 import { SaveFirst } from '../workflows/test-panel';
 import styles from '../workflows/test-panel.module.css';
 import { kindName } from '../workflows/steps';
-import { refusals, runsPath, type RunRow } from './run-text';
+import { ContactPicker, useContactChoice } from './contact-picker';
+import { samplePayload } from './events';
+import { refusals } from './run-text';
+import { useStartedRun } from './started-run';
 import { eventHelp, isEventName, secondsText, type Definition } from './sequence';
 
 type Mode = 'simulate' | 'send';
-type Contact = { id: string; email: string; first_name?: string | null; last_name?: string | null };
 type Simulation = {
   status: string;
   steps: {
@@ -50,9 +49,6 @@ type Outcome =
   | { mode: 'simulate'; simulation: Simulation }
   | { mode: 'send'; name: string; contact: string; at: number }
   | { mode: 'failed'; error: unknown };
-
-const nameOf = ({ first_name, last_name }: Contact) =>
-  [first_name, last_name].filter(Boolean).join(' ') || undefined;
 
 const kinds: Record<string, string> = { send_email: 'email', delay: 'wait' };
 const states: Record<string, string> = {
@@ -107,12 +103,8 @@ function Arrival({
   trigger: string;
   onOpenRun: (run: string) => void;
 }) {
-  const query = useApi<CursorPage<RunRow>>(`${runsPath(automation)}?limit=${cursorSize}`, 2000);
   const starts = outcome.name === trigger;
-  const run = query.data?.data.find(
-    ({ contact, created_at }) =>
-      contact.id === outcome.contact && Date.parse(created_at) >= outcome.at,
-  );
+  const run = useStartedRun(automation, outcome);
   return (
     <section className={styles.result} aria-label="Result">
       <div className={styles.accepted}>
@@ -167,17 +159,11 @@ function Test({
   onOpenRun,
   onBusy,
 }: Omit<Props, 'open' | 'onClose'> & { onBusy: (busy: boolean) => void }) {
-  const [typed, setTyped] = useState('');
-  const search = useDeferredValue(typed.trim());
-  const people = useApi<{ data: Contact[] }>(
-    `contacts?limit=20&page=1${search ? `&q=${encodeURIComponent(search)}` : ''}`,
-    undefined,
-    true,
-  );
+  const choice = useContactChoice();
+  const { person } = choice;
   const [mode, setMode] = useState<Mode>('simulate');
-  const [chosen, setChosen] = useState<Contact>();
   const [name, setName] = useState(definition.trigger);
-  const [data, setData] = useState('{}');
+  const [data, setData] = useState(() => pretty(samplePayload(null, definition)));
   const [arriving, setArriving] = useState<string[]>([]);
   const [outcome, setOutcome] = useState<Outcome>();
   const [busy, setBusy] = useState(false);
@@ -187,12 +173,6 @@ function Test({
     if (outcome) result.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [outcome]);
 
-  const known = people.data?.data ?? [];
-  const person = chosen ?? known[0];
-  const found = [
-    ...known,
-    ...(chosen && !known.some((contact) => contact.id === chosen.id) ? [chosen] : []),
-  ];
   const awaited = [
     ...new Set(
       definition.steps.flatMap(({ type, event }) =>
@@ -264,31 +244,7 @@ function Test({
               description="Starts every active automation that waits for this event."
             />
           </ChoiceCards>
-          <Field
-            label="Contact"
-            help={
-              people.data && !typed && !person ? (
-                <TextLink href="/audience">Add a contact first</TextLink>
-              ) : undefined
-            }
-          >
-            <Combobox
-              label="Contacts"
-              placeholder="Search by email or name"
-              options={found.map((contact) => ({
-                value: contact.id,
-                label: contact.email,
-                hint: nameOf(contact),
-                keywords: `${nameOf(contact) ?? ''} ${typed}`,
-              }))}
-              value={person?.id ?? null}
-              loading={people.isPending}
-              disabled={busy}
-              empty="No contact matches"
-              onQueryChange={setTyped}
-              onValueChange={(value) => setChosen(found.find((contact) => contact.id === value))}
-            />
-          </Field>
+          <ContactPicker choice={choice} disabled={busy} />
           {mode === 'send' && (
             <Field
               label="Event name"

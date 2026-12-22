@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, useApi } from '../lib/api';
+import { hrefOf } from '../lib/connections';
 import { Failure, useReload, Waiting } from './content-parts';
 import { StatusPill, type Tone } from './ds/badge';
 import { Banner } from './ds/banner';
@@ -18,6 +19,7 @@ import { Drawer, DrawerBody, DrawerContent, DrawerHeader } from './ds/drawer';
 import { SkeletonText } from './ds/skeleton';
 import { TextLink } from './ds/text-link';
 import { toast } from './ds/toast';
+import { localDay } from './monitoring/data';
 import { words } from './save-dock';
 import styles from './template-usage.module.css';
 
@@ -51,24 +53,44 @@ const states: Record<string, { label: string; tone: Tone; stops?: boolean }> = {
 const stops = ({ status }: Used) => Boolean(states[status]?.stops);
 const useUsage = (id: string) => useApi<Usage>(`platform/templates/${id}/usage`);
 
-function Results({ data: { sent, delivered, opened, clicked } }: { data: Usage['last_30_days'] }) {
+function Results({
+  id,
+  data: { sent, delivered, opened, clicked },
+}: {
+  id: string;
+  data: Usage['last_30_days'];
+}) {
   if (!sent) return <p className={styles.note}>It sent no email in the last 30 days.</p>;
   const share = (value: number) => `${Math.round((value / sent) * 100)}%`;
   const figures = [
-    { label: 'Sent', value: sent },
-    ...(delivered ? [{ label: 'Delivered', value: delivered, part: share(delivered) }] : []),
-    { label: 'Opened', value: opened, part: share(opened) },
-    { label: 'Clicked', value: clicked, part: share(clicked) },
+    { label: 'Sent', step: 'sent', value: sent },
+    ...(delivered
+      ? [{ label: 'Delivered', step: 'delivered', value: delivered, part: share(delivered) }]
+      : []),
+    { label: 'Opened', step: 'opened', value: opened, part: share(opened) },
+    { label: 'Clicked', step: 'clicked', value: clicked, part: share(clicked) },
   ];
+  const from = new Date();
+  from.setDate(from.getDate() - 30);
+  const period = { from: localDay(from), to: localDay(new Date()) };
   return (
     <section className={styles.part}>
       <h3 className={styles.title}>Last 30 days</h3>
       <dl className={styles.figures}>
-        {figures.map(({ label, value, part }) => (
+        {figures.map(({ label, step, value, part }) => (
           <div key={label}>
             <dt>{label}</dt>
             <dd>
-              {value.toLocaleString()}
+              {value ? (
+                <TextLink
+                  variant="inherit"
+                  href={hrefOf('email', { filter: { template_id: id, reached: step, ...period } })}
+                >
+                  {value.toLocaleString()}
+                </TextLink>
+              ) : (
+                0
+              )}
               {part && <span>{part}</span>}
             </dd>
           </div>
@@ -134,7 +156,7 @@ function UsageBody({ id }: { id: string }) {
     const unused = kinds.every(({ key }) => !query.data[key].length);
     return (
       <div className={styles.stack}>
-        <Results data={query.data.last_30_days} />
+        <Results id={id} data={query.data.last_30_days} />
         {unused ? (
           <p className={styles.note}>No campaign, automation or workflow sends this template.</p>
         ) : (
@@ -255,7 +277,7 @@ function DeleteFace({
             <>
               <UsedBy usage={usage} only={blocked ? stops : undefined} />
               {!blocked && (used.length > 0 || usage.last_30_days.sent > 0) && (
-                <Results data={usage.last_30_days} />
+                <Results id={template.id} data={usage.last_30_days} />
               )}
               {!blocked && !used.length && (
                 <p className={styles.note}>

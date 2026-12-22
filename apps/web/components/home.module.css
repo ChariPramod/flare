@@ -10,6 +10,10 @@
 .period {
   width: auto;
 }
+.today [data-urgent] [data-slot='data-list-leading'] > svg {
+  background: var(--color-red-soft);
+  color: var(--color-red-ink);
+}
 .setup {
   display: flex;
   align-items: center;
@@ -181,7 +185,7 @@
   line-height: var(--leading-heading);
   letter-spacing: var(--tracking-heading);
 }
-.rates dd span {
+.rates dd > span {
   color: var(--color-muted);
   font-family: var(--font-mono), monospace;
   font-size: var(--text-sm);

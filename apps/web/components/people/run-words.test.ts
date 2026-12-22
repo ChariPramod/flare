@@ -57,12 +57,19 @@ describe('why a step did not reach the person', () => {
       failed('integration_missing'),
       failed('domain_not_verified'),
       failed('render_failed'),
+      step({
+        id: 'text',
+        type: 'sms',
+        status: 'failed',
+        error: { code: 'provider_unreachable', message: '' },
+      }),
     ];
     expect(waysOut(run({ steps })).map(({ href }) => href)).toEqual([
       '/subscribers/ada%2F1',
-      '/integrations',
+      '/integrations?channel=email',
       '/domains',
-      '/workflows/welcome',
+      '/workflows/welcome?step=mail',
+      '/integrations?channel=sms',
     ]);
     expect(waysOut(run({ merged_into: 'other' }))).toMatchObject([
       { href: '/activity/other?workflow=welcome' },

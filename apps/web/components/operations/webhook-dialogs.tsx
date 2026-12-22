@@ -12,7 +12,7 @@ import { Field } from '../ds/text-field';
 import { withCode } from '../monitoring/parts';
 import { useEventTypes } from './event-picker';
 import styles from './operations.module.css';
-import { webhookName, type Webhook } from './webhook-data';
+import { listenersOf, webhookName, type Webhook } from './webhook-data';
 
 type TestAnswer = {
   delivered: boolean;
@@ -23,11 +23,20 @@ type TestAnswer = {
 };
 const connectionTest = 'webhook.test';
 
-export function TestDialog({ webhook, onClose }: { webhook: Webhook; onClose: () => void }) {
-  const [type, setType] = useState(connectionTest);
+export function TestDialog({
+  webhooks,
+  event: first = connectionTest,
+  onClose,
+}: {
+  webhooks: Webhook[];
+  event?: string;
+  onClose: () => void;
+}) {
+  const [target, setTarget] = useState((listenersOf(webhooks, first)[0] ?? webhooks[0]!).id);
+  const [type, setType] = useState(first);
   const types = useEventTypes().data?.data ?? [];
   const event = types.find((item) => item.type === type);
-  const test = useAction<TestAnswer>(`platform/webhooks/${webhook.id}/test`, 'POST', false, {
+  const test = useAction<TestAnswer>(`platform/webhooks/${target}/test`, 'POST', false, {
     successMessage: false,
   });
   const answer = test.data;
@@ -40,6 +49,23 @@ export function TestDialog({ webhook, onClose }: { webhook: Webhook; onClose: ()
         />
         <DialogBody>
           <div className={styles.form}>
+            {webhooks.length > 1 && (
+              <Field label="Endpoint" help={webhooks.find(({ id }) => id === target)?.endpoint}>
+                <Select
+                  value={target}
+                  onValueChange={(next) => {
+                    setTarget(next);
+                    test.reset();
+                  }}
+                >
+                  {webhooks.map((webhook) => (
+                    <SelectItem key={webhook.id} value={webhook.id}>
+                      {webhookName(webhook)}
+                    </SelectItem>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <Field label="Event" help={event?.description ?? 'A connection test.'}>
               <Select
                 value={type}

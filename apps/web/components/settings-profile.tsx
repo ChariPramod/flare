@@ -1,11 +1,8 @@
 'use client';
 import { Pencil } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { useAction, useApi, type Session } from '../lib/api';
-import { suspensionReason, type SendingPolicy } from '../lib/campaign-home';
-import { DeliveryMode } from './delivery-mode';
+import { useAction, type Session } from '../lib/api';
 import { Avatar } from './ds/avatar';
-import { Banner } from './ds/banner';
 import { Button } from './ds/button';
 import {
   Dialog,
@@ -15,55 +12,20 @@ import {
   DialogFooter,
   DialogHeader,
 } from './ds/dialog';
-import { KeyValue, KeyValueList } from './ds/key-value-list';
-import { PageHeader } from './ds/page-header';
-import { PageBody, SectionCard } from './ds/page-layout';
+import { SectionCard } from './ds/page-layout';
 import { Field, Input } from './ds/text-field';
 import { focusFirstField } from './first-field';
-import { roleLabel, roles } from './navigation';
 import { ProblemBanner } from './sending-parts';
-import { AuditLog } from './settings-audit-log';
-import { Security } from './settings-security';
-import { Sessions } from './settings-sessions';
 import styles from './settings.module.css';
 
-export function AccountSettings({ session }: { session: Session }) {
-  const policy = useApi<SendingPolicy>('sending-policy', 30000);
-  return (
-    <PageBody width="form">
-      <PageHeader
-        title="Settings"
-        description="Your account, how email leaves, and who did what."
-      />
-      {policy.data?.state === 'suspended' && (
-        <section aria-label="Sending is paused">
-          <Banner tone="amber" title="Sending is paused">
-            The hosting team paused sending for your workspace. Contact them to resume.
-            {policy.data.suspension_reason && (
-              <> Reason: {suspensionReason(policy.data.suspension_reason)}</>
-            )}
-          </Banner>
-        </section>
-      )}
-      <Profile session={session} />
-      <Security email={session.user.email} twoFactor={session.user.mfa_enabled} />
-      <Sessions />
-      <div id="sending" className={styles.anchor}>
-        <DeliveryMode session={session} />
-      </div>
-      <AuditLog session={session} />
-    </PageBody>
-  );
-}
-
-function Profile({ session }: { session: Session }) {
-  const { user, principal, organizations } = session;
-  const workspace = organizations.find(({ id }) => id === principal.orgId);
+export function Profile({ session }: { session: Session }) {
+  const { user } = session;
   const [renaming, setRenaming] = useState(false);
   return (
     <SectionCard
       id="profile"
       title="Profile"
+      description="Your team sees your name on the team page and in the audit log."
       className={styles.anchor}
       action={
         <Button
@@ -83,15 +45,6 @@ function Profile({ session }: { session: Session }) {
           <p className={styles.quiet}>{user.email}</p>
         </div>
       </div>
-      <KeyValueList>
-        {workspace && <KeyValue label="Workspace">{workspace.name}</KeyValue>}
-        <KeyValue label="Role">
-          <span className={styles.value}>
-            {roleLabel(principal.role)}
-            <span className={styles.quiet}>{roles[principal.role]?.help}</span>
-          </span>
-        </KeyValue>
-      </KeyValueList>
       <Dialog open={renaming} onOpenChange={setRenaming}>
         <DialogContent onOpenAutoFocus={focusFirstField}>
           <Rename current={user.name} onDone={() => setRenaming(false)} />

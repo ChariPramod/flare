@@ -11,10 +11,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { when } from '../side-panel/sections/numbers';
+import { TextLink } from '../ds/text-link';
+import { behindAlert } from './alert-places';
 import { alertName, openFor, type Alert, type Rule } from './alerts';
 import styles from './alert-list.module.css';
 
-const icons: Record<string, LucideIcon> = {
+export const alertIcons: Record<string, LucideIcon> = {
   bounce_rate: MailX,
   complaint_rate: Flag,
   delivery_latency: Timer,
@@ -33,13 +35,16 @@ export function AlertList({
   alerts: Alert[];
   rules?: Rule[];
 }) {
+  const now = new Date();
   return (
     <ul className={styles.list} aria-label={label}>
       {alerts.map((alert) => {
         const closed = Boolean(alert.resolved_at);
         const Icon = closed
           ? CircleCheck
-          : (icons[alert.kind] ?? (alert.kind.startsWith('webhook') ? Webhook : TriangleAlert));
+          : (alertIcons[alert.kind] ??
+            (alert.kind.startsWith('webhook') ? Webhook : TriangleAlert));
+        const place = behindAlert(alert, now);
         const at = alert.resolved_at ?? alert.created_at;
         const tone = closed
           ? 'sage'
@@ -57,6 +62,7 @@ export function AlertList({
                 {alert.message}
                 {closed && ` Closed after ${openFor(alert)}.`}
               </span>
+              {place && <TextLink href={place.href}>{place.label}</TextLink>}
             </span>
             <time dateTime={at}>{when(at)}</time>
           </li>

@@ -1,3 +1,4 @@
+import { hrefOf, type ConnectionKind } from '../lib/connections';
 import { roleLabel } from './navigation';
 import { byDay } from './side-panel/sections/activity';
 import { clock } from './side-panel/sections/numbers';
@@ -20,6 +21,7 @@ export type Told = {
   time: string;
   dateTime: string;
   failed: boolean;
+  href?: string;
 };
 
 const things: Record<string, string> = {
@@ -65,6 +67,7 @@ export const auditKinds = [
   { value: 'environment', label: 'Environments' },
   { value: 'integration', label: 'Integrations' },
   { value: 'publication', label: 'Publishing' },
+  { value: 'settings', label: 'Settings' },
   { value: 'session', label: 'Sign-ins' },
   { value: 'suppression', label: 'Suppressions' },
   { value: 'member', label: 'Team and accounts' },
@@ -79,10 +82,13 @@ const text = (value: unknown) => (typeof value === 'string' && value ? value : u
 
 export const kindOf = (action: string) => action.split('.')[0]!;
 
-function thing({ action, resource }: AuditEntry) {
+const namedByTheirId = ['workflow', 'translation'];
+
+function thing({ action, resource, resource_id: id }: AuditEntry) {
   const kind = kindOf(action);
+  const name = resource?.name ?? (namedByTheirId.includes(kind) ? id : null);
   const one = things[kind] ?? `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${plain(kind)}`;
-  return resource?.name ? `the ${one.replace(/^an? /, '')} “${resource.name}”` : one;
+  return name ? `the ${one.replace(/^an? /, '')} “${name}”` : one;
 }
 
 const count = (value: unknown, one: string, many: string) =>
@@ -145,6 +151,11 @@ export function predicate(entry: AuditEntry): string {
       return `stopped email to ${count(metadata?.added, 'imported address', 'imported addresses')}`;
     case 'topics.updated':
       return 'changed the topics';
+    case 'workflow_topic.subscribers_changed':
+      return `changed who follows ${thing(entry)}`;
+    case 'organization.updated':
+    case 'organization.renamed':
+      return 'renamed the organization';
     case 'settings.updated':
       return 'changed the settings';
     case 'contact.erased':
@@ -167,6 +178,46 @@ export function predicate(entry: AuditEntry): string {
   const [, ...rest] = action.split('.');
   const verb = plain(rest.join(' '));
   return verb ? `${verb} ${thing(entry)}` : plain(action);
+}
+
+const named: Record<string, ConnectionKind> = {
+  api_key: 'api-key',
+  automation: 'automation',
+  broadcast: 'broadcast',
+  contact: 'contact',
+  domain: 'domain',
+  integration: 'integration',
+  template: 'template',
+  webhook: 'webhook',
+};
+const places: Record<string, string> = {
+  alert_rule: '/alerts',
+  environment: '/environments',
+  layout: '/layouts',
+  member: '/team',
+  mfa: '/settings/security',
+  organization: '/settings/workspace',
+  settings: '/settings/sending',
+  topic: '/audience/topics',
+  workflow_topic: '/topics',
+};
+
+export function auditHref({ action, resource_id: id, resource, metadata }: AuditEntry) {
+  const kind = kindOf(action);
+  if (/\.(deleted|erased)$/.test(action)) return undefined;
+  if (kind === 'suppression' || kind === 'suppressions')
+    return hrefOf('suppression', { id: text(metadata?.email) });
+  if (kind === 'workflow' && id) return hrefOf('workflow', { id });
+  if (kind === 'translation' && id) {
+    const [workflow, locale] = id.split('/');
+    return hrefOf('translation', { id: locale, parent_id: workflow });
+  }
+  if (kind === 'dmarc_report')
+    return hrefOf('dmarc-report', { id, parent_id: text(metadata?.domain_id) });
+  if (kind === 'template' && text(metadata?.campaign_id))
+    return hrefOf('broadcast', { id: text(metadata?.campaign_id) });
+  if (named[kind]) return id && resource?.name ? hrefOf(named[kind], { id }) : undefined;
+  return places[kind];
 }
 
 function whoOf({ actor }: AuditEntry) {
@@ -193,6 +244,7 @@ export function tellByDay(rows: AuditEntry[], now: Date) {
           time: clock(new Date(entry.created_at)),
           dateTime: entry.created_at,
           failed: /fail|reject|suspend/.test(entry.action),
+          href: auditHref(entry),
         });
     }
     return { label, items: told };

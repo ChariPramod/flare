@@ -20,7 +20,7 @@ import {
 } from '../sending-list';
 import { EngineMissing, message, ProblemBanner } from '../sending-parts';
 import { RunDrawer, RunStatusPill } from './run-steps';
-import { errorOf, lasted, runStatuses, type RunSummary } from './run-text';
+import { errorOf, lasted, personTitle, runPerson, runStatuses, type RunSummary } from './run-text';
 import styles from './runs-panel.module.css';
 
 const names: Record<string, string> = {
@@ -42,9 +42,7 @@ const columns: TableColumn<RunSummary>[] = [
   {
     id: 'person',
     header: 'Person',
-    cell: (run) => (
-      <TableTitle title={<span title={run.subscriber_id}>{run.subscriber_id}</span>} />
-    ),
+    cell: (run) => <TableTitle title={<span title={run.subscriber_id}>{personTitle(run)}</span>} />,
   },
   {
     id: 'status',
@@ -136,7 +134,7 @@ export function RunsPanel({
         columns={columns}
         rows={rows}
         rowId={(run) => run.id}
-        rowName={(run) => `the run for ${run.subscriber_id}`}
+        rowName={(run) => `the run for ${runPerson(run)}`}
         onRowOpen={(run) => writeAddress('', { run: run.id })}
         loading={query.isPending}
         refreshing={query.isPlaceholderData}

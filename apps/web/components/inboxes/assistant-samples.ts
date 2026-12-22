@@ -1,3 +1,5 @@
+import type { RequestSample } from '../../lib/request-code';
+
 export function answerSamples({
   address,
   environment,
@@ -8,11 +10,12 @@ export function answerSamples({
   environment: string;
   inbox: string;
   label: string;
-}) {
+}): [RequestSample, ...RequestSample[]] {
   const base = `${address}/inboxes/${inbox}/agent`;
   return [
     {
       name: 'Node',
+      language: 'ts',
       code: `const base = '${base}';
 const headers = {
   Authorization: \`Bearer \${process.env.FLARE_API_KEY}\`,
@@ -37,6 +40,7 @@ if (claim.claim_id) {
     },
     {
       name: 'cURL',
+      language: 'bash',
       code: `curl -X POST "${base}/claim" \\
   -H "Authorization: Bearer $FLARE_API_KEY" \\
   -H "X-Environment-Id: ${environment}"
@@ -53,6 +57,7 @@ curl -X POST "${base}/drafts" \\
     },
     {
       name: 'Python',
+      language: 'python',
       code: `import os, requests
 
 base = "${base}"

@@ -36,6 +36,18 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--spacing-2);
 }
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--spacing-3);
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+  font-size: var(--text-sm);
+}
 .preview {
   align-self: flex-start;
 }

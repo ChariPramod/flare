@@ -7,6 +7,7 @@ import { Button } from '../ds/button';
 import { formatRate } from '../ds/chart/format';
 import { TableNumber, type TableSort } from '../ds/data-table';
 import { TextLink } from '../ds/text-link';
+import type { EmailFilter } from '../operations/links';
 import { plural } from '../side-panel/sections/numbers';
 import {
   confirmed,
@@ -48,6 +49,7 @@ export function Destinations({
   periodName,
   latency,
   slowFrom,
+  open,
 }: {
   scope: string;
   hourly: boolean;
@@ -55,6 +57,7 @@ export function Destinations({
   periodName: string;
   latency: UseQueryResult<Latency>;
   slowFrom: number;
+  open: (more: EmailFilter) => string;
 }) {
   const [all, setAll] = useState(false);
   const [sort, setSort] = useState<TableSort>({ column: 'sent', direction: 'descending' });
@@ -85,6 +88,7 @@ export function Destinations({
     value === null ? <TableNumber value={null} /> : duration(value);
   return (
     <TableCard<Destination>
+      tour="monitoring-providers"
       title="Where your email goes"
       note={rows.length ? plural(rows.length, 'mailbox provider') : undefined}
       action={
@@ -114,7 +118,14 @@ export function Destinations({
         {
           id: 'name',
           header: 'Mailbox provider',
-          cell: ({ name }) => <span title={name}>{name}</span>,
+          cell: ({ name, others }) =>
+            others ? (
+              name
+            ) : (
+              <TextLink variant="inherit" title={name} href={open({ provider: name })}>
+                {name}
+              </TextLink>
+            ),
         },
         {
           id: 'status',

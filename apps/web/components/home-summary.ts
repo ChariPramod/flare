@@ -1,6 +1,8 @@
 import { campaignStatus, type Counts } from '../lib/campaign-report';
 import type { CampaignLine } from '../lib/campaign-root';
 import { rateText } from './campaign-report-data';
+import { hrefOf, type ConnectionKind } from '../lib/connections';
+import { localToday } from './ds/dates';
 import { byDay, sentence, type AuditRow } from './side-panel/sections/activity';
 import { dayStart, type Volume } from './side-panel/sections/numbers';
 
@@ -99,6 +101,7 @@ export function volumeTiles(rows: DayVolume[], now: Date, days: number) {
     at.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }),
   );
   const total = (list: typeof all, key: Measure) => list.reduce((sum, day) => sum + day[key], 0);
+  const place = { from: localToday(current[0]!.at), to: localToday(now) };
   const tile = (label: string, key: Measure, note: string) => {
     const value = total(current, key);
     const past = total(before, key);
@@ -106,6 +109,7 @@ export function volumeTiles(rows: DayVolume[], now: Date, days: number) {
       label,
       value,
       note,
+      href: `/emails?${new URLSearchParams({ reached: key, ...place })}`,
       titles,
       values: current.map((day) => day[key]),
       ...(past ? { change: ((value - past) / past) * 100 } : {}),
@@ -127,7 +131,13 @@ export type MailEvent = {
   id: string;
   type: string;
   created_at: string;
-  data?: { id?: string; name?: string; to?: string[] | string; winner?: string };
+  data?: {
+    id?: string;
+    email_id?: string;
+    name?: string;
+    to?: string[] | string;
+    winner?: string;
+  };
 };
 export const mailEvents = [
   'broadcast.sent',
@@ -146,11 +156,17 @@ export type Fact = {
   times: number;
 };
 
-const pages: Record<string, string> = {
-  automation: 'automations',
-  broadcast: 'broadcasts',
-  domain: 'domains',
-  template: 'templates',
+const linked: Record<string, ConnectionKind> = {
+  api_key: 'api-key',
+  automation: 'automation',
+  broadcast: 'broadcast',
+  contact: 'contact',
+  domain: 'domain',
+  image: 'image',
+  integration: 'integration',
+  template: 'template',
+  webhook: 'webhook',
+  workflow: 'workflow',
 };
 
 const names: Record<string, string> = {
@@ -164,13 +180,14 @@ function fromAudit({ id, action, resource_id, resource, created_at }: NamedAudit
   const kind = action.split('.')[0]!;
   const name = resource?.name ?? undefined;
   const unlinked = action.endsWith('.deleted') || action === 'template.campaign_version_created';
+  const page = name && !unlinked ? linked[kind] : undefined;
   return {
     id,
     created_at,
     kind,
     text: names[action] ?? sentence(action),
     detail: name,
-    href: name && pages[kind] && !unlinked ? `/${pages[kind]}/${resource_id}` : undefined,
+    href: page && hrefOf(page, { id: resource_id }),
     failed: /fail|reject|suspend/.test(action),
   };
 }
@@ -187,7 +204,8 @@ function fromMail({ id, type, created_at, data = {} }: MailEvent) {
       text: data.winner ? `Version ${data.winner} won` : 'Winner chosen',
     };
   const text = type === 'email.bounced' ? 'Email bounced' : 'Marked as spam';
-  return { id, created_at, kind: type, text, detail: to, failed: true };
+  const page = data.email_id ? `/emails/${data.email_id}` : undefined;
+  return { id, created_at, kind: type, text, detail: to, href: page, failed: true };
 }
 
 export function recentActivity(audit: NamedAudit[], mail: MailEvent[], now: Date, limit: number) {
@@ -205,6 +223,8 @@ export function recentActivity(audit: NamedAudit[], mail: MailEvent[], now: Date
         if (same) {
           last.times += 1;
           if (last.detail !== row.detail) last.detail = undefined;
+          if (row.kind.startsWith('email.'))
+            last.href = `/emails?reached=${row.kind.replace('email.', '')}`;
         } else if (left-- > 0) facts.push({ ...row, times: 1 });
         else break;
       }

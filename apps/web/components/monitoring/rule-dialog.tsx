@@ -23,8 +23,18 @@ const starting = (metric: string, rule?: Rule) => ({
   minimum: rule?.minimum_sent ?? 100,
 });
 
-export function RuleDialog({ rule, onClose }: { rule?: Rule; onClose: () => void }) {
-  const [metric, setMetric] = useState(rule?.metric ?? 'bounce_rate');
+export function RuleDialog({
+  rule,
+  start,
+  onClose,
+}: {
+  rule?: Rule;
+  start?: string | null;
+  onClose: () => void;
+}) {
+  const [metric, setMetric] = useState(
+    rule?.metric ?? (start && measures[start] ? start : 'bounce_rate'),
+  );
   const [name, setName] = useState(rule?.name ?? '');
   const [numbers, setNumbers] = useState<{
     threshold: number | null;

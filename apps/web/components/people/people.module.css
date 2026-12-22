@@ -281,3 +281,40 @@
   align-items: center;
   gap: var(--spacing-1) var(--spacing-2);
 }
+.sendLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.sendPick {
+  flex: 0 1 320px;
+}
+.counts {
+  display: inline-flex;
+  gap: var(--spacing-2);
+}
+.counts > a {
+  color: var(--color-ink);
+}
+.counts > .failed {
+  color: var(--color-red-ink);
+}
+.warned.warned {
+  color: var(--color-amber-ink);
+}
+.plainTitle {
+  color: var(--color-ink-soft);
+  font-weight: var(--font-weight-regular);
+}
+.formCode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.formCode > div {
+  width: 100%;
+  min-width: 0;
+}

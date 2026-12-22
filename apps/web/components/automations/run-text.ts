@@ -1,3 +1,4 @@
+import { momentText } from '../campaign-model';
 import {
   canRetry,
   stepText as usualText,
@@ -57,8 +58,12 @@ export const refusals: Record<string, string> = {
   suppressed: 'this address is on the suppression list',
 };
 
-export function stepText(step: RunStep, over = false, now = new Date()) {
+export function stepText(step: RunStep, over = false, now = new Date(), awaited?: string) {
   const { type, status, output } = step;
+  if (type === 'wait_for_event' && status === 'waiting' && awaited)
+    return step.resumes_at
+      ? `Goes on when ${awaited} arrives. Time is up ${momentText(step.resumes_at, now)}`
+      : `Goes on when ${awaited} arrives`;
   if (status === 'skipped' && !step.started_at) return 'Not on this path';
   const reason = refusals[String(output?.reason)];
   if (reason) return `Skipped, because ${reason}`;

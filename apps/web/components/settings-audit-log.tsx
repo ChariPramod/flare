@@ -1,5 +1,5 @@
 'use client';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   ArrowUpToLine,
   Boxes,
@@ -10,6 +10,7 @@ import {
   KeyRound,
   Plug,
   Send,
+  Settings,
   ShieldBan,
   ShieldCheck,
   UserRound,
@@ -18,6 +19,7 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api, useApi, type Session } from '../lib/api';
 import { downloadFrom } from '../lib/download';
@@ -31,8 +33,9 @@ import { SectionCard } from './ds/page-layout';
 import { Select, SelectItem } from './ds/select';
 import { SkeletonRow, SkeletonSwap } from './ds/skeleton';
 import { toast } from './ds/toast';
-import { rangeTimes, type DayRange } from './operations/address';
-import type { CursorPage } from './sending-list';
+import { AppliedFilter } from './ds/filter-chip';
+import { readRange, rangeTimes } from './operations/address';
+import { writeAddress, type CursorPage } from './sending-list';
 import { message, ProblemBanner } from './sending-parts';
 import { auditKinds, tellByDay, type AuditEntry } from './settings-audit';
 import styles from './settings.module.css';
@@ -54,6 +57,7 @@ const icons: Record<string, LucideIcon> = {
   publication: ArrowUpToLine,
   segment: UsersRound,
   session: ShieldCheck,
+  settings: Settings,
   subscribers: UserRound,
   suppression: ShieldBan,
   suppressions: ShieldBan,
@@ -69,14 +73,22 @@ type Named = { id: string; name: string };
 
 export function AuditLog({ session }: { session: Session }) {
   const team = useApi<Named[]>('team');
-  const keys = useApi<{ data: Named[] }>('platform/api-keys');
-  const [kind, setKind] = useState(everything);
-  const [actor, setActor] = useState(everything);
-  const [range, setRange] = useState<DayRange | null>(null);
+  const keys = useQuery({
+    queryKey: ['api', 'platform/api-keys'],
+    queryFn: () => api<{ data: Named[] }>('platform/api-keys'),
+    enabled: session.principal.role !== 'viewer',
+    retry: false,
+  });
+  const params = useSearchParams();
+  const kind = params.get('action')?.replace(/\*$/, '') || everything;
+  const actor = params.get('actor_id') || everything;
+  const object = params.get('resource_id') ?? '';
+  const range = readRange(params);
   const [saving, setSaving] = useState(false);
   const filters = {
     ...(kind !== everything && { action: `${kind}*` }),
     ...(actor !== everything && { actor_id: actor }),
+    ...(object && { resource_id: object }),
     ...(range && rangeTimes(range, new Date(`${range.end}T23:59:59.999`))),
   };
   const filtered = Object.keys(filters).length > 0;
@@ -96,11 +108,15 @@ export function AuditLog({ session }: { session: Session }) {
   });
   const people = team.data ?? [session.user];
   const rows = audit.data?.pages.flatMap(({ data }) => data) ?? [];
-  const clear = () => {
-    setKind(everything);
-    setActor(everything);
-    setRange(null);
-  };
+  const choose = (key: string, value: string) =>
+    writeAddress('', { [key]: value === everything ? '' : value });
+  const clear = () =>
+    writeAddress('', { action: '', actor_id: '', resource_id: '', from: '', to: '' });
+  const knownKind = kind === everything || auditKinds.some(({ value }) => value === kind);
+  const knownActor =
+    actor === everything || [...people, ...(keys.data?.data ?? [])].some(({ id }) => id === actor);
+  const actorName = rows.find((row) => row.actor.id === actor)?.actor.name;
+  const objectName = rows.find((row) => row.resource?.name)?.resource?.name;
   const save = async () => {
     setSaving(true);
     try {
@@ -119,9 +135,8 @@ export function AuditLog({ session }: { session: Session }) {
       id="audit-log"
       role="region"
       aria-label="Audit log"
-      title="Audit log"
-      className={styles.anchor}
-      description="Every change people and API keys made in this workspace."
+      title="Changes"
+      data-tour="audit-log"
       action={
         <Button
           size="sm"
@@ -141,9 +156,10 @@ export function AuditLog({ session }: { session: Session }) {
           aria-label="Type of change"
           className={styles.filter}
           value={kind}
-          onValueChange={setKind}
+          onValueChange={(value) => choose('action', value)}
         >
           <SelectItem value={everything}>Every change</SelectItem>
+          {!knownKind && <SelectItem value={kind}>{kind}</SelectItem>}
           {auditKinds.map(({ value, label }) => (
             <SelectItem key={value} value={value}>
               {label}
@@ -155,9 +171,10 @@ export function AuditLog({ session }: { session: Session }) {
           aria-label="Who made the change"
           className={styles.filter}
           value={actor}
-          onValueChange={setActor}
+          onValueChange={(value) => choose('actor_id', value)}
         >
           <SelectItem value={everything}>Everyone</SelectItem>
+          {!knownActor && <SelectItem value={actor}>{actorName ?? 'One person or key'}</SelectItem>}
           {people.map(({ id, name }) => (
             <SelectItem key={id} value={id}>
               {name}
@@ -176,9 +193,16 @@ export function AuditLog({ session }: { session: Session }) {
             placeholder="Any time"
             max={localToday()}
             value={range}
-            onValueChange={setRange}
+            onValueChange={(next) =>
+              writeAddress('', { from: next?.start ?? '', to: next?.end ?? '' })
+            }
           />
         </span>
+        {object && (
+          <AppliedFilter name="About" onRemove={() => choose('resource_id', '')}>
+            {objectName ?? `${object.slice(0, 8)}…`}
+          </AppliedFilter>
+        )}
         {filtered && (
           <Button size="sm" variant="ghost" onClick={clear}>
             Clear
@@ -265,6 +289,7 @@ export function AuditLog({ session }: { session: Session }) {
                     failed: item.failed,
                     time: item.time,
                     dateTime: item.dateTime,
+                    href: item.href,
                     text: (
                       <>
                         <span className={styles.ink}>{item.who}</span> {item.what}

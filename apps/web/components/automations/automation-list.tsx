@@ -1,10 +1,12 @@
 'use client';
 
 import { Plus } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useAction, useApi } from '../../lib/api';
+import { connectedFilter } from '../../lib/connections';
 import { shortMoment } from '../campaign-model';
+import { ConnectedFilters } from '../connected-filters';
 import styles from '../content-pages.module.css';
 import { Failure, NothingFound, useRows } from '../content-parts';
 import { Banner } from '../ds/banner';
@@ -25,17 +27,28 @@ import { PageHeader } from '../ds/page-header';
 import { PageBody } from '../ds/page-layout';
 import { Pagination } from '../ds/pagination';
 import { TableSearch, TableToolbar } from '../ds/table-toolbar';
+import { Tab, TabPanel, Tabs, TabsList } from '../ds/tabs';
 import { Field, Input } from '../ds/text-field';
+import { writeAddress } from '../sending-list';
 import { ProblemBanner } from '../sending-parts';
-import type { Definition } from './sequence';
+import { EventForm } from './event-fields';
+import { EventList } from './event-list';
+import { contactCreated } from './events';
+import { isEventName, type Definition } from './sequence';
 import { AutomationStatus } from './status';
 import type { Automation } from './use-automation-draft';
 
-const initial: Definition = {
-  trigger: 'contact.created',
+const startingWith = (trigger: string): Definition => ({
+  trigger,
   entry: 'wait',
   steps: [{ id: 'wait', name: 'Wait a minute', type: 'wait', seconds: 60, next: null }],
-};
+});
+const views = ['automations', 'events'] as const;
+const states = { active: 'Active', paused: 'Paused' } as const;
+const links = ['template_id', 'list_id', 'topic_id'] as const;
+
+export const mentions = ({ steps }: Definition, ids: string[]) =>
+  ids.every((id) => steps.some((step) => JSON.stringify(step).includes(id)));
 
 const columns: TableColumn<Automation>[] = [
   {
@@ -97,7 +110,7 @@ const columns: TableColumn<Automation>[] = [
   },
 ];
 
-function CreateAutomation({ onClose }: { onClose: () => void }) {
+function CreateAutomation({ trigger, onClose }: { trigger: string; onClose: () => void }) {
   const router = useRouter();
   const create = useAction<Automation>('automations', 'POST', false, {
     successMessage: 'Automation created',
@@ -106,7 +119,7 @@ function CreateAutomation({ onClose }: { onClose: () => void }) {
     event.preventDefault();
     const { name, identifier } = Object.fromEntries(new FormData(event.currentTarget));
     create.mutate(
-      { name, identifier, definition: initial, enabled: false },
+      { name, identifier, definition: startingWith(trigger), enabled: false },
       { onSuccess: ({ id }) => router.push(`/automations/${id}`) },
     );
   };
@@ -116,7 +129,11 @@ function CreateAutomation({ onClose }: { onClose: () => void }) {
       <DialogContent>
         <DialogHeader
           title="Create automation"
-          description="It starts paused. Set up its steps, then turn it on."
+          description={
+            trigger === contactCreated
+              ? 'It starts paused. Set up its steps, then turn it on.'
+              : `It starts with ${trigger}, and paused. Set up its steps, then turn it on.`
+          }
           closeDisabled={busy}
         />
         <form className={styles.form} onSubmit={submit}>
@@ -158,12 +175,94 @@ function CreateAutomation({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function AutomationList({ editable }: { editable: boolean }) {
+export function AutomationList({ editable, writable }: { editable: boolean; writable: boolean }) {
+  const params = useSearchParams();
+  const view = views.find((name) => name === params.get('view')) ?? 'automations';
+  const [adding, setAdding] = useState(false);
+  const creating = editable && params.get('create') === '1';
+  const trigger = params.get('trigger') ?? '';
+  const open = () => writeAddress('', { create: '1' });
+  return (
+    <PageBody>
+      <Tabs
+        value={view}
+        onValueChange={(next) =>
+          history.pushState(
+            null,
+            '',
+            next === 'events' ? '/automations?view=events' : '/automations',
+          )
+        }
+        className={styles.list}
+      >
+        <PageHeader
+          title="Automations"
+          description={
+            view === 'events'
+              ? 'What your app tells Flare about a contact. An event starts an automation, or lets a waiting one go on.'
+              : 'Emails that go out by themselves when a contact does something.'
+          }
+          primary={
+            view === 'events'
+              ? writable
+                ? {
+                    label: 'Add event',
+                    icon: <Plus size={16} aria-hidden="true" />,
+                    onSelect: () => setAdding(true),
+                  }
+                : undefined
+              : editable
+                ? {
+                    label: 'Create automation',
+                    icon: <Plus size={16} aria-hidden="true" />,
+                    onSelect: open,
+                  }
+                : undefined
+          }
+          tabs={
+            <TabsList label="Automations and events" data-tour="automations-views">
+              <Tab value="automations">Automations</Tab>
+              <Tab value="events">Events</Tab>
+            </TabsList>
+          }
+        />
+        <TabPanel value="automations" className={styles.list} data-tour="automations-list">
+          <AutomationTable editable={editable} onCreate={open} />
+        </TabPanel>
+        <TabPanel value="events" className={styles.list} data-tour="automations-events">
+          <EventList writable={writable} />
+        </TabPanel>
+      </Tabs>
+      {creating && (
+        <CreateAutomation
+          trigger={isEventName(trigger) ? trigger : contactCreated}
+          onClose={() => writeAddress('', { create: '', trigger: '' })}
+        />
+      )}
+      {adding && (
+        <EventForm
+          open
+          onClose={() => setAdding(false)}
+          onSaved={(event) => writeAddress('', { event })}
+        />
+      )}
+    </PageBody>
+  );
+}
+
+function AutomationTable({ editable, onCreate }: { editable: boolean; onCreate: () => void }) {
+  const params = useSearchParams();
   const query = useApi<Automation[]>('automations');
-  const [creating, setCreating] = useState(false);
-  const [state, setState] = useState<'all' | 'active' | 'paused'>('all');
+  const state = Object.keys(states).find((name) => name === params.get('status')) as
+    keyof typeof states | undefined;
+  const connected = connectedFilter(params, links);
+  const setState = (status: string) => writeAddress('', { status });
   const rows = useRows(
-    (query.data ?? []).filter(({ enabled }) => state === 'all' || enabled === (state === 'active')),
+    (query.data ?? []).filter(
+      ({ enabled, definition }) =>
+        (!state || enabled === (state === 'active')) &&
+        mentions(definition, Object.values(connected)),
+    ),
     {
       text: (row) => `${row.name} ${row.identifier} ${row.definition.trigger}`,
       sorts: {
@@ -179,22 +278,8 @@ export function AutomationList({ editable }: { editable: boolean }) {
     },
   );
   const retry = () => void query.refetch();
-  const open = () => setCreating(true);
   return (
-    <PageBody>
-      <PageHeader
-        title="Automations"
-        description="Emails that go out by themselves when a contact does something."
-        primary={
-          editable
-            ? {
-                label: 'Create automation',
-                icon: <Plus size={16} aria-hidden="true" />,
-                onSelect: open,
-              }
-            : undefined
-        }
-      />
+    <>
       {query.error && query.data && (
         <ProblemBanner
           title="The list could not be refreshed"
@@ -211,7 +296,7 @@ export function AutomationList({ editable }: { editable: boolean }) {
           title="Let the first emails send themselves"
           action={
             editable && (
-              <Button variant="primary" onClick={open}>
+              <Button variant="primary" onClick={onCreate}>
                 Make an automation
               </Button>
             )
@@ -245,16 +330,23 @@ export function AutomationList({ editable }: { editable: boolean }) {
               }
             >
               <FilterChips label="Status">
-                {(['all', 'active', 'paused'] as const).map((value) => (
+                <FilterChip selected={!state} onSelectedChange={() => setState('')}>
+                  All
+                </FilterChip>
+                {Object.entries(states).map(([value, label]) => (
                   <FilterChip
                     key={value}
                     selected={state === value}
-                    onSelectedChange={(on) => setState(on ? value : 'all')}
+                    onSelectedChange={(on) => setState(on ? value : '')}
                   >
-                    {{ all: 'All', active: 'Active', paused: 'Paused' }[value]}
+                    {label}
                   </FilterChip>
                 ))}
               </FilterChips>
+              <ConnectedFilters
+                filter={connected}
+                onRemove={(key) => writeAddress('', { [key]: '' })}
+              />
             </TableToolbar>
           }
           empty={
@@ -265,9 +357,17 @@ export function AutomationList({ editable }: { editable: boolean }) {
             ) : (
               <EmptyState
                 kind="no-results"
-                title={`No automation is ${state}`}
+                title={state ? `No automation here is ${state}` : 'No automation uses it'}
                 action={
-                  <Button variant="outline" onClick={() => setState('all')}>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      writeAddress('', {
+                        status: '',
+                        ...Object.fromEntries(links.map((key) => [key, ''])),
+                      })
+                    }
+                  >
                     Show all
                   </Button>
                 }
@@ -286,7 +386,6 @@ export function AutomationList({ editable }: { editable: boolean }) {
           }
         />
       )}
-      {creating && <CreateAutomation onClose={() => setCreating(false)} />}
-    </PageBody>
+    </>
   );
 }

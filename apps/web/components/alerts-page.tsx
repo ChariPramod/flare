@@ -10,11 +10,13 @@ import { ConfirmDialog } from './ds/dialog';
 import { EmptyState } from './ds/empty-state';
 import { PageHeader } from './ds/page-header';
 import { PageBody } from './ds/page-layout';
+import { AlertHistory } from './monitoring/alert-history';
 import { AlertList } from './monitoring/alert-list';
 import { amount, ruleText, type Alert, type Rule } from './monitoring/alerts';
 import styles from './monitoring/board.module.css';
 import type { Listed } from './monitoring/data';
 import { EngineMissing, ReportCard } from './monitoring/parts';
+import { ReadyRules } from './monitoring/ready-rules';
 import { RuleDialog } from './monitoring/rule-dialog';
 import { RuleDrawer } from './monitoring/rule-drawer';
 import { TableCard } from './monitoring/table-card';
@@ -41,12 +43,12 @@ function DeleteRule({ rule, onClose }: { rule: Rule; onClose: () => void }) {
 export function AlertsPage({ writable }: { writable: boolean }) {
   const rules = useApi<Listed<Rule>>('platform/alerts/rules?limit=50', 30000);
   const open = useApi<Listed<Alert>>('platform/alerts?status=open&limit=50', 15000);
-  const resolved = useApi<Listed<Alert>>('platform/alerts?status=resolved&limit=10', 60000);
-  const asked = useSearchParams().get('create') === 'rule';
-  const [editing, setEditing] = useState<Rule | 'new'>();
+  const params = useSearchParams();
+  const asked = params.get('create') === 'rule';
+  const [editing, setEditing] = useState<{ rule?: Rule; metric?: string | null }>();
   const [removing, setRemoving] = useState<Rule>();
   const looking = useAddressItem('rule');
-  const shown = editing ?? (asked && writable ? 'new' : undefined);
+  const shown = editing ?? (asked && writable ? { metric: params.get('metric') } : undefined);
   const close = () => {
     setEditing(undefined);
     if (asked) window.history.replaceState(null, '', window.location.pathname);
@@ -77,7 +79,7 @@ export function AlertsPage({ writable }: { writable: boolean }) {
             ? {
                 label: 'New alert rule',
                 icon: <Plus size={16} />,
-                onSelect: () => setEditing('new'),
+                onSelect: () => setEditing({}),
               }
             : undefined
         }
@@ -88,6 +90,7 @@ export function AlertsPage({ writable }: { writable: boolean }) {
             title="Open alerts"
             description="An alert closes by itself once its value has been back to normal for 10 minutes."
             query={open}
+            data-tour="alerts-open"
           >
             {({ data }) =>
               data.length ? (
@@ -99,24 +102,13 @@ export function AlertsPage({ writable }: { writable: boolean }) {
               )
             }
           </ReportCard>
-          <ReportCard
-            title="Recently resolved"
-            description="The last 10 alerts that closed."
-            query={resolved}
-          >
-            {({ data }) =>
-              data.length ? (
-                <AlertList label="Resolved alerts" alerts={data} rules={rules.data?.data} />
-              ) : (
-                <EmptyState size="compact" title="Nothing resolved yet">
-                  An alert moves here when it closes.
-                </EmptyState>
-              )
-            }
-          </ReportCard>
+          {writable && rules.data && (
+            <ReadyRules rules={rules.data.data} onChange={(metric) => setEditing({ metric })} />
+          )}
         </div>
       </div>
       <TableCard<Rule>
+        tour="alerts-rules"
         title="Alert rules"
         note={
           writable
@@ -137,7 +129,7 @@ export function AlertsPage({ writable }: { writable: boolean }) {
             ? 'A rule watches one number, such as the bounce rate, and tells you when it crosses a line.'
             : 'Someone who can change this environment can add them.',
           action: writable && (
-            <Button size="sm" onClick={() => setEditing('new')}>
+            <Button size="sm" onClick={() => setEditing({})}>
               Create the first rule
             </Button>
           ),
@@ -201,7 +193,7 @@ export function AlertsPage({ writable }: { writable: boolean }) {
                       <IconButton
                         size="sm"
                         label={`Edit ${rule.name}`}
-                        onClick={() => setEditing(rule)}
+                        onClick={() => setEditing({ rule })}
                       >
                         <Pencil size={16} aria-hidden="true" />
                       </IconButton>
@@ -219,6 +211,7 @@ export function AlertsPage({ writable }: { writable: boolean }) {
             : []),
         ]}
       />
+      <AlertHistory rules={rules.data?.data} />
       <RuleDrawer
         rule={rules.data?.data.find(({ id }) => id === looking.id)}
         open={looking.open}
@@ -227,12 +220,12 @@ export function AlertsPage({ writable }: { writable: boolean }) {
           writable
             ? (rule) => {
                 looking.close();
-                setEditing(rule);
+                setEditing({ rule });
               }
             : undefined
         }
       />
-      {shown && <RuleDialog rule={shown === 'new' ? undefined : shown} onClose={close} />}
+      {shown && <RuleDialog rule={shown.rule} start={shown.metric} onClose={close} />}
       {removing && <DeleteRule rule={removing} onClose={() => setRemoving(undefined)} />}
     </PageBody>
   );

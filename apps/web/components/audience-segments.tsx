@@ -2,21 +2,15 @@
 
 import { Plus } from 'lucide-react';
 import { api, useApi } from '../lib/api';
+import { hrefOf } from '../lib/connections';
 import { describeSegment, segmentFields, type CustomField } from '../lib/segment-rules';
 import { AudienceHeader, useAudienceReload, useOpen } from './audience-parts';
 import { AudienceTable, EditMenu, type AudienceColumn } from './audience-table';
+import { AudienceUsage, PeopleCount, UsedBeforeDelete } from './audience-usage';
 import { Button } from './ds/button';
-import { TableNumber } from './ds/data-table';
 import { ConfirmDialog } from './ds/dialog';
-import { Skeleton } from './ds/skeleton';
 import { toast } from './ds/toast';
 import { SegmentBuilder, type SavedSegment } from './segment-builder';
-
-function People({ id }: { id: string }) {
-  const { data, isPending } = useApi<{ total: number }>(`contacts?limit=1&page=1&segment_id=${id}`);
-  if (isPending) return <Skeleton shape="text" width={32} />;
-  return <TableNumber value={data?.total ?? null} />;
-}
 
 export function Segments({ writable }: { writable: boolean }) {
   const query = useApi<SavedSegment[]>('audience-segments');
@@ -24,6 +18,7 @@ export function Segments({ writable }: { writable: boolean }) {
   const reload = useAudienceReload();
   const editing = useOpen<SavedSegment | null>(null);
   const removing = useOpen<SavedSegment | null>(null);
+  const using = useOpen<SavedSegment | null>(null);
   const fields = segmentFields(custom.data ?? []);
   const create = () => editing.show(null);
   const columns: AudienceColumn<SavedSegment>[] = [
@@ -42,25 +37,26 @@ export function Segments({ writable }: { writable: boolean }) {
       header: 'People',
       kind: 'number',
       width: 104,
-      cell: ({ id }) => <People id={id} />,
+      cell: ({ id }) => <PeopleCount filter={{ segment_id: id }} />,
     },
-    ...(writable
-      ? [
-          {
-            id: 'actions',
-            header: 'Actions',
-            kind: 'actions' as const,
-            width: 64,
-            cell: (row: SavedSegment) => (
-              <EditMenu
-                name={row.name}
-                onEdit={() => editing.show(row)}
-                onDelete={() => removing.show(row)}
-              />
-            ),
-          },
-        ]
-      : []),
+    {
+      id: 'actions',
+      header: 'Actions',
+      kind: 'actions',
+      width: 64,
+      cell: (row) => (
+        <EditMenu
+          name={row.name}
+          peopleHref={hrefOf('segment', row)}
+          onUsage={() => using.show(row)}
+          sendHref={
+            writable ? `/broadcasts?create=1&segment_id=${encodeURIComponent(row.id)}` : undefined
+          }
+          onEdit={writable ? () => editing.show(row) : undefined}
+          onDelete={writable ? () => removing.show(row) : undefined}
+        />
+      ),
+    },
   ];
   return (
     <>
@@ -78,7 +74,7 @@ export function Segments({ writable }: { writable: boolean }) {
         noun="segments"
         query={query}
         columns={columns}
-        rowHref={({ id }) => `/audience/contacts?segment_id=${id}`}
+        rowHref={(row) => hrefOf('segment', row)}
         empty={{
           title: writable ? 'Group people by what you know' : 'No segments yet',
           text: writable
@@ -102,11 +98,17 @@ export function Segments({ writable }: { writable: boolean }) {
           }}
         />
       )}
+      <AudienceUsage kind="segment" item={using.item} open={using.open} onClose={using.hide} />
       <ConfirmDialog
         open={removing.open}
         onOpenChange={(open) => !open && removing.hide()}
         title={`Delete “${removing.item?.name}”?`}
-        description="Only the segment goes away. Your contacts stay, and past campaigns keep their results."
+        description={
+          <>
+            Only the segment goes away. Your contacts stay, and past campaigns keep their results.
+            {removing.item && <UsedBeforeDelete kind="segment" id={removing.item.id} />}
+          </>
+        }
         confirmLabel="Delete segment"
         onConfirm={async () => {
           await api(`audience-segments/${removing.item!.id}`, 'DELETE');

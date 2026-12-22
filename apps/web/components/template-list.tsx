@@ -351,7 +351,7 @@ export function TemplateList({ writable, editable }: { writable: boolean; editab
               : 'Templates show up here as soon as someone on your team makes one.'}
         </EmptyState>
       ) : (
-        <div className={styles.list}>
+        <div className={styles.list} data-tour="templates-list">
           <TableToolbar
             search={
               <TableSearch

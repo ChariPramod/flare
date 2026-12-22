@@ -4,6 +4,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { CircleStop, RotateCw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { date, isMissing, pretty, useAction, useApi } from '../../lib/api';
+import { hrefOf } from '../../lib/connections';
 import { momentText } from '../campaign-model';
 import { StatusPill } from '../ds/badge';
 import { Banner } from '../ds/banner';
@@ -21,8 +22,11 @@ import {
   canRetry,
   errorOf,
   fixFor,
+  isDeleted,
   isOver,
   lasted,
+  personTitle,
+  runPerson,
   runStatus,
   stepText,
   stepTone,
@@ -88,8 +92,13 @@ export function RunSteps({
                   </span>
                 )}
                 {step.email_id && (
-                  <TextLink href={`/emails/${step.email_id}`} arrow>
+                  <TextLink href={hrefOf('email', { id: step.email_id })} arrow>
                     Open the email
+                  </TextLink>
+                )}
+                {typeof step.output?.integration === 'string' && (
+                  <TextLink href={hrefOf('integration', { id: step.output.integration })} arrow>
+                    {`Sent with ${step.output.integration}`}
                   </TextLink>
                 )}
               </span>
@@ -113,7 +122,7 @@ export function RunActions({
   retriedMessage = 'The run goes on from its failed step',
   onRetried,
 }: {
-  run: Pick<RunSummary, 'id' | 'status' | 'completed_at'>;
+  run: Pick<RunSummary, 'id' | 'status' | 'completed_at'> & { subscriber_id?: string };
   path: string;
   writable: boolean;
   again?: boolean;
@@ -300,15 +309,24 @@ export function RunView({ workflow, id }: { workflow: string; id: string }) {
           payload={run.payload}
         >
           <KeyValue label="Person">
-            <TextLink href={`/subscribers/${encodeURIComponent(run.subscriber_id)}`}>
-              {run.subscriber_id}
-            </TextLink>
+            {isDeleted(run.subscriber_id) ? (
+              personTitle(run)
+            ) : (
+              <TextLink href={hrefOf('subscriber', { id: run.subscriber_id })}>
+                {run.subscriber_id}
+              </TextLink>
+            )}
           </KeyValue>
           <KeyValue label="Run" mono copy={run.id}>
             {run.id}
           </KeyValue>
           <KeyValue label="Trigger" mono copy={run.transaction_id}>
             {run.transaction_id}
+          </KeyValue>
+          <KeyValue label="Everything about it">
+            <TextLink href={hrefOf('workflow-run', { id: run.id, parent_id: run.workflow_id })}>
+              Open the run in Activity
+            </TextLink>
           </KeyValue>
         </RunReport>
       )}
@@ -321,7 +339,7 @@ function RunPanel({ workflow, id, writable }: { workflow: string; id: string; wr
   const run = useApi<RunDetail>(`${path}/${id}`).data;
   return (
     <>
-      <DrawerHeader title={run ? `Run for ${run.subscriber_id}` : 'Run'} />
+      <DrawerHeader title={run ? `Run for ${runPerson(run)}` : 'Run'} />
       <DrawerBody>
         <RunView workflow={workflow} id={id} />
       </DrawerBody>

@@ -36,7 +36,7 @@ export function AudienceHeader({
       {...rest}
       title="Contacts"
       tabs={
-        <nav aria-label="Contacts sections" className={styles.tabs}>
+        <nav aria-label="Contacts sections" className={styles.tabs} data-tour="audience-sections">
           {sections.map(([key, label]) => (
             <Link
               key={key}

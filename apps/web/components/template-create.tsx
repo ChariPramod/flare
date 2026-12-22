@@ -32,13 +32,18 @@ const htmlStarter = {
   subject: 'Hello {{first_name}}',
   html: '<h1>Hello {{first_name}}</h1><p>Your update goes here.</p><a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Manage preferences</a>',
 };
-const identifierFrom = (name: string) =>
+export const identifierFrom = (name: string) =>
   name
     .normalize('NFKD')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^[^a-z]+|-+$/g, '')
     .slice(0, 100);
+
+export const identifierProblem = (identifier: string) =>
+  /^[a-z][a-z0-9_-]{1,99}$/.test(identifier)
+    ? undefined
+    : 'Use small letters, numbers, - and _, starting with a letter.';
 
 export function CreateTemplate({ visual, onClose }: { visual: boolean; onClose: () => void }) {
   const reload = useReload('templates');
@@ -51,9 +56,7 @@ export function CreateTemplate({ visual, onClose }: { visual: boolean; onClose: 
   const [busy, setBusy] = useState(false);
   const identifier = typed ?? identifierFrom(name);
   const nameError = name.trim() ? undefined : 'Give the template a name.';
-  const identifierError = /^[a-z][a-z0-9_-]{1,99}$/.test(identifier)
-    ? undefined
-    : 'Use small letters, numbers, - and _, starting with a letter.';
+  const identifierError = identifierProblem(identifier);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;

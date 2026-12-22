@@ -76,25 +76,35 @@ export type CampaignDraft = {
   request?: { body: string; key: string };
 };
 
+export type Beginning = {
+  list_id?: string;
+  segment_id?: string;
+  topic_id?: string;
+  template_id?: string;
+  template_version?: number;
+};
+
 export function initialDraft(
   production: boolean,
   campaign?: Campaign,
-  list = '',
+  begin: Beginning = {},
   content?: Content,
 ): CampaignDraft {
   const ab = campaign && readAbTest(campaign, content?.variables);
+  const from = campaign ?? begin;
+  const written = Boolean(content) || (!campaign && !production && !begin.template_id);
   return {
     name: campaign?.name ?? '',
     sender: campaign?.sender ?? '',
-    audience: campaign?.list_id || list ? 'list' : campaign?.segment_id ? 'segment' : 'all',
-    list_id: campaign?.list_id ?? list,
-    segment_id: campaign?.segment_id ?? '',
-    topic_id: campaign?.topic_id ?? '',
+    audience: from.list_id ? 'list' : from.segment_id ? 'segment' : 'all',
+    list_id: from.list_id ?? '',
+    segment_id: from.segment_id ?? '',
+    topic_id: from.topic_id ?? '',
     rate_per_second: campaign?.rate_per_second ?? 10,
-    mode: content || (!campaign && !production) ? 'compose' : 'template',
-    composed: Boolean(content) || (!campaign && !production),
-    template_id: campaign?.template_id ?? '',
-    template_version: campaign?.template_version ?? 1,
+    mode: written ? 'compose' : 'template',
+    composed: written,
+    template_id: from.template_id ?? '',
+    template_version: from.template_version ?? 1,
     subject: content?.subject ?? '',
     html: content?.html ?? '',
     text: content?.text_body ?? '',

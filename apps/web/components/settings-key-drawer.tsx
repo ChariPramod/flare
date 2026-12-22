@@ -2,8 +2,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { KeyRound } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { api, useAction, useApi, type Session } from '../lib/api';
+import { api, useAction, type Session } from '../lib/api';
 import { momentText } from './campaign-model';
+import { Connections } from './connections';
 import { Badge } from './ds/badge';
 import { Banner } from './ds/banner';
 import { Button } from './ds/button';
@@ -18,41 +19,17 @@ import {
 } from './ds/dialog';
 import { DrawerBody, DrawerFooter, DrawerHeader } from './ds/drawer';
 import { KeyValue, KeyValueList } from './ds/key-value-list';
-import { formatNumber } from './ds/motion';
-import { Select, SelectItem } from './ds/select';
-import { SkeletonSwap, SkeletonText } from './ds/skeleton';
 import { Field, Input } from './ds/text-field';
 import { TextLink } from './ds/text-link';
 import { toast } from './ds/toast';
 import { focusFirstField } from './first-field';
 import { ProblemBanner, When } from './sending-parts';
-import { AddressField, SaveKey } from './settings-key-create';
-import {
-  accessName,
-  addressProblem,
-  endName,
-  endsSoon,
-  overlaps,
-  type ApiKey,
-  type NewKey,
-} from './settings-key-parts';
+import { keyAdvice } from './settings-key-advice';
+import { AddressField } from './settings-key-create';
+import { accessName, addressProblem, endName, endsSoon, type ApiKey } from './settings-key-parts';
+import { RotateKey } from './settings-key-rotate';
+import { KeyCode, KeyUsage, useKeyUsage } from './settings-key-use';
 import styles from './settings.module.css';
-
-type Usage = {
-  days: number;
-  last_used_at: string | null;
-  last_used_ip: string | null;
-  requests: number;
-  errors: number;
-  last_error: {
-    log_id: string;
-    created_at: string;
-    method: string;
-    endpoint: string;
-    status: number;
-    message: string | null;
-  } | null;
-};
 
 export function KeyFace({
   item,
@@ -73,6 +50,7 @@ export function KeyFace({
   const [holding, setHolding] = useState(false);
   const [asking, setAsking] = useState(false);
   const active = item.status === 'active';
+  const usage = useKeyUsage(item.id).data;
   return (
     <>
       <DrawerHeader title={item.name} description={`${item.prefix}…`} />
@@ -83,7 +61,12 @@ export function KeyFace({
               Applications that still use it are refused after that.
             </Banner>
           )}
-          <UsageFacts id={item.id} />
+          {keyAdvice(item, new Date(), usage).map(({ id, label, text }) => (
+            <Banner key={id} tone="amber" title={label}>
+              {text}
+            </Banner>
+          ))}
+          <KeyUsage item={item} />
           <KeyValueList>
             <KeyValue label="Access">
               <span className={styles.badges}>
@@ -112,7 +95,14 @@ export function KeyFace({
               </KeyValue>
             )}
             {replacement && <KeyValue label="Replaced by">{replacement}</KeyValue>}
+            <KeyValue label="History">
+              <TextLink href={`/settings/audit-log?resource_id=${item.id}`}>
+                Who changed it, and when
+              </TextLink>
+            </KeyValue>
           </KeyValueList>
+          {active && <KeyCode item={item} session={session} />}
+          <Connections kind="api-key" id={item.id} skip={['log']} />
         </div>
       </DrawerBody>
       {active && (
@@ -175,59 +165,6 @@ export function KeyFace({
   );
 }
 
-function UsageFacts({ id }: { id: string }) {
-  const query = useApi<Usage>(`platform/api-keys/${id}/usage`);
-  const usage = query.data;
-  const failure = usage?.last_error;
-  return (
-    <section aria-label="Usage" className={styles.fields}>
-      <SkeletonSwap
-        loading={query.isPending}
-        label="Loading the usage"
-        skeleton={<SkeletonText lines={2} />}
-      >
-        <ProblemBanner
-          title="The usage could not be loaded"
-          error={query.error}
-          busy={query.isFetching}
-          onRetry={() => void query.refetch()}
-        />
-        {usage && (
-          <KeyValueList>
-            <KeyValue label={`Requests, ${usage.days} days`}>
-              {usage.requests
-                ? `${formatNumber(usage.requests)} in total, ${usage.errors ? formatNumber(usage.errors) : 'none'} failed`
-                : 'None yet'}
-            </KeyValue>
-            <KeyValue label="Last used">
-              {usage.last_used_at ? (
-                <>
-                  <When at={usage.last_used_at} />
-                  {usage.last_used_ip && ` from ${usage.last_used_ip}`}
-                </>
-              ) : (
-                'Never'
-              )}
-            </KeyValue>
-            {failure && (
-              <KeyValue label="Last failure">
-                <span className={styles.value}>
-                  <TextLink href={`/logs?log=${failure.log_id}`}>
-                    {`${failure.status} on ${failure.method} ${failure.endpoint}`}
-                  </TextLink>
-                  <span className={styles.quiet}>
-                    {failure.message ?? 'The reason was not kept.'} <When at={failure.created_at} />
-                  </span>
-                </span>
-              </KeyValue>
-            )}
-          </KeyValueList>
-        )}
-      </SkeletonSwap>
-    </section>
-  );
-}
-
 function EditKey({ item, onDone }: { item: ApiKey; onDone: () => void }) {
   const save = useAction(`platform/api-keys/${item.id}`, 'PATCH', false, {
     successMessage: 'API key changed',
@@ -278,78 +215,6 @@ function EditKey({ item, onDone }: { item: ApiKey; onDone: () => void }) {
         </DialogClose>
         <Button type="submit" variant="primary" loading={save.isPending}>
           Save changes
-        </Button>
-      </DialogFooter>
-    </form>
-  );
-}
-
-function RotateKey({
-  item,
-  session,
-  onHold,
-}: {
-  item: ApiKey;
-  session: Session;
-  onHold: () => void;
-}) {
-  const rotate = useAction<NewKey>(`platform/api-keys/${item.id}/rotate`, 'POST', false, {
-    successMessage: false,
-  });
-  const [overlap, setOverlap] = useState('24h');
-  if (rotate.data)
-    return (
-      <SaveKey
-        created={rotate.data}
-        title="Save your new API key"
-        description={`It replaces “${item.name}”. This is the only time the full key is shown.`}
-        session={session}
-        onLeave={() => undefined}
-      />
-    );
-  return (
-    <form
-      noValidate
-      className={styles.dialogForm}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!rotate.isPending) rotate.mutate({ overlap }, { onSuccess: onHold });
-      }}
-    >
-      <DialogHeader
-        title={`Rotate “${item.name}”?`}
-        description="You get a new key with the same access. The old one keeps working for a while, so nothing breaks while you replace it."
-        closeDisabled={rotate.isPending}
-      />
-      <DialogBody>
-        <div className={styles.fields}>
-          <Field
-            label="Keep the old key working for"
-            help={
-              overlap === '0s'
-                ? 'Right if the key leaked. Applications that use it are refused at once.'
-                : undefined
-            }
-          >
-            <Select value={overlap} onValueChange={setOverlap}>
-              {overlaps.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </Select>
-          </Field>
-          <ProblemBanner title="The key was not rotated" error={rotate.error} />
-        </div>
-      </DialogBody>
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="outline" disabled={rotate.isPending}>
-            Cancel
-          </Button>
-        </DialogClose>
-        <Button type="submit" variant="primary" loading={rotate.isPending}>
-          Create new key
         </Button>
       </DialogFooter>
     </form>

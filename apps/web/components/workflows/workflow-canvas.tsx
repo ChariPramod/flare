@@ -27,7 +27,7 @@ const heightOf = (step: Step) => (stepCondition(step) ? 104 : 80);
 
 type Link = { add?: () => void; label?: string; words?: string };
 type StepNode = Node<StepCardProps & { link: Link; dragged: boolean }, 'step'>;
-type EdgeNode = Node<{ text: string; link: Link }, 'trigger'>;
+type EdgeNode = Node<{ text: string; link: Link; onCode: () => void }, 'trigger'>;
 type EndNode = Node<Record<string, never>, 'end'>;
 type AnyNode = StepNode | EdgeNode | EndNode;
 
@@ -56,12 +56,15 @@ function Connector({ link: { add, label, words } }: { link: Link }) {
 
 const nodeTypes = {
   trigger: ({ data }: NodeProps<EdgeNode>) => (
-    <div className={styles.trigger}>
+    <div className={styles.trigger} data-tour="workflows-start">
       <Zap size={16} aria-hidden="true" />
       <span className={styles.triggerWords}>
         <span>Your app triggers it</span>
         <code>{data.text}</code>
       </span>
+      <Button size="xs" variant="ghost" className="nodrag" onClick={data.onCode}>
+        Get the code
+      </Button>
       <Connector link={data.link} />
     </div>
   ),
@@ -136,6 +139,7 @@ export function WorkflowCanvas({
   editable,
   full,
   actions,
+  onCode,
 }: {
   id: string;
   steps: Step[];
@@ -144,6 +148,7 @@ export function WorkflowCanvas({
   editable: boolean;
   full: boolean;
   actions: StepActions;
+  onCode: () => void;
 }) {
   const [drag, setDrag] = useState<{ index: number; y: number; to: number }>();
   const order = steps.map((_, index) => index);
@@ -171,6 +176,7 @@ export function WorkflowCanvas({
       style: { pointerEvents: 'all' },
       data: {
         text: id,
+        onCode,
         link: {
           add: canAdd ? () => actions.add(0) : undefined,
           label: 'Add step at start',

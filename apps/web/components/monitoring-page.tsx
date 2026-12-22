@@ -12,8 +12,11 @@ import { FilterChip } from './ds/filter-chip';
 import { PageHeader } from './ds/page-header';
 import { PageBody, PageSection } from './ds/page-layout';
 import { Select, SelectItem } from './ds/select';
+import { TextLink } from './ds/text-link';
 import type { Alert, Rule } from './monitoring/alerts';
-import { AlertsCard, RateCard, SpeedCard, VolumeChart, sendsAndErrors } from './monitoring/board';
+import { AlertLink } from './monitoring/alert-link';
+import { AlertsCard } from './monitoring/alerts-card';
+import { RateCard, SpeedCard, VolumeChart, sendsAndErrors } from './monitoring/board';
 import styles from './monitoring/board.module.css';
 import { BusyCard } from './monitoring/busy-card';
 import {
@@ -28,17 +31,13 @@ import {
   type Volume,
 } from './monitoring/data';
 import { Destinations } from './monitoring/destinations';
-import {
-  BounceReasons,
-  DeliverabilityCard,
-  Outcomes,
-  TopLinks,
-  UsageCard,
-  outcomes,
-} from './monitoring/details';
+import { DeliverabilityCard, Outcomes, UsageCard, outcomes } from './monitoring/details';
 import { HeldBack } from './monitoring/held-back';
 import { LiveEvents } from './monitoring/live-events';
+import { periodRange } from './monitoring/links';
 import { EngineMissing } from './monitoring/parts';
+import { BounceReasons, TopLinks } from './monitoring/reasons';
+import { emailsHref, type EmailFilter } from './operations/links';
 import { plural } from './side-panel/sections/numbers';
 
 const slowestAllowed = 300;
@@ -68,6 +67,9 @@ export function MonitoringPage() {
   const busyScope = hourly
     ? new URLSearchParams({ ...reportRange('7', now), ...chosen }).toString()
     : scope;
+  const range = periodRange(days, now);
+  const filter: EmailFilter = domainId ? { domain_id: domainId } : {};
+  const openEmails = (more: EmailFilter) => emailsHref({ ...filter, ...more }, range);
   const volume = useApi<Volume>(`platform/metrics/timeseries?${scope}`, 30000, true);
   const overview = useApi<Overview>(`platform/metrics?${scope}`, 60000, true);
   const latency = useApi<Latency>(`platform/metrics/latency?${scope}`, 60000, true);
@@ -194,6 +196,7 @@ export function MonitoringPage() {
         ) : (
           <div className={styles.grid}>
             <VolumeChart
+              tour="monitoring-volume"
               name="Sends and errors"
               summary={
                 hourly
@@ -202,14 +205,23 @@ export function MonitoringPage() {
               }
               query={volume}
               series={sendsAndErrors}
+              filter={filter}
               empty="No email in this period"
             />
             <RateCard
               query={volume}
               change={changeOf(overview.data, 'delivery_rate')}
               before={beforeName(days)}
+              range={range}
+              filter={filter}
             />
-            <SpeedCard query={latency} />
+            <SpeedCard
+              query={latency}
+              open={openEmails}
+              link={
+                <AlertLink metric="delivery_latency" rules={rules.data?.data} writable={writable} />
+              }
+            />
             {alertsCard}
             <BusyCard scope={busyScope} period={hourly ? 'Last 7 days' : periodName} />
             <LiveEvents />
@@ -225,10 +237,23 @@ export function MonitoringPage() {
             periodName={periodName}
             latency={latency}
             slowFrom={slowFrom}
+            open={openEmails}
           />
           <HeldBack />
           <PageSection
             title="Every outcome"
+            data-tour="monitoring-outcomes"
+            action={
+              <TextLink
+                arrow
+                href={`/metrics?${new URLSearchParams({
+                  days,
+                  ...(domainId && { domain_id: domainId }),
+                })}#compare`}
+              >
+                Compare domains, templates or tags
+              </TextLink>
+            }
             description={`Choose a number to chart it.${
               overview.data?.previous.totals.sent
                 ? ` Changes compare with ${beforeName(days)}.`
@@ -240,19 +265,23 @@ export function MonitoringPage() {
               overview={overview.data}
               chosen={outcome}
               hourly={hourly}
+              range={range}
+              filter={filter}
+              rules={rules.data?.data}
+              writable={writable}
               onChoose={(key) => change('metric', key)}
             />
           </PageSection>
-          <BounceReasons scope={scope} />
+          <BounceReasons scope={scope} range={range} filter={filter} />
         </>
       )}
       <div className={styles.board}>
         <div className={styles.pair}>
           <div className={styles.stack}>
             <DeliverabilityCard days={days} domainId={domainId} writable={writable} />
-            {nothing ? <LiveEvents /> : <TopLinks scope={scope} />}
+            {nothing ? <LiveEvents /> : <TopLinks scope={scope} range={range} filter={filter} />}
           </div>
-          <UsageCard />
+          <UsageCard rules={rules.data?.data} writable={writable} />
         </div>
       </div>
     </PageBody>

@@ -40,7 +40,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.words span,
+.words > span,
 .text {
   margin: 0;
   color: var(--color-muted);
@@ -69,4 +69,74 @@
   font-family: var(--font-mono), monospace;
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-mono);
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-6);
+}
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+.part h3 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-body-strong);
+}
+.rows,
+.order {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid var(--color-line);
+  list-style: none;
+}
+.order {
+  counter-reset: place;
+}
+.rows > li,
+.order > li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-height: 44px;
+  padding-block: var(--spacing-2);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.rows > li + li,
+.order > li + li {
+  border-top: 1px solid var(--color-line);
+}
+.order > li::before {
+  counter-increment: place;
+  content: counter(place);
+  min-width: var(--spacing-4);
+  font-family: var(--font-mono), monospace;
+}
+.order strong {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-semibold);
+}
+.rowWords {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rows a,
+.order a {
+  color: var(--color-ink);
+}
+.rowWords small {
+  font-size: var(--text-xs);
+}
+.rows time {
+  flex: none;
 }

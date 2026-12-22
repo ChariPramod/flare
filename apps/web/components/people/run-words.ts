@@ -1,3 +1,5 @@
+import { hrefOf } from '../../lib/connections';
+import { connectHref } from '../workflows/readiness';
 import { stepText, type RunDetail, type RunStep } from '../workflows/run-text';
 import { isMessage, kindName } from '../workflows/steps';
 
@@ -31,29 +33,41 @@ export function whyText(step: RunStep, run: Ended) {
 
 export type Way = { label: string; href: string };
 
+const providerCodes = /^(integration_missing|invalid_credentials|provider_\w+)$/;
+const stepCodes =
+  /^(invalid_step|invalid_condition|invalid_setting|render_failed|request_failed|sender_missing)$/;
+const profileReasons = /^(no_(email|chat)_address|no_phone_number|no_device_token|invalid_\w+)$/;
+
 export function waysOut(run: RunDetail): Way[] {
   const ways = new Map<string, Way>();
   const add = (label: string, href: string) => ways.set(href, { label, href });
-  const profile = `/subscribers/${encodeURIComponent(run.subscriber_id)}`;
-  for (const { status, output, error } of run.steps) {
+  const profile = hrefOf('subscriber', { id: run.subscriber_id });
+  for (const { id, name, type, status, output, error } of run.steps) {
     const reason = status === 'skipped' ? String(output?.reason ?? '') : '';
     const source = (output?.preference as Choice)?.source ?? '';
-    if (['no_email_address', 'no_phone_number', 'no_chat_address'].includes(reason))
-      add('Complete their profile', profile);
+    const code = error?.code ?? '';
+    const kind = kindName(type);
+    if (profileReasons.test(reason)) add('Complete their profile', profile);
     if (reason === 'preference' && source.startsWith('subscriber'))
       add('See their preferences', profile);
-    if (
-      ['integration_missing', 'invalid_credentials', 'sender_missing'].includes(error?.code ?? '')
-    )
-      add('Open integrations', '/integrations');
-    if (error?.code === 'domain_not_verified') add('Open domains', '/domains');
-    if (['invalid_step', 'invalid_condition', 'render_failed'].includes(error?.code ?? ''))
-      add('Open the workflow', `/workflows/${encodeURIComponent(run.workflow_id)}`);
+    if (providerCodes.test(code))
+      add(
+        code === 'integration_missing'
+          ? `Connect a provider for ${kind}`
+          : `Check the provider for ${kind}`,
+        connectHref(type),
+      );
+    if (code === 'domain_not_verified') add('Open domains', '/domains');
+    if (stepCodes.test(code))
+      add(
+        `Open the step “${name}”`,
+        `${hrefOf('workflow', { id: run.workflow_id })}?${new URLSearchParams({ step: id })}`,
+      );
   }
   if (run.merged_into)
     add(
       'Open the run that sends the digest',
-      `/activity/${run.merged_into}?workflow=${encodeURIComponent(run.workflow_id)}`,
+      hrefOf('workflow-run', { id: run.merged_into, parent_id: run.workflow_id }),
     );
   return [...ways.values()];
 }

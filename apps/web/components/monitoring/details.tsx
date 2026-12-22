@@ -2,23 +2,26 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { date, useApi } from '../../lib/api';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ds/accordion';
-import { Badge, StatusPill } from '../ds/badge';
+import { StatusPill } from '../ds/badge';
 import { Button } from '../ds/button';
 import { Card } from '../ds/card';
 import { counts } from '../ds/chart';
-import { TableNumber, TableTitle } from '../ds/data-table';
 import { EmptyState } from '../ds/empty-state';
 import { Progress } from '../ds/progress';
 import { Skeleton, SkeletonText } from '../ds/skeleton';
 import { ChangeChip } from '../ds/stat-tile';
 import { TextLink } from '../ds/text-link';
+import type { DayRange } from '../operations/address';
+import { emailsHref, type EmailFilter } from '../operations/links';
+import { AlertLink } from './alert-link';
+import type { Rule } from './alerts';
 import { VolumeChart } from './board';
 import { changeOf, isHour, type Counted, type Overview, type Volume } from './data';
 import styles from './details.module.css';
+import { alertMetricOf, filterFor } from './links';
 import { Figures, ReportCard, withCode } from './parts';
-import { TableCard } from './table-card';
 
-const percent = (value: number) =>
+export const percent = (value: number) =>
   `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
 
 const ofDelivered = ({ delivered }: Counted, rate: number) =>
@@ -65,15 +68,24 @@ export function Outcomes({
   overview,
   chosen,
   hourly,
+  range,
+  filter,
+  rules,
+  writable,
   onChoose,
 }: {
   query: UseQueryResult<Volume>;
   overview?: Overview;
   chosen: Outcome;
   hourly: boolean;
+  range: DayRange;
+  filter: EmailFilter;
+  rules?: Rule[];
+  writable: boolean;
   onChoose: (key: string) => void;
 }) {
   const totals = query.data?.totals;
+  const watched = alertMetricOf(chosen.key);
   const byHour = query.data?.data[0] ? isHour(query.data.data[0].period) : hourly;
   return (
     <div className={styles.outcomes}>
@@ -112,6 +124,17 @@ export function Outcomes({
         summary="Counted per recipient, at the time the email was created."
         query={query}
         empty={`${chosen.label}: none in this period`}
+        filter={filter}
+        picker={
+          <span className={styles.links}>
+            {watched && <AlertLink metric={watched} rules={rules} writable={writable} />}
+            {Boolean(totals?.[chosen.key]) && (
+              <TextLink href={emailsHref({ ...filter, ...filterFor(chosen.key) }, range)} arrow>
+                Show these emails
+              </TextLink>
+            )}
+          </span>
+        }
         series={({ data }) => [
           {
             key: chosen.key,
@@ -266,114 +289,6 @@ function DomainVerdict({ domain }: { domain: Deliverability['domains'][number] }
   );
 }
 
-type Bounce = {
-  type: string;
-  code: string | null;
-  meaning: string;
-  message: string | null;
-  providers: string[];
-  count: number;
-  share: number;
-};
-export function BounceReasons({ scope }: { scope: string }) {
-  const query = useApi<{ data: Bounce[] }>(`platform/metrics/bounces?${scope}`, 60000, true);
-  return (
-    <TableCard<Bounce>
-      id="bounce-reasons"
-      title="Bounce reasons"
-      note="Why receiving servers refused your email, most common first."
-      query={query}
-      rows={query.data?.data.slice(0, 10) ?? []}
-      rowId={({ type, code, message }) => `${type}/${code}/${message}`}
-      lines={2}
-      skeletonRows={4}
-      empty={{
-        title: 'No bounces in this period',
-        text: 'Every receiving server accepted your email.',
-      }}
-      columns={[
-        {
-          id: 'reason',
-          header: 'Reason',
-          cell: ({ meaning, message, code }) => (
-            <TableTitle
-              title={<span title={meaning}>{meaning}</span>}
-              detail={<span title={message ?? undefined}>{message ?? code}</span>}
-            />
-          ),
-        },
-        {
-          id: 'type',
-          header: 'Type',
-          kind: 'pill',
-          cell: ({ type }) => <Badge tone={type === 'Permanent' ? 'red' : 'amber'}>{type}</Badge>,
-        },
-        {
-          id: 'providers',
-          header: 'Mailbox providers',
-          width: 200,
-          cell: ({ providers }) => (
-            <span title={providers.join(', ')}>{providers.slice(0, 3).join(', ')}</span>
-          ),
-        },
-        {
-          id: 'count',
-          header: 'Recipients',
-          kind: 'number',
-          cell: ({ count }) => <TableNumber value={count} />,
-        },
-        {
-          id: 'share',
-          header: 'Share',
-          kind: 'number',
-          width: 88,
-          cell: ({ share }) => percent(share),
-        },
-      ]}
-    />
-  );
-}
-
-type LinkRow = { link: string; clicked: number; unique_clicked: number };
-export function TopLinks({ scope }: { scope: string }) {
-  const query = useApi<{ data: LinkRow[] }>(
-    `platform/metrics/links?limit=10&${scope}`,
-    60000,
-    true,
-  );
-  return (
-    <TableCard<LinkRow>
-      title="Top links"
-      note="The links people clicked most."
-      query={query}
-      rows={query.data?.data ?? []}
-      rowId={({ link }) => link}
-      skeletonRows={4}
-      empty={{
-        title: 'No clicks in this period',
-        text: 'Turn on click tracking on a domain to count clicks.',
-      }}
-      columns={[
-        { id: 'link', header: 'Link', cell: ({ link }) => <span title={link}>{link}</span> },
-        {
-          id: 'people',
-          header: 'People',
-          kind: 'number',
-          width: 88,
-          cell: ({ unique_clicked }) => <TableNumber value={unique_clicked} />,
-        },
-        {
-          id: 'clicks',
-          header: 'Clicks',
-          kind: 'number',
-          width: 88,
-          cell: ({ clicked }) => <TableNumber value={clicked} />,
-        },
-      ]}
-    />
-  );
-}
-
 type Allowance = { sent: number; received: number; limit: number; resets_at: string };
 type Usage = {
   emails: { daily: Allowance; monthly: Allowance; per_minute_limit: number; sending_state: string };
@@ -404,13 +319,14 @@ function Quota({
   );
 }
 
-export function UsageCard() {
+export function UsageCard({ rules, writable }: { rules?: Rule[]; writable: boolean }) {
   const query = useApi<Usage>('platform/usage', 60000);
   return (
     <ReportCard
       title="Usage"
       description="Recipients your organization sent to, against its limits."
       query={query}
+      action={<AlertLink metric="quota_usage" rules={rules} writable={writable} />}
       skeleton={<SkeletonText lines={8} />}
     >
       {({ emails, contacts, domains, automation_runs, rate_limit }) => {

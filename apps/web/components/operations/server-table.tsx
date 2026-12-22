@@ -9,10 +9,13 @@ import { TableToolbar } from '../ds/table-toolbar';
 import { ReadError, ReadFailure } from '../monitoring/parts';
 import card from '../monitoring/table-card.module.css';
 import { ServerPages, writeAddress } from '../sending-list';
+import styles from './operations.module.css';
 
 export function ServerTable<Row>({
+  tour,
   title,
   heading = true,
+  action,
   query,
   rows,
   page,
@@ -21,14 +24,18 @@ export function ServerTable<Row>({
   filters,
   filtered,
   onClear,
+  elsewhere,
+  note,
   empty,
   ...table
 }: Omit<
   DataTableProps<Row>,
   'label' | 'rows' | 'toolbar' | 'footer' | 'loading' | 'refreshing' | 'total'
 > & {
+  tour?: string;
   title: string;
   heading?: boolean;
+  action?: ReactNode;
   query: UseQueryResult<unknown>;
   rows?: Row[];
   page: number;
@@ -37,6 +44,8 @@ export function ServerTable<Row>({
   filters?: ReactNode;
   filtered: boolean;
   onClear: () => void;
+  elsewhere?: ReactNode;
+  note?: ReactNode;
 }) {
   const root = useRef<HTMLElement>(null);
   const shown = rows ?? [];
@@ -49,7 +58,7 @@ export function ServerTable<Row>({
     root.current?.querySelector<HTMLElement>('input, button')?.focus();
   };
   return (
-    <section ref={root} aria-label={title} className={card.section}>
+    <section ref={root} aria-label={title} data-tour={tour} className={card.section}>
       <DataTable
         {...table}
         label={title}
@@ -61,9 +70,11 @@ export function ServerTable<Row>({
             {heading && (
               <div className={card.heading}>
                 <h2>{title}</h2>
+                {action && <div>{action}</div>}
               </div>
             )}
             {(search || filters) && <TableToolbar search={search}>{filters}</TableToolbar>}
+            {note}
             {!failed && <ReadError query={query} />}
           </div>
         }
@@ -89,9 +100,12 @@ export function ServerTable<Row>({
               picture={<EmptyPicture name="search" />}
               title="No matching results"
               action={
-                <Button size="sm" onClick={clear}>
-                  Clear filters
-                </Button>
+                <span className={styles.toolbar}>
+                  <Button size="sm" onClick={clear}>
+                    Clear filters
+                  </Button>
+                  {elsewhere}
+                </span>
               }
             >
               Nothing matches the search and filters you chose.

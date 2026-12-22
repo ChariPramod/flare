@@ -4,6 +4,7 @@ import { date } from '../../lib/api';
 import { Button } from '../ds/button';
 import { Drawer, DrawerBody, DrawerContent, DrawerFooter, DrawerHeader } from '../ds/drawer';
 import { KeyValue, KeyValueList } from '../ds/key-value-list';
+import { TextLink } from '../ds/text-link';
 import { amount, ruleText, type Rule } from './alerts';
 import styles from './rule-dialog.module.css';
 import { RuleTest } from './rule-test';
@@ -40,6 +41,11 @@ export function RuleDrawer({
                     <KeyValue label="Last check">{date(rule.evaluated_at)}</KeyValue>
                   )}
                   <KeyValue label="Emails">{rule.emails.join(', ') || 'Nobody'}</KeyValue>
+                  <KeyValue label="Past alerts">
+                    <TextLink href={`/alerts?history=${rule.id}#history`}>
+                      See when it alerted
+                    </TextLink>
+                  </KeyValue>
                 </KeyValueList>
               </div>
             </DrawerBody>

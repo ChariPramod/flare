@@ -2,7 +2,7 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { date, useAction } from '../lib/api';
-import type { EmailRequest } from './compose-email';
+import type { EmailRequest } from './compose-parts';
 import { Button } from './ds/button';
 import { CopyButton } from './ds/copy-button';
 import {

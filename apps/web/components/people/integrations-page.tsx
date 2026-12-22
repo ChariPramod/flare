@@ -1,31 +1,33 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
 import { Ellipsis, Pencil, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { api, useApi } from '../../lib/api';
-import { FormDialog } from '../audience-parts';
+import { api, useApi, type WorkflowRow } from '../../lib/api';
+import { hrefOf } from '../../lib/connections';
 import { Badge, StatusPill } from '../ds/badge';
 import { Button, IconButton } from '../ds/button';
 import { Card } from '../ds/card';
 import { ConfirmDialog } from '../ds/dialog';
+import { Drawer, DrawerContent } from '../ds/drawer';
 import { EmptyPicture } from '../ds/empty-picture';
 import { EmptyState } from '../ds/empty-state';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ds/menu';
 import { PageHeader } from '../ds/page-header';
 import { PageBody, PageSection } from '../ds/page-layout';
+import { Select, SelectItem } from '../ds/select';
 import { SkeletonCard, SkeletonSwap } from '../ds/skeleton';
-import { Switch } from '../ds/switch';
-import { Field, Input } from '../ds/text-field';
+import { TextLink } from '../ds/text-link';
 import { toast } from '../ds/toast';
+import { writeAddress } from '../sending-list';
 import { ProblemBanner, ReadOnly } from '../sending-parts';
-import { isEmptyLogic, readRules, rulesText, writeRules, type Rules } from '../workflows/condition';
 import { StepIcon } from '../workflows/step-icon';
 import { kindName } from '../workflows/steps';
-import { CredentialField } from './credential-field';
 import { ChangeIntegration } from './integration-change';
+import { Connect, useIntegrationsReload, type Offer } from './integration-connect';
+import { conditionText, IntegrationPanel, type Task } from './integration-panel';
+import { count, dependents, withoutIt, lastResult } from './integration-use';
 import styles from './integrations.module.css';
-import { isComplete, OptionalCondition } from './optional-condition';
 import {
   canLead,
   channelOrder,
@@ -33,31 +35,36 @@ import {
   needsOf,
   type Catalog,
   type Integration,
-  type Provider,
 } from './providers';
 import { SendTrial } from './send-trial';
-import { slugOf, slugProblem } from './slug';
 import { canTest } from './trial';
 
-type Offer = { channel: string; provider: Provider };
-type Task = 'connect' | 'change' | 'credentials' | 'test' | 'remove';
-
-function useReload() {
-  const client = useQueryClient();
-  return () => client.invalidateQueries({ queryKey: ['api', 'integrations'] });
-}
+const any = 'any';
 
 export function Integrations({ writable }: { writable: boolean }) {
   const query = useApi<{ data: Integration[] }>('integrations');
   const catalog = useApi<Catalog>('integrations/catalog');
-  const reload = useReload();
+  const workflows = useApi<{ data: WorkflowRow[] }>('workflows?limit=100').data?.data;
+  const params = useSearchParams();
+  const asked = params.get('channel') ?? '';
+  const channel = channelOrder.includes(asked) ? asked : '';
+  const opened = params.get('integration') ?? '';
+  const reload = useIntegrationsReload();
   const [offer, setOffer] = useState<Offer>();
   const [chosen, setChosen] = useState<Integration>();
   const [task, setTask] = useState<Task>();
   const rows = query.data?.data ?? [];
-  const offers = channelOrder.flatMap((channel) =>
-    (catalog.data?.channels[channel] ?? []).map((provider) => ({ channel, provider })),
+  const shown = rows.filter((row) => !channel || row.channel === channel);
+  const open = rows.find(({ id, identifier }) => id === opened || identifier === opened);
+  const [last, setLast] = useState(open);
+  if (open && open !== last) setLast(open);
+  const offers = channelOrder.flatMap((key) =>
+    (catalog.data?.channels[key] ?? []).map((provider) => ({ channel: key, provider })),
   );
+  const missing =
+    channel !== '' &&
+    query.data !== undefined &&
+    !rows.some((row) => row.active && row.channel === channel);
   const providerName = ({ channel, provider }: Integration) =>
     offers.find((item) => item.provider.id === provider)?.provider.name ??
     (channel === 'in_app' ? 'Flare Inbox' : provider);
@@ -75,6 +82,21 @@ export function Integrations({ writable }: { writable: boolean }) {
       <PageHeader
         title="Integrations"
         description="The providers that carry your workflow messages, one or more for each channel."
+        controls={
+          <Select
+            aria-label="Channel"
+            size="sm"
+            value={channel || any}
+            onValueChange={(value) => writeAddress('', { channel: value === any ? '' : value })}
+          >
+            <SelectItem value={any}>Every channel</SelectItem>
+            {channelOrder.map((key) => (
+              <SelectItem key={key} value={key}>
+                {kindName(key)}
+              </SelectItem>
+            ))}
+          </Select>
+        }
       />
       {!writable && (
         <ReadOnly>
@@ -83,6 +105,7 @@ export function Integrations({ writable }: { writable: boolean }) {
       )}
       <PageSection
         title="Connected"
+        data-tour="integrations-connected"
         description="For each message Flare takes the primary one first, then the lowest order number whose condition is true."
       >
         <ProblemBanner
@@ -102,9 +125,9 @@ export function Integrations({ writable }: { writable: boolean }) {
           }
         >
           {query.data &&
-            (rows.length ? (
+            (shown.length ? (
               <ul aria-label="Connected integrations" className={styles.cards}>
-                {rows
+                {shown
                   .toSorted(
                     (one, other) =>
                       channelOrder.indexOf(one.channel) - channelOrder.indexOf(other.channel),
@@ -114,6 +137,7 @@ export function Integrations({ writable }: { writable: boolean }) {
                       <Connected
                         row={row}
                         provider={providerName(row)}
+                        used={workflows && dependents(row.channel, workflows).length}
                         writable={writable}
                         ask={ask}
                       />
@@ -122,9 +146,21 @@ export function Integrations({ writable }: { writable: boolean }) {
               </ul>
             ) : (
               <Card>
-                <EmptyState picture={<EmptyPicture name="keys" />} title="Nothing is connected yet">
-                  A step on a channel without a provider fails.
-                  {writable && ' Pick one below for each channel you want to use.'}
+                <EmptyState
+                  picture={<EmptyPicture name="keys" />}
+                  title={
+                    channel
+                      ? `Nothing is connected for ${kindName(channel)}`
+                      : 'Nothing is connected yet'
+                  }
+                >
+                  {channel && missing && workflows
+                    ? `${count(dependents(channel, workflows).length, 'active workflow')} ${dependents(channel, workflows).length === 1 ? 'needs' : 'need'} it. The step fails until you connect one.`
+                    : 'A step on a channel without a provider fails.'}
+                  {writable &&
+                    (channel
+                      ? ' Pick one below.'
+                      : ' Pick one below for each channel you want to use.')}
                 </EmptyState>
               </Card>
             ))}
@@ -132,6 +168,7 @@ export function Integrations({ writable }: { writable: boolean }) {
       </PageSection>
       <PageSection
         title="Providers"
+        data-tour="integrations-providers"
         description="Flare encrypts what you enter and never shows it again."
       >
         <ProblemBanner
@@ -153,44 +190,67 @@ export function Integrations({ writable }: { writable: boolean }) {
         >
           {offers.length > 0 && (
             <ul aria-label="Providers" className={styles.cards}>
-              {offers.map(({ channel, provider }) => {
-                const taken = channel === 'in_app' && rows.some((row) => row.channel === 'in_app');
-                return (
-                  <li key={`${channel}/${provider.id}`}>
-                    <Card className={styles.card}>
-                      <div className={styles.head}>
-                        <StepIcon type={channel} />
-                        <div className={styles.words}>
-                          <h3>{provider.name}</h3>
-                          <span>{kindName(channel)}</span>
+              {offers
+                .filter((item) => !channel || item.channel === channel)
+                .map((item) => {
+                  const { provider } = item;
+                  const taken =
+                    item.channel === 'in_app' && rows.some((row) => row.channel === 'in_app');
+                  return (
+                    <li key={`${item.channel}/${provider.id}`}>
+                      <Card className={styles.card}>
+                        <div className={styles.head}>
+                          <StepIcon type={item.channel} />
+                          <div className={styles.words}>
+                            <h3>{provider.name}</h3>
+                            <span>{kindName(item.channel)}</span>
+                          </div>
                         </div>
-                      </div>
-                      <p className={styles.text}>{needsOf(provider)}</p>
-                      {taken ? (
-                        <p className={styles.text}>Already connected.</p>
-                      ) : (
-                        writable && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            aria-label={`Connect ${provider.name}`}
-                            onClick={() => {
-                              setOffer({ channel, provider });
-                              setTask('connect');
-                            }}
-                          >
-                            Connect
-                          </Button>
-                        )
-                      )}
-                    </Card>
-                  </li>
-                );
-              })}
+                        <p className={styles.text}>{needsOf(provider)}</p>
+                        {taken ? (
+                          <p className={styles.text}>Already connected.</p>
+                        ) : (
+                          writable && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Connect ${provider.name}`}
+                              onClick={() => {
+                                setOffer(item);
+                                setTask('connect');
+                              }}
+                            >
+                              Connect
+                            </Button>
+                          )
+                        )}
+                      </Card>
+                    </li>
+                  );
+                })}
             </ul>
           )}
         </SkeletonSwap>
       </PageSection>
+      <Drawer
+        open={Boolean(open)}
+        onOpenChange={(next) => !next && writeAddress('', { integration: '' }, 'push')}
+      >
+        <DrawerContent>
+          {last && (
+            <IntegrationPanel
+              key={last.id}
+              row={last}
+              rows={rows}
+              workflows={workflows ?? []}
+              provider={providerName(last)}
+              writable={writable}
+              ask={ask}
+              reload={reload}
+            />
+          )}
+        </DrawerContent>
+      </Drawer>
       {offer && (
         <Connect
           key={`${offer.channel}/${offer.provider.id}`}
@@ -224,10 +284,11 @@ export function Integrations({ writable }: { writable: boolean }) {
             open={task === 'remove'}
             onOpenChange={(open) => !open && close()}
             title={`Remove ${chosen.name}?`}
-            description={`Flare forgets its credentials. ${kindName(chosen.channel)} steps then use another active integration of this channel, or fail if there is none.`}
+            description={`Flare forgets its credentials. ${withoutIt(chosen, rows, dependents(chosen.channel, workflows ?? [])).text}`}
             confirmLabel="Remove integration"
             onConfirm={async () => {
               await api(`integrations/${chosen.id}`, 'DELETE');
+              writeAddress('', { integration: '' });
               await reload();
               toast.success(`${chosen.name} removed`);
             }}
@@ -241,21 +302,27 @@ export function Integrations({ writable }: { writable: boolean }) {
 function Connected({
   row,
   provider,
+  used,
   writable,
   ask,
 }: {
   row: Integration;
   provider: string;
+  used?: number;
   writable: boolean;
   ask: (task: Task, row: Integration) => void;
 }) {
-  const rules = isEmptyLogic(row.conditions) ? null : readRules(row.conditions);
+  const condition = conditionText(row);
   return (
     <Card role="group" aria-label={row.name} className={styles.card}>
       <div className={styles.head}>
         <StepIcon type={row.channel} />
         <div className={styles.words}>
-          <h3 title={row.name}>{row.name}</h3>
+          <h3 title={row.name}>
+            <TextLink variant="standalone" href={hrefOf('integration', { id: row.id })}>
+              {row.name}
+            </TextLink>
+          </h3>
           <span>
             {kindName(row.channel)} · {provider}
           </span>
@@ -288,11 +355,15 @@ function Connected({
           <Badge variant="outline">Order {row.priority}</Badge>
         )}
       </div>
-      {!isEmptyLogic(row.conditions) && (
+      {condition && <p className={styles.text}>{condition}</p>}
+      {used !== undefined && (
         <p className={styles.text}>
-          {rules ? `Only if ${rulesText(rules)}` : 'Has a custom condition'}
+          {used
+            ? `${count(used, 'workflow')} ${used === 1 ? 'needs' : 'need'} it`
+            : 'No workflow needs it'}
         </p>
       )}
+      {row.last_used_at !== undefined && <p className={styles.text}>{lastResult(row)}</p>}
       {!row.credentials && (
         <p className={styles.text}>
           Flare can’t read its credentials. Remove it and connect again.
@@ -310,146 +381,5 @@ function Connected({
         </Button>
       )}
     </Card>
-  );
-}
-
-function Connect({
-  offer: { channel, provider },
-  taken,
-  open,
-  close,
-  test,
-}: {
-  offer: Offer;
-  taken: Integration[];
-  open: boolean;
-  close: () => void;
-  test: (row: Integration) => void;
-}) {
-  const client = useQueryClient();
-  const reload = useReload();
-  const fields = credentialsOf(channel, provider);
-  const lead = canLead(channel);
-  const leader = taken.find((row) => row.channel === channel && row.is_primary);
-  const start = {
-    name: provider.name,
-    identifier: slugOf(provider.name),
-    primary: lead && !leader,
-    credentials: {} as Record<string, string>,
-    rules: null as Rules | null,
-    checked: false,
-  };
-  const [draft, setDraft] = useState(start);
-  const change = (part: Partial<typeof start>) => setDraft((now) => ({ ...now, ...part }));
-  const missing = fields.filter(
-    ({ name, optional }) => !optional && !draft.credentials[name]?.trim(),
-  );
-  const badIdentifier =
-    slugProblem(draft.identifier) ??
-    (taken.some(({ identifier }) => identifier === draft.identifier)
-      ? 'Another integration already has this identifier.'
-      : undefined);
-  return (
-    <FormDialog
-      open={open}
-      onClose={() => {
-        setDraft(start);
-        close();
-      }}
-      title={`Connect ${provider.name}`}
-      description={needsOf(provider)}
-      submitLabel="Connect"
-      submit={() => {
-        change({ checked: true });
-        if (!draft.name.trim() || badIdentifier || missing.length || !isComplete(draft.rules))
-          return;
-        return (async () => {
-          await api('integrations', 'POST', {
-            identifier: draft.identifier,
-            name: draft.name.trim(),
-            provider: provider.id,
-            channel,
-            credentials: Object.fromEntries(
-              Object.entries(draft.credentials)
-                .map(([name, value]) => [name, value.trim()])
-                .filter(([, value]) => value),
-            ),
-            primary: draft.primary,
-            ...(draft.rules && { conditions: writeRules(draft.rules) }),
-          });
-          await reload();
-          const row = client
-            .getQueryData<{ data: Integration[] }>(['api', 'integrations'])
-            ?.data.find(({ identifier }) => identifier === draft.identifier);
-          toast.success(`${draft.name.trim()} connected`, {
-            action:
-              row && canTest(channel)
-                ? { label: 'Send a test', onClick: () => test(row) }
-                : undefined,
-          });
-        })();
-      }}
-    >
-      {fields.map((credential) => (
-        <CredentialField
-          key={credential.name}
-          credential={credential}
-          value={draft.credentials[credential.name] ?? ''}
-          problem={
-            draft.checked && missing.includes(credential)
-              ? `Enter the ${credential.label.charAt(0).toLowerCase()}${credential.label.slice(1)}.`
-              : undefined
-          }
-          onChange={(value) =>
-            setDraft((now) => ({
-              ...now,
-              credentials: { ...now.credentials, [credential.name]: value },
-            }))
-          }
-        />
-      ))}
-      <Field label="Name" error={draft.checked && !draft.name.trim() && 'Enter a name.'}>
-        <Input
-          autoComplete="off"
-          maxLength={120}
-          value={draft.name}
-          onChange={(event) => {
-            const name = event.target.value;
-            change({
-              name,
-              ...(draft.identifier === slugOf(draft.name) && { identifier: slugOf(name) }),
-            });
-          }}
-        />
-      </Field>
-      <Field label="Identifier" error={draft.checked && badIdentifier}>
-        <Input
-          mono
-          autoComplete="off"
-          spellCheck={false}
-          value={draft.identifier}
-          onChange={(event) => change({ identifier: event.target.value })}
-        />
-      </Field>
-      {lead && (
-        <Switch
-          label="Use as primary"
-          description={`Flare tries it first for ${kindName(channel)}.${leader ? ` It takes over from ${leader.name}.` : ''}`}
-          checked={draft.primary}
-          onCheckedChange={(primary) => change({ primary })}
-        />
-      )}
-      {channel !== 'in_app' && (
-        <OptionalCondition
-          label="Only when a condition is true"
-          description="Checked for each message, against the person it goes to."
-          value={draft.rules}
-          problem={
-            draft.checked && !isComplete(draft.rules) ? 'Choose the value to check.' : undefined
-          }
-          onChange={(rules) => change({ rules })}
-        />
-      )}
-    </FormDialog>
   );
 }

@@ -156,7 +156,7 @@ describe('activity', () => {
     expect(
       groups[0]!.items.map(({ text, detail, times, href }) => [text, detail, times, href]),
     ).toEqual([
-      ['Email bounced', undefined, 2, undefined],
+      ['Email bounced', undefined, 2, '/emails?reached=bounced'],
       ['Campaign sent', 'News', 1, '/broadcasts/c'],
       ['Campaign created', 'News', 1, '/broadcasts/c'],
     ]);

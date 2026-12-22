@@ -1,35 +1,36 @@
+import type { ApiCall } from '../../lib/request-code';
+
+export type Recipient =
+  | string
+  | string[]
+  | { type: 'Topic'; topicKey: string }
+  | { subscriberId: string; [field: string]: string };
 export type Trigger = {
   name: string;
-  to: string | { type: 'Topic'; topicKey: string };
+  to: Recipient;
   payload: unknown;
+  overrides?: Record<string, unknown>;
+  context?: Record<string, unknown>;
 };
 
-type Place = { address?: string; environment: string };
+const filled = (value?: Record<string, unknown>) => value && Object.keys(value).length > 0;
 
-const indent = (text: string, by: number) => text.replaceAll('\n', `\n${' '.repeat(by)}`);
-const shellSafe = (text: string) => text.replaceAll("'", `'\\''`);
-
-export function curlCode({ name, to, payload }: Trigger, { address, environment }: Place) {
-  const body = JSON.stringify({ name, to, payload }, null, 2);
-  return `curl "${address ?? '$FLARE_API_URL'}/v1/events/trigger" \\
-  -H "Authorization: Bearer $FLARE_API_KEY" \\
-  -H "X-Environment-Id: ${environment}" \\
-  -H "Idempotency-Key: $(uuidgen)" \\
-  -H "Content-Type: application/json" \\
-  -d '${indent(shellSafe(body), 2)}'`;
-}
-
-export function nodeCode({ name, to, payload }: Trigger, { address, environment }: Place) {
-  const url = '/v1/events/trigger';
-  return `const response = await fetch(${address ? `'${address}${url}'` : `\`\${process.env.FLARE_API_URL}${url}\``}, {
+export const triggerCall = ({ name, to, payload, overrides, context }: Trigger): ApiCall => ({
   method: 'POST',
-  headers: {
-    Authorization: \`Bearer \${process.env.FLARE_API_KEY}\`,
-    'X-Environment-Id': '${environment}',
-    'Idempotency-Key': crypto.randomUUID(),
-    'Content-Type': 'application/json',
+  path: '/v1/events/trigger',
+  body: {
+    name,
+    to,
+    payload,
+    ...(filled(overrides) && { overrides }),
+    ...(filled(context) && { context }),
   },
-  body: JSON.stringify(${indent(JSON.stringify({ name, to, payload }, null, 2), 2)}),
+  idempotent: true,
 });
-console.log(response.status, await response.json());`;
-}
+
+export const bulkCall = (triggers: Trigger[]): ApiCall => ({
+  method: 'POST',
+  path: '/v1/events/trigger/bulk',
+  body: triggers,
+  idempotent: true,
+});
