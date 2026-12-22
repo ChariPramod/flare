@@ -1,0 +1,110 @@
+.root {
+  min-width: 0;
+}
+.item + .item {
+  border-top: 1px solid var(--color-line);
+}
+.root .header {
+  display: flex;
+  margin: 0;
+}
+.trigger {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-inline: calc(-1 * var(--spacing-2));
+  padding: var(--spacing-3) var(--spacing-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--color-ink);
+  text-align: start;
+}
+.icon {
+  display: grid;
+  flex: none;
+  color: var(--color-ink-soft);
+}
+.icon svg {
+  width: 18px;
+  height: 18px;
+}
+.text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+}
+.title {
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-body-strong);
+  letter-spacing: var(--tracking-body-strong);
+}
+.description {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--leading-small);
+  letter-spacing: var(--tracking-small);
+}
+.trailing {
+  display: flex;
+  flex: none;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--leading-small);
+}
+.chevron {
+  flex: none;
+  color: var(--color-muted);
+  transition:
+    transform var(--duration-2) var(--ease-panel),
+    color var(--duration-2) var(--ease-soft);
+}
+.trigger[data-state='open'] .chevron {
+  color: var(--color-ink);
+  transform: rotate(90deg);
+  transition-duration: var(--duration-3), var(--duration-2);
+}
+.rows {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--duration-2) var(--ease-panel),
+    opacity var(--duration-2) var(--ease-soft),
+    visibility var(--duration-2);
+}
+.content[data-state='open'] .rows {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition-duration: var(--duration-3);
+}
+.clip {
+  min-height: 0;
+  overflow: hidden;
+}
+.body {
+  padding-bottom: var(--spacing-4);
+  color: var(--color-muted);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  text-wrap: pretty;
+}
+@media (hover: hover) and (pointer: fine) {
+  .trigger:hover:not(:disabled) .chevron {
+    color: var(--color-ink);
+  }
+}
+.trigger:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
+}

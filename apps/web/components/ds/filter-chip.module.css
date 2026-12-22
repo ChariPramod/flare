@@ -1,0 +1,105 @@
+.chips {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.chip {
+  position: relative;
+  display: inline-flex;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: 0 var(--spacing-3);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-ring);
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+  letter-spacing: var(--tracking-small);
+  white-space: nowrap;
+}
+button.chip::after {
+  position: absolute;
+  inset: -7px 0;
+  content: '';
+}
+.words {
+  display: inline-flex;
+  align-items: baseline;
+  gap: inherit;
+}
+.icon {
+  display: grid;
+}
+.icon svg {
+  width: 14px;
+  height: 14px;
+}
+.count {
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0;
+  transition: color var(--duration-2) var(--ease-soft);
+}
+.chip[data-state='on'] {
+  --chip-fill: var(--color-primary);
+  background: var(--chip-fill);
+  box-shadow: 0 0 0 1px var(--chip-fill);
+  color: var(--color-on-primary);
+}
+.chip[data-state='on'] .count {
+  color: color-mix(in srgb, var(--color-on-primary) 72%, var(--color-primary));
+}
+.applied {
+  padding-right: var(--spacing-1);
+  color: var(--color-ink);
+}
+.name {
+  color: var(--color-muted);
+  font-weight: var(--font-weight-regular);
+}
+.remove {
+  --press-scale: 0.95;
+  position: relative;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-muted);
+}
+.remove::after {
+  position: absolute;
+  inset: -11px;
+  content: '';
+}
+@media (hover: hover) and (pointer: fine) {
+  .chip[data-state='off']:hover:not(:disabled) {
+    background: var(--color-subtle);
+    color: var(--color-ink);
+  }
+  .chip[data-state='on']:hover:not(:disabled) {
+    --chip-fill: color-mix(in srgb, var(--color-surface) 12%, var(--color-primary));
+  }
+  .remove:hover {
+    background: var(--color-selected);
+    color: var(--color-ink);
+  }
+}
+.chip:focus-visible,
+.remove:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
+  transition: none;
+}
