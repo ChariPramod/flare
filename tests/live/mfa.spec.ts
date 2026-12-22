@@ -162,7 +162,7 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
 
     const older = await newPage();
     await login(older, email, password);
-    await page.goto('/settings');
+    await page.goto('/settings/security');
     const first = await enroll(page, password);
     // MFA enrollment invalidates sessions issued before enrollment.
     expect((await older.request.get('/api/session')).status()).toBe(401);
@@ -181,13 +181,13 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
     ).toBe(401);
     await login(page, email, password, '', false);
     await login(page, email, password, first.recovery[0]!);
-    await page.goto('/settings');
+    await page.goto('/settings/security');
     await expect(page.getByText('Save these recovery codes', { exact: true })).toBeHidden();
     await logout(page);
     await login(page, email, password, first.recovery[0]!, false);
     await login(page, email, password, first.recovery[1]!);
 
-    await page.goto('/settings');
+    await page.goto('/settings/security');
     await page.getByRole('button', { name: 'Turn off', exact: true }).click();
     await fillPrivate(page.getByLabel('Current password'), password);
     await fillPrivate(page.getByLabel('Authenticator or recovery code'), first.recovery[2]!);
@@ -211,7 +211,7 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
     // Browser cookie expiry cannot expose cached protected account data after navigation.
     const cookies = await page.context().cookies();
     await page.context().addCookies(cookies.map((cookie) => ({ ...cookie, expires: 1 })));
-    await page.goto('/settings');
+    await page.goto('/settings/security');
     await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
     expect((await page.request.get('/api/session')).status()).toBe(401);
   } finally {
