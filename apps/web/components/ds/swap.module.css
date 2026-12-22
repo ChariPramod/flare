@@ -1,0 +1,63 @@
+.labels {
+  --leave-shift: -3px;
+  --leave-blur: 4px;
+  --leave-time: var(--duration-2);
+  --enter-shift: 4px;
+  --enter-blur: 4px;
+  --enter-time: var(--duration-3);
+  position: relative;
+  display: inline-block;
+  min-width: 0;
+}
+.labels[data-kind='choice'] {
+  --leave-shift: -6px;
+  --leave-blur: 2px;
+  --leave-time: calc(90ms * var(--motion-scale));
+  --enter-shift: 6px;
+  --enter-blur: 2px;
+  --enter-time: var(--duration-2);
+}
+.labels > span {
+  display: inline-block;
+}
+.labels > .enter {
+  animation: label-enter var(--enter-time) var(--ease-out) backwards;
+}
+.labels > .leave {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation: label-leave var(--leave-time) var(--ease-out) both;
+}
+@keyframes label-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--enter-shift));
+    filter: blur(var(--enter-blur));
+  }
+}
+@keyframes label-leave {
+  to {
+    opacity: 0;
+    transform: translateY(var(--leave-shift));
+    filter: blur(var(--leave-blur));
+  }
+}
+.check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0s var(--duration-3);
+}
+.check[data-drawn] path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset calc(400ms * var(--motion-scale)) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .labels,
+  .labels[data-kind='choice'] {
+    --leave-shift: 0px;
+    --leave-blur: 0px;
+    --enter-shift: 0px;
+    --enter-blur: 0px;
+  }
+}

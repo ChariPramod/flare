@@ -1,0 +1,81 @@
+.circle {
+  --choice-rest: light-dark(
+    var(--color-line-strong),
+    color-mix(in srgb, var(--color-faint) 75%, transparent)
+  );
+  position: relative;
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-well);
+  box-shadow:
+    inset 0 0 0 1px var(--choice-line, var(--choice-rest)),
+    var(--shadow-well);
+  transition: box-shadow var(--duration-2) var(--ease-soft);
+}
+.circle[data-invalid] {
+  --choice-line: var(--color-red);
+}
+.circle::after {
+  position: absolute;
+  inset: -14px;
+  content: '';
+}
+.fill {
+  composes: sheen from './sheen.module.css';
+  position: absolute;
+  display: grid;
+  inset: 0;
+  place-items: center;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity var(--duration-exit) var(--ease-soft);
+}
+.fill::before {
+  width: 6px;
+  height: 6px;
+  border-radius: inherit;
+  background: currentcolor;
+  content: '';
+  transform: scale(0.6);
+  transition: transform var(--duration-2) var(--ease-out);
+}
+.circle[data-state='checked'] .fill {
+  opacity: 1;
+  transition: opacity var(--duration-2) var(--ease-soft);
+}
+.circle[data-state='checked'] .fill::before {
+  transform: scale(1);
+}
+.circle:active:not(:disabled) {
+  background: var(--color-selected);
+}
+.circle[data-invalid]:not([data-state='unchecked']) {
+  box-shadow:
+    0 0 0 2px var(--color-panel),
+    0 0 0 3px var(--color-red);
+}
+@media (hover: hover) and (pointer: fine) {
+  .circle:hover:not(:disabled) .fill {
+    --sheen-color: color-mix(in srgb, var(--color-surface) 14%, var(--color-primary));
+  }
+  .circle[data-state='unchecked']:hover:not(:disabled) {
+    box-shadow:
+      inset 0 0 0 1px var(--choice-line, var(--color-ink-soft)),
+      var(--shadow-well);
+  }
+}
+.circle:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
+  transition: none;
+}
+.circle:focus-visible[data-state='unchecked'] {
+  box-shadow:
+    inset 0 0 0 1px var(--choice-line, var(--color-ink-soft)),
+    var(--shadow-focus);
+}

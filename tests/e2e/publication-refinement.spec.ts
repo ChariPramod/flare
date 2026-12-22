@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 const operationId = '2fa650c6-524f-4f14-b2ec-737ed1b2bc1a';
 const recentId = '544e174e-107c-4e25-a6c8-13daf0208119';
@@ -20,7 +21,7 @@ function latch() {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('publication locks acceptance controls, then permits closing while durable work and history refresh continue', async ({
@@ -30,7 +31,7 @@ test('publication locks acceptance controls, then permits closing while durable 
   expect(
     (
       await page.request.post('/api/workflows', {
-        headers: { Origin: 'http://localhost:4310' },
+        headers: { Origin: webUrl },
         data: { workflowId: 'guarded-publication', name: 'Guarded publication', steps: [] },
       })
     ).ok(),
@@ -66,7 +67,7 @@ test('publication locks acceptance controls, then permits closing while durable 
   await page.getByRole('button', { name: 'Publish changes', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Publish to Production', exact: true });
   const selection = dialog.getByRole('checkbox').first();
-  const recent = dialog.getByRole('button', { name: /^completed ·/ });
+  const recent = dialog.getByRole('button', { name: /^Open completed ·/ });
   await expect(recent).toBeVisible();
   await selection.check();
   await dialog.getByRole('button', { name: 'Publish 1 selected', exact: true }).click();
@@ -84,7 +85,7 @@ test('publication locks acceptance controls, then permits closing while durable 
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeEnabled();
   await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
   history.release();
-  await expect(dialog.getByRole('alert')).toHaveText('Publication history unavailable');
+  await expect(dialog.getByRole('alert')).toContainText('Publication history unavailable');
   await expect(dialog.getByRole('button', { name: 'Retry publication history' })).toBeEnabled();
   await expect(dialog.locator('code').filter({ hasText: operationId })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -122,14 +123,16 @@ test('publication retries clear old errors, serialize acceptance and distinguish
   });
   await page.getByRole('button', { name: 'Publish changes', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Publish to Production', exact: true });
-  await dialog.getByRole('button', { name: /^failed ·/ }).click();
+  await dialog.getByRole('button', { name: /^Open failed ·/ }).click();
   await dialog.getByRole('button', { name: 'Retry publication', exact: true }).click();
   await expect(dialog.getByRole('alert')).toHaveText('Retry temporarily unavailable');
   await dialog.getByRole('button', { name: 'Retry publication', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Accepting retry…' })).toBeDisabled();
+  await expect(
+    dialog.getByRole('button', { name: 'Retry publication', exact: true }),
+  ).toBeDisabled();
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: /^failed ·/ })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: /^Open failed ·/ })).toBeDisabled();
   await expect(
     dialog.getByRole('button', { name: 'Review corrected resources for replacement' }),
   ).toBeDisabled();
@@ -140,7 +143,7 @@ test('publication retries clear old errors, serialize acceptance and distinguish
   await expect(dialog.getByRole('status')).toHaveText(
     'Retry accepted. Closing this dialog does not cancel the operation.',
   );
-  await expect(dialog.getByRole('alert')).toHaveText('Publication status unavailable');
+  await expect(dialog.getByRole('alert')).toContainText('Publication status unavailable');
   await expect(
     dialog.getByRole('button', { name: 'Retry publication', exact: true }),
   ).toBeDisabled();

@@ -1,32 +1,7 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
-
-async function textContrast(locator: Locator) {
-  const colors = await locator.evaluate((element) => {
-    let background = element;
-    while (
-      getComputedStyle(background).backgroundColor === 'rgba(0, 0, 0, 0)' &&
-      background.parentElement
-    )
-      background = background.parentElement;
-    return {
-      text: getComputedStyle(element).color,
-      background: getComputedStyle(background).backgroundColor,
-    };
-  });
-  const luminance = (value: string) => {
-    const [red, green, blue] = value
-      .match(/[\d.]+/g)!
-      .slice(0, 3)
-      .map((part) => {
-        const channel = Number(part) / 255;
-        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-      });
-    return red! * 0.2126 + green! * 0.7152 + blue! * 0.0722;
-  };
-  const values = [luminance(colors.text), luminance(colors.background)].sort((a, b) => b - a);
-  return (values[0]! + 0.05) / (values[1]! + 0.05);
-}
+import { test, expect, type Page } from '@playwright/test';
+import { openPageGroup, startInDeveloperView } from './workspace-view';
+import { textContrast } from './contrast';
+import { fixtureUrl, webUrl } from './origins';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -39,7 +14,7 @@ async function login(page: Page) {
 }
 
 async function compose(page: Page) {
-  const headers = { Origin: 'http://localhost:4310' };
+  const headers = { Origin: webUrl };
   const created = await page.request.post('/api/domains', {
     headers,
     data: { name: 'attachments.example.test', region: 'us-east-1' },
@@ -57,19 +32,19 @@ async function compose(page: Page) {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('Overview shows organization allowance, sender blockers and retained messages from the API', async ({
   page,
   request,
 }, testInfo) => {
-  const held = await request.post('http://127.0.0.1:4311/fixtures/sending-policy', {
+  const held = await request.post(`${fixtureUrl}/fixtures/sending-policy`, {
     data: { usage: { reserved: 12, sent_24h: 37 } },
   });
   const { id } = await held.json();
-  await request.post('http://127.0.0.1:4311/fixtures/email-outcomes');
-  await request.post('http://127.0.0.1:4311/fixtures/domain-readiness', { data: { route: true } });
+  await request.post(`${fixtureUrl}/fixtures/email-outcomes`);
+  await request.post(`${fixtureUrl}/fixtures/domain-readiness`, { data: { route: true } });
   await login(page);
   await expect(page.getByRole('region', { name: 'Sending access', exact: true })).toContainText(
     'Sending paused',
@@ -77,7 +52,7 @@ test('Overview shows organization allowance, sender blockers and retained messag
   const allowance = page.getByRole('region', { name: 'Recipient allowance', exact: true });
   await expect(allowance).toContainText('51 available of 100');
   await expect(allowance).toContainText('37 used in 24 hours · 12 reserved');
-  await expect(page.getByRole('meter', { name: 'Recipient allowance used' })).toHaveAttribute(
+  await expect(page.getByRole('progressbar', { name: 'Recipient allowance used' })).toHaveAttribute(
     'aria-valuenow',
     '49',
   );
@@ -122,7 +97,7 @@ test('unavailable overview APIs never look healthy and each card can recover', a
   const attention = page.getByRole('region', { name: 'Needs attention', exact: true });
   await expect(access).toContainText('Sending policy unavailable');
   await expect(allowance).toContainText('Recipient allowance unavailable');
-  await expect(allowance.getByRole('meter')).toHaveCount(0);
+  await expect(allowance.getByRole('progressbar')).toHaveCount(0);
   await expect(readiness).toContainText('Sender readiness unavailable');
   await expect(readiness).not.toContainText('sending domains ready');
   await expect(attention).toContainText('Recent emails unavailable');
@@ -132,7 +107,7 @@ test('unavailable overview APIs never look healthy and each card can recover', a
   unavailable = false;
   await access.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(access).toContainText('Awaiting review');
-  await expect(allowance.getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+  await expect(allowance.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
   await readiness.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(readiness).toContainText('Add a sending domain');
   await attention.getByRole('button', { name: 'Retry', exact: true }).click();
@@ -190,6 +165,7 @@ test('phone navigation traps keyboard focus, restores it on Escape and supports 
   await expect(publication).toBeHidden();
   await expect(trigger).toBeFocused();
   await trigger.click();
+  await openPageGroup(navigation, 'Email');
   await navigation.getByRole('link', { name: 'Received email', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Received email', exact: true })).toBeVisible();
   await expect(navigation).toBeHidden();
@@ -203,7 +179,7 @@ test('phone navigation traps keyboard focus, restores it on Escape and supports 
 });
 
 test('viewer cannot publish from the mobile navigation', async ({ page, request }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/domain-readiness');
+  await request.post(`${fixtureUrl}/fixtures/domain-readiness`);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
   await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
@@ -229,7 +205,7 @@ test('shared text and primary actions keep readable contrast in both color theme
       `${theme} heading contrast`,
     ).toBeGreaterThanOrEqual(4.5);
     expect(
-      await textContrast(page.locator('.page-heading p')),
+      await textContrast(page.locator('[data-slot="page-description"]')),
       `${theme} muted description contrast`,
     ).toBeGreaterThanOrEqual(4.5);
     if (theme === 'dark')
@@ -248,18 +224,18 @@ test('received messages use server pagination and forwarding state survives inde
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/inbound-pagination');
+  await request.post(`${fixtureUrl}/fixtures/inbound-pagination`);
   await login(page);
   await page.goto('/inbound');
   const messages = page.getByRole('table', { name: 'Received email' });
   const forwarding = page.getByRole('table', { name: 'Forwarding rules' });
-  const forwardingPanel = page.locator('.table-panel').filter({ has: forwarding });
+  const forwardingPanel = page.getByRole('group', { name: 'Forwarding rules', exact: true });
   await expect(messages.locator('tbody tr')).toHaveCount(50);
   await expect(messages.getByRole('link', { name: 'Received 050', exact: true })).toBeVisible();
   await expect(forwarding.locator('tbody tr')).toHaveCount(25);
-  await forwardingPanel.getByRole('button', { name: 'Next', exact: true }).click();
+  await forwardingPanel.getByRole('button', { name: 'Next page', exact: true }).click();
   await expect(
-    forwarding.getByRole('cell', { name: 'forward-26@example.test', exact: true }),
+    forwarding.getByRole('rowheader', { name: 'forward-26@example.test', exact: true }),
   ).toBeVisible();
   await expect(page).toHaveURL(/forwarding_page=2/);
   await expect(messages.locator('tbody tr')).toHaveCount(50);
@@ -278,13 +254,13 @@ test('received messages use server pagination and forwarding state survives inde
     page.getByRole('button', { name: 'Next received messages', exact: true }),
   ).toBeDisabled();
   await expect(
-    forwarding.getByRole('cell', { name: 'forward-26@example.test', exact: true }),
+    forwarding.getByRole('rowheader', { name: 'forward-26@example.test', exact: true }),
   ).toBeVisible();
   expect(new URL(page.url()).searchParams.get('page')).toBe('2');
   expect(new URL(page.url()).searchParams.get('forwarding_page')).toBe('2');
 
   await page
-    .getByRole('textbox', { name: 'Search forwarding rules…', exact: true })
+    .getByRole('searchbox', { name: 'Search forwarding rules…', exact: true })
     .fill('forward-31');
   await expect(forwarding.locator('tbody tr')).toHaveCount(1);
   expect(new URL(page.url()).searchParams.get('forwarding_q')).toBe('forward-31');
@@ -295,21 +271,23 @@ test('received messages use server pagination and forwarding state survives inde
   await expect(messages.locator('tbody tr')).toHaveCount(50);
   await expect(forwarding.locator('tbody tr')).toHaveCount(6);
   await expect(
-    page.getByRole('textbox', { name: 'Search forwarding rules…', exact: true }),
+    page.getByRole('searchbox', { name: 'Search forwarding rules…', exact: true }),
   ).toHaveValue('');
   expect(new URL(page.url()).searchParams.get('forwarding_page')).toBe('2');
   await page.goForward();
   await expect(messages.locator('tbody tr')).toHaveCount(11);
   await expect(forwarding.locator('tbody tr')).toHaveCount(1);
   await expect(
-    page.getByRole('textbox', { name: 'Search forwarding rules…', exact: true }),
+    page.getByRole('searchbox', { name: 'Search forwarding rules…', exact: true }),
   ).toHaveValue('forward-31');
   await page.reload();
   await expect(messages.locator('tbody tr')).toHaveCount(11);
   await expect(forwarding.locator('tbody tr')).toHaveCount(1);
 
   const urlBeforeLocalSearch = page.url();
-  await page.getByRole('textbox', { name: 'Search this page…', exact: true }).fill('Received 061');
+  await page
+    .getByRole('searchbox', { name: 'Search this page…', exact: true })
+    .fill('Received 061');
   await expect(messages.locator('tbody tr')).toHaveCount(1);
   await expect(forwarding.locator('tbody tr')).toHaveCount(1);
   expect(page.url()).toBe(urlBeforeLocalSearch);
@@ -319,7 +297,7 @@ test('table sorting announces its direction and remains keyboard accessible', as
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/inbound-pagination');
+  await request.post(`${fixtureUrl}/fixtures/inbound-pagination`);
   await login(page);
   await page.goto('/inbound');
   const messages = page.getByRole('table', { name: 'Received email' });
@@ -340,7 +318,7 @@ test('ambiguous provider acceptance remains visible without cancellation or rese
   page,
   request,
 }) => {
-  const result = await request.post('http://127.0.0.1:4311/fixtures/email-outcomes');
+  const result = await request.post(`${fixtureUrl}/fixtures/email-outcomes`);
   const { id } = await result.json();
   await login(page);
   await page.goto(`/emails/${id}`);
@@ -355,7 +333,7 @@ test('one recipient bounce does not conceal another recipient’s ambiguous acce
   page,
   request,
 }) => {
-  const result = await request.post('http://127.0.0.1:4311/fixtures/email-outcomes', {
+  const result = await request.post(`${fixtureUrl}/fixtures/email-outcomes`, {
     data: { mixed: true },
   });
   const { id } = await result.json();
@@ -365,12 +343,13 @@ test('one recipient bounce does not conceal another recipient’s ambiguous acce
     page.getByRole('region', { name: 'Uncertain email acceptance', exact: true }),
   ).toContainText('Provider acceptance is uncertain');
   await expect(page.getByText('postal · ambiguous', { exact: true })).toBeVisible();
+  const recipients = page.getByRole('region', { name: 'Recipients', exact: true });
   await expect(
-    page.locator('.recipient-row').filter({ hasText: 'bounced@example.test' }),
-  ).toContainText('bounced');
+    recipients.getByRole('listitem').filter({ hasText: 'bounced@example.test' }),
+  ).toContainText('Bounced');
   await expect(
-    page.locator('.recipient-row').filter({ hasText: 'reader@example.test' }),
-  ).toContainText('failed');
+    recipients.getByRole('listitem').filter({ hasText: 'reader@example.test' }),
+  ).toContainText('Failed');
   await expect(
     page.getByRole('button', { name: /retry|resend|Cancel email|Update schedule/i }),
   ).toHaveCount(0);
@@ -380,7 +359,7 @@ test('a background policy failure removes stale approval and quota until retry s
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/sending-policy', {
+  await request.post(`${fixtureUrl}/fixtures/sending-policy`, {
     data: { state: 'approved', usage: { sent_24h: 37, reserved: 12 } },
   });
   await page.clock.install();
@@ -398,7 +377,8 @@ test('a background policy failure removes stale approval and quota until retry s
   await page.goto('/emails');
   const policy = page.getByRole('region', { name: 'Organization sending access', exact: true });
   await expect(policy).toContainText('Your organization is approved');
-  await expect(policy).toContainText('Used: 37');
+  const used = policy.getByRole('progressbar', { name: 'Recipients in the last 24 hours' });
+  await expect(used).toHaveAttribute('aria-valuenow', '37');
   unavailable = true;
   const failedRefresh = page.waitForResponse(
     (response) =>
@@ -408,41 +388,52 @@ test('a background policy failure removes stale approval and quota until retry s
   await failedRefresh;
   await expect(policy).toContainText('Sending access is unavailable');
   await expect(policy).not.toContainText('Your organization is approved');
-  await expect(policy).not.toContainText('Used: 37');
+  await expect(used).toHaveCount(0);
   unavailable = false;
   await policy.getByRole('button', { name: 'Retry sending access', exact: true }).click();
   await expect(policy).toContainText('Your organization is approved');
-  await expect(policy).toContainText('Used: 37');
+  await expect(used).toHaveAttribute('aria-valuenow', '37');
 });
 
-test('polling a shorter email list restores a valid page without losing the search', async ({
+test('the email list searches every email and keeps its place in the address', async ({
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/email-pagination');
-  await page.clock.install();
+  await request.post(`${fixtureUrl}/fixtures/email-pagination`);
   await login(page);
   await page.goto('/emails');
-  const table = page.getByRole('table');
-  const panel = page.locator('.table-panel').filter({ has: table });
-  await page.getByRole('textbox', { name: 'Search emails…', exact: true }).fill('Page fixture');
-  await panel.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(table.locator('tbody tr')).toHaveCount(1);
-  await expect(table).toContainText('Page fixture 26');
-  expect(new URL(page.url()).searchParams.get('page')).toBe('2');
-  await request.post('http://127.0.0.1:4311/fixtures/email-pagination', { data: { count: 25 } });
-  const refreshed = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === '/api/emails',
-  );
-  await page.clock.fastForward(6000);
-  await refreshed;
-  await expect(table.locator('tbody tr')).toHaveCount(25);
-  await expect(panel).toContainText('Page 1 of 1');
-  expect(new URL(page.url()).searchParams.has('page')).toBe(false);
-  expect(new URL(page.url()).searchParams.get('q')).toBe('Page fixture');
-  await expect(page.getByRole('textbox', { name: 'Search emails…', exact: true })).toHaveValue(
-    'Page fixture',
-  );
+  const panel = page.getByRole('group', { name: 'Emails', exact: true });
+  const rows = panel.getByRole('table').locator('tbody tr');
+  const search = page.getByRole('searchbox', { name: 'Search emails…', exact: true });
+  const older = panel.getByRole('button', { name: 'Older', exact: true });
+  await expect(rows).toHaveCount(25);
+  await expect(rows.first()).toContainText('Page fixture 26');
+
+  await search.fill('Page fixture');
+  await expect(page).toHaveURL(/q=Page\+fixture/);
+  await expect(search).toBeFocused();
+  await older.click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Page fixture 01');
+  await expect(older).toBeDisabled();
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await expect(search).toHaveValue('Page fixture');
+  await page.goBack();
+  await expect(rows).toHaveCount(25);
+  await expect(search).toHaveValue('Page fixture');
+
+  await search.fill('Page fixture 07');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Page fixture 07');
+  await panel.getByRole('combobox', { name: 'Status' }).click();
+  await page.getByRole('option', { name: 'Bounced', exact: true }).click();
+  await expect(page).toHaveURL(/status=bounced/);
+  await expect(panel.getByText('No matching emails')).toBeVisible();
+  await panel.getByRole('button', { name: 'Clear search and show all', exact: true }).click();
+  await expect(rows).toHaveCount(25);
+  await expect(search).toHaveValue('');
+  expect(new URL(page.url()).search).toBe('');
 });
 
 test('pending or unavailable attachment limits prevent encoding while text-only submission remains available', async ({
@@ -501,7 +492,7 @@ test('attachment limits come from the API and reject excess bytes and counts bef
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/email-capabilities', {
+  await request.post(`${fixtureUrl}/fixtures/email-capabilities`, {
     data: { attachment_max_bytes: 128 * 1024, attachment_max_count: 2 },
   });
   await page.addInitScript(() => {

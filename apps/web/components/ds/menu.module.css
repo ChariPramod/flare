@@ -1,0 +1,4 @@
+.menu {
+  composes: popup motion from './popup.module.css';
+  min-width: 200px;
+}

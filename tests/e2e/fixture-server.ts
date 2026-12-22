@@ -12,6 +12,7 @@ import { testerId } from './workspace-view.js';
 import { automationSchema } from '../../packages/shared/src/automations.js';
 import { workflowSchema } from '../../packages/shared/src/workflows.js';
 import { platformFixture, platformIds } from './platform-fixture.js';
+import { fixturePort, fixtureUrl, webUrl } from './origins.js';
 const org = '00000000-0000-4000-8000-000000000001',
   dev = '00000000-0000-4000-8000-000000000002',
   prod = '00000000-0000-4000-8000-000000000003';
@@ -65,7 +66,7 @@ const operatorSummary = (id: string, name: string) => ({
 const operatorInvite = (email: string) => ({
   email,
   expires_at: new Date(Date.now() + 7 * 86400000).toISOString(),
-  accept_url: `http://localhost:4310/invite?token=${randomUUID()}`,
+  accept_url: `${webUrl}/invite?token=${randomUUID()}`,
   email_sent: true,
 });
 const mfaRecovery = new Set<string>();
@@ -108,6 +109,35 @@ const inboundRaw = new Map<string, Buffer>();
 const inboundFiles = new Map<string, { filename: string; bytes: Buffer }>();
 const emailSources = new Map<string, string>();
 const emailSubmissions = new Map<string, { id: string; hash: string }>();
+function emailPage(params: URLSearchParams) {
+  const words = (params.get('q') ?? '').toLowerCase();
+  const status = params.get('status');
+  const size = Number(params.get('limit') ?? 20);
+  const found = [...emails.values()]
+    .reverse()
+    .map((row) => ({
+      id: String(row.id),
+      from: row.from,
+      to: (row.request as { to?: string[] } | undefined)?.to ?? [],
+      subject: row.subject,
+      status: row.status,
+      last_event: row.status === 'held' ? 'queued' : row.status,
+      hold_reason: row.hold_reason,
+      created_at: row.created_at,
+      scheduled_at: row.scheduled_at === row.created_at ? null : row.scheduled_at,
+    }))
+    .filter(
+      (row) =>
+        (!status || row.status === status) &&
+        [row.id, row.from, row.subject, ...row.to].join(' ').toLowerCase().includes(words),
+    );
+  const start = found.findIndex(({ id }) => id === params.get('after')) + 1;
+  return {
+    object: 'list',
+    has_more: found.length > start + size,
+    data: found.slice(start, start + size),
+  };
+}
 const transferGrants = new Map<
   string,
   {
@@ -161,8 +191,8 @@ const layouts = new Map<string, Record<string, unknown>>(),
   dictionaries = new Map<string, Record<string, string>>();
 const logId = '00000000-0000-4000-8000-000000000099';
 const server = createServer(async (req, res) => {
-  if (req.headers.origin === 'http://localhost:4310') {
-    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:4310');
+  if (req.headers.origin === webUrl) {
+    res.setHeader('Access-Control-Allow-Origin', webUrl);
     res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type,idempotency-key');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
@@ -635,8 +665,7 @@ const server = createServer(async (req, res) => {
     }
     const transfer = transferGrants.get(req.headers.authorization?.replace(/^Bearer /, '') ?? '');
     if (transfer) {
-      if (req.headers.origin !== 'http://localhost:4310')
-        return reply({ message: 'Invalid transfer origin' }, 403);
+      if (req.headers.origin !== webUrl) return reply({ message: 'Invalid transfer origin' }, 403);
       transferEvents.push({
         kind: 'execution',
         operation: transfer.input.operation,
@@ -960,7 +989,7 @@ const server = createServer(async (req, res) => {
       transferEvents.push({ kind: 'grant', ...body });
       const binary = ['inbound.raw', 'inbound.attachment'].includes(body.operation);
       return reply({
-        url: `http://127.0.0.1:4311/v1/${target}${binary ? '?format=binary' : ''}`,
+        url: `${fixtureUrl}/v1/${target}${binary ? '?format=binary' : ''}`,
         method: transferMethod,
         token: transferToken,
         expires_at: new Date(expires).toISOString(),
@@ -1602,7 +1631,7 @@ const server = createServer(async (req, res) => {
         row = contacts.get(id!);
       if (!row) return reply({ message: 'Not found' }, 404);
       if (action === 'preference-link')
-        return reply({ url: 'http://localhost:4310/preferences/browser-fixture-link' });
+        return reply({ url: `${webUrl}/preferences/browser-fixture-link` });
       if (action === 'activity') return reply([]);
       if (method === 'PATCH') Object.assign(row, body);
       if (method === 'DELETE') {
@@ -1938,19 +1967,22 @@ const server = createServer(async (req, res) => {
             : [],
       });
     if (path.startsWith('logs/')) return reply(log);
-    if (path === 'metrics')
+    if (path === 'metrics') {
+      const end = Date.parse(url.searchParams.get('to') ?? '') || Date.now();
+      const day = (ago: number) => new Date(end - ago * 86400000).toISOString().slice(0, 10);
       return reply({
         totals: { sent: 12, delivered: 11 },
         rates: { bounce: 1 / 12, complaint: 0, open: 0.5, click: 0.25 },
         alerts: ['Bounce rate exceeds 4%.'],
         series: [
-          { day: '2026-10-11', sent: 5, delivered: 5 },
-          { day: '2026-10-12', sent: 7, delivered: 6 },
+          { day: day(1), sent: 5, delivered: 5 },
+          { day: day(0), sent: 7, delivered: 6 },
         ],
         workflows: [],
         engine: [],
         basis: 'Browser contract fixture; production computes from stored delivery events.',
       });
+    }
     if (path === 'publish/diff')
       return reply({
         diff_token: 'a'.repeat(64),
@@ -2007,6 +2039,7 @@ const server = createServer(async (req, res) => {
         publications.get(path.split('/')[1]!) ?? {},
         publications.has(path.split('/')[1]!) ? 200 : 404,
       );
+    if (path === '/emails' && method === 'GET') return reply(emailPage(url.searchParams));
     if (platform && path.startsWith('/'))
       return reply(...platform(method!, path, url.searchParams, body, fixtureRole === 'viewer'));
     return reply({ message: `No browser fixture for ${method} ${path}` }, 404);
@@ -2014,8 +2047,8 @@ const server = createServer(async (req, res) => {
     reply({ message: error instanceof Error ? error.message : String(error) }, 400);
   }
 });
-server.listen(4311, '127.0.0.1', () =>
-  process.stdout.write('Browser API contract fixture: http://127.0.0.1:4311\n'),
+server.listen(fixturePort, '127.0.0.1', () =>
+  process.stdout.write('Browser API contract fixture: ${fixtureUrl}\n'),
 );
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.once(signal, () => server.close(() => process.exit(0)));

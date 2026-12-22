@@ -1,0 +1,75 @@
+.row {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.clip {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.row[data-live='arrived'] {
+  animation: arrive calc(250ms * var(--motion-scale)) var(--ease-panel) backwards;
+}
+.row[data-live='leaving'] {
+  pointer-events: none;
+  animation:
+    lift var(--duration-2) var(--ease-soft) forwards,
+    close var(--duration-3) var(--ease-panel) var(--duration-2) forwards;
+}
+.row:is([data-live='arrived'], [data-live='leaving']) > .clip {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.row[data-live='leaving'] > .clip {
+  overflow-clip-margin: 0;
+}
+.tint {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--color-sage-soft);
+  opacity: 0;
+  pointer-events: none;
+  animation: tint calc(1200ms * var(--motion-scale)) var(--ease-in-out);
+}
+@keyframes arrive {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes lift {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes close {
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes tint {
+  from {
+    opacity: 1;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .row[data-live='arrived'] {
+    animation: fade-in var(--duration-2) var(--ease-soft) backwards;
+  }
+  .row[data-live='leaving'] {
+    animation: fade-out var(--duration-2) var(--ease-soft) forwards;
+  }
+}

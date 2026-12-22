@@ -1,4 +1,6 @@
 import { defineConfig } from '@playwright/test';
+import { fixtureUrl, webPort, webUrl } from './tests/e2e/origins';
+const start = `pnpm --filter @flare/web start --port ${webPort}`;
 export default defineConfig({
   testDir: 'tests/e2e',
   testMatch: '*.spec.ts',
@@ -8,7 +10,7 @@ export default defineConfig({
   expect: { timeout: 15000 },
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: 'http://localhost:4310',
+    baseURL: webUrl,
     channel: process.env.E2E_BROWSER_CHANNEL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
@@ -17,13 +19,13 @@ export default defineConfig({
   webServer: [
     {
       command: 'pnpm exec tsx tests/e2e/fixture-server.ts',
-      url: 'http://127.0.0.1:4311/health',
+      url: `${fixtureUrl}/health`,
       reuseExistingServer: false,
     },
     {
-      command: 'pnpm --filter @flare/web build && pnpm --filter @flare/web start --port 4310',
-      url: 'http://localhost:4310/login',
-      env: { FLARE_API_URL: 'http://127.0.0.1:4311', WEB_ORIGIN: 'http://localhost:4310' },
+      command: process.env.E2E_BUILT ? start : `pnpm --filter @flare/web build && ${start}`,
+      url: `${webUrl}/login`,
+      env: { FLARE_API_URL: fixtureUrl, WEB_ORIGIN: webUrl },
       timeout: 120000,
       reuseExistingServer: false,
     },

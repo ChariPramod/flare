@@ -1,0 +1,106 @@
+.feed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  width: 100%;
+  min-width: 0;
+}
+.feed .label {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  margin: 0;
+  padding: 0 var(--spacing-2);
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px var(--spacing-2);
+  border-radius: var(--radius-sm);
+  isolation: isolate;
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: 0;
+}
+a.row {
+  transition:
+    background-color var(--duration-1) var(--ease-soft),
+    color var(--duration-1) var(--ease-soft);
+}
+a.row:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+@media (hover: hover) and (pointer: fine) {
+  a.row:hover {
+    background: var(--color-subtle);
+    color: var(--color-ink);
+  }
+}
+@media (pointer: coarse) {
+  a.row {
+    min-height: 44px;
+    padding-block: 13px;
+  }
+}
+.icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  color: var(--color-muted);
+}
+.icon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
+.feed[data-icons='tile'] .row {
+  align-items: center;
+}
+.feed[data-icons='tile'] .icon {
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--color-subtle);
+  box-shadow: var(--shadow-ring);
+}
+.item[data-failed] .icon {
+  color: var(--color-red);
+}
+.text {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.text strong {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-medium);
+}
+.time {
+  flex: none;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-mono);
+}

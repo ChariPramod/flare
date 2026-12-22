@@ -36,7 +36,8 @@ export class AutomationController {
     return withTenant(
       sql,
       req.principal,
-      (tx) => tx`select * from automations order by updated_at desc limit 100`,
+      (tx) =>
+        tx`select a.*,(select count(*)::int from automation_runs r where r.org_id=a.org_id and r.environment_id=a.environment_id and r.automation_id=a.id) as runs from automations a order by a.updated_at desc limit 100`,
     );
   }
   @Get('automations/:id') async detail(@Req() req: AuthRequest, @Param('id') id: string) {

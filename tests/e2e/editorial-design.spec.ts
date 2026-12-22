@@ -1,5 +1,7 @@
-import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { expect, test, type Page, type Response } from '@playwright/test';
+import { openPageGroup, pageGroups, startInDeveloperView } from './workspace-view';
+import { textContrast } from './contrast';
+import { fixtureUrl, webUrl } from './origins';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -10,6 +12,17 @@ async function login(page: Page) {
   await expect(page).toHaveURL(/\/overview$/);
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 }
+
+const fades = [
+  'opacity',
+  'color',
+  'background-color',
+  'border-color',
+  'outline-color',
+  'box-shadow',
+  'fill',
+  'stroke',
+];
 
 async function expectNoPageOverflow(page: Page) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -26,41 +39,13 @@ async function expectNoPageOverflow(page: Page) {
     .toBeLessThanOrEqual(1);
 }
 
-async function textContrast(locator: Locator) {
-  return locator.evaluate((element) => {
-    let ancestor: Element | null = element;
-    let background = 'rgb(255, 255, 255)';
-    while (ancestor) {
-      const color = getComputedStyle(ancestor).backgroundColor;
-      if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') {
-        background = color;
-        break;
-      }
-      ancestor = ancestor.parentElement;
-    }
-    const luminance = (color: string) => {
-      const rgb = color
-        .match(/[\d.]+/g)!
-        .slice(0, 3)
-        .map(Number);
-      const channels = rgb.map((part) => {
-        const value = part / 255;
-        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      });
-      return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
-    };
-    const [light, dark] = [luminance(getComputedStyle(element).color), luminance(background)].sort(
-      (a, b) => b - a,
-    );
-    return (light! + 0.05) / (dark! + 0.05);
-  });
-}
-
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
-test('editorial headings and body load distinct local font assets', async ({ page }) => {
+test('headings and body share the local text face and figures use the local mono face', async ({
+  page,
+}) => {
   const fontResponses: Response[] = [];
   page.on('response', (response) => {
     if (new URL(response.url()).pathname.endsWith('.woff2')) fontResponses.push(response);
@@ -69,9 +54,11 @@ test('editorial headings and body load distinct local font assets', async ({ pag
   const typography = await page.evaluate(async () => {
     await document.fonts.ready;
     const firstFamily = (value: string) => value.split(',')[0]!.trim().replace(/["']/g, '');
+    const mono = getComputedStyle(document.documentElement).getPropertyValue('--font-mono');
+    await document.fonts.load(`13px ${mono}`);
     return {
       heading: firstFamily(getComputedStyle(document.querySelector('h1')!).fontFamily),
-      headingStack: getComputedStyle(document.querySelector('h1')!).fontFamily,
+      mono: firstFamily(mono),
       body: firstFamily(getComputedStyle(document.body).fontFamily),
       loaded: Array.from(document.fonts)
         .filter((font) => font.status === 'loaded')
@@ -80,10 +67,11 @@ test('editorial headings and body load distinct local font assets', async ({ pag
   });
   expect(typography.heading).toBeTruthy();
   expect(typography.body).toBeTruthy();
-  expect(typography.heading).not.toBe(typography.body);
-  expect(typography.headingStack).toContain('serif');
-  expect(typography.loaded).toContain(typography.heading);
+  expect(typography.heading).toBe(typography.body);
+  expect(typography.mono).toBeTruthy();
+  expect(typography.mono).not.toBe(typography.body);
   expect(typography.loaded).toContain(typography.body);
+  expect(typography.loaded).toContain(typography.mono);
   expect(fontResponses.length).toBeGreaterThanOrEqual(2);
   for (const response of fontResponses) {
     expect(new URL(response.url()).origin).toBe(new URL(page.url()).origin);
@@ -97,7 +85,7 @@ test('login, invitations and public preferences fit narrow screens and keep form
 }) => {
   await login(page);
   const contact = await page.request.post('/api/contacts', {
-    headers: { Origin: 'http://localhost:4310' },
+    headers: { Origin: webUrl },
     data: {
       email: 'a-long-recipient-address-for-mobile-preferences@example.test',
       first_name: 'Alex',
@@ -120,7 +108,12 @@ test('login, invitations and public preferences fit narrow screens and keep form
   await page.setViewportSize({ width: 320, height: 844 });
   await page.getByRole('checkbox', { name: /Unsubscribe from all marketing emails/ }).check();
   await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Your preferences have been saved');
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('status')
+      .filter({ hasText: 'Your preferences have been saved' }),
+  ).toBeVisible();
   await expectNoPageOverflow(page);
 });
 
@@ -131,10 +124,16 @@ test('every sidebar module renders in both themes without overflow on desktop an
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await login(page);
-  const pages = await page
-    .getByRole('navigation', { name: 'Workspace pages' })
-    .getByRole('link')
-    .evaluateAll((links) => links.map((link) => link.getAttribute('href')!));
+  const pages: string[] = [];
+  for (const group of pageGroups) {
+    await openPageGroup(page, group);
+    pages.push(
+      ...(await page
+        .getByRole('navigation', { name: 'Workspace pages' })
+        .getByRole('link')
+        .evaluateAll((links) => links.map((link) => link.getAttribute('href')!))),
+    );
+  }
   expect(pages).toHaveLength(28);
   expect(new Set(pages).size).toBe(pages.length);
   for (const theme of ['light', 'dark']) {
@@ -160,10 +159,10 @@ test('populated tables and the workflow content editor remain usable across scre
   request,
 }, testInfo) => {
   test.setTimeout(90000);
-  await request.post('http://127.0.0.1:4311/fixtures/inbound-pagination');
+  await request.post(`${fixtureUrl}/fixtures/inbound-pagination`);
   await login(page);
   const workflow = await page.request.post('/api/workflows', {
-    headers: { Origin: 'http://localhost:4310' },
+    headers: { Origin: webUrl },
     data: {
       workflowId: 'editorial-responsive-welcome',
       name: 'Customer welcome · Email and Inbox',
@@ -185,13 +184,15 @@ test('populated tables and the workflow content editor remain usable across scre
       page.getByRole('table', { name: 'Received email', exact: true }).locator('tbody tr'),
     ).toHaveCount(50);
     await expectNoPageOverflow(page);
-    const rules = page.locator('.table-panel').filter({
-      has: page.getByRole('table', { name: 'Forwarding rules', exact: true }),
-    });
-    await rules.getByLabel('Rows per page').selectOption('10');
+    const rules = page.getByRole('group', { name: 'Forwarding rules', exact: true });
+    if (width === 390) await page.goto('/inbound?forwarding_page_size=10');
+    else {
+      await rules.getByRole('button', { name: '25 rows on a page', exact: true }).click();
+      await page.getByRole('menuitemradio', { name: '10 a page', exact: true }).click();
+    }
     await expect(rules.locator('tbody tr')).toHaveCount(10);
-    await rules.getByRole('button', { name: 'Next', exact: true }).click();
-    await expect(rules.getByText('11–20 of 31 loaded results', { exact: true })).toBeVisible();
+    await rules.getByRole('button', { name: 'Next page', exact: true }).click();
+    await expect(rules.getByText('11–20 of 31', { exact: true })).toBeVisible();
     await expectNoPageOverflow(page);
 
     await page.goto('/workflows/editorial-responsive-welcome');
@@ -230,24 +231,24 @@ test('public entry text stays readable in both themes and honors reduced motion'
     }, theme);
     for (const locator of [
       page.getByRole('heading', { name: 'Welcome back', exact: true }),
-      page.getByText('Sign in to keep things moving.', { exact: true }),
+      page.getByText('Sign in to your workspace.', { exact: true }),
       page.getByText('New here? Your workspace owner can invite you.', { exact: true }),
       submit,
     ]) {
-      expect(await textContrast(locator), `${theme} entry text contrast`).toBeGreaterThanOrEqual(
-        4.5,
-      );
+      await expect
+        .poll(() => textContrast(locator), { message: `${theme} entry text contrast` })
+        .toBeGreaterThanOrEqual(4.5);
     }
     const motion = await submit.evaluate((element) => {
       const style = getComputedStyle(element);
       return {
         reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-        transitions: style.transitionDuration.split(',').map(parseFloat),
-        animations: style.animationDuration.split(',').map(parseFloat),
+        transitions: style.transitionProperty.split(',').map((name) => name.trim()),
+        animation: style.animationName,
       };
     });
     expect(motion.reduced).toBe(true);
-    expect(motion.transitions.every((seconds) => seconds <= 0.001)).toBe(true);
-    expect(motion.animations.every((seconds) => seconds <= 0.001)).toBe(true);
+    expect(motion.transitions.filter((name) => !fades.includes(name))).toEqual([]);
+    expect(motion.animation).toBe('none');
   }
 });

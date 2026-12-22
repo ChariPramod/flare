@@ -1,9 +1,10 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPage, startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -75,8 +76,8 @@ async function inboxFixture(page: Page, viewer = true, precedingNotifications = 
         subscriberId: id,
         subscriberHash: `fixture-not-a-credential-${state.accessRevision}`,
         applicationIdentifier: `fixture-app-${state.accessRevision}`,
-        backendUrl: 'http://localhost:4310/novu',
-        socketUrl: 'http://localhost:4310',
+        backendUrl: `${webUrl}/novu`,
+        socketUrl: webUrl,
         socketOptions: {
           socketType: 'self-hosted',
           transports: ['websocket'],
@@ -239,7 +240,7 @@ test('viewer reads escaped notifications without marking them seen or read', asy
   );
   await expect.poll(() => fixture.state.opened).toBe(1);
   expect(fixture.state.mutations).toBe(0);
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect.poll(() => fixture.state.closed).toBe(1);
   expect(fixture.state.mutations).toBe(0);
 });
@@ -279,7 +280,7 @@ test('session revalidation removes the Inbox and closes its socket after revocat
   await expect.poll(() => fixture.state.opened).toBe(1);
   fixture.state.revoked = true;
   await expect(page).toHaveURL(/\/login\?reason=session-expired$/, { timeout: 20000 });
-  await expect(page.getByRole('status')).toContainText('Your session has ended');
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Your session has ended');
   await expect.poll(() => fixture.state.closed).toBe(1);
   await expect(page.getByText('Read-only fixture notification', { exact: true })).toHaveCount(0);
 });
@@ -298,7 +299,7 @@ test('late bootstrap cannot leave a socket connected after leaving the subscribe
   // The patched provider creates its SDK after commit. Wait for its consumers
   // so this exercises cleanup of a committed reader with a pending bootstrap.
   await expect(page.getByLabel('Read-only notifications')).toBeVisible();
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   release();
   await expect.poll(() => fixture.state.reads).toBeGreaterThan(0);
@@ -341,7 +342,7 @@ test('refreshed access replaces the SDK and closes its old socket without leavin
   await expect.poll(() => fixture.state.closed).toBe(1);
   await expect.poll(() => fixture.state.opened).toBe(2);
   await expect(page.getByRole('button', { name: 'Open notifications', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect.poll(() => fixture.state.closed).toBe(2);
   expect(fixture.state.failures).toEqual([]);
 });

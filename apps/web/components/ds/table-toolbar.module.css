@@ -1,0 +1,92 @@
+.root {
+  display: grid;
+  grid-template-areas: 'search filters end';
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.search {
+  grid-area: search;
+  width: 240px;
+  min-width: 0;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: filters;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  min-height: 32px;
+}
+.end {
+  display: flex;
+  grid-area: end;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.field {
+  position: relative;
+  display: block;
+}
+.key {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  translate: 0 -50%;
+  pointer-events: none;
+  transition: opacity var(--duration-1) var(--ease-soft);
+}
+.field:focus-within .key,
+.field:has(input:not(:placeholder-shown)) .key {
+  opacity: 0;
+}
+@media (min-width: 901px) and (pointer: fine) {
+  .field .control.control {
+    min-height: 32px;
+    font-size: var(--text-sm);
+  }
+}
+@media (pointer: coarse) {
+  .key {
+    display: none;
+  }
+}
+@container (max-width: 1120px) {
+  .root:has([data-slot='applied-filter'] ~ [data-slot='applied-filter']) {
+    grid-template-areas:
+      'search end'
+      'filters filters';
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+@container (max-width: 900px) {
+  .root {
+    grid-template-areas:
+      'search end'
+      'filters filters';
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .search {
+    width: auto;
+    max-width: 320px;
+  }
+}
+@container (max-width: 560px) {
+  .search {
+    max-width: none;
+  }
+  .end.end [data-slot='button'] {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  .end [data-slot='button-label'] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}

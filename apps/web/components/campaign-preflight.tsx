@@ -1,12 +1,31 @@
 'use client';
-import Link from 'next/link';
+
+import { CircleCheck, FlaskConical, OctagonAlert, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, FlaskConical, RefreshCw } from 'lucide-react';
-import { api, date, useApi } from '../lib/api';
-import { useTestModeText } from './campaign-report';
-import { useDrafts, useEditorDraft } from './drafts';
-import { Badge, Button, ErrorBox, Field, Loading, Modal } from './ui';
+import { api, useApi } from '../lib/api';
+import { shortMoment } from './campaign-model';
 import styles from './campaign-preflight.module.css';
+import { useTestModeText } from './campaign-report';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ds/accordion';
+import { Badge, type Tone } from './ds/badge';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { CodeBlock } from './ds/code-block';
+import { useDelayed } from './ds/delayed';
+import {
+  ConfirmDialog,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+} from './ds/dialog';
+import { SectionCard } from './ds/page-layout';
+import { Skeleton } from './ds/skeleton';
+import { Field } from './ds/text-field';
+import { TextLink } from './ds/text-link';
+import { Textarea } from './ds/textarea';
+import { useDrafts, useEditorDraft } from './drafts';
 
 type Preflight = {
   revision: string;
@@ -33,99 +52,206 @@ type TestDraft = {
   };
   result?: TestResult;
 };
+
+type CheckStatus = Preflight['checks'][number]['status'];
+const looks: Record<CheckStatus, { word: string; tone: Tone; Icon: typeof CircleCheck }> = {
+  blocked: { word: 'Fix first', tone: 'red', Icon: OctagonAlert },
+  warning: { word: 'Take a look', tone: 'amber', Icon: TriangleAlert },
+  pass: { word: 'Passed', tone: 'sage', Icon: CircleCheck },
+};
+const order = Object.keys(looks) as CheckStatus[];
+const names: Record<string, string> = {
+  permission: 'Your role',
+  approval: 'Sending approval',
+  sender: 'From address',
+  content: 'Email content',
+  tracking: 'Open and click tracking',
+  audience: 'Audience',
+  quota: 'Daily allowance',
+  links: 'Unsubscribe links',
+};
+const grouped = (message: string) =>
+  message.replace(/\b\d{4,}\b/g, (digits) => Number(digits).toLocaleString());
+const nameOf = (id: string) => names[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+
+function verdictOf(checks: Preflight) {
+  const count = (status: CheckStatus) => checks.checks.filter((c) => c.status === status).length;
+  const blocked = count('blocked');
+  const warnings = count('warning');
+  if (!checks.ready)
+    return {
+      status: 'blocked' as const,
+      title: blocked > 1 ? `${blocked} things to fix before you send` : 'One thing to fix first',
+    };
+  return warnings
+    ? {
+        status: 'warning' as const,
+        title: `Ready to send, with ${warnings === 1 ? 'one note' : `${warnings} notes`}`,
+      }
+    : { status: 'pass' as const, title: 'Ready to send' };
+}
+
+function Mark({ status, size = 18 }: { status: CheckStatus; size?: number }) {
+  const { tone, Icon } = looks[status];
+  return (
+    <span className={styles.mark} data-tone={tone} aria-hidden="true">
+      <Icon size={size} />
+    </span>
+  );
+}
+
+function Checks({ preflight, testMode }: { preflight: Preflight; testMode: boolean }) {
+  const verdict = verdictOf(preflight);
+  const sorted = preflight.checks.toSorted(
+    (one, other) => order.indexOf(one.status) - order.indexOf(other.status),
+  );
+  const count = (status: CheckStatus) => sorted.filter((check) => check.status === status).length;
+  return (
+    <>
+      <div className={styles.verdict} data-tone={looks[verdict.status].tone} role="status">
+        <Mark status={verdict.status} size={20} />
+        <div className={styles.words}>
+          <p className={styles.headline}>{verdict.title}</p>
+          <p className={styles.quiet}>
+            Checked {shortMoment(preflight.checked_at)} ·{' '}
+            {testMode ? 'Test mode' : preflight.sandbox ? 'Mailpit sandbox' : 'Sends real email'}
+          </p>
+        </div>
+        <span
+          className={styles.meter}
+          role="img"
+          aria-label={`${count('pass')} passed, ${count('warning')} to look at, ${count('blocked')} to fix`}
+        >
+          {preflight.checks
+            .map(({ status }) => status)
+            .toSorted((one, other) => order.indexOf(other) - order.indexOf(one))
+            .map((status, index) => (
+              <span key={index} data-tone={looks[status].tone} />
+            ))}
+        </span>
+      </div>
+      <ul className={styles.checks}>
+        {sorted.map((check) => (
+          <li key={check.id} data-status={check.status}>
+            <Mark status={check.status} />
+            <div className={styles.words}>
+              <p className={styles.name}>
+                {nameOf(check.id)}
+                <Badge tone={looks[check.status].tone}>{looks[check.status].word}</Badge>
+              </p>
+              <p className={styles.message}>{grouped(check.message)}</p>
+            </div>
+            <TextLink variant="quiet" href={check.href} className={styles.review}>
+              Review<span className="visually-hidden"> {check.id}</span>
+            </TextLink>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function CheckSkeleton() {
+  return (
+    <div className={styles.waiting}>
+      <Skeleton height={64} />
+      {[72, 54, 64, 48, 60].map((width) => (
+        <div key={width} className={styles.waitingRow}>
+          <Skeleton shape="circle" width={18} height={18} />
+          <Skeleton shape="text" width={`${width}%`} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function CampaignPreflight({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<Preflight>(`broadcasts/${id}/preflight`);
+  const waiting = useDelayed(query.isPending);
   const [open, setOpen] = useState(false);
   const checks = query.data;
   const testMode = useTestModeText();
   return (
-    <section className="panel" aria-label="Pre-send checklist">
-      <div className="panel-heading">
-        <h2>Before you send</h2>
-        <Button disabled={query.isFetching} onClick={() => void query.refetch()}>
-          <RefreshCw size={15} /> {query.isFetching ? 'Checking…' : 'Refresh checklist'}
-        </Button>
-      </div>
-      <p className="muted">
-        We check your email, your sending setup and your audience. Nothing is sent.
-      </p>
-      <ErrorBox error={query.error} />
-      {query.isPending && <Loading />}
-      {checks && (
-        <>
-          <div className="inline-tags">
-            <Badge tone={checks.ready ? 'verified' : 'held'}>
-              {checks.ready ? 'Ready to send' : 'Needs attention'}
-            </Badge>
-            <span className="small muted">
-              Checked {date(checks.checked_at)} ·{' '}
-              {testMode ? 'Test mode' : checks.sandbox ? 'Mailpit sandbox' : 'Sends real email'}
-            </span>
-          </div>
-          <ul className={styles.checklist}>
-            {checks.checks.map((check) => (
-              <li key={check.id}>
-                {check.status === 'pass' ? (
-                  <CheckCircle2 size={18} aria-hidden="true" />
-                ) : (
-                  <CircleAlert size={18} aria-hidden="true" />
-                )}
-                <div>
-                  <strong>
-                    {check.status === 'pass'
-                      ? 'Pass'
-                      : check.status === 'warning'
-                        ? 'Note'
-                        : 'Action needed'}
-                  </strong>
-                  <p>{check.message}</p>
-                </div>
-                <Link href={check.href}>
-                  Review<span className="sr-only"> {check.id}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <p className="small muted">
-            Everything is checked again when the campaign goes out. If something is missing then,
-            sending waits until it is fixed.
-          </p>
-          <div className={styles.testCallout}>
-            <div>
-              <h3>Try one email first</h3>
-              <p>
-                Send this email to yourself or up to three people. Tests do not count in the
-                results.
-              </p>
-            </div>
+    <>
+      <SectionCard
+        role="region"
+        aria-label="Pre-send checklist"
+        title="Before you send"
+        description="We check your email, your sending setup and your audience. Nothing is sent."
+        action={
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Refresh checklist"
+            loading={query.isFetching && !query.isPending}
+            leading={<RefreshCw size={16} aria-hidden="true" />}
+            onClick={() => void query.refetch()}
+          >
+            Check again
+          </Button>
+        }
+        note={
+          checks
+            ? 'Everything is checked again when the campaign goes out. If something is missing then, sending waits until it is fixed.'
+            : undefined
+        }
+      >
+        <div className={styles.stack}>
+          {query.error && (
+            <Banner tone="red" title="The checklist could not be refreshed">
+              {query.error.message}
+            </Banner>
+          )}
+          {waiting && <CheckSkeleton />}
+          {query.isPending && !waiting && <div className={styles.blank} />}
+          {checks && !waiting && <Checks preflight={checks} testMode={Boolean(testMode)} />}
+        </div>
+      </SectionCard>
+      {checks && writable && (
+        <SectionCard
+          title="Try one email first"
+          description="Send this email to yourself or up to three people. Tests do not count in the results."
+          action={
             <Button
-              disabled={!writable || !!query.error || query.isFetching}
+              variant="outline"
+              disabled={!!query.error || query.isFetching}
+              leading={<FlaskConical size={16} aria-hidden="true" />}
               onClick={() => setOpen(true)}
             >
-              <FlaskConical size={16} /> Review test email
+              Review test email
             </Button>
-          </div>
-          {open && (
-            <TestEmail
-              id={id}
-              preflight={checks}
-              writable={writable}
-              close={() => setOpen(false)}
-              refresh={() => query.refetch()}
-            />
-          )}
-          <details className={styles.example}>
-            <summary>Use the API</summary>
-            <p className="small muted">
-              Use your API origin and an environment-specific full-access key. Fetch the checklist
-              first; copy its revision into the test request. Previewing or fetching a checklist
-              never sends.
-            </p>
-            <pre>{`curl "$FLARE_API_URL/v1/broadcasts/${id}/preflight" \\\n  -H "Authorization: Bearer $FLARE_API_KEY" \\\n  -H "X-Environment-Id: $FLARE_ENVIRONMENT_ID"\n\ncurl -X POST "$FLARE_API_URL/v1/broadcasts/${id}/test" \\\n  -H "Authorization: Bearer $FLARE_API_KEY" \\\n  -H "X-Environment-Id: $FLARE_ENVIRONMENT_ID" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: <unique-test-intent>" \\\n  -d '{"revision":"<revision-from-checklist>","sandbox":${checks.sandbox},"recipients":["you@example.com"]}'`}</pre>
-          </details>
-        </>
+          }
+        >
+          <Accordion type="single" collapsible className={styles.api}>
+            <AccordionItem value="api">
+              <AccordionTrigger>Use the API</AccordionTrigger>
+              <AccordionContent>
+                <div className={styles.stack}>
+                  <p className={styles.quiet}>
+                    Use your API origin and a full-access key of this environment. Fetch the
+                    checklist first and copy its revision into the test request. Fetching a
+                    checklist never sends.
+                  </p>
+                  <CodeBlock
+                    language="curl"
+                    code={`curl "$FLARE_API_URL/v1/broadcasts/${id}/preflight" \\\n  -H "Authorization: Bearer $FLARE_API_KEY" \\\n  -H "X-Environment-Id: $FLARE_ENVIRONMENT_ID"\n\ncurl -X POST "$FLARE_API_URL/v1/broadcasts/${id}/test" \\\n  -H "Authorization: Bearer $FLARE_API_KEY" \\\n  -H "X-Environment-Id: $FLARE_ENVIRONMENT_ID" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: <unique-test-intent>" \\\n  -d '{"revision":"<revision-from-checklist>","sandbox":${checks.sandbox},"recipients":["you@example.com"]}'`}
+                  />
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </SectionCard>
       )}
-    </section>
+      {open && checks && (
+        <TestEmail
+          id={id}
+          preflight={checks}
+          writable={writable}
+          close={() => setOpen(false)}
+          refresh={() => query.refetch()}
+        />
+      )}
+    </>
   );
 }
 
@@ -162,171 +288,182 @@ function TestEmail({
   const expired = value.request && Date.now() - value.request.started >= 24 * 60 * 60 * 1000;
   const busy = draft.pending;
   const locked = Boolean(value.request);
-  const reset = () => {
-    if (
-      window.confirm(
-        'Start a separate test? A previously accepted test may already have been delivered. Review Emails before sending again.',
-      )
-    ) {
-      draft.saved(value, { addresses: value.addresses });
-      setError(undefined);
-    }
-  };
+  const [asking, setAsking] = useState(false);
   return (
-    <Modal
-      open
-      title="Send a controlled test"
-      description="Only the addresses listed here receive this test. Your campaign audience is not contacted."
-      pending={busy}
-      onOpenChange={(open) => !open && close()}
-    >
-      <form
-        className={styles.testForm}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (
-            pending.current ||
-            busy ||
-            !valid ||
-            !writable ||
-            value.result ||
-            expired ||
-            (!value.request && !preflight.can_test)
-          )
-            return;
-          const request = value.request ?? {
-            key: crypto.randomUUID(),
-            revision: preflight.revision,
-            sandbox: preflight.sandbox,
-            recipients: addresses,
-            started: Date.now(),
-          };
-          const submitted = { ...value, request };
-          draft.setValue(submitted);
-          const finish = draft.startSaving();
-          pending.current = true;
-          const generation = registry.generation();
-          setError(undefined);
-          void api<TestResult>(
-            `broadcasts/${id}/test`,
-            'POST',
-            {
-              revision: request.revision,
-              sandbox: request.sandbox,
-              recipients: request.recipients,
-            },
-            request.key,
-          )
-            .then((result) => {
-              if (registry.generation() === generation)
-                draft.saved(submitted, { ...submitted, result });
-            })
-            .catch((error) => {
-              if (registry.generation() === generation) setError(error);
-            })
-            .finally(() => {
-              finish();
-              pending.current = false;
-              void refresh();
-            });
-        }}
-      >
-        <p className="info-banner">
-          {testMode
-            ? testMode.trim()
-            : (value.request?.sandbox ?? preflight.sandbox)
-              ? 'Mailpit sandbox: mail is captured locally and does not reach external mailboxes.'
-              : 'Real delivery: these tests use your approved marketing route and normal sending allowance.'}
-        </p>
-        <Field
-          label="Test recipient addresses"
-          hint="One to three distinct addresses, separated by commas or newlines."
-          error={
-            value.addresses && !valid
-              ? 'Enter one to three valid, distinct email addresses.'
-              : undefined
-          }
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+      <DialogContent>
+        <DialogHeader
+          title="Send a controlled test"
+          description="Only the addresses you write here receive this test. Your campaign audience is not contacted."
+        />
+        <form
+          noValidate
+          className={styles.form}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (
+              pending.current ||
+              busy ||
+              !valid ||
+              !writable ||
+              value.result ||
+              expired ||
+              (!value.request && !preflight.can_test)
+            )
+              return;
+            const request = value.request ?? {
+              key: crypto.randomUUID(),
+              revision: preflight.revision,
+              sandbox: preflight.sandbox,
+              recipients: addresses,
+              started: Date.now(),
+            };
+            const submitted = { ...value, request };
+            draft.setValue(submitted);
+            const finish = draft.startSaving();
+            pending.current = true;
+            const generation = registry.generation();
+            setError(undefined);
+            void api<TestResult>(
+              `broadcasts/${id}/test`,
+              'POST',
+              {
+                revision: request.revision,
+                sandbox: request.sandbox,
+                recipients: request.recipients,
+              },
+              request.key,
+            )
+              .then((result) => {
+                if (registry.generation() === generation)
+                  draft.saved(submitted, { ...submitted, result });
+              })
+              .catch((error) => {
+                if (registry.generation() === generation) setError(error);
+              })
+              .finally(() => {
+                finish();
+                pending.current = false;
+                void refresh();
+              });
+          }}
         >
-          <textarea
-            rows={3}
-            value={value.addresses}
-            disabled={busy || locked}
-            onChange={(event) => draft.setValue({ addresses: event.target.value })}
-            placeholder="you@example.com"
-            required
-          />
-        </Field>
-        <p className="small muted">
-          The subject starts with [TEST]. Names use “Test Recipient” and configured fallbacks, never
-          another contact’s private values. Preference links are disabled. Existing opt-outs and
-          suppressions still apply.
-        </p>
-        {!preflight.can_test && !locked && (
-          <p className="error-box">
-            Resolve the sending or content blockers in the checklist before testing.
-          </p>
-        )}
-        {locked && !value.result && (
-          <p className="info-banner">
-            This test has a saved submission identity. Retry uses the same recipients and saved
-            content revision for 24 hours, including after a lost response.
-          </p>
-        )}
-        {expired && !value.result && (
-          <p className="error-box">
-            The retry window has expired. Review Emails before starting a separate test.
-          </p>
-        )}
-        <ErrorBox error={error} />
-        {value.result && (
-          <div role="status">
-            <h3>Test request accepted</h3>
-            <p>
-              Template v{value.result.template_version}. Acceptance does not establish delivery.
-            </p>
-            <ul>
-              {value.result.data.map((item) => (
-                <li key={item.id}>
-                  <Link href={`/emails/${item.id}`}>View test email</Link> ·{' '}
-                  <Badge>{item.status}</Badge>
-                </li>
-              ))}
-            </ul>
-            {value.result.sandbox && (
-              <a href="http://127.0.0.1:8025" target="_blank" rel="noreferrer">
-                Open local Mailpit
-              </a>
+          <DialogBody>
+            <div className={styles.stack}>
+              <Banner tone="blue">
+                {testMode
+                  ? testMode.trim()
+                  : (value.request?.sandbox ?? preflight.sandbox)
+                    ? 'Mailpit sandbox: mail is captured locally and does not reach external mailboxes.'
+                    : 'Real delivery: these tests use your approved marketing route and normal sending allowance.'}
+              </Banner>
+              <Field
+                label="Test recipient addresses"
+                help="One to three different addresses, separated by commas or new lines."
+                error={
+                  value.addresses && !valid
+                    ? 'Enter one to three valid, different email addresses.'
+                    : undefined
+                }
+              >
+                <Textarea
+                  rows={3}
+                  value={value.addresses}
+                  disabled={busy || locked}
+                  onChange={(event) => draft.setValue({ addresses: event.target.value })}
+                  placeholder="you@example.com"
+                />
+              </Field>
+              <p className={styles.quiet}>
+                The subject starts with [TEST]. Names use “Test Recipient” and your fallbacks, never
+                another contact’s private values. Preference links are switched off. People who
+                opted out or are blocked still get nothing.
+              </p>
+              {!preflight.can_test && !locked && (
+                <Banner tone="red">
+                  Fix the sending or content problems in the checklist before you test.
+                </Banner>
+              )}
+              {locked && !value.result && (
+                <Banner tone="neutral">
+                  This test was already submitted once. Trying again uses the same people and the
+                  same saved email for 24 hours, even after a lost response.
+                </Banner>
+              )}
+              {expired && !value.result && (
+                <Banner tone="red">
+                  The time to try again has passed. Look at Emails before you start a separate test.
+                </Banner>
+              )}
+              {Boolean(error) && (
+                <Banner tone="red">{error instanceof Error ? error.message : String(error)}</Banner>
+              )}
+              {value.result && (
+                <div role="status" className={styles.result}>
+                  <p className={styles.name}>Test request accepted</p>
+                  <p className={styles.quiet}>
+                    Template v{value.result.template_version}. Acceptance does not establish
+                    delivery.
+                  </p>
+                  <ul>
+                    {value.result.data.map((item, index) => (
+                      <li key={item.id}>
+                        <span>{value.request?.recipients[index] ?? 'Test email'}</span>
+                        <Badge>{item.status}</Badge>
+                        <TextLink href={`/emails/${item.id}`}>View test email</TextLink>
+                      </li>
+                    ))}
+                  </ul>
+                  {value.result.sandbox && (
+                    <TextLink href="http://127.0.0.1:8025" external>
+                      Open local Mailpit
+                    </TextLink>
+                  )}
+                </div>
+              )}
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            {locked && (
+              <Button variant="ghost" disabled={busy} onClick={() => setAsking(true)}>
+                Start a separate test
+              </Button>
             )}
-          </div>
-        )}
-        <div className="dialog-actions">
-          {locked && (
-            <Button type="button" disabled={busy} onClick={reset}>
-              Start a separate test
+            <Button variant="outline" disabled={busy} onClick={close}>
+              Close
             </Button>
-          )}
-          {!value.result && (
-            <Button
-              type="submit"
-              className="primary"
-              disabled={
-                busy || !valid || !writable || Boolean(expired) || (!locked && !preflight.can_test)
-              }
-            >
-              {busy
-                ? 'Submitting test…'
-                : locked
+            {!value.result && (
+              <Button
+                type="submit"
+                variant="primary"
+                loading={busy}
+                disabled={
+                  !valid || !writable || Boolean(expired) || (!locked && !preflight.can_test)
+                }
+              >
+                {locked
                   ? 'Retry same test'
                   : preflight.sandbox
                     ? 'Send test to Mailpit'
                     : 'Send test email'}
-            </Button>
-          )}
-          <Button type="button" disabled={busy} onClick={close}>
-            Close
-          </Button>
-        </div>
-      </form>
-    </Modal>
+              </Button>
+            )}
+          </DialogFooter>
+        </form>
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          icon={<FlaskConical size={18} aria-hidden="true" />}
+          title="Start a separate test?"
+          description="A test that was accepted before may already have arrived. Look at Emails before you send another one."
+          confirmLabel="Start a new test"
+          cancelLabel="Keep this one"
+          onConfirm={() => {
+            draft.saved(value, { addresses: value.addresses });
+            setError(undefined);
+          }}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }

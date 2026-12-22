@@ -1,0 +1,175 @@
+.surface {
+  box-sizing: border-box;
+  padding: var(--popup-padding, var(--spacing-1));
+  border-radius: var(--radius-ml);
+  outline: none;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-floating);
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  letter-spacing: var(--tracking-body);
+  text-align: start;
+}
+.surface:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-floating);
+}
+.popup {
+  composes: surface;
+  z-index: var(--layer-popup);
+  max-width: min(var(--radix-popper-available-width), calc(100vw - var(--spacing-6)));
+  max-height: var(--radix-popper-available-height);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+  transform-origin: var(--radix-popper-transform-origin);
+}
+.moves {
+  pointer-events: auto;
+  transition:
+    opacity var(--popup-in, var(--duration-2)) var(--ease-panel),
+    scale var(--popup-in, var(--duration-2)) var(--ease-panel);
+}
+@starting-style {
+  .moves {
+    opacity: 0;
+    scale: var(--popup-scale, 0.96);
+  }
+}
+.moves[data-state='closed'] {
+  opacity: 0;
+  scale: var(--popup-scale, 0.96);
+  pointer-events: none;
+  transition:
+    opacity var(--popup-out, var(--duration-exit)) var(--ease-soft),
+    scale var(--popup-out, var(--duration-exit)) var(--ease-soft);
+  animation: leaving var(--popup-out, var(--duration-exit)) linear;
+}
+:global(:root[data-input='keyboard']) .quick {
+  --popup-in: 0ms;
+  --popup-out: 0.01ms;
+}
+.motion {
+  composes: moves quick;
+}
+@keyframes leaving {
+  from {
+    --leaving: 0;
+  }
+  to {
+    --leaving: 1;
+  }
+}
+.row {
+  --row-off: light-dark(
+    color-mix(in srgb, var(--color-faint) 55%, var(--color-muted)),
+    color-mix(in srgb, var(--color-faint) 75%, var(--color-muted))
+  );
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-sm);
+  outline: none;
+  color: var(--color-ink);
+  line-height: var(--leading-body);
+  cursor: default;
+  user-select: none;
+}
+.row:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.row[data-highlighted],
+.row[data-state='open'] {
+  background: light-dark(var(--color-subtle), var(--color-selected));
+}
+:global(:root[data-input='keyboard']) .row[data-highlighted] {
+  background: var(--color-selected);
+}
+.row[data-tone='danger'] {
+  color: var(--color-red-ink);
+}
+.row.row.row[data-tone='danger'][data-highlighted] {
+  background: var(--color-red-soft);
+}
+.row[data-disabled] {
+  color: var(--row-off);
+  cursor: not-allowed;
+}
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--color-ink-soft);
+}
+.icon > svg {
+  width: 16px;
+  height: 16px;
+}
+.row[data-tone='danger'] > .icon {
+  color: inherit;
+}
+.row[data-disabled] > .icon,
+.row[data-disabled] > .end,
+.row[data-disabled] .detail {
+  color: var(--row-off);
+}
+.detail {
+  display: block;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  text-overflow: ellipsis;
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.end {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 16px;
+  margin-inline-start: var(--spacing-4);
+  color: var(--color-ink);
+}
+.label {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: var(--spacing-1) var(--spacing-2);
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.separator {
+  height: 1px;
+  margin: var(--spacing-1) var(--spacing-2);
+  background: var(--color-line);
+}
+@media (pointer: coarse) {
+  .row {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .moves,
+  .moves[data-state='closed'] {
+    scale: none;
+  }
+}

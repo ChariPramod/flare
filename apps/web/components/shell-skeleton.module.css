@@ -1,0 +1,44 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  height: 100%;
+  padding: var(--spacing-3);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  height: 40px;
+  padding-inline: var(--spacing-1-5);
+}
+.rows > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding-inline: var(--spacing-3);
+}
+.person {
+  margin: auto auto 0;
+}
+.crumbs {
+  margin-right: auto;
+}
+.heading {
+  display: grid;
+  gap: var(--spacing-3);
+  padding-block: var(--spacing-1);
+}
+.panel,
+.crumbs,
+.page {
+  transition: opacity var(--duration-3) var(--ease-soft);
+}
+@starting-style {
+  .panel,
+  .crumbs,
+  .page {
+    opacity: 0;
+  }
+}

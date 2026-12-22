@@ -1,0 +1,81 @@
+.stack,
+.pages,
+.form,
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-5);
+  min-width: 0;
+}
+.rows {
+  gap: var(--spacing-4);
+}
+.form {
+  gap: var(--spacing-3);
+}
+.controls,
+.states {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+}
+.states {
+  gap: var(--spacing-5) var(--spacing-8);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-4);
+}
+.forced {
+  width: 100%;
+}
+.rising {
+  display: grid;
+  container-type: inline-size;
+  gap: var(--spacing-5);
+  justify-items: center;
+}
+.phone {
+  container-type: inline-size;
+  width: 326px;
+  max-width: 100%;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 326px;
+  align-items: start;
+  gap: var(--spacing-4);
+}
+.card {
+  width: 300px;
+  max-width: 100%;
+}
+.mono {
+  font-family: var(--font-mono), monospace;
+}
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.arrives {
+  animation: arrive var(--duration-2) var(--ease-soft) backwards;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 900px) {
+  .pair,
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

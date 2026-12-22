@@ -1,0 +1,18 @@
+.root {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.form {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.root .clear {
+  color: var(--color-muted);
+}
+.key {
+  margin-inline-start: var(--spacing-0-5);
+}

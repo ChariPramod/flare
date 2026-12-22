@@ -77,10 +77,11 @@ async function login(page: Page, email: string, password: string, recovery?: str
   const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
   await signIn.click();
   if (!recovery) return;
-  const proof = page.getByLabel('Authenticator or recovery code');
+  await page.getByRole('button', { name: 'Use a recovery code', exact: true }).click();
+  const proof = page.getByLabel('Recovery code', { exact: true });
   await expect(proof).toBeVisible();
   await privateFill(proof, recovery);
-  await signIn.click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
 }
 
 test('live operator-only MFA session governs sending policy and loses access on proof expiry or revocation', async ({
@@ -104,7 +105,7 @@ test('live operator-only MFA session governs sending policy and loses access on 
     const page = await operator.newPage();
     const organizationPath = `/operator/organizations/${fixture.orgId}`;
     const sections = page.getByRole('navigation', { name: 'Platform console' });
-    const details = page.getByRole('group', { name: 'Organization details' });
+    const details = page.getByRole('tablist', { name: 'Organization details' });
     await login(page, fixture.email, fixture.password, fixture.recoveryCodes[0]!);
     await expect(page).toHaveURL(/\/operator$/);
     await expect(
@@ -133,7 +134,8 @@ test('live operator-only MFA session governs sending policy and loses access on 
     await expect(page).toHaveURL(new RegExp(`${organizationPath}$`));
     await page.getByRole('button', { name: 'Review for sending' }).click();
     await expect(page.getByText('Revision 0', { exact: true })).toBeVisible();
-    await page.getByLabel('Sending state').selectOption('approved');
+    await page.getByRole('combobox', { name: 'Sending state', exact: true }).click();
+    await page.getByRole('option', { name: 'Approved', exact: true }).click();
     await page
       .getByLabel('Policy change reason')
       .fill('Reviewed isolated operator acceptance organization.');
@@ -181,13 +183,15 @@ test('live operator-only MFA session governs sending policy and loses access on 
 
     const tenant = await owner.newPage();
     await login(tenant, required('E2E_EMAIL'), required('E2E_PASSWORD'));
-    await expect(tenant.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+    await expect(
+      tenant.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ }),
+    ).toBeVisible();
     expect(
       (await tenant.request.get('/api/operator/session')).status(),
       'Tenant ownership is not platform authorization',
     ).toBe(403);
     await tenant.goto('/operator');
-    await expect(tenant.locator('.error-box[role="alert"]')).toContainText(
+    await expect(tenant.getByRole('main').getByRole('alert')).toContainText(
       'Platform operator access is required',
     );
     await expect(tenant.getByRole('navigation', { name: 'Platform console' })).toHaveCount(0);

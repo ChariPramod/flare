@@ -35,79 +35,74 @@ async function fillPrivate(locator: Locator, value: string) {
   }
 }
 
-async function expectPrivateFieldsCleared(page: Page) {
-  await expect
-    .poll(
-      async () => {
-        try {
-          return (
-            (await page.getByLabel('Current password').inputValue()) === '' &&
-            (await page.getByLabel('Authenticator or recovery code').inputValue()) === ''
-          );
-        } catch {
-          throw new Error('Could not inspect private authentication fields');
-        }
-      },
-      { message: 'Password and authentication code are cleared' },
-    )
-    .toBe(true);
+async function expectPrivateFieldsGone(page: Page) {
+  await expect(page.getByLabel('Current password')).toHaveCount(0);
+  await expect(page.getByLabel('Six-digit code')).toHaveCount(0);
+  await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toHaveCount(0);
 }
 
-async function submitLogin(page: Page, status: number) {
+async function submitLogin(page: Page, status: number, button = 'Sign in') {
   const response = page.waitForResponse(
     (result) => new URL(result.url()).pathname === '/api/auth/login',
   );
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: button, exact: true }).click();
   // The dashboard intentionally strips the bearer token from this response.
   expect((await response).status(), 'Browser login HTTP status').toBe(status);
 }
 
 async function login(page: Page, email: string, password: string, code = '', accepted = true) {
   await page.goto('/login');
-  const codeField = page.getByLabel('Authenticator or recovery code');
+  const codeField = page.getByLabel('Recovery code', { exact: true });
   await page.getByLabel('Work email').fill(email);
   await fillPrivate(page.getByLabel('Password', { exact: true }), password);
   await expect(codeField).toBeHidden();
   if (code || !accepted) {
     await submitLogin(page, 401);
+    await page.getByRole('button', { name: 'Use a recovery code', exact: true }).click();
     await expect(codeField).toBeVisible();
   }
   if (code) await fillPrivate(codeField, code);
-  if (code || accepted) await submitLogin(page, accepted ? 200 : 401);
+  if (code) await submitLogin(page, accepted ? 200 : 401, 'Continue');
+  else if (accepted) await submitLogin(page, 200);
   if (accepted) await openDeveloperView(page);
-  else await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+  else await expect(page.getByRole('heading', { name: 'Use a recovery code' })).toBeVisible();
 }
 
 async function logout(page: Page) {
-  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('button', { name: 'Your account', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
 }
 
 async function enroll(page: Page, password: string) {
+  await page.getByRole('button', { name: 'Set up two-factor', exact: true }).click();
   await fillPrivate(page.getByLabel('Current password'), password);
   await page.getByRole('button', { name: 'Set up authenticator', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toBeVisible();
   let secret: string;
   try {
-    secret = (await page.locator('.secret-box code').textContent())!;
+    secret = (await page.locator('[data-slot="authenticator-key"]').textContent())!;
   } catch {
     throw new Error('Could not read the private authenticator key');
   }
   expect(/^[A-Z2-7]{32}$/.test(secret), 'The UI exposes a valid authenticator key').toBe(true);
-  await fillPrivate(page.getByLabel('Authenticator or recovery code'), authenticatorCode(secret));
-  await page.getByRole('button', { name: 'Enable two-factor authentication', exact: true }).click();
+  await fillPrivate(page.getByLabel('Six-digit code'), authenticatorCode(secret));
   await expect(page.getByText('Save these recovery codes', { exact: true })).toBeVisible();
   let recovery: string[];
   try {
-    recovery = JSON.parse(await page.locator('.info-banner pre').innerText()) as string[];
+    recovery = await page
+      .getByRole('list', { name: 'Recovery codes' })
+      .getByRole('listitem')
+      .allTextContents();
   } catch {
-    throw new Error('Could not parse the private recovery codes');
+    throw new Error('Could not read the private recovery codes');
   }
   expect(recovery.length, 'Recovery code count').toBe(10);
   expect(new Set(recovery).size, 'Recovery codes are distinct').toBe(10);
-  await expectPrivateFieldsCleared(page);
-  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toBeHidden();
+  await expectPrivateFieldsGone(page);
+  await page.getByRole('button', { name: 'I’ve saved my codes', exact: true }).click();
+  await expect(page.getByText('Save these recovery codes', { exact: true })).toBeHidden();
   return { secret, recovery };
 }
 
@@ -148,7 +143,10 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
     await fillPrivate(page.getByLabel('Create password'), password);
     await page.getByRole('button', { name: 'Accept invitation', exact: true }).click();
     await openDeveloperView(page);
-    await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: 'Workspace pages' })
+      .getByRole('link', { name: 'Workflows', exact: true })
+      .click();
     await expect(page.getByRole('button', { name: 'Create workflow', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toBeHidden();
     const write = await page.request.post('/api/workflows', {
@@ -189,13 +187,14 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
     await login(page, email, password, first.recovery[1]!);
 
     await page.goto('/settings');
+    await page.getByRole('button', { name: 'Turn off', exact: true }).click();
     await fillPrivate(page.getByLabel('Current password'), password);
     await fillPrivate(page.getByLabel('Authenticator or recovery code'), first.recovery[2]!);
     await page.getByRole('button', { name: 'Disable two-factor authentication' }).click();
     await expect(
-      page.getByRole('button', { name: 'Set up authenticator', exact: true }),
-    ).toBeDisabled();
-    await expectPrivateFieldsCleared(page);
+      page.getByRole('button', { name: 'Set up two-factor', exact: true }),
+    ).toBeVisible();
+    await expectPrivateFieldsGone(page);
     await expect(page.getByText('Save these recovery codes', { exact: true })).toBeHidden();
     const second = await enroll(page, password);
     expect(second.secret !== first.secret, 'Re-enrollment rotates the authenticator key').toBe(

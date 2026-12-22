@@ -25,7 +25,7 @@ import {
   csvCell,
   redactRequestLogBodies,
 } from '@flare/shared';
-import { mirrorEngineEvent, replayWebhook, webhookUrl } from '@flare/platform';
+import { mirrorEngineEvent, replayWebhook, requestSummary, webhookUrl } from '@flare/platform';
 import { Access, Public } from './auth.js';
 import { config, parse, sql } from './context.js';
 import type { AuthRequest } from './context.js';
@@ -214,6 +214,9 @@ export class OperationsController {
   @Get('logs') async logs(@Req() req: AuthRequest, @Query() raw: unknown) {
     const q = parse(logQuery, raw);
     return { data: await this.logRows(req, q, q.limit), page: q.page, limit: q.limit };
+  }
+  @Get('logs/summary') async logTotals(@Req() req: AuthRequest) {
+    return requestSummary(sql, req.principal);
   }
   @Get('logs/export') async exportLogs(
     @Req() req: AuthRequest,

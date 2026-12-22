@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-const headers = { Origin: 'http://localhost:4310' };
+import { fixtureUrl, webUrl } from './origins';
+const headers = { Origin: webUrl };
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
@@ -7,18 +8,32 @@ async function login(page: Page) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/home$/);
 }
-async function editor(page: Page) {
+async function openComposer(page: Page) {
   await page.goto('/broadcasts');
-  await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'Create campaign', exact: true });
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: /^(New|Write a) campaign$/ })
+    .first()
+    .click();
+  return page.getByRole('region', { name: 'New campaign', exact: true });
+}
+async function next(page: Page) {
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+}
+async function saveDraft(page: Page) {
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+}
+async function editor(page: Page) {
+  const form = await openComposer(page);
   await form.getByLabel('Campaign name', { exact: true }).fill('Studio update');
   await form.getByLabel('From address', { exact: true }).fill('news@example.test');
+  await next(page);
   await form.getByRole('button', { name: 'Write HTML instead', exact: true }).click();
   await form.getByLabel('Email subject', { exact: true }).fill('Hi {{first_name}}');
   return form;
 }
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('starter replacement is deliberate and personalization inserts into the selected field without losing text', async ({
@@ -36,10 +51,12 @@ test('starter replacement is deliberate and personalization inserts into the sel
   await expect(form.getByLabel('Email HTML', { exact: true })).toHaveValue('<p>Keep my work</p>');
   const subject = form.getByLabel('Email subject', { exact: true });
   await subject.fill('Hello team');
+  await expect(confirm).toHaveCount(0);
+  await expect(subject).toBeFocused();
   for (let index = 0; index < 8; index++) await subject.press('ArrowLeft');
   expect(await subject.evaluate((element: HTMLInputElement) => element.selectionStart)).toBe(2);
-  await form.getByLabel('Personalization field', { exact: true }).selectOption('company');
-  await form.getByRole('button', { name: 'Insert field', exact: true }).click();
+  await form.getByRole('button', { name: 'Insert contact detail', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Company', exact: true }).click();
   await expect(subject).toHaveValue('He{{company}}llo team');
   await expect(subject).toBeFocused();
   await form.getByRole('button', { name: 'Use the visual editor', exact: true }).click();
@@ -47,6 +64,7 @@ test('starter replacement is deliberate and personalization inserts into the sel
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(form.getByRole('button', { name: 'Edit design', exact: true })).toBeVisible();
   await expect(subject).toHaveValue('He{{company}}llo team');
+  await form.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(form.getByLabel('From address', { exact: true })).toHaveValue('news@example.test');
   expect(await (await page.request.get('/api/broadcasts')).json()).toHaveLength(0);
 });
@@ -90,14 +108,16 @@ test('real contact preview escapes values, shows missing fields and offers mobil
   const frame = page.frameLocator('iframe[title="Campaign email preview"]');
   await expect(frame.getByRole('heading', { name: '<Alex & team>', exact: true })).toBeVisible();
   expect(await frame.locator('script,img,a[href],form').count()).toBe(0);
-  await preview.getByRole('button', { name: 'Mobile', exact: true }).click();
+  await preview.getByRole('radio', { name: 'Mobile', exact: true }).click();
   const width = await page
     .locator('iframe[title="Campaign email preview"]')
     .evaluate((el) => el.getBoundingClientRect().width);
   expect(width).toBeLessThanOrEqual(360);
-  await preview.getByRole('button', { name: 'Plain text', exact: true }).click();
+  await preview.getByRole('radio', { name: 'Plain text', exact: true }).click();
   await expect(preview.locator('pre')).toHaveText('Hi <Alex & team> at Pareto');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await next(page);
+  await next(page);
   const save = form.getByRole('button', { name: 'Save campaign draft', exact: true });
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -119,7 +139,12 @@ test('preview failure retains edits, contact choice and a safe retry path', asyn
     route.fulfill({ status: 503, json: { message: 'Preview temporarily unavailable' } }),
   );
   await form.getByRole('button', { name: 'Preview email', exact: true }).click();
-  await expect(form.getByRole('alert')).toHaveText('Preview temporarily unavailable');
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('alert')
+      .filter({ hasText: 'Preview temporarily unavailable' }),
+  ).toBeVisible();
   await expect(form.getByLabel('Email subject', { exact: true })).toHaveValue('Hi {{first_name}}');
   await page.unroute('**/api/template-preview');
   await form.getByRole('button', { name: 'Preview email', exact: true }).click();
@@ -135,8 +160,8 @@ test('duplicating a scheduled campaign only saves a new idempotent draft and lea
 }) => {
   await login(page);
   await page.request.post('/api/contacts', { headers, data: { email: 'recipient@example.test' } });
-  const form = await editor(page);
-  await form.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
+  await editor(page);
+  await saveDraft(page);
   await expect(page.getByRole('heading', { name: 'Studio update', exact: true })).toBeVisible();
   const originalId = new URL(page.url()).pathname.split('/').at(-1)!;
   const original = await (await page.request.get(`/api/broadcasts/${originalId}`)).json();
@@ -146,7 +171,8 @@ test('duplicating a scheduled campaign only saves a new idempotent draft and lea
   });
   await page.reload();
   await page.getByRole('button', { name: 'Duplicate as draft', exact: true }).click();
-  let copy = page.getByRole('dialog', { name: 'Duplicate campaign', exact: true });
+  const copy = page.getByRole('region', { name: 'Duplicate campaign', exact: true });
+  await copy.getByRole('button', { name: 'Edit name', exact: true }).click();
   await expect(copy.getByLabel('Campaign name', { exact: true })).toHaveValue(
     'Studio update — copy',
   );
@@ -161,11 +187,10 @@ test('duplicating a scheduled campaign only saves a new idempotent draft and lea
     }
     return route.continue();
   });
-  await copy.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
-  await expect(copy.getByRole('alert')).toBeVisible();
-  await copy.getByRole('button', { name: 'Close', exact: true }).click();
+  await saveDraft(page);
+  await expect(page.locator('[data-slot="banner-body"][data-tone="red"]')).toBeVisible();
+  await copy.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Duplicate as draft', exact: true }).click();
-  copy = page.getByRole('dialog', { name: 'Duplicate campaign', exact: true });
   await copy.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Studio update — copy', exact: true }),
@@ -234,9 +259,10 @@ test('preview search ignores late results and Enter never submits the campaign',
 
 test('clearing the HTML box keeps the HTML editor open', async ({ page }) => {
   await login(page);
-  await page.goto('/broadcasts');
-  await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'Create campaign', exact: true });
+  const form = await openComposer(page);
+  await form.getByLabel('Campaign name', { exact: true }).fill('Cleared');
+  await form.getByLabel('From address', { exact: true }).fill('news@example.test');
+  await next(page);
   await form.getByRole('button', { name: 'Write HTML instead', exact: true }).click();
   const html = form.getByLabel('Email HTML', { exact: true });
   await html.click();
@@ -249,11 +275,10 @@ test('clearing the HTML box keeps the HTML editor open', async ({ page }) => {
 
 test('a fallback used only in the subject is saved with the campaign', async ({ page }) => {
   await login(page);
-  await page.goto('/broadcasts');
-  await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'Create campaign', exact: true });
+  const form = await openComposer(page);
   await form.getByLabel('Campaign name', { exact: true }).fill('Subject only');
   await form.getByLabel('From address', { exact: true }).fill('news@example.test');
+  await next(page);
   await form.getByText('Blank', { exact: true }).click();
   await form.getByRole('button', { name: 'Start designing', exact: true }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
@@ -261,7 +286,7 @@ test('a fallback used only in the subject is saved with the campaign', async ({ 
   const request = page.waitForRequest(
     (request) => request.method() === 'POST' && request.url().endsWith('/api/broadcasts'),
   );
-  await form.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
+  await saveDraft(page);
   expect((await request).postDataJSON().content).toMatchObject({
     subject: 'Hi {{first_name}}, news',
     variables: { first_name: 'there' },

@@ -1,0 +1,18 @@
+import { describe, expect, it } from 'vitest';
+import { maskOf, scrambleAt } from './scramble';
+
+const sample = 'flare_test_a1b2c3d4e5';
+const prefix = 'flare_test_';
+
+describe('secret', () => {
+  it('masks everything after the prefix at the same length', () => {
+    expect(maskOf(sample, prefix)).toBe('flare_test_••••••••••');
+  });
+  it('settles from the start and keeps its length', () => {
+    const half = scrambleAt(sample, prefix, 0.5, () => 0);
+    expect(half).toBe('flare_test_a1b2caaaaa');
+    expect(scrambleAt(sample, prefix, 0, () => 0)).toHaveLength(sample.length);
+    expect(scrambleAt(sample, prefix, 1)).toBe(sample);
+    expect(scrambleAt(sample, prefix, 3)).toBe(sample);
+  });
+});

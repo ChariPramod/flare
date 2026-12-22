@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -10,6 +11,17 @@ async function login(page: Page) {
   await expect(page).toHaveURL(/\/overview$/);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
+
+const fades = [
+  'opacity',
+  'color',
+  'background-color',
+  'border-color',
+  'outline-color',
+  'box-shadow',
+  'fill',
+  'stroke',
+];
 
 async function expectNoOverflow(page: Page) {
   await expect
@@ -23,7 +35,7 @@ async function expectNoOverflow(page: Page) {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('deep links reveal the current navigation item and collapsed labels work from the keyboard', async ({
@@ -76,6 +88,8 @@ test('deep links reveal the current navigation item and collapsed labels work fr
         requestAnimationFrame(frame);
       }),
   );
+  await expect(toggle).toBeFocused();
+  await navigation.getByLabel('Environment', { exact: true }).focus();
   await page.keyboard.press('Shift+Tab');
   await expect(current).toBeFocused();
   await expect(page.getByRole('tooltip', { name: 'Settings', exact: true })).toBeVisible();
@@ -102,7 +116,14 @@ test('environment switching announces pending work and preserves context after f
   const previous = await environment.inputValue();
   await environment.selectOption({ label: 'Production' });
   await expect(environment).toBeDisabled();
-  await expect(page.getByLabel('Organization', { exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Your account', exact: true }).click();
+  await expect(
+    page
+      .getByRole('group', { name: 'Organization', exact: true })
+      .getByRole('menuitemradio')
+      .first(),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('status').filter({ hasText: 'Switching workspace' })).toBeVisible();
   expect(requests).toBe(1);
   expect(release).toBeDefined();
@@ -121,9 +142,13 @@ test('sending policy is visible above the fold on a typical laptop', async ({ pa
   await login(page);
   const policy = page.getByRole('region', { name: 'Sending access', exact: true });
   await expect(policy).toContainText(/Awaiting review|Approved|Sending paused/);
-  const box = await policy.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.y + box!.height).toBeLessThanOrEqual(768);
+  await expect(policy.getByRole('heading', { name: 'Sending access' })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(policy.getByText(/^(Awaiting review|Approved|Sending paused)$/)).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(policy.getByRole('paragraph')).toBeInViewport({ ratio: 1 });
   await expectNoOverflow(page);
 });
 
@@ -133,40 +158,27 @@ test('workspace headings and panels follow the shared desktop and mobile scale',
   await login(page);
   for (const width of [1366, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    const headingSize = width > 900 ? '36px' : '30px';
-    const panelPadding = width > 900 ? '24px' : '16px';
+    for (const [path, heading] of [
+      ['/overview', 'Overview'],
+      ['/settings', 'Settings'],
+      ['/metrics', 'Delivery metrics'],
+    ]) {
+      await page.goto(path!);
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toHaveCSS(
+        'font-size',
+        '24px',
+      );
+      await expectNoOverflow(page);
+    }
     await page.goto('/overview');
-    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toHaveCSS(
-      'font-size',
-      headingSize,
-    );
     await expect(page.getByRole('heading', { name: 'Sending access', exact: true })).toHaveCSS(
       'font-size',
-      '22px',
+      '13px',
     );
     await expect(page.getByRole('region', { name: 'Sending access', exact: true })).toHaveCSS(
       'padding',
-      panelPadding,
+      '14px 16px 16px',
     );
-    await expectNoOverflow(page);
-    await page.goto('/settings');
-    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toHaveCSS(
-      'font-size',
-      headingSize,
-    );
-    await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toHaveCSS(
-      'font-size',
-      '22px',
-    );
-    await expect(page.locator('.panel').first()).toHaveCSS('padding', panelPadding);
-    await expectNoOverflow(page);
-    await page.goto('/metrics');
-    await expect(page.getByRole('heading', { name: 'Delivery metrics', exact: true })).toHaveCSS(
-      'font-size',
-      headingSize,
-    );
-    await expect(page.locator('.metric-card').first()).toHaveCSS('padding', panelPadding);
-    await expectNoOverflow(page);
   }
 });
 
@@ -184,14 +196,16 @@ test('metrics fits narrow screens and primary mobile shell controls have touch-s
     expect(box?.height, label).toBeGreaterThanOrEqual(44);
     expect(box?.width, label).toBeGreaterThanOrEqual(44);
   }
+  await page.getByRole('button', { name: 'Add filter' }).click();
+  await page.getByRole('menuitem', { name: 'Workflow', exact: true }).click();
   expect(
     await page
-      .getByLabel('Metric workflow')
+      .getByRole('textbox', { name: 'Workflow', exact: true })
       .evaluate((element) => getComputedStyle(element).fontSize),
   ).toBe('16px');
 });
 
-test('keyboard field focus uses the full accent and reduced motion stops animation', async ({
+test('keyboard field focus draws the full ring and reduced motion keeps only fades', async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -199,23 +213,21 @@ test('keyboard field focus uses the full accent and reduced motion stops animati
   const email = page.getByLabel('Work email');
   await email.focus();
   const focus = await email.evaluate((element) => {
-    const style = getComputedStyle(element);
+    const field = getComputedStyle(element.closest('[data-slot="input"]')!);
     const probe = document.createElement('span');
-    probe.style.color = 'var(--accent)';
+    probe.style.boxShadow = 'var(--shadow-focus)';
     document.body.appendChild(probe);
-    const accent = getComputedStyle(probe).color;
+    const ring = getComputedStyle(probe).boxShadow;
     probe.remove();
     return {
-      outline: style.outlineColor,
-      accent,
-      width: style.outlineWidth,
-      transition: style.transitionDuration,
-      animation: style.animationName,
+      shadow: field.boxShadow,
+      ring,
+      transitions: field.transitionProperty.split(',').map((name) => name.trim()),
+      animation: getComputedStyle(element).animationName,
     };
   });
-  expect(focus.outline).toBe(focus.accent);
-  expect(focus.width).toBe('2px');
-  expect(focus.transition).toBe('0s');
+  expect(focus.shadow).toBe(focus.ring);
+  expect(focus.transitions.filter((name) => !fades.includes(name))).toEqual([]);
   expect(focus.animation).toBe('none');
 });
 
@@ -223,7 +235,7 @@ test('editor height follows wrapping header content on a short laptop', async ({
   await page.setViewportSize({ width: 1024, height: 600 });
   await login(page);
   const workflow = await page.request.post('/api/workflows', {
-    headers: { Origin: 'http://localhost:4310' },
+    headers: { Origin: webUrl },
     data: {
       workflowId: 'layout-short-editor',
       name: 'Short laptop workflow',

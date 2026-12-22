@@ -1,0 +1,42 @@
+.kbd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xs);
+  background: var(--color-subtle);
+  color: var(--color-ink-soft);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-regular);
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.group {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  font: inherit;
+}
+.kbd[data-variant='plain'],
+:is(button, [role^='menuitem'], [role='tooltip'], [data-slot^='tooltip'])
+  .kbd:not([data-variant='boxed']) {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  opacity: 0.7;
+}
+.group:has(.kbd[data-variant='plain']),
+:is(button, [role^='menuitem'], [role='tooltip'], [data-slot^='tooltip']) .group {
+  gap: 2px;
+}

@@ -1,0 +1,140 @@
+.highlight {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.number {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.count {
+  display: inline-block;
+}
+.change {
+  --shift: 0.14em;
+  position: relative;
+  display: inline-grid;
+  justify-items: end;
+}
+.change[data-direction='down'] {
+  --shift: -0.14em;
+}
+.change::before {
+  content: attr(data-widest);
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.glyphs {
+  display: inline-flex;
+  grid-area: 1 / 1;
+}
+.glyphs > span {
+  display: inline-grid;
+}
+.glyphs > span > span {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--duration-4) var(--ease-out),
+    transform var(--duration-4) var(--ease-out);
+}
+.glyphs > span > span::before {
+  content: attr(data-char);
+}
+.glyphs > span > [data-state='leaving'] {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--shift)));
+}
+@starting-style {
+  .glyphs > span > [data-state='arriving'] {
+    opacity: 0;
+    transform: translateY(var(--shift));
+  }
+}
+.swap {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.swap > span {
+  display: grid;
+  grid-area: 1 / 1;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.7);
+  filter: blur(4px);
+  transition:
+    opacity var(--duration-2) var(--ease-out),
+    transform var(--duration-2) var(--ease-out),
+    filter var(--duration-2) var(--ease-out);
+}
+.swap > span[data-shown] {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+  transition-duration: var(--duration-3);
+}
+.magnetic {
+  display: inline-flex;
+}
+.magnetic :global([data-magnetic-label]) {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+.stagger > * {
+  --rise: 4px;
+  --stagger-index: 7;
+  animation: rise var(--duration-3) var(--ease-out) backwards;
+  animation-delay: calc(var(--stagger-index) * var(--stagger-gap) * var(--motion-scale));
+}
+.stagger > :nth-child(1) {
+  --stagger-index: 0;
+}
+.stagger > :nth-child(2) {
+  --stagger-index: 1;
+}
+.stagger > :nth-child(3) {
+  --stagger-index: 2;
+}
+.stagger > :nth-child(4) {
+  --stagger-index: 3;
+}
+.stagger > :nth-child(5) {
+  --stagger-index: 4;
+}
+.stagger > :nth-child(6) {
+  --stagger-index: 5;
+}
+.stagger > :nth-child(7) {
+  --stagger-index: 6;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .change,
+  .change[data-direction='down'] {
+    --shift: 0em;
+  }
+  .glyphs > span > span {
+    transition-duration: var(--duration-2);
+  }
+  .stagger > * {
+    --rise: 0px;
+    animation-duration: var(--duration-2);
+  }
+  .swap > span,
+  .swap > span[data-shown] {
+    transform: none;
+    filter: none;
+    transition-duration: var(--duration-2);
+  }
+}

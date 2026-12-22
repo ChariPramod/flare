@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { fixtureUrl } from './origins';
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('saved dark mode is restored before public content is parsed and survives navigation', async ({
@@ -44,7 +45,9 @@ test('unavailable theme storage leaves the login and authenticated theme switch 
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Toggle color theme', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: 'Toggle color theme', exact: true }).click();

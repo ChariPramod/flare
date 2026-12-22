@@ -17,6 +17,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { withTenant } from '@flare/db';
 import type { Transaction } from '@flare/db';
+import { pendingInvites } from '@flare/platform';
 import { createApiKey, encrypt, hashToken } from '@flare/shared';
 import type { Principal } from '@flare/shared';
 import { Access } from './auth.js';
@@ -161,6 +162,10 @@ export class IdentityController {
   @Get('team') async team(@Req() req: AuthRequest) {
     sessionOnly(req);
     return sql`select u.id, u.name, u.email, m.role, m.created_at from memberships m join users u on u.id = m.user_id where m.org_id = ${req.principal.orgId} order by m.created_at`;
+  }
+  @Access('manage_team') @Get('team/invites') async invites(@Req() req: AuthRequest) {
+    sessionOnly(req);
+    return pendingInvites(sql, req.principal);
   }
   @Access('manage_team') @Post('team/invites') async invite(
     @Req() req: AuthRequest,

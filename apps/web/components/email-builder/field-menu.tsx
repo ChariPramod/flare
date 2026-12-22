@@ -1,8 +1,11 @@
 'use client';
-import * as Menu from '@radix-ui/react-dropdown-menu';
-import { ChevronDown, UserRound } from 'lucide-react';
+import { Braces } from 'lucide-react';
 import { useApi } from '../../lib/api';
+import { IconButton, type ButtonSize } from '../ds/button';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../ds/menu';
+import { Tooltip } from '../ds/tooltip';
 import { fieldLabel } from './field-label';
+import styles from './email-builder.module.css';
 
 const standard = ['first_name', 'last_name', 'email'];
 
@@ -17,51 +20,34 @@ export function useContactFields() {
 export function FieldMenu({
   fields,
   onPick,
-  className = 'button compact',
-  disabled = false,
-  text = 'Insert contact detail',
+  size = 'xs',
 }: {
   fields: string[];
   onPick: (name: string) => void;
-  className?: string;
-  disabled?: boolean;
-  text?: string;
+  size?: ButtonSize;
 }) {
   return (
-    <Menu.Root modal={false}>
-      <Menu.Trigger asChild>
-        <button
-          type="button"
-          className={className}
-          disabled={disabled}
-          aria-label="Insert contact detail"
-          title="Insert contact detail"
-        >
-          <UserRound size={14} aria-hidden="true" />
-          {text}
-          <ChevronDown size={12} aria-hidden="true" />
-        </button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          className="menu"
-          align="start"
-          sideOffset={6}
-          style={{ maxHeight: 320, overflow: 'auto' }}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-        >
-          {fields.map((name) => (
-            <Menu.Item
-              key={name}
-              className="menu-item"
-              onSelect={() => requestAnimationFrame(() => onPick(name))}
-            >
-              {fieldLabel(name)}
-            </Menu.Item>
-          ))}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+    <Menu modal={false}>
+      <Tooltip label="Insert contact detail">
+        <MenuTrigger asChild>
+          <IconButton label="Insert contact detail" size={size}>
+            <Braces size={16} aria-hidden="true" />
+          </IconButton>
+        </MenuTrigger>
+      </Tooltip>
+      <MenuContent
+        align="end"
+        className={styles.fields}
+        onPointerDown={(event) => event.stopPropagation()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        {fields.map((name) => (
+          <MenuItem key={name} onSelect={() => requestAnimationFrame(() => onPick(name))}>
+            {fieldLabel(name)}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
   );
 }
 

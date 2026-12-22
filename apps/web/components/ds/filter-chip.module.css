@@ -1,0 +1,193 @@
+.chips {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.chip {
+  position: relative;
+  display: inline-flex;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: 0 var(--spacing-3);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-ring);
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+  letter-spacing: var(--tracking-small);
+  white-space: nowrap;
+}
+button.chip::after {
+  position: absolute;
+  inset: -7px 0;
+  content: '';
+}
+.words {
+  display: inline-flex;
+  align-items: baseline;
+  gap: inherit;
+}
+.icon {
+  display: grid;
+}
+.icon svg {
+  width: 14px;
+  height: 14px;
+}
+.count {
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0;
+  transition: color var(--duration-2) var(--ease-soft);
+}
+.chip[data-state='on'] {
+  --chip-fill: var(--color-primary);
+  background: var(--chip-fill);
+  box-shadow: 0 0 0 1px var(--chip-fill);
+  color: var(--color-on-primary);
+}
+.chip[data-state='on'] .count {
+  color: color-mix(in srgb, var(--color-on-primary) 72%, var(--color-primary));
+}
+.applied {
+  display: inline-flex;
+  max-width: 100%;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+  letter-spacing: var(--tracking-small);
+  white-space: nowrap;
+}
+.applied[data-arrived] {
+  animation: arrive var(--duration-2) var(--ease-soft) backwards;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+.part {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: 0 var(--spacing-2);
+  border: 0;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.part + .part {
+  margin-inline-start: 5px;
+}
+.part + .part::before {
+  position: absolute;
+  inset-block: 5px;
+  left: -3px;
+  width: 1px;
+  background: var(--color-line-strong);
+  content: '';
+}
+button.part {
+  transition:
+    background-color var(--duration-1) var(--ease-soft),
+    color var(--duration-1) var(--ease-soft);
+}
+.part[data-part='operator'] {
+  color: var(--color-muted);
+  font-weight: var(--font-weight-regular);
+}
+.part[data-part='value'] {
+  flex: 0 1 auto;
+}
+.part .icon {
+  color: var(--color-muted);
+}
+.part[data-state='open'] {
+  background: var(--color-subtle);
+}
+.cut {
+  overflow: hidden;
+  max-width: 200px;
+  text-overflow: ellipsis;
+}
+.remove {
+  width: 26px;
+  justify-content: center;
+  padding: 0;
+  color: var(--color-muted);
+}
+.menu.menu {
+  min-width: 176px;
+}
+.form.form {
+  width: 240px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chip[data-state='off']:hover:not(:disabled) {
+    background: var(--color-subtle);
+    color: var(--color-ink);
+  }
+  .chip[data-state='on']:hover:not(:disabled) {
+    --chip-fill: color-mix(in srgb, var(--color-surface) 12%, var(--color-primary));
+  }
+  button.part:hover {
+    background: var(--color-subtle);
+  }
+  button.part:is([data-part='operator'], .remove):hover {
+    color: var(--color-ink);
+  }
+}
+.chip:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
+  transition: none;
+}
+button.part:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+  box-shadow: none;
+  transition: none;
+}
+@media (pointer: coarse) {
+  .applied {
+    height: 44px;
+  }
+  .part {
+    height: 38px;
+  }
+  button.part {
+    min-width: 39px;
+    justify-content: center;
+  }
+  button.part::after {
+    position: absolute;
+    inset: -3px -2.5px;
+    content: '';
+  }
+  .part + .part::before {
+    inset-block: 9px;
+  }
+}

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { fixtureUrl, webUrl } from './origins';
 
-const headers = { Origin: 'http://localhost:4310' };
+const headers = { Origin: webUrl };
 const variants = [
   { name: 'A', subject: 'Plain subject' },
   { name: 'B', subject: 'Bright subject' },
@@ -72,7 +73,7 @@ async function withRust(page: Page) {
         clicked: 1,
         skipped: 1,
         canceled: 0,
-        bounced: 0,
+        bounced: 1,
         complained: 0,
         unsubscribed: 1,
         reasons: [{ reason: 'The contact unsubscribed.', count: 1 }],
@@ -116,7 +117,7 @@ async function withRust(page: Page) {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('a sent campaign shows rates, the winning version, links and who got it', async ({ page }) => {
@@ -124,7 +125,7 @@ test('a sent campaign shows rates, the winning version, links and who got it', a
   await withRust(page);
   const id = await sentCampaign(page);
   await page.goto(`/broadcasts/${id}`);
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Sent');
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Sent');
   const results = page.getByRole('region', { name: 'Campaign results' });
   await expect(results).toContainText('50%');
   await expect(results).toContainText('25%');
@@ -133,21 +134,20 @@ test('a sent campaign shows rates, the winning version, links and who got it', a
   const test = page.getByRole('region', { name: 'A/B test results' });
   await expect(test).toContainText('Version B won');
   await expect(test.getByRole('row', { name: /Bright subject/ })).toContainText('1 (33%)');
-  await expect(test.getByRole('row', { name: /Everyone else · got version B/ })).toContainText(
+  await expect(test.getByRole('row', { name: /Everyone else.*Got version B/ })).toContainText(
     '2 (25%)',
   );
-  await expect(page.getByRole('region', { name: 'Most clicked links' })).toContainText(
-    'https://example.test/offer',
-  );
+  await expect(page.getByRole('region', { name: 'Most clicked links' })).toContainText('/offer');
   const recipients = page.getByRole('region', { name: 'Recipients', exact: true });
   await expect(recipients).toContainText('ada@example.test');
-  await recipients.getByLabel('Filter recipients').selectOption('unsent');
+  const filters = recipients.getByRole('group', { name: 'Filter recipients' });
+  await filters.getByRole('button', { name: /^Not sent/ }).click();
   await expect(recipients).not.toContainText('ada@example.test');
   await expect(recipients).toContainText('left@example.test');
-  await recipients.getByLabel('Filter recipients').selectOption('');
+  await filters.getByRole('button', { name: /^All/ }).click();
   await recipients.getByLabel('Search recipients by email').fill('nobody');
   await expect(recipients).toContainText('No recipients match.');
-  await recipients.getByLabel('Filter recipients').selectOption('bounced');
+  await filters.getByRole('button', { name: /^Bounced/ }).click();
   await recipients.getByLabel('Search recipients by email').fill('ada+1');
   const exported = page.waitForRequest((request) => request.url().includes('format=csv'));
   const download = page.waitForEvent('download');
@@ -183,10 +183,11 @@ test('an A/B test is saved with the campaign', async ({ page }) => {
   );
   await sentCampaign(page);
   await page.goto('/broadcasts');
-  await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'Create campaign' });
+  await page.getByRole('main').getByRole('link', { name: 'New campaign', exact: true }).click();
+  const form = page.getByRole('region', { name: 'New campaign', exact: true });
   await form.getByLabel('Campaign name', { exact: true }).fill('Contest');
   await form.getByLabel('From address', { exact: true }).fill('news@example.test');
+  await form.getByRole('button', { name: 'Continue', exact: true }).click();
   await form.getByRole('button', { name: 'Write HTML instead', exact: true }).click();
   await form.getByLabel('Email subject', { exact: true }).fill('Plain subject');
   await form
@@ -194,11 +195,12 @@ test('an A/B test is saved with the campaign', async ({ page }) => {
     .fill('<a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Preferences</a>');
   await form.getByLabel('Test different subjects and send the best one').check();
   await form.getByLabel('Version B subject').fill('Bright subject');
-  await form.getByLabel('Winner has the most').selectOption('click');
+  await form.getByLabel('Winner has the most').click();
+  await page.getByRole('option', { name: /^Clicks/ }).click();
   const saved = page.waitForRequest(
     (request) => request.method() === 'POST' && request.url().endsWith('/api/broadcasts'),
   );
-  await form.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   const body = (await saved).postDataJSON();
   expect(body.variants.map((item: { subject: string }) => item.subject)).toEqual([
     'Plain subject',
@@ -234,7 +236,7 @@ test('viewing the email of a sent campaign shows it as designed, without an edit
   const body = page.frameLocator('iframe[title="Campaign email preview"]');
   await expect(body.getByRole('heading', { name: 'Hi Alex' })).toBeVisible();
   await expect(body.getByText('your city')).toBeVisible();
-  await email.getByLabel('Version').selectOption('1');
+  await email.getByRole('radiogroup', { name: 'Version' }).getByRole('radio').nth(1).click();
   await expect(email).toContainText('Bright subject');
   await expect(email.locator('textarea')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/broadcasts/${id}$`));
@@ -261,21 +263,24 @@ test('editing a draft made with the API keeps the names and weights of its A/B t
   });
   const { id } = await created.json();
   await page.goto(`/broadcasts/${id}`);
-  const save = async (change: () => Promise<void>) => {
+  const save = async (part: string, change: () => Promise<void>) => {
     await page.getByRole('button', { name: 'Edit draft', exact: true }).click();
+    await page.getByRole('button', { name: `Edit ${part}`, exact: true }).click();
     await change();
     const request = page.waitForRequest((item) => item.method() === 'PATCH');
-    await page.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
     const body = (await request).postDataJSON();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Campaign audience' })).toBeVisible();
     return body;
   };
-  const renamed = await save(() =>
+  const renamed = await save('name', () =>
     page.getByLabel('Campaign name', { exact: true }).fill('Renamed split'),
   );
   expect(renamed).not.toHaveProperty('variants');
   await expect(page.getByRole('heading', { name: 'Renamed split' })).toBeVisible();
-  const changed = await save(() => page.getByLabel('Version Blue subject').fill('Navy subject'));
+  const changed = await save('a/b test', () =>
+    page.getByLabel('Version Blue subject').fill('Navy subject'),
+  );
   expect(changed).toMatchObject({
     variants: [
       { name: 'Red', subject: 'Red subject', weight: 3 },

@@ -1,0 +1,33 @@
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+.figures {
+  display: grid;
+  gap: var(--spacing-1);
+  width: 100%;
+  margin: 0;
+}
+.figures > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: var(--spacing-0-5) 0;
+  border: 0;
+}
+.figures dt {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-ink-soft);
+}
+.figures dd {
+  margin: 0;
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+}

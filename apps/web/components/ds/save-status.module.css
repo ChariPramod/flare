@@ -1,0 +1,68 @@
+.status {
+  display: inline-grid;
+  justify-items: end;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.status > span:not([role]) {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: var(--spacing-1);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-2) var(--ease-soft),
+    visibility var(--duration-2);
+}
+.status > span[data-shown] {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--duration-2) var(--ease-soft),
+    visibility 0s;
+}
+.status svg {
+  flex: none;
+}
+.time {
+  margin-inline-start: var(--spacing-0-5);
+  font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+}
+.status > .failed {
+  color: var(--color-red-ink);
+}
+.field {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.field:has(> .note [data-slot='save-status']) > [data-slot='field'] > :first-child {
+  padding-inline-end: 136px;
+}
+.field > .note {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  height: 18px;
+}
+.changed {
+  position: relative;
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-amber);
+  animation: appear var(--duration-2) var(--ease-soft);
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

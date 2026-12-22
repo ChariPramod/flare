@@ -1,0 +1,19 @@
+.page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 320%;
+  height: 320%;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.3125);
+  transform-origin: 0 0;
+  transition: opacity var(--duration-3) var(--ease-soft);
+}
+.page[data-ready] {
+  opacity: 1;
+}
+.page iframe {
+  height: 100%;
+  border-radius: 0;
+}

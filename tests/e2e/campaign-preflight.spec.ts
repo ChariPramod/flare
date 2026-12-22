@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-const headers = { Origin: 'http://localhost:4310' };
+import { fixtureUrl, webUrl } from './origins';
+const headers = { Origin: webUrl };
 async function openCampaign(page: Page) {
   await page.goto('/login');
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
@@ -27,7 +28,7 @@ async function openCampaign(page: Page) {
   return campaign.id as string;
 }
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('explicit small-recipient sandbox tests never schedule the campaign and keep outcomes separate on mobile', async ({
@@ -119,8 +120,11 @@ test('a lost response keeps the same intent across closing and reopening; a deli
   await dialog.getByRole('button', { name: 'Retry same test', exact: true }).click();
   await expect(dialog).toContainText('Test request accepted');
   expect(requests[0]).toEqual(requests[1]);
-  page.once('dialog', (dialog) => dialog.accept());
   await dialog.getByRole('button', { name: 'Start a separate test', exact: true }).click();
+  await page
+    .getByRole('alertdialog', { name: 'Start a separate test?' })
+    .getByRole('button', { name: 'Start a new test', exact: true })
+    .click();
   await expect(dialog.getByLabel('Test recipient addresses')).toBeEnabled();
   await dialog.getByRole('button', { name: 'Send test to Mailpit', exact: true }).click();
   await expect(dialog).toContainText('Test request accepted');

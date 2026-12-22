@@ -1,3 +1,5 @@
+import type { Tone } from './ds/badge';
+
 export type SendingState = 'pending_review' | 'approved' | 'suspended';
 export type OrganizationSummary = {
   id: string;
@@ -90,10 +92,10 @@ export const stateLabels: Record<SendingState, string> = {
   approved: 'Approved',
   suspended: 'Suspended',
 };
-export const stateTones: Record<SendingState, string> = {
-  pending_review: 'pending',
-  approved: 'active',
-  suspended: 'failed',
+export const stateTones: Record<SendingState, Tone> = {
+  pending_review: 'neutral',
+  approved: 'sage',
+  suspended: 'red',
 };
 export const percent = (value: number | null) =>
   value === null
@@ -101,3 +103,4 @@ export const percent = (value: number | null) =>
     : value.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 2 });
 export const count = (value: number | null) =>
   value === null ? 'Not available' : value.toLocaleString();
+export const rateLimits = { bounce: 0.04, complaint: 0.0008 };

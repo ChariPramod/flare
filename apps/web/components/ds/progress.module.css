@@ -1,0 +1,115 @@
+.root {
+  --fill: var(--color-primary);
+  --height: 6px;
+  display: grid;
+  gap: var(--spacing-1-5);
+  width: 100%;
+  min-width: 0;
+}
+.root[data-size='sm'] {
+  --height: 4px;
+}
+.root[data-tone='sage'] {
+  --fill: var(--color-sage);
+}
+.root[data-tone='amber'] {
+  --fill: var(--color-amber);
+}
+.root[data-tone='red'] {
+  --fill: var(--color-red);
+}
+.root[data-tone='blue'] {
+  --fill: var(--color-blue);
+}
+.label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.label > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.value {
+  flex: none;
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: pre;
+}
+.max {
+  color: var(--color-muted);
+}
+.root:not([data-quota]) .value {
+  color: var(--color-muted);
+  transition: color var(--duration-2) var(--ease-soft);
+}
+.root:not([data-quota]) .value[data-finished],
+.value[data-finished] .max {
+  color: var(--color-sage-ink);
+}
+.check {
+  display: inline-block;
+  margin-inline-end: 6px;
+  vertical-align: -2px;
+}
+.root:not([data-quota]) .label > :first-child {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-medium);
+}
+.root[data-quota][data-tone='amber'] .label > .value,
+.root[data-quota][data-tone='amber'] .max {
+  color: var(--color-amber-ink);
+}
+.root[data-quota][data-tone='red'] .label > .value,
+.root[data-quota][data-tone='red'] .max {
+  color: var(--color-red-ink);
+}
+.track {
+  position: relative;
+  height: var(--height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-line);
+}
+.fill {
+  position: absolute;
+  inset: 0;
+  border-start-end-radius: calc(var(--height) / 2 / var(--cap)) calc(var(--height) / 2);
+  border-end-end-radius: calc(var(--height) / 2 / var(--cap)) calc(var(--height) / 2);
+  background: var(--fill);
+  transform: scaleX(var(--share));
+  transform-origin: 0 50%;
+  transition:
+    transform var(--duration-4) var(--ease-panel),
+    background-color var(--duration-2) var(--ease-soft);
+}
+.root[data-state='indeterminate'] .fill {
+  inset-inline-end: auto;
+  width: 33.34%;
+  border-radius: inherit;
+  transform: none;
+  transition: none;
+  animation: travel calc(1400ms * var(--motion-scale)) var(--ease-in-out) infinite;
+}
+@keyframes travel {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .root[data-state='indeterminate'] .fill {
+    width: 100%;
+    opacity: 0.4;
+  }
+}

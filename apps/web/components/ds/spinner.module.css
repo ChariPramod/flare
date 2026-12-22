@@ -1,0 +1,28 @@
+.spinner {
+  --turn: calc(800ms * var(--motion-scale));
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  line-height: 0;
+}
+.spinner > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.spinner line {
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.15;
+  animation: spoke var(--turn) linear infinite;
+  animation-delay: calc(var(--turn) * (var(--spoke) / 8 - 1));
+}
+@keyframes spoke {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.15;
+  }
+}

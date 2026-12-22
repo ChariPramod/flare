@@ -1,0 +1,26 @@
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 166px;
+  height: 18px;
+}
+.strip i {
+  flex: 1;
+  max-width: 5px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color-selected);
+}
+.strip [data-mark='good'] {
+  background: color-mix(in srgb, var(--color-sage) 75%, var(--color-surface));
+}
+.strip [data-mark='watch'] {
+  background: var(--color-amber);
+}
+.strip [data-mark='bad'] {
+  background: var(--color-red);
+}
+.rate[data-tone='red'] {
+  color: var(--color-red-ink);
+}

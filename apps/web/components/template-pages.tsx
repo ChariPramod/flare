@@ -1,37 +1,54 @@
 'use client';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, Mail } from 'lucide-react';
+import { Eye, Palette } from 'lucide-react';
 import { api, useApi, pretty } from '../lib/api';
-import { DraftNotice, useDrafts, useEditorDraft } from './drafts';
-import builderStyles from './email-builder/email-builder.module.css';
+import { momentText, shortMoment } from './campaign-model';
+import { EditorSkeleton, MissingPage, Waiting, WaitingPage } from './content-parts';
+import { useDrafts, useEditorDraft } from './drafts';
+import { Badge } from './ds/badge';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+} from './ds/dialog';
+import { PageHeader } from './ds/page-header';
+import { PageBody, SectionCard } from './ds/page-layout';
+import { SaveStatus } from './ds/save-status';
+import { Select, SelectItem } from './ds/select';
+import { Field, Input } from './ds/text-field';
+import { Textarea } from './ds/textarea';
 import type { SavedDesign } from './email-builder/design';
 import { SafeEmailPreview } from './email-builder/safe-email-preview';
 import { SubjectField } from './email-builder/subject-field';
-import { PageHeader, Button, Modal, Field, ErrorBox, DataTable, Loading } from './ui';
+import { PageTrail } from './page-trail';
+import { holdFocus, SaveDock } from './save-dock';
+import { countDesignChanges, countFieldChanges } from './template-changes';
+import { TemplateList } from './template-list';
+import styles from './template-pages.module.css';
+
 export { SafeEmailPreview };
+
+const waiting = () => (
+  <Waiting>
+    <EditorSkeleton height={560} />
+  </Waiting>
+);
 const EmailBuilder = dynamic(() => import('./email-builder/email-builder'), {
   ssr: false,
-  loading: () => <Loading />,
+  loading: waiting,
 });
 const StarterPicker = dynamic(() => import('./email-builder/starter-picker'), {
   ssr: false,
-  loading: () => <Loading />,
+  loading: waiting,
 });
-const htmlStarter = {
-  subject: 'Hello {{first_name}}',
-  html: '<h1>Hello {{first_name}}</h1><p>Your update goes here.</p><a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Manage preferences</a>',
-};
-const identifierFrom = (name: string) =>
-  name
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^[^a-z]+|-+$/g, '')
-    .slice(0, 100);
+
 type Template = {
   id: string;
   name: string;
@@ -45,138 +62,90 @@ type Template = {
   design?: SavedDesign | null;
   versions: { version: number; created_at: string }[];
 };
-export function TemplatesPage({ id, editable }: { id?: string; editable: boolean }) {
-  const client = useQueryClient();
-  const query = useApi<Template[]>('templates'),
-    [creating, setCreating] = useState(false),
-    [name, setName] = useState(''),
-    [identifier, setIdentifier] = useState<string>(),
-    [start, setStart] = useState('announcement'),
-    [error, setError] = useState<unknown>(),
-    [busy, setBusy] = useState(false);
-  const router = useRouter();
-  if (id) return <TemplateEditor key={id} id={id} editable={editable} />;
+type Fields = {
+  subject: string;
+  html: string;
+  text: string;
+  variables: string;
+  sample: string;
+  design: SavedDesign | null;
+};
+
+const fieldsOf = (data: Template): Fields => ({
+  subject: data.subject,
+  html: data.html,
+  text: data.text_body ?? '',
+  variables: pretty(data.variables),
+  sample: pretty({
+    first_name: 'Alex',
+    FLARE_UNSUBSCRIBE_URL: 'https://example.test/preferences',
+  }),
+  design: data.design ?? null,
+});
+
+function countChanges(saved: Fields, current: Fields) {
+  if (!saved.design || !current.design) return countFieldChanges(saved, current);
   return (
-    <>
-      <PageHeader
-        title="Templates"
-        description="Reusable emails you design once and send again. Every save keeps the earlier version."
-        actions={
-          <Button className="primary" disabled={!editable} onClick={() => setCreating(true)}>
-            <Plus size={15} />
-            Create template
-          </Button>
-        }
-      />
-      <ErrorBox error={error} />
-      <DataTable
-        searchMode="local"
-        loading={query.isPending}
-        refreshing={query.isFetching && !query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        onRefresh={() => void query.refetch()}
-        data={query.data ?? []}
-        columns={[
-          {
-            accessorKey: 'name',
-            header: 'Template',
-            cell: ({ row }) => (
-              <Link className="entity-cell" href={`/templates/${row.original.id}`}>
-                <Mail size={18} />
-                <span>
-                  <strong>{row.original.name}</strong>
-                  <small>{row.original.identifier}</small>
-                </span>
-              </Link>
-            ),
-          },
-          { accessorKey: 'current_version', header: 'Version' },
-        ]}
-      />
-      <Modal
-        wide
-        pending={busy}
-        open={creating}
-        onOpenChange={setCreating}
-        title="Create email template"
-        description="Pick a starting point. You can change everything afterwards."
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError(undefined);
-            try {
-              let design: SavedDesign | null = null;
-              let content: Record<string, unknown> = htmlStarter;
-              if (start !== 'html') {
-                const { startFrom } = await import('./email-builder/prepare');
-                ({ design, ...content } = startFrom(start));
-              }
-              const created = await api<{ id: string }>('templates', 'POST', {
-                name,
-                identifier: identifier ?? identifierFrom(name),
-                content,
-                design,
-              });
-              await client.invalidateQueries({ queryKey: ['api', 'templates'] });
-              router.push(`/templates/${created.id}`);
-            } catch (error) {
-              setError(error);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <StarterPicker value={start} onChange={setStart} html />
-          <Field label="Template name">
-            <input
-              name="name"
-              required
-              maxLength={120}
-              value={name}
-              placeholder="Monthly update"
-              onChange={(e) => setName(e.target.value)}
-            />
-          </Field>
-          <Field
-            label="Template identifier"
-            hint="Filled in for you. Developers use it to find this template."
-          >
-            <input
-              name="identifier"
-              required
-              pattern="[a-z][a-z0-9_\-]{1,99}"
-              title="Small letters, numbers, - and _, starting with a letter"
-              value={identifier ?? identifierFrom(name)}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="monthly-update"
-            />
-          </Field>
-          <ErrorBox error={error} />
-          <div className="dialog-actions">
-            <Button className="primary" disabled={busy}>
-              {busy ? 'Creating…' : 'Create template'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-    </>
+    countDesignChanges(saved.design, current.design) + Number(saved.subject !== current.subject)
   );
 }
+
+export function TemplatesPage({ id, editable }: { id?: string; editable: boolean }) {
+  return id ? (
+    <TemplateEditor key={id} id={id} editable={editable} />
+  ) : (
+    <TemplateList editable={editable} />
+  );
+}
+
+function StartDesign({
+  open,
+  onOpenChange,
+  onStart,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onStart: (start: string) => Promise<void>;
+}) {
+  const [start, setStart] = useState('announcement');
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="wide">
+        <DialogHeader
+          title="Start a visual design?"
+          description="The new design replaces the HTML and text on this page. Nothing is saved until you save a new version."
+        />
+        <DialogBody>
+          <StarterPicker value={start} onChange={setStart} />
+        </DialogBody>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">Keep the HTML</Button>
+          </DialogClose>
+          <Button variant="primary" onClick={() => void onStart(start)}>
+            Start designing
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function TemplateEditor({ id, editable }: { id: string; editable: boolean }) {
   const client = useQueryClient();
   const drafts = useDrafts();
   const { confirmNavigation } = drafts;
   const mounted = useRef(false);
-  const [version, setVersion] = useState(''),
-    query = useApi<Template>(`templates/${id}${version ? `?version=${version}` : ''}`),
-    [error, setError] = useState<unknown>(),
-    [preview, setPreview] = useState<{ subject: string; html: string }>(),
-    [choosing, setChoosing] = useState(false),
-    [start, setStart] = useState('announcement'),
-    [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const [version, setVersion] = useState('');
+  const query = useApi<Template>(`templates/${id}${version ? `?version=${version}` : ''}`);
+  const [error, setError] = useState<unknown>();
+  const [previewError, setPreviewError] = useState<unknown>();
+  const [preview, setPreview] = useState<{ subject: string; html: string }>();
+  const [previewing, setPreviewing] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [known, setKnown] = useState<Template>();
   useEffect(() => {
     mounted.current = true;
     const restore = () => setVersion(new URLSearchParams(location.search).get('version') ?? '');
@@ -188,309 +157,345 @@ function TemplateEditor({ id, editable }: { id: string; editable: boolean }) {
     };
   }, []);
   const data = query.data;
-  const initial = data
-    ? {
-        subject: data.subject,
-        html: data.html,
-        text: data.text_body ?? '',
-        variables: pretty(data.variables),
-        sample: pretty({
-          first_name: 'Alex',
-          FLARE_UNSUBSCRIBE_URL: 'https://example.test/preferences',
-        }),
-        design: data.design ?? null,
-      }
-    : undefined;
-  const draft = useEditorDraft(`template:${id}:${version || 'latest'}`, initial, query.isError);
+  if (data && data !== known) setKnown(data);
+  const initial = data ? fieldsOf(data) : undefined;
+  const draft = useEditorDraft<Fields>(
+    `template:${id}:${version || 'latest'}`,
+    initial,
+    query.isError,
+  );
   const fields = draft.value;
   const pending = busy || draft.pending;
-  if (query.isPending) return <Loading />;
+  const about = data ?? known;
+  if (!about)
+    return query.isPending ? (
+      <WaitingPage />
+    ) : (
+      <MissingPage
+        error={query.error}
+        what="template"
+        list={{ label: 'All templates', href: '/templates' }}
+        onRetry={() => void query.refetch()}
+      />
+    );
+  const latest = about.versions[0]?.version ?? about.current_version;
+  const old = Boolean(version) && Number(version) !== latest;
+  const savedAt = about.versions.find((item) => item.version === about.version)?.created_at;
+  const set = (change: Partial<Fields>) => draft.setValue((current) => ({ ...current, ...change }));
+  const choose = (next: string) => {
+    if (next === version || !confirmNavigation()) return;
+    setVersion(next);
+    setPreview(undefined);
+    setPreviewError(undefined);
+    setError(undefined);
+    const url = new URL(location.href);
+    if (next) url.searchParams.set('version', next);
+    else url.searchParams.delete('version');
+    history.pushState(null, '', url);
+  };
+  const contentOf = async ({ design, subject, html, text, variables }: Fields) =>
+    design
+      ? { subject, ...(await import('./email-builder/prepare')).renderSaved(design, subject) }
+      : { subject, html, text: text || undefined, variables: JSON.parse(variables) };
+  const watchEditor = () => {
+    const submittedLocation = location.href;
+    const generation = drafts.generation();
+    return {
+      sameSession: () => drafts.generation() === generation,
+      sameEditor: () =>
+        mounted.current &&
+        location.href === submittedLocation &&
+        drafts.generation() === generation,
+    };
+  };
+  const save = async () => {
+    if (!fields || pending || !editable || !form.current!.reportValidity()) return;
+    const { sameSession, sameEditor } = watchEditor();
+    const giveFocusBack = holdFocus();
+    setBusy(true);
+    const finish = draft.startSaving();
+    setError(undefined);
+    try {
+      await api(`templates/${id}/versions`, 'POST', {
+        ...(await contentOf(fields)),
+        design: fields.design,
+      });
+      if (sameSession())
+        await client.invalidateQueries({
+          predicate: (item) =>
+            item.queryKey[0] === 'api' && String(item.queryKey[1]).startsWith('templates'),
+        });
+      draft.saved(fields, version ? initial! : fields);
+      if (sameEditor()) {
+        setVersion('');
+        setPreview(undefined);
+        const url = new URL(location.href);
+        url.searchParams.delete('version');
+        history.replaceState(null, '', url);
+      }
+    } catch (problem) {
+      if (sameEditor()) setError(problem);
+    } finally {
+      finish();
+      if (mounted.current) setBusy(false);
+      giveFocusBack();
+    }
+  };
+  const showPreview = async () => {
+    const { sameEditor } = watchEditor();
+    setPreviewing(true);
+    setPreviewError(undefined);
+    try {
+      const result = await api<{ subject: string; html: string }>('template-preview', 'POST', {
+        content: await contentOf(fields!),
+        variables: JSON.parse(fields!.sample),
+      });
+      if (sameEditor()) setPreview(result);
+    } catch (problem) {
+      if (sameEditor()) setPreviewError(problem);
+    } finally {
+      if (mounted.current) setPreviewing(false);
+    }
+  };
+  const code = !fields?.design;
+  const state = pending ? 'saving' : error ? 'failed' : draft.dirty ? 'idle' : 'saved';
   return (
-    <>
-      <Link className="back-link" href="/templates">
-        ← Templates
-      </Link>
+    <PageBody>
+      <PageTrail items={[{ label: about.name }]} />
       <PageHeader
-        title={data?.name ?? 'Template'}
-        description={`Version ${data?.version ?? '—'} · ${data?.identifier ?? ''}`}
-        actions={
-          <select
+        className={styles.header}
+        back={{ label: 'Templates', href: '/templates' }}
+        title={about.name}
+        status={
+          <SaveStatus
+            className={styles.saveState}
+            state={state}
+            time={savedAt && shortMoment(savedAt)}
+          />
+        }
+        description={`Version ${data?.version ?? (version || latest)} · ${about.identifier}`}
+        controls={
+          <Select
             aria-label="Template version"
-            value={version}
+            value={version || 'latest'}
             disabled={pending}
-            onChange={(e) => {
-              if (!confirmNavigation()) return;
-              const next = e.target.value;
-              setVersion(next);
-              setPreview(undefined);
-              setError(undefined);
-              const url = new URL(location.href);
-              if (next) url.searchParams.set('version', next);
-              else url.searchParams.delete('version');
-              history.pushState(null, '', url);
-            }}
+            className={styles.versions}
+            onValueChange={(next) => choose(next === 'latest' ? '' : next)}
           >
-            <option value="">Latest version</option>
-            {data?.versions.map((v) => (
-              <option key={v.version} value={v.version}>
-                Version {v.version}
-              </option>
+            <SelectItem value="latest">Latest version</SelectItem>
+            {about.versions.map((item) => (
+              <SelectItem key={item.version} value={String(item.version)}>
+                Version {item.version}
+              </SelectItem>
             ))}
-          </select>
+          </Select>
+        }
+        actions={
+          editable && fields && code
+            ? [
+                {
+                  label: 'Use the visual editor',
+                  icon: <Palette size={16} aria-hidden="true" />,
+                  disabled: pending,
+                  onSelect: () => setChoosing(true),
+                },
+              ]
+            : []
         }
       />
-      <ErrorBox error={error || query.error} />
-      <DraftNotice
-        dirty={draft.dirty}
-        pending={pending}
-        onDiscard={() => {
-          draft.discard();
-          setPreview(undefined);
-        }}
-      />
-      {data && fields && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const intent = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
-            const submittedLocation = location.href;
-            const submittedGeneration = drafts.generation();
-            const ownsCurrentEditor = () =>
-              mounted.current &&
-              location.href === submittedLocation &&
-              drafts.generation() === submittedGeneration;
-            setBusy(true);
-            const finish = draft.startSaving();
-            setError(undefined);
-            try {
-              const content = fields.design
-                ? {
-                    subject: fields.subject,
-                    ...(await import('./email-builder/prepare')).renderSaved(
-                      fields.design,
-                      fields.subject,
-                    ),
-                  }
-                : {
-                    subject: fields.subject,
-                    html: fields.html,
-                    text: fields.text || undefined,
-                    variables: JSON.parse(fields.variables),
-                  };
-              if (intent === 'preview') {
-                const result = await api<{ subject: string; html: string }>(
-                  'template-preview',
-                  'POST',
-                  {
-                    content,
-                    variables: JSON.parse(fields.sample),
-                  },
-                );
-                if (ownsCurrentEditor()) setPreview(result);
-              } else {
-                await api(`templates/${id}/versions`, 'POST', {
-                  ...content,
-                  design: fields.design,
-                });
-                if (drafts.generation() === submittedGeneration)
-                  await client.invalidateQueries({
-                    predicate: (item) =>
-                      item.queryKey[0] === 'api' &&
-                      String(item.queryKey[1]).startsWith('templates'),
-                  });
-                // A version save creates a new version; it never changes the
-                // immutable historical version whose draft was submitted.
-                draft.saved(fields, version ? initial! : fields);
-                if (ownsCurrentEditor()) {
-                  setVersion('');
-                  setPreview(undefined);
-                  const url = new URL(submittedLocation);
-                  url.searchParams.delete('version');
-                  history.replaceState(null, '', url);
-                }
-              }
-            } catch (error) {
-              if (ownsCurrentEditor()) setError(error);
-            } finally {
-              finish();
-              if (mounted.current) setBusy(false);
-            }
-          }}
+      {query.error && (
+        <Banner
+          tone="red"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+              Try again
+            </Button>
+          }
         >
-          <fieldset className="form-fields" disabled={pending}>
+          {query.error.message}
+        </Banner>
+      )}
+      {!editable && (
+        <Banner tone="neutral" icon={<Eye size={18} />}>
+          You can look at this email but not change it.
+        </Banner>
+      )}
+      {old && data && (
+        <Banner
+          tone="blue"
+          title={`This is version ${version}${savedAt ? `, saved ${momentText(savedAt)}` : ''}`}
+          action={
+            <span className={styles.ways}>
+              <Button variant="outline" size="sm" onClick={() => choose('')}>
+                Back to the latest
+              </Button>
+              {editable && !draft.dirty && (
+                <Button variant="outline" size="sm" loading={pending} onClick={() => void save()}>
+                  Use this version again
+                </Button>
+              )}
+            </span>
+          }
+        >
+          {editable
+            ? `Saving here makes version ${latest + 1}. Version ${version} itself never changes.`
+            : `The latest is version ${latest}.`}
+        </Banner>
+      )}
+      {!fields && query.isPending && waiting()}
+      {data && fields && (
+        <form ref={form} onSubmit={(event) => event.preventDefault()}>
+          <fieldset className={styles.fields} disabled={pending} inert={pending && !code}>
             {fields.design ? (
-              <div className="stack" inert={pending}>
+              <>
                 <SubjectField
                   label="Subject"
                   value={fields.subject}
                   readOnly={!editable}
-                  onChange={(subject) => draft.setValue((current) => ({ ...current, subject }))}
+                  onChange={(subject) => set({ subject })}
                 />
                 <EmailBuilder
                   value={fields.design}
                   subject={fields.subject}
                   disabled={!editable}
-                  onChange={(design, rendered) =>
-                    draft.setValue((current) => ({
-                      ...current,
-                      design,
-                      html: rendered.html,
-                      text: rendered.text,
-                      variables: pretty(rendered.variables),
-                    }))
+                  onChange={(design, { html, text, variables }) =>
+                    set({ design, html, text, variables: pretty(variables) })
                   }
                   onUseHtml={(rendered) =>
-                    draft.setValue((current) => ({
-                      ...current,
+                    set({
                       design: null,
                       ...(rendered && { ...rendered, variables: pretty(rendered.variables) }),
-                    }))
+                    })
                   }
                 />
-                <div className={builderStyles.save}>
-                  <Button
-                    name="intent"
-                    value="save"
-                    className="primary"
-                    disabled={pending || !editable}
-                  >
-                    {busy ? 'Saving…' : 'Save new version'}
-                  </Button>
-                  {!editable && (
-                    <span className="small muted">
-                      You can look at this email but not change it.
-                    </span>
-                  )}
-                </div>
-              </div>
+              </>
             ) : (
-              <div className="detail-grid">
-                <section className="panel">
-                  <Field label="Subject">
-                    <input
-                      name="subject"
-                      value={fields.subject}
-                      onChange={(e) =>
-                        draft.setValue((current) => ({ ...current, subject: e.target.value }))
-                      }
-                      readOnly={!editable}
-                    />
-                  </Field>
-                  <Field label="HTML">
-                    <textarea
-                      name="html"
-                      className="mono template-code"
-                      value={fields.html}
-                      onChange={(e) =>
-                        draft.setValue((current) => ({ ...current, html: e.target.value }))
-                      }
-                      readOnly={!editable}
-                    />
-                  </Field>
-                  <Field label="Plain text">
-                    <textarea
-                      name="text"
-                      rows={3}
-                      value={fields.text}
-                      onChange={(e) =>
-                        draft.setValue((current) => ({ ...current, text: e.target.value }))
-                      }
-                      readOnly={!editable}
-                    />
-                  </Field>
-                  <Field label="Variable fallbacks (JSON)">
-                    <textarea
-                      name="variables"
-                      className="mono"
-                      rows={3}
-                      value={fields.variables}
-                      onChange={(e) =>
-                        draft.setValue((current) => ({ ...current, variables: e.target.value }))
-                      }
-                      readOnly={!editable}
-                    />
-                  </Field>
-                  <p className="small muted">
-                    Use {'{{first_name}}'} or {'{{payload.name}}'} in workflow templates. Broadcasts
-                    require {'{{{FLARE_UNSUBSCRIBE_URL}}}'}.
-                  </p>
-                  <div className="actions">
-                    <Button name="intent" value="preview" disabled={pending || !editable}>
-                      Preview draft
-                    </Button>
-                    <Button
-                      name="intent"
-                      value="save"
-                      className="primary"
-                      disabled={pending || !editable}
-                    >
-                      Save new version
-                    </Button>
-                    <Button type="button" disabled={!editable} onClick={() => setChoosing(true)}>
-                      Use the visual editor
-                    </Button>
+              <div className={styles.halves}>
+                <SectionCard title="Code" action={<Badge variant="outline">HTML</Badge>}>
+                  <div className={styles.stack}>
+                    <Field label="Subject">
+                      <Input
+                        name="subject"
+                        value={fields.subject}
+                        readOnly={!editable}
+                        onChange={(event) => set({ subject: event.target.value })}
+                      />
+                    </Field>
+                    <Field label="HTML">
+                      <Textarea
+                        name="html"
+                        spellCheck={false}
+                        maxHeight={560}
+                        className={`${styles.code} ${styles.tall}`}
+                        value={fields.html}
+                        readOnly={!editable}
+                        onChange={(event) => set({ html: event.target.value })}
+                      />
+                    </Field>
+                    <Field label="Plain text">
+                      <Textarea
+                        name="text"
+                        value={fields.text}
+                        readOnly={!editable}
+                        onChange={(event) => set({ text: event.target.value })}
+                      />
+                    </Field>
+                    <Field label="Variable fallbacks (JSON)">
+                      <Textarea
+                        name="variables"
+                        spellCheck={false}
+                        className={styles.code}
+                        value={fields.variables}
+                        readOnly={!editable}
+                        onChange={(event) => set({ variables: event.target.value })}
+                      />
+                    </Field>
+                    <p className={styles.note}>
+                      Write <code>{'{{first_name}}'}</code> for a contact detail, or{' '}
+                      <code>{'{{payload.name}}'}</code> in workflow templates. Campaigns need{' '}
+                      <code>{'{{{FLARE_UNSUBSCRIBE_URL}}}'}</code>.
+                    </p>
                   </div>
-                </section>
-                <section className="panel">
-                  <h2>Preview</h2>
-                  <Field label="Sample variables (JSON)">
-                    <textarea
-                      name="sample"
-                      className="mono"
-                      rows={4}
-                      value={fields.sample}
-                      onChange={(e) =>
-                        draft.setValue((current) => ({ ...current, sample: e.target.value }))
-                      }
-                    />
-                  </Field>
-                  <h3>{preview?.subject ?? data.subject}</h3>
-                  <SafeEmailPreview html={preview?.html ?? data.html} />
-                  <p className="small muted">
-                    {preview
-                      ? 'Last requested preview. Update it after editing.'
-                      : 'Showing saved content. Preview your draft to see edits.'}{' '}
-                    Remote images and scripts are blocked in the preview.
-                  </p>
-                </section>
+                </SectionCard>
+                <SectionCard
+                  title="Preview"
+                  action={
+                    editable && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        loading={previewing}
+                        leading={<Eye size={16} aria-hidden="true" />}
+                        onClick={() => void showPreview()}
+                      >
+                        Preview draft
+                      </Button>
+                    )
+                  }
+                >
+                  <div className={styles.stack}>
+                    {Boolean(previewError) && (
+                      <Banner tone="red">
+                        {previewError instanceof Error
+                          ? previewError.message
+                          : String(previewError)}
+                      </Banner>
+                    )}
+                    <p className={styles.subject}>{preview?.subject ?? data.subject}</p>
+                    <div className={styles.paper}>
+                      <SafeEmailPreview
+                        html={preview?.html ?? data.html}
+                        height={480}
+                        scheme="light"
+                      />
+                    </div>
+                    <p className={styles.note}>
+                      {preview
+                        ? 'Last requested preview. Update it after editing.'
+                        : 'Showing saved content. Preview your draft to see edits.'}{' '}
+                      Remote images and scripts are blocked in the preview.
+                    </p>
+                    <Field label="Sample variables (JSON)">
+                      <Textarea
+                        name="sample"
+                        spellCheck={false}
+                        className={styles.code}
+                        value={fields.sample}
+                        onChange={(event) => set({ sample: event.target.value })}
+                      />
+                    </Field>
+                  </div>
+                </SectionCard>
               </div>
             )}
           </fieldset>
         </form>
       )}
-      <Modal
-        wide
+      {editable && data && fields && (
+        <SaveDock
+          count={draft.dirty ? Math.max(1, countChanges(initial!, fields)) : 0}
+          saving={pending}
+          error={error}
+          label="Save new version"
+          onSave={() => void save()}
+          onDiscard={() => {
+            draft.discard();
+            setError(undefined);
+            setPreview(undefined);
+          }}
+        />
+      )}
+      <StartDesign
         open={choosing}
         onOpenChange={setChoosing}
-        title="Start a visual design?"
-        description="The new design replaces the HTML and text on this page. Nothing is saved until you save a new version."
-      >
-        <StarterPicker value={start} onChange={setStart} />
-        <div className="dialog-actions">
-          <Button type="button" onClick={() => setChoosing(false)}>
-            Keep the HTML
-          </Button>
-          <Button
-            type="button"
-            className="primary"
-            onClick={async () => {
-              const { startFrom } = await import('./email-builder/prepare');
-              const next = startFrom(start, fields?.subject);
-              draft.setValue((current) => ({
-                ...current,
-                design: next.design,
-                html: next.html,
-                text: next.text,
-                variables: pretty(next.variables),
-              }));
-              setPreview(undefined);
-              setChoosing(false);
-            }}
-          >
-            Start designing
-          </Button>
-        </div>
-      </Modal>
-    </>
+        onStart={async (start) => {
+          const { startFrom } = await import('./email-builder/prepare');
+          const { design, html, text, variables } = startFrom(start, fields?.subject);
+          set({ design, html, text, variables: pretty(variables) });
+          setPreview(undefined);
+          setChoosing(false);
+        }}
+      />
+    </PageBody>
   );
 }

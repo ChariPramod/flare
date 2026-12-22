@@ -1,0 +1,106 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.settings > button {
+  align-self: flex-start;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1-5);
+  padding-bottom: var(--spacing-2);
+}
+.label,
+.heading {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.measure {
+  position: relative;
+}
+.amount {
+  position: absolute;
+  top: 0;
+  right: 0;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+.measure > :last-child {
+  display: none;
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding-block: var(--spacing-4) var(--spacing-1);
+  border-top: 1px solid var(--color-line);
+}
+.heading {
+  margin-bottom: var(--spacing-1);
+}
+.colour {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 88px;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.colour .code {
+  --pad: var(--spacing-2);
+}
+.colour .swatch {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  box-shadow: 0 0 0 1px var(--color-line-strong);
+  appearance: none;
+  cursor: pointer;
+}
+.swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.swatch::-webkit-color-swatch {
+  border: 0;
+  border-radius: 0;
+}
+.swatch::-moz-color-swatch {
+  border: 0;
+  border-radius: 0;
+}
+.colour .swatch:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
+}
+.note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  text-wrap: pretty;
+}
+@media (pointer: coarse) {
+  .colour {
+    grid-template-columns: 44px minmax(0, 1fr) 104px;
+  }
+  .colour .swatch {
+    width: 44px;
+    height: 44px;
+  }
+}

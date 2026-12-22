@@ -1,5 +1,8 @@
 'use client';
 
+import { Select, SelectItem } from './ds/select';
+import { Input } from './ds/text-field';
+
 export type CustomFieldRow = { id: string; name: string; type: string; fallback?: unknown };
 export const fieldTypes: Record<string, string> = {
   string: 'Text',
@@ -8,35 +11,58 @@ export const fieldTypes: Record<string, string> = {
   date: 'Date',
 };
 
-export function customInput(name: string, type: string, value: unknown, disabled = false) {
-  const text = value === null || value === undefined ? '' : String(value);
+const calendarDay = /^(\d{4}-\d{2}-\d{2})?$/;
+const unset = 'unset';
+
+export const customText = (value: unknown) =>
+  value === null || value === undefined ? '' : String(value);
+
+export function showCustomValue(value: unknown) {
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'number') return value.toLocaleString('en');
+  return customText(value) || '–';
+}
+
+export function CustomValueInput({
+  type,
+  value,
+  onValueChange,
+}: {
+  type: string;
+  value: string;
+  onValueChange: (value: string) => void;
+}) {
   if (type === 'boolean')
     return (
-      <select name={name} defaultValue={text} disabled={disabled}>
-        <option value="">Not set</option>
-        <option value="true">Yes</option>
-        <option value="false">No</option>
-      </select>
+      <Select
+        value={value || unset}
+        onValueChange={(next) => onValueChange(next === unset ? '' : next)}
+      >
+        <SelectItem value={unset}>Not set</SelectItem>
+        <SelectItem value="true">Yes</SelectItem>
+        <SelectItem value="false">No</SelectItem>
+      </Select>
     );
-  const calendar = type === 'date' && /^(\d{4}-\d{2}-\d{2})?$/.test(text);
   return (
-    <input
-      name={name}
-      type={calendar ? 'date' : type === 'number' ? 'number' : 'text'}
-      step={type === 'number' ? 'any' : undefined}
+    <Input
+      type={type === 'date' && calendarDay.test(value) ? 'date' : 'text'}
+      inputMode={type === 'number' ? 'decimal' : undefined}
+      mono={type === 'number'}
       maxLength={type === 'string' ? 4000 : undefined}
-      defaultValue={text}
-      disabled={disabled}
+      autoComplete="off"
+      value={value}
+      onChange={(event) => onValueChange(event.target.value)}
     />
   );
 }
 
-export function readCustomValue(type: string, input: FormDataEntryValue | null) {
-  const text = String(input ?? '');
+export function customProblem(type: string, text: string) {
+  if (type !== 'number' || !text.trim() || Number.isFinite(Number(text))) return '';
+  return `“${text}” is not a number.`;
+}
+
+export function readCustomValue(type: string, text: string) {
   if (!text.trim()) return null;
   if (type === 'boolean') return text === 'true';
-  if (type !== 'number') return text;
-  const number = Number(text);
-  if (!Number.isFinite(number)) throw new Error(`“${text}” is not a number.`);
-  return number;
+  return type === 'number' ? Number(text) : text;
 }

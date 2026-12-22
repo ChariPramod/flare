@@ -1,7 +1,8 @@
 import { expect, test, type Dialog, type Page } from '@playwright/test';
-import { startInDeveloperView } from './workspace-view';
+import { openPage, startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
-const headers = { Origin: 'http://localhost:4310' };
+const headers = { Origin: webUrl };
 async function login(page: Page) {
   await startInDeveloperView(page);
   await page.goto('/login');
@@ -84,6 +85,12 @@ function nextDialog(page: Page, action: (dialog: Dialog) => Promise<void>) {
   // dialog; removing the final listener first can race automatic dismissal.
   page.on('dialog', handle);
 }
+const unsaved = (page: Page) => page.getByRole('group', { name: 'Changes not saved' });
+const problem = (page: Page) => page.locator('[data-slot="banner-body"][data-tone="red"]');
+async function choose(page: Page, label: string, option: string) {
+  await page.getByRole('combobox', { name: label, exact: true }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+}
 function acceptNextDialog(page: Page) {
   nextDialog(page, async (dialog) => {
     expect(dialog.type()).toBe('confirm');
@@ -92,7 +99,7 @@ function acceptNextDialog(page: Page) {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('layout drafts survive failed saves and guarded navigation, restore through history and discard explicitly', async ({
@@ -108,13 +115,13 @@ test('layout drafts survive failed saves and guarded navigation, restore through
       : route.continue(),
   );
   await page.getByRole('button', { name: 'Save layout version' }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toContainText('Layout save unavailable');
+  await expect(problem(page)).toContainText('Layout save unavailable');
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(content);
   nextDialog(page, (dialog) => dialog.dismiss());
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/layouts\/draft-layout$/);
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(content);
@@ -125,12 +132,15 @@ test('layout drafts survive failed saves and guarded navigation, restore through
       ),
     ),
   ).toBe(false);
-  acceptNextDialog(page);
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await unsaved(page).getByRole('button', { name: 'Discard', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Discard changes', exact: true })
+    .click();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(
     '<main>{{{body}}}</main>',
   );
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
 });
 
 test('locale typing is inert, explicit switches preserve raw invalid JSON by workflow and locale', async ({
@@ -140,7 +150,7 @@ test('locale typing is inert, explicit switches preserve raw invalid JSON by wor
   await workflow(page);
   await workflow(page, 'other-workflow');
   await page.goto('/translations');
-  await page.getByLabel('Translation workflow', { exact: true }).selectOption('draft-workflow');
+  await choose(page, 'Translation workflow', 'Draft workflow draft-workflow');
   const json = page.getByRole('textbox', { name: 'Dictionary JSON', exact: true });
   await json.fill('{"unfinished":');
   await page.getByLabel('Locale', { exact: true }).fill('fr_FR');
@@ -158,16 +168,16 @@ test('locale typing is inert, explicit switches preserve raw invalid JSON by wor
   await page.getByRole('button', { name: 'Load locale', exact: true }).click();
   await expect(json).toHaveValue('{"unfinished":');
   await page.getByRole('button', { name: 'Save dictionary version', exact: true }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toBeVisible();
+  await expect(problem(page)).toBeVisible();
   await expect(json).toHaveValue('{"unfinished":');
   acceptNextDialog(page);
-  await page.getByLabel('Translation workflow', { exact: true }).selectOption('other-workflow');
+  await choose(page, 'Translation workflow', 'Draft workflow other-workflow');
   await expect(json).toHaveValue('{}');
-  await page.getByLabel('Translation workflow', { exact: true }).selectOption('draft-workflow');
+  await choose(page, 'Translation workflow', 'Draft workflow draft-workflow');
   await expect(json).toHaveValue('{"unfinished":');
   await json.fill('{"greeting":"Hello"}');
   await page.getByRole('button', { name: 'Save dictionary version', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
   await expect(json).toHaveValue(/Hello/);
 });
 
@@ -189,21 +199,21 @@ test('templates retain raw JSON and field edits across version selection and fai
   await page.getByLabel('Subject', { exact: true }).fill('Unsaved template subject');
   await page.getByLabel('Variable fallbacks (JSON)', { exact: true }).fill('{"unfinished":');
   acceptNextDialog(page);
-  await page.getByLabel('Template version', { exact: true }).selectOption('1');
+  await choose(page, 'Template version', 'Version 1');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Saved subject');
-  await page.getByLabel('Template version', { exact: true }).selectOption('');
+  await choose(page, 'Template version', 'Latest version');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Unsaved template subject');
   await expect(page.getByLabel('Variable fallbacks (JSON)', { exact: true })).toHaveValue(
     '{"unfinished":',
   );
   await page.getByRole('button', { name: 'Save new version', exact: true }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toBeVisible();
+  await expect(problem(page)).toBeVisible();
   await page.getByLabel('Variable fallbacks (JSON)', { exact: true }).fill('{}');
   await page.route(`**/api/templates/${id}/versions`, (route) =>
     route.fulfill({ status: 503, json: { message: 'Template save unavailable' } }),
   );
   await page.getByRole('button', { name: 'Save new version', exact: true }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toContainText('Template save unavailable');
+  await expect(problem(page)).toContainText('Template save unavailable');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Unsaved template subject');
 });
 
@@ -253,9 +263,7 @@ test('failed environment switch preserves draft and a successful switch clears i
   );
   acceptNextDialog(page);
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Production' });
-  await expect(page.locator('.error-box[role="alert"]')).toContainText(
-    'Workspace switch unavailable',
-  );
+  await expect(problem(page)).toContainText('Workspace switch unavailable');
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(
     /Keep after switch failure/,
   );
@@ -264,6 +272,9 @@ test('failed environment switch preserves draft and a successful switch clears i
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Production' });
   await expect(page).toHaveURL(/\/layouts$/);
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Development' });
+  await expect(
+    page.getByLabel('Environment', { exact: true }).locator('option:checked'),
+  ).toHaveText('Development');
   await page.getByRole('link', { name: 'Draft layout', exact: true }).click();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(
     '<main>{{{body}}}</main>',
@@ -290,7 +301,7 @@ test('re-entering an editor keeps controls locked until its pending save finishe
   await page.getByRole('button', { name: 'Save layout version' }).click();
   await expect.poll(() => started).toBe(true);
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   const html = page.getByLabel('Layout HTML', { exact: true });
@@ -299,7 +310,7 @@ test('re-entering an editor keeps controls locked until its pending save finishe
   await expect(page.getByText('Version 2 · draft-layout', { exact: true })).toBeVisible();
   await expect(html).toHaveValue('<main>Submitted {{{body}}}</main>');
   await expect(html).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
 });
 
 test('accepted layout saves stay visible if the follow-up read fails', async ({ page }) => {
@@ -320,13 +331,11 @@ test('accepted layout saves stay visible if the follow-up read fails', async ({ 
     .getByLabel('Layout HTML', { exact: true })
     .fill('<article>Accepted changes {{{body}}}</article>');
   await page.getByRole('button', { name: 'Save layout version', exact: true }).click();
-  await expect(page.locator('.error-box[role="alert"]')).toContainText(
-    'Version refresh unavailable',
-  );
+  await expect(problem(page)).toContainText('Version refresh unavailable');
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(
     '<article>Accepted changes {{{body}}}</article>',
   );
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
 });
 
 test('an accepted save survives a failed refresh after an intervening server read', async ({
@@ -372,18 +381,16 @@ test('an accepted save survives a failed refresh after an intervening server rea
   await page.clock.install();
   await page.clock.fastForward(11_000);
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   await expect(page.getByText('Version 2 · draft-layout', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toBeDisabled();
   release();
-  await expect(page.locator('.error-box[role="alert"]')).toContainText(
-    'Accepted version refresh unavailable',
-  );
+  await expect(problem(page)).toContainText('Accepted version refresh unavailable');
   await expect(page.getByLabel('Layout HTML', { exact: true })).toBeEnabled();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(submitted);
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
 });
 
 test('a successful newer server read supersedes the just-accepted editor snapshot', async ({
@@ -413,7 +420,7 @@ test('a successful newer server read supersedes the just-accepted editor snapsho
   await page.getByLabel('Layout HTML', { exact: true }).fill('<main>My edit {{{body}}}</main>');
   await page.getByRole('button', { name: 'Save layout version', exact: true }).click();
   await expect(page.getByText('Version 3 · draft-layout', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(newer);
 });
 
@@ -466,7 +473,7 @@ test('workspace changes warn about drafts retained on a different page', async (
     .getByLabel('Layout HTML', { exact: true })
     .fill('<main>Retained draft {{{body}}}</main>');
   acceptNextDialog(page);
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPage(page, 'Notifications', 'Overview');
   await expect(page).toHaveURL(/\/overview$/);
   nextDialog(page, async (dialog) => {
     expect(dialog.message()).toContain('drafts kept on other pages');
@@ -492,7 +499,7 @@ test('an accepted draft fallback retires when refreshed server content is observ
   await page.getByLabel('Layout HTML', { exact: true }).fill(accepted);
   await page.getByRole('button', { name: 'Save layout version', exact: true }).click();
   await expect(page.getByText('Version 2 · draft-layout', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(accepted);
 
   // Another editor legitimately restores the earlier content in a new version.
@@ -510,12 +517,12 @@ test('an accepted draft fallback retires when refreshed server content is observ
   // the editor actually reads the other editor's new server revision.
   await page.clock.install();
   await page.clock.fastForward(11_000);
-  await page.getByRole('link', { name: 'Emails', exact: true }).click();
+  await openPage(page, 'Email', 'Emails');
   await expect(page).toHaveURL(/\/emails$/);
   await page.goBack();
   await expect(page.getByText('Version 3 · draft-layout', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Layout HTML', { exact: true })).toHaveValue(original);
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
 });
 
 test('a delayed template save cannot change the version URL of another editor', async ({
@@ -539,9 +546,12 @@ test('a delayed template save cannot change the version URL of another editor', 
   await page.getByRole('button', { name: 'Save new version', exact: true }).click();
   await expect.poll(() => started).toBe(true);
   acceptNextDialog(page);
-  await page.locator('a.back-link').click();
-  await page.getByRole('link', { name: 'second-template', exact: false }).click();
-  await page.getByLabel('Template version', { exact: true }).selectOption('1');
+  await page
+    .getByRole('navigation', { name: 'Breadcrumb' })
+    .getByRole('link', { name: 'Templates', exact: true })
+    .click();
+  await page.locator('#main-content').getByRole('link', { name: 'second-template' }).click();
+  await choose(page, 'Template version', 'Version 1');
   await expect(page).toHaveURL(new RegExp(`/templates/${second.id}\\?version=1$`));
   const refreshed = page.waitForResponse(
     (response) =>
@@ -558,7 +568,7 @@ test('a delayed template save cannot change the version URL of another editor', 
       ),
   );
   await expect(page).toHaveURL(new RegExp(`/templates/${second.id}\\?version=1$`));
-  await expect(page.getByLabel('Template version', { exact: true })).toHaveValue('1');
+  await expect(page.getByLabel('Template version', { exact: true })).toHaveText('Version 1');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Original second-template');
 });
 
@@ -574,18 +584,18 @@ test('saving from an immutable template version never replaces that historical c
     route.fulfill({ json: original }),
   );
   await page.goto(`/templates/${id}`);
-  await page.getByLabel('Template version', { exact: true }).selectOption('1');
+  await choose(page, 'Template version', 'Version 1');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue(
     'Original historical-template',
   );
   await page.getByLabel('Subject', { exact: true }).fill('Accepted new version');
   await page.getByRole('button', { name: 'Save new version', exact: true }).click();
-  await expect(page.getByLabel('Template version', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('Template version', { exact: true })).toHaveText('Latest version');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Accepted new version');
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
-  await page.getByLabel('Template version', { exact: true }).selectOption('1');
+  await expect(unsaved(page)).toHaveCount(0);
+  await choose(page, 'Template version', 'Version 1');
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue(
     'Original historical-template',
   );
-  await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
 });

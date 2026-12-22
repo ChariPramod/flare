@@ -7,10 +7,17 @@ const changed = 'flare:theme-changed';
 function current(): Theme {
   return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 }
+function apply(theme: Theme) {
+  const root = document.documentElement;
+  root.dataset.themeFlip = '';
+  root.dataset.theme = theme;
+  void root.offsetHeight;
+  requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset.themeFlip));
+}
 function subscribe(notify: () => void) {
   const stored = (event: StorageEvent) => {
     if (event.key !== 'flare-theme' && event.key !== null) return;
-    document.documentElement.dataset.theme = event.newValue === 'dark' ? 'dark' : 'light';
+    apply(event.newValue === 'dark' ? 'dark' : 'light');
     notify();
   };
   window.addEventListener(changed, notify);
@@ -26,7 +33,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const theme = useSyncExternalStore(subscribe, current, () => 'light' as const);
   function toggleTheme() {
     const next = current() === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
+    apply(next);
     try {
       localStorage.setItem('flare-theme', next);
     } catch {

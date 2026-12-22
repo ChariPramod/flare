@@ -1,405 +1,571 @@
 'use client';
-import Link from 'next/link';
+
+import { Ban, ListPlus, MailCheck, Plus, Trash2, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
-import { api, date, useApi } from '../lib/api';
+import { useId, useState, type ReactNode } from 'react';
+import { api, date, isUnknownItem, useApi } from '../lib/api';
 import { blockedText, contactName, contactStatus, type ContactRow } from '../lib/contacts';
-import { deliveryLabel, deliveryTone } from '../lib/email-status';
+import { day, messageOf, RetryBanner, useAudienceReload } from './audience-parts';
+import styles from './contact-detail.module.css';
+import { ContactHistory } from './contact-history';
 import type { ContactList } from './contact-import';
 import { ContactBadge } from './contacts-page';
-import { customInput, readCustomValue, type CustomFieldRow } from './custom-fields';
 import {
-  Badge,
-  Button,
-  ConfirmButton,
-  CopyButton,
-  DataTable,
-  ErrorBox,
-  Field,
-  Loading,
-} from './ui';
-import styles from './contacts.module.css';
+  customProblem,
+  customText,
+  CustomValueInput,
+  readCustomValue,
+  showCustomValue,
+  type CustomFieldRow,
+} from './custom-fields';
+import { Avatar } from './ds/avatar';
+import { Button, IconButton } from './ds/button';
+import { CopyButton } from './ds/copy-button';
+import { ConfirmDialog } from './ds/dialog';
+import { EmptyState } from './ds/empty-state';
+import { SettingList, SettingRow } from './ds/form-layout';
+import { KeyValue, KeyValueList } from './ds/key-value-list';
+import { useLeaveGuard } from './ds/leave-guard';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from './ds/menu';
+import { PageHeader } from './ds/page-header';
+import { PageBody, PageColumns, SectionCard } from './ds/page-layout';
+import { Skeleton, SkeletonCard, SkeletonSwap } from './ds/skeleton';
+import { Switch } from './ds/switch';
+import { Field, Input } from './ds/text-field';
+import { TextLink } from './ds/text-link';
+import { toast } from './ds/toast';
+import { UnsavedBar } from './ds/unsaved-bar';
+import { PageTrail } from './page-trail';
 
 type Contact = ContactRow & {
   unsubscribed_from?: string | null;
   topics?: { id: string; name: string; enabled: boolean }[];
   lists?: { id: string; name: string }[];
 };
-type Sent = {
-  id: string;
-  subject: string;
-  created_at: string;
-  broadcast_id: string | null;
-  campaign: string | null;
-  automated: boolean;
-  status: string;
-  opened_at: string | null;
-  clicked_at: string | null;
-};
+type Question = 'delete' | 'unsubscribe' | 'subscribe';
+
+const back = { label: 'Contacts', href: '/audience/contacts' };
 
 export function ContactDetail({ id, writable }: { id: string; writable: boolean }) {
   const query = useApi<Contact>(`contacts/${id}`);
   const custom = useApi<CustomFieldRow[]>('contact-properties');
-  const router = useRouter();
-  const [error, setError] = useState<unknown>();
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [link, setLink] = useState('');
-  const change = async (path: string, method: string, body: unknown) => {
-    setBusy(true);
-    setError(undefined);
-    setSaved(false);
-    try {
-      await api(path, method, body);
-      await query.refetch();
-      return true;
-    } catch (error) {
-      setError(error);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (query.isPending || custom.isPending) return <Loading />;
   const contact = query.data;
-  return (
-    <>
-      <Link className="back-link" href="/audience/contacts">
-        ← Contacts
-      </Link>
-      <ErrorBox error={error || query.error || custom.error} />
-      {contact && (
-        <>
-          <div className={styles.identity}>
-            <div>
-              <h2>{contact.email}</h2>
-              <p className="muted">
-                {[contactName(contact), `added ${date(contact.created_at)}`]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-            </div>
-            <ContactBadge contact={contact} />
-          </div>
-          <div className={styles.detail}>
-            <section className="panel" aria-labelledby="contact-profile">
-              <h2 id="contact-profile">Profile</h2>
-              <form
-                key={JSON.stringify([contact.first_name, contact.last_name, contact.properties])}
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  try {
-                    const properties = Object.fromEntries(
-                      (custom.data ?? []).map(({ name, type }) => [
-                        name,
-                        readCustomValue(type, form.get(`properties.${name}`)),
-                      ]),
-                    );
-                    void change(`contacts/${id}`, 'PATCH', {
-                      first_name: form.get('first_name'),
-                      last_name: form.get('last_name'),
-                      properties,
-                    }).then(setSaved);
-                  } catch (error) {
-                    setError(error);
-                  }
+  const failed = query.error ?? custom.error;
+  if (!contact || !custom.data)
+    return (
+      <PageBody>
+        {failed ? (
+          <>
+            <PageHeader title="Contact" back={back} />
+            {isUnknownItem(query.error) ? (
+              <EmptyState
+                kind="no-results"
+                title="This person is not in your contacts"
+                headingLevel={2}
+                action={
+                  <Button variant="outline" href="/audience/contacts">
+                    See all contacts
+                  </Button>
+                }
+              >
+                They may have been deleted, or the link belongs to another environment.
+              </EmptyState>
+            ) : (
+              <RetryBanner
+                error={failed}
+                retry={() => {
+                  void query.refetch();
+                  void custom.refetch();
                 }}
               >
-                <Field label="First name">
-                  <input
-                    name="first_name"
-                    maxLength={120}
-                    defaultValue={contact.first_name}
-                    disabled={!writable}
-                  />
-                </Field>
-                <Field label="Last name">
-                  <input
-                    name="last_name"
-                    maxLength={120}
-                    defaultValue={contact.last_name}
-                    disabled={!writable}
-                  />
-                </Field>
-                {custom.data?.map(({ name, type }) => (
-                  <Field key={name} label={name}>
-                    {customInput(`properties.${name}`, type, contact.properties[name], !writable)}
-                  </Field>
-                ))}
-                <p className="small muted">
-                  The email address cannot change. Add a new contact for a new address.{' '}
-                  <Link className={styles.link} href="/audience/properties">
-                    Manage custom fields
-                  </Link>
-                </p>
-                <div className={`actions ${styles.saveRow}`}>
-                  <Button disabled={!writable || busy} className="primary">
-                    Save profile
-                  </Button>
-                  {saved && (
-                    <span className="small muted" role="status">
-                      Saved
-                    </span>
-                  )}
-                </div>
-              </form>
-            </section>
-            <div className={styles.side}>
-              <Subscription
-                contact={contact}
-                writable={writable}
-                change={(unsubscribed) => api(`contacts/${id}`, 'PATCH', { unsubscribed })}
-                refresh={() => query.refetch()}
-              />
-              <ListMembership contact={contact} writable={writable && !busy} change={change} />
-              {contact.topics && contact.topics.length > 0 && (
-                <section className="panel" aria-labelledby="contact-topics">
-                  <h2 id="contact-topics">Topics</h2>
-                  {contact.topics.map((topic) => (
-                    <label className="preference-row" key={topic.id}>
-                      <span>{topic.name}</span>
-                      <input
-                        type="checkbox"
-                        aria-label={topic.name}
-                        checked={topic.enabled}
-                        disabled={!writable || busy}
-                        onChange={(event) =>
-                          void change(`contacts/${id}/preferences`, 'PATCH', {
-                            topics: { [topic.id]: event.target.checked },
-                          })
-                        }
-                      />
-                    </label>
-                  ))}
-                </section>
-              )}
-              <section className="panel" aria-labelledby="contact-preferences">
-                <h2 id="contact-preferences">Preference page</h2>
-                <p>
-                  A private page where this person chooses what they receive. Anyone who has the
-                  link can change those choices.
-                </p>
-                {link ? (
-                  <div className="secret-box">
-                    <input readOnly aria-label="Preference link" value={link} />
-                    <CopyButton value={link} label="Copy preference link" />
-                  </div>
-                ) : (
-                  <Button
-                    disabled={!writable}
-                    onClick={() =>
-                      void api<{ url: string }>(`contacts/${id}/preference-link`, 'POST', {}).then(
-                        (result) => setLink(result.url),
-                        setError,
-                      )
-                    }
-                  >
-                    Create preference link
-                  </Button>
-                )}
-              </section>
-            </div>
-          </div>
-          <History id={id} />
-          <ConfirmButton
-            className="danger"
-            disabled={!writable}
-            title="Delete contact?"
-            description="This person leaves your contacts and receives no more campaigns. Results of past campaigns stay."
-            onConfirm={async () => {
-              await api(`contacts/${id}`, 'DELETE');
-              router.push('/audience/contacts');
-            }}
+                This contact did not load
+              </RetryBanner>
+            )}
+          </>
+        ) : (
+          <SkeletonSwap
+            loading
+            label="Loading this contact"
+            skeleton={
+              <div className={styles.waiting}>
+                <Skeleton shape="text" width={220} height={24} />
+                <Skeleton shape="text" width={300} />
+                <PageColumns asideLabel="Loading" aside={<SkeletonCard lines={3} />}>
+                  <SkeletonCard lines={6} />
+                </PageColumns>
+              </div>
+            }
           >
-            Delete contact
-          </ConfirmButton>
-        </>
+            {null}
+          </SkeletonSwap>
+        )}
+      </PageBody>
+    );
+  return <Person contact={contact} fields={custom.data} writable={writable} error={failed} />;
+}
+
+function Person({
+  contact,
+  fields,
+  writable,
+  error,
+}: {
+  contact: Contact;
+  fields: CustomFieldRow[];
+  writable: boolean;
+  error: unknown;
+}) {
+  const router = useRouter();
+  const reload = useAudienceReload();
+  const [question, setQuestion] = useState<Question>('delete');
+  const [asking, setAsking] = useState(false);
+  const name = contactName(contact);
+  const title = name || contact.email;
+  const ask = (next: Question) => {
+    setQuestion(next);
+    setAsking(true);
+  };
+  const setSubscribed = async (subscribed: boolean) => {
+    await api(`contacts/${contact.id}`, 'PATCH', { unsubscribed: !subscribed });
+    toast.success(subscribed ? 'Subscribed again' : 'Unsubscribed');
+    await reload();
+  };
+  const questions = {
+    delete: {
+      title: 'Delete contact?',
+      description:
+        'This person leaves your contacts and receives no more campaigns. Results of past campaigns stay.',
+      confirmLabel: 'Delete contact',
+      icon: undefined,
+      onConfirm: async () => {
+        await api(`contacts/${contact.id}`, 'DELETE');
+        toast.success('Contact deleted');
+        router.push('/audience/contacts');
+      },
+    },
+    unsubscribe: {
+      title: 'Unsubscribe this person?',
+      description: 'Campaigns will skip them from now on.',
+      confirmLabel: 'Unsubscribe',
+      icon: <Ban size={18} aria-hidden="true" />,
+      onConfirm: () => setSubscribed(false),
+    },
+    subscribe: {
+      title: 'Subscribe this person again?',
+      description:
+        'Only do this if they asked you to. Writing to someone who opted out harms your reputation and may be illegal.',
+      confirmLabel: 'Subscribe again',
+      icon: <MailCheck size={18} aria-hidden="true" />,
+      onConfirm: () => setSubscribed(true),
+    },
+  };
+  return (
+    <PageBody>
+      <PageHeader
+        back={back}
+        title={
+          <span className={styles.person}>
+            <Avatar name={title} size="lg" decorative />
+            {title}
+          </span>
+        }
+        status={<ContactBadge contact={contact} />}
+        description={[name && contact.email, `Added ${date(contact.created_at)}`]
+          .filter(Boolean)
+          .join(' · ')}
+        actions={
+          writable
+            ? [
+                contact.unsubscribed
+                  ? {
+                      label: 'Subscribe again',
+                      icon: <MailCheck size={16} />,
+                      onSelect: () => ask('subscribe'),
+                    }
+                  : {
+                      label: 'Unsubscribe',
+                      icon: <Ban size={16} />,
+                      onSelect: () => ask('unsubscribe'),
+                    },
+                {
+                  label: 'Delete contact',
+                  icon: <Trash2 size={16} />,
+                  danger: true,
+                  onSelect: () => ask('delete'),
+                },
+              ]
+            : []
+        }
+      />
+      <PageTrail items={[{ label: title }]} />
+      {error !== null && error !== undefined && (
+        <RetryBanner error={error} retry={() => void reload()}>
+          This contact may be out of date
+        </RetryBanner>
+      )}
+      <PageColumns
+        asideLabel="What this person receives"
+        aside={
+          <>
+            <Subscription contact={contact} />
+            <Lists contact={contact} writable={writable} />
+            {contact.topics && contact.topics.length > 0 && (
+              <Topics id={contact.id} topics={contact.topics} writable={writable} />
+            )}
+            {writable && <PreferencePage id={contact.id} />}
+          </>
+        }
+      >
+        <Details contact={contact} fields={fields} writable={writable} />
+        <ContactHistory id={contact.id} />
+      </PageColumns>
+      <ConfirmDialog open={asking} onOpenChange={setAsking} {...questions[question]} />
+    </PageBody>
+  );
+}
+
+function DetailRow({
+  label,
+  mono,
+  problem,
+  children,
+}: {
+  label: string;
+  mono?: boolean;
+  problem?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Field
+      label={<span data-mono={mono || undefined}>{label}</span>}
+      error={problem}
+      className={styles.row}
+    >
+      {children}
+    </Field>
+  );
+}
+
+function Details({
+  contact,
+  fields,
+  writable,
+}: {
+  contact: Contact;
+  fields: CustomFieldRow[];
+  writable: boolean;
+}) {
+  const reload = useAudienceReload();
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [checked, setChecked] = useState(false);
+  const saved: Record<string, string> = {
+    first_name: contact.first_name ?? '',
+    last_name: contact.last_name ?? '',
+    ...Object.fromEntries(
+      fields.map(({ name }) => [`properties.${name}`, customText(contact.properties[name])]),
+    ),
+  };
+  const value = (key: string) => edits[key] ?? saved[key] ?? '';
+  const edit = (key: string) => (next: string) => {
+    setFailure('');
+    setEdits({ ...edits, [key]: next });
+  };
+  const count = Object.keys(edits).filter((key) => edits[key] !== saved[key]).length;
+  const { nudge } = useLeaveGuard(count > 0);
+  const problemOf = ({ name, type }: CustomFieldRow) =>
+    checked ? customProblem(type, value(`properties.${name}`)) : '';
+  const save = async () => {
+    setChecked(true);
+    if (fields.some(({ name, type }) => customProblem(type, value(`properties.${name}`)))) {
+      setFailure('One value needs another look');
+      return;
+    }
+    setSaving(true);
+    setFailure('');
+    try {
+      await api(`contacts/${contact.id}`, 'PATCH', {
+        first_name: value('first_name'),
+        last_name: value('last_name'),
+        properties: Object.fromEntries(
+          fields.map(({ name, type }) => [
+            name,
+            readCustomValue(type, value(`properties.${name}`)),
+          ]),
+        ),
+      });
+      await reload();
+      setEdits({});
+      setChecked(false);
+      toast.success('Contact saved');
+    } catch (error) {
+      setFailure(messageOf(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      <SectionCard
+        title="Details"
+        note={writable ? 'The email address cannot change.' : undefined}
+        link={{
+          label: writable ? 'Edit fields' : 'See fields',
+          href: '/audience/properties',
+        }}
+      >
+        <KeyValueList>
+          <KeyValue label="Email address" copy={contact.email}>
+            {contact.email}
+          </KeyValue>
+          {!writable && (
+            <>
+              <KeyValue label="First name">{contact.first_name || '–'}</KeyValue>
+              <KeyValue label="Last name">{contact.last_name || '–'}</KeyValue>
+              {fields.map(({ name }) => (
+                <KeyValue key={name} label={name}>
+                  {showCustomValue(contact.properties[name])}
+                </KeyValue>
+              ))}
+            </>
+          )}
+        </KeyValueList>
+        {writable && (
+          <div className={styles.rows}>
+            {[
+              ['first_name', 'First name'],
+              ['last_name', 'Last name'],
+            ].map(([key, label]) => (
+              <DetailRow key={key} label={label!}>
+                <Input
+                  maxLength={120}
+                  autoComplete="off"
+                  placeholder="Not set"
+                  value={value(key!)}
+                  onChange={(event) => edit(key!)(event.target.value)}
+                />
+              </DetailRow>
+            ))}
+            {fields.map((field) => (
+              <DetailRow key={field.name} label={field.name} mono problem={problemOf(field)}>
+                <CustomValueInput
+                  type={field.type}
+                  value={value(`properties.${field.name}`)}
+                  onValueChange={edit(`properties.${field.name}`)}
+                />
+              </DetailRow>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+      {writable && (
+        <UnsavedBar
+          className={styles.save}
+          count={count}
+          saving={saving}
+          error={failure || undefined}
+          nudge={nudge}
+          onSave={() => void save()}
+          onDiscard={() => {
+            setEdits({});
+            setFailure('');
+            setChecked(false);
+          }}
+        />
       )}
     </>
   );
 }
 
-function Subscription({
-  contact,
-  writable,
-  change,
-  refresh,
-}: {
-  contact: Contact;
-  writable: boolean;
-  change: (unsubscribed: boolean) => Promise<unknown>;
-  refresh: () => Promise<unknown>;
-}) {
+function Subscription({ contact }: { contact: Contact }) {
   const status = contactStatus(contact);
-  const set = async (unsubscribed: boolean) => {
-    await change(unsubscribed);
-    await refresh();
-  };
   return (
-    <section className="panel" aria-labelledby="contact-subscription">
-      <h2 id="contact-subscription">
-        {status === 'subscribed' ? 'Receives your campaigns' : 'Does not receive campaigns'}
-      </h2>
-      {status === 'subscribed' && <p>No opt-out and no delivery problem on record.</p>}
-      {status === 'unsubscribed' && (
-        <p>
-          Unsubscribed
-          {contact.unsubscribed_at ? ` on ${date(contact.unsubscribed_at)}` : ''}
-          {contact.unsubscribed_from ? ` from the campaign “${contact.unsubscribed_from}”` : ''}.
-        </p>
-      )}
-      {contact.blocked_reason && (
-        <p>
-          {blockedText(contact.blocked_reason)}{' '}
-          <Link className={styles.link} href="/suppressions">
-            See blocked addresses
-          </Link>
-        </p>
-      )}
-      {contact.unsubscribed ? (
-        <ConfirmButton
-          disabled={!writable}
-          title="Subscribe this person again?"
-          description="Only do this if they asked you to. Writing to someone who opted out harms your reputation and may be illegal."
-          onConfirm={() => set(false)}
-        >
-          Subscribe again
-        </ConfirmButton>
-      ) : (
-        <ConfirmButton
-          disabled={!writable}
-          title="Unsubscribe this person?"
-          description="Campaigns will skip them from now on."
-          onConfirm={() => set(true)}
-        >
-          Unsubscribe
-        </ConfirmButton>
-      )}
-    </section>
+    <SectionCard
+      title={status === 'subscribed' ? 'Receives your campaigns' : 'Does not receive campaigns'}
+    >
+      <div className={styles.words}>
+        {status === 'subscribed' && <p>No opt-out and no delivery problem on record.</p>}
+        {status === 'unsubscribed' && (
+          <p>
+            Unsubscribed
+            {contact.unsubscribed_at ? ` on ${day(contact.unsubscribed_at)}` : ''}
+            {contact.unsubscribed_from ? ` from the campaign “${contact.unsubscribed_from}”` : ''}.
+          </p>
+        )}
+        {contact.blocked_reason && (
+          <p>
+            {blockedText(contact.blocked_reason)}{' '}
+            <TextLink href="/suppressions">See blocked addresses</TextLink>
+          </p>
+        )}
+      </div>
+    </SectionCard>
   );
 }
 
-function ListMembership({
-  contact,
-  writable,
-  change,
-}: {
-  contact: Contact;
-  writable: boolean;
-  change: (path: string, method: string, body: unknown) => Promise<boolean>;
-}) {
+function Lists({ contact, writable }: { contact: Contact; writable: boolean }) {
   const lists = useApi<ContactList[]>('contact-lists');
+  const reload = useAudienceReload();
+  const [busy, setBusy] = useState('');
   const mine = contact.lists ?? [];
   const others = lists.data?.filter((list) => !mine.some((item) => item.id === list.id)) ?? [];
-  const move = (action: string, listId: string) =>
-    void change('contacts/bulk', 'POST', { action, ids: [contact.id], list_id: listId });
+  const move = async (action: string, list: { id: string; name: string }) => {
+    setBusy(list.id);
+    try {
+      await api('contacts/bulk', 'POST', { action, ids: [contact.id], list_id: list.id });
+      await reload();
+      toast.success(
+        action === 'add_to_list' ? `Added to ${list.name}` : `Removed from ${list.name}`,
+      );
+    } catch (error) {
+      toast.error('The list did not change', { description: messageOf(error) });
+    } finally {
+      setBusy('');
+    }
+  };
   return (
-    <section className="panel" aria-labelledby="contact-lists">
-      <h2 id="contact-lists">Lists</h2>
+    <SectionCard
+      title="Lists"
+      action={
+        writable && others.length > 0 ? (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="xs"
+                className={styles.add}
+                leading={<Plus aria-hidden="true" />}
+                loading={Boolean(busy)}
+              >
+                Add to a list
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end" className={styles.longMenu}>
+              {others.map((list) => (
+                <MenuItem
+                  key={list.id}
+                  icon={<ListPlus size={16} />}
+                  onSelect={() => void move('add_to_list', list)}
+                >
+                  {list.name}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu>
+        ) : undefined
+      }
+    >
       {mine.length ? (
-        <ul className={styles.memberships}>
+        <ul className={styles.lists}>
           {mine.map((list) => (
             <li key={list.id}>
-              <Link href={`/audience/contacts?list_id=${list.id}`}>{list.name}</Link>
-              <Button
-                className="compact"
-                disabled={!writable}
-                aria-label={`Remove from ${list.name}`}
-                onClick={() => move('remove_from_list', list.id)}
-              >
-                Remove
-              </Button>
+              <TextLink variant="quiet" href={`/audience/contacts?list_id=${list.id}`}>
+                {list.name}
+              </TextLink>
+              {writable && (
+                <IconButton
+                  label={`Remove from ${list.name}`}
+                  size="xs"
+                  loading={busy === list.id}
+                  onClick={() => void move('remove_from_list', list)}
+                >
+                  <X aria-hidden="true" />
+                </IconButton>
+              )}
             </li>
           ))}
         </ul>
       ) : (
-        <p>Not in any list.</p>
+        <div className={styles.words}>
+          <p>Not in any list.</p>
+        </div>
       )}
-      {others.length > 0 && (
-        <select
-          aria-label="Add to a list"
-          value=""
-          disabled={!writable}
-          onChange={(event) => move('add_to_list', event.target.value)}
-        >
-          <option value="">Add to a list…</option>
-          {others.map((list) => (
-            <option key={list.id} value={list.id}>
-              {list.name}
-            </option>
-          ))}
-        </select>
-      )}
-    </section>
+    </SectionCard>
   );
 }
 
-function History({ id }: { id: string }) {
-  const query = useApi<Sent[]>(`contacts/${id}/activity`);
+function Topics({
+  id,
+  topics,
+  writable,
+}: {
+  id: string;
+  topics: NonNullable<Contact['topics']>;
+  writable: boolean;
+}) {
+  const reload = useAudienceReload();
+  const [moving, setMoving] = useState<Record<string, boolean>>({});
+  const set = async (topic: { id: string; name: string }, enabled: boolean) => {
+    setMoving((now) => ({ ...now, [topic.id]: enabled }));
+    try {
+      await api(`contacts/${id}/preferences`, 'PATCH', { topics: { [topic.id]: enabled } });
+      await reload();
+    } catch (error) {
+      toast.error(`${topic.name} did not change`, { description: messageOf(error) });
+    } finally {
+      setMoving(({ [topic.id]: _done, ...rest }) => rest);
+    }
+  };
   return (
-    <section className={styles.history} aria-labelledby="contact-history">
-      <h2 id="contact-history">What this person received</h2>
-      <DataTable
-        label="Emails to this contact"
-        searchMode="none"
-        urlStateKey="history"
-        loading={query.isPending}
-        refreshing={query.isFetching && !query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        onRefresh={() => void query.refetch()}
-        data={query.data ?? []}
-        columns={[
-          {
-            accessorKey: 'subject',
-            header: 'Email',
-            cell: ({ row }) => (
-              <Link className="strong" href={`/emails/${row.original.id}`}>
-                {row.original.subject || 'No subject'}
-              </Link>
-            ),
-          },
-          {
-            id: 'source',
-            header: 'Sent by',
-            cell: ({ row }) =>
-              row.original.broadcast_id ? (
-                <Link href={`/broadcasts/${row.original.broadcast_id}`}>
-                  {row.original.campaign}
-                </Link>
-              ) : row.original.automated ? (
-                'Automation'
+    <SectionCard title="Topics">
+      <SettingList className={styles.topics}>
+        {topics.map((topic) => (
+          <SettingRow key={topic.id} label={topic.name}>
+            {(names) =>
+              writable ? (
+                <Switch
+                  {...names}
+                  checked={moving[topic.id] ?? topic.enabled}
+                  onCheckedChange={(enabled) => void set(topic, enabled)}
+                />
               ) : (
-                'Single email'
-              ),
-          },
-          {
-            accessorKey: 'status',
-            header: 'Delivery',
-            cell: ({ row }) => (
-              <Badge tone={deliveryTone(row.original.status)}>
-                {deliveryLabel(row.original.status)}
-              </Badge>
-            ),
-          },
-          {
-            id: 'did',
-            header: 'What they did',
-            cell: ({ row }) =>
-              row.original.clicked_at
-                ? `Clicked ${date(row.original.clicked_at)}`
-                : row.original.opened_at
-                  ? `Opened ${date(row.original.opened_at)}`
-                  : '—',
-          },
-          {
-            accessorKey: 'created_at',
-            header: 'Date',
-            cell: ({ getValue }) => date(getValue()),
-          },
-        ]}
-      />
-    </section>
+                <span id={names.id} className={styles.answer}>
+                  {topic.enabled ? 'Receives it' : 'Does not receive it'}
+                </span>
+              )
+            }
+          </SettingRow>
+        ))}
+      </SettingList>
+    </SectionCard>
+  );
+}
+
+function PreferencePage({ id }: { id: string }) {
+  const field = useId();
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    setBusy(true);
+    try {
+      setLink((await api<{ url: string }>(`contacts/${id}/preference-link`, 'POST', {})).url);
+    } catch (error) {
+      toast.error('The link was not created', { description: messageOf(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SectionCard
+      title="Preference page"
+      description="A private page where this person chooses what they receive. Anyone who has the link can change those choices."
+    >
+      {link ? (
+        <Input
+          id={field}
+          aria-label="Preference link"
+          readOnly
+          mono
+          size="sm"
+          value={link}
+          trailing={<CopyButton value={link} label="Copy preference link" size="xs" />}
+        />
+      ) : (
+        <Button variant="outline" size="sm" loading={busy} onClick={() => void create()}>
+          Create preference link
+        </Button>
+      )}
+    </SectionCard>
   );
 }

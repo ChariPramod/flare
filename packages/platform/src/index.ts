@@ -1,6 +1,7 @@
 export * from './http.js';
 export * from './webhooks.js';
 export * from './metrics.js';
+export * from './summaries.js';
 export * from './audience.js';
 export * from './broadcasts.js';
 export * from './contact-import.js';

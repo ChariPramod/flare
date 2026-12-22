@@ -1,0 +1,59 @@
+.slot {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  width: 100%;
+  place-items: center;
+}
+.slot .marker {
+  z-index: 0;
+  inset: 9px auto auto 0;
+  width: 3px;
+  height: 18px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  background: var(--color-ink);
+}
+.tile {
+  position: relative;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  outline: 2px solid transparent;
+  background: transparent;
+  color: var(--color-ink-soft);
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--duration-1) var(--ease-soft),
+    color var(--duration-2) var(--ease-soft);
+}
+.tile[aria-pressed='true'] {
+  background: var(--color-selected);
+  box-shadow: var(--shadow-ring);
+  color: var(--color-ink);
+}
+.tile:active {
+  background: var(--color-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  .tile:hover:not([aria-pressed='true'], :active) {
+    background: var(--color-subtle);
+    color: var(--color-ink);
+  }
+}
+.tile:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--shadow-focus);
+}
+@media (pointer: coarse) {
+  .tile {
+    width: 44px;
+    height: 44px;
+  }
+  .slot .marker {
+    top: 13px;
+  }
+}

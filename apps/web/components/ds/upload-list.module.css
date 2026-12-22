@@ -1,0 +1,108 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--spacing-3);
+  padding: 10px;
+  border-radius: var(--radius-ml);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  transition: opacity var(--duration-2) var(--ease-soft);
+}
+@starting-style {
+  .row {
+    opacity: 0;
+  }
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--color-subtle);
+  color: var(--color-ink-soft);
+  transition:
+    background-color var(--duration-2) var(--ease-soft),
+    color var(--duration-2) var(--ease-soft);
+}
+.row[data-state='done'] .icon {
+  background: var(--color-sage-soft);
+  color: var(--color-sage-ink);
+}
+.row[data-state='failed'] .icon {
+  background: var(--color-red-soft);
+  color: var(--color-red-ink);
+}
+.words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-2);
+}
+.sent {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.name,
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-body-strong);
+}
+.detail {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+.detail > .progress {
+  height: 18px;
+}
+.row[data-state='failed'] .detail {
+  color: var(--color-red-ink);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  min-width: 0;
+}
+.percent {
+  flex: none;
+  min-width: 4ch;
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: end;
+}

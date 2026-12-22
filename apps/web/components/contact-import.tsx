@@ -1,13 +1,21 @@
 'use client';
 
-import Link from 'next/link';
-import { useRef, useState } from 'react';
-import { ArrowRight, FileUp, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, ListPlus, ListTree } from 'lucide-react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { api, useApi } from '../lib/api';
 import { fieldName } from '../lib/segment-rules';
-import { useEditorDraft, DraftNotice } from './drafts';
-import { Button, Field, Modal, ErrorBox } from './ui';
-import styles from './campaign-import.module.css';
+import { messageOf, RetryBanner } from './audience-parts';
+import styles from './contact-import.module.css';
+import { useEditorDraft } from './drafts';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { Checkbox } from './ds/checkbox';
+import { ChoiceCard, ChoiceCards } from './ds/choice-card';
+import { Dialog, DialogBody, DialogContent, DialogHeader } from './ds/dialog';
+import { Dropzone } from './ds/dropzone';
+import { Select, SelectItem, SelectSeparator } from './ds/select';
+import { Field, Input } from './ds/text-field';
+import { ReviewItem, ReviewList, Wizard, WizardDone, type WizardStep } from './ds/wizard';
 
 export type ContactList = { id: string; name: string; contact_count: number };
 type Source = { format: 'csv' | 'tsv' | 'json' | 'xlsx'; data: string; sheet?: string };
@@ -95,10 +103,7 @@ function mapped(values: Record<string, string>) {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value));
 }
 async function fileSource(file: File): Promise<Source> {
-  if (file.size > 2 * 1024 * 1024) throw new Error('Choose a file no larger than 2 MiB.');
   const format = file.name.split('.').pop()?.toLowerCase();
-  if (!['csv', 'tsv', 'json', 'xlsx'].includes(format ?? ''))
-    throw new Error('Choose a CSV, TSV, JSON or Excel (.xlsx) file.');
   if (format !== 'xlsx') return { format: format as Source['format'], data: await file.text() };
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = '';
@@ -106,6 +111,15 @@ async function fileSource(file: File): Promise<Source> {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   return { format: 'xlsx', data: btoa(binary) };
 }
+
+const skip = 'skip';
+const create = 'create';
+const maxBytes = 2 * 1024 * 1024;
+const extensions = ['.csv', '.tsv', '.json', '.xlsx'];
+const count = (value: number, one: string, many = `${one}s`) =>
+  `${value.toLocaleString('en')} ${value === 1 ? one : many}`;
+
+type Reading = { file: File; failed?: string };
 
 export function ContactImport({
   close,
@@ -118,407 +132,552 @@ export function ContactImport({
   const lists = useApi<ContactList[]>('contact-lists');
   const draft = useEditorDraft<ImportDraft>('contact-import:new', empty);
   const value = draft.value ?? empty;
-  const [error, setError] = useState<unknown>();
-  const [operation, setOperation] = useState('');
+  const [resumed, setResumed] = useState(draft.dirty);
+  const [turn, setTurn] = useState(0);
+  const [reading, setReading] = useState<Reading>();
+  const [fieldProblem, setFieldProblem] = useState({ header: '', text: '' });
+  const [working, setWorking] = useState(false);
   const [result, setResult] = useState<ImportResult>();
   const lock = useRef(false);
-  const busy = draft.pending || lock.current;
-  const fields = [
-    'email',
-    'first_name',
-    'last_name',
-    'unsubscribed',
-    ...(properties.data ?? []).map((p) => `properties.${p.name}`),
-  ];
-  async function run(label: string, action: () => Promise<void>) {
-    if (lock.current || draft.pending) return;
+  const latest = useRef(0);
+  const ids = useId();
+  const busy = draft.pending || working;
+  const { preview, source } = value;
+  const known = (properties.data ?? []).map(({ name }) => `properties.${name}`);
+  const fields = [...Object.keys(fieldLabels), ...known];
+  const file = useMemo(
+    () => (source ? new File([source.data], value.filename) : null),
+    [source, value.filename],
+  );
+
+  async function locked<T>(action: () => Promise<T>) {
+    if (lock.current || draft.pending) throw new Error('Wait for the current step to finish.');
     lock.current = true;
-    setOperation(label);
-    setError(undefined);
+    setWorking(true);
     const finish = draft.startSaving();
     try {
-      await action();
-    } catch (error) {
-      setError(error);
+      return await action();
     } finally {
       finish();
       lock.current = false;
-      setOperation('');
+      setWorking(false);
     }
   }
-  // Store data after the request lock is released; the draft registry rejects writes while saving.
-  async function load(file: File) {
-    draft.setValue({ ...value, reviewed: false });
-    let next: ImportDraft | undefined;
-    await run('Reading file…', async () => {
-      const source = await fileSource(file);
-      const preview = await api<Preview>('contacts/import/preview', 'POST', { source });
-      next = {
-        ...empty,
-        source: { ...source, ...(preview.sheet ? { sheet: preview.sheet } : {}) },
-        filename: file.name,
-        listName: file.name.replace(/\.[^.]+$/, '').slice(0, 120),
-        preview,
-        mapping: suggestedMapping(preview.headers, properties.data ?? []),
-      };
-    });
-    if (next) {
-      draft.setValue(next);
-      setResult(undefined);
-    }
-  }
-  async function selectSheet(sheet: string) {
-    if (!value.source) return;
-    let next: ImportDraft | undefined;
-    await run('Reading worksheet…', async () => {
-      const source = { ...value.source!, sheet };
-      const preview = await api<Preview>('contacts/import/preview', 'POST', { source });
-      next = {
-        ...value,
-        source,
-        preview,
-        reviewed: false,
-        mapping: suggestedMapping(preview.headers, properties.data ?? []),
-      };
-    });
-    if (next) draft.setValue(next);
-  }
-  async function review() {
-    if (!value.source) return;
-    let preview: Preview | undefined;
-    await run('Reviewing contacts…', async () => {
-      preview = await api<Preview>('contacts/import/preview', 'POST', {
-        source: value.source,
-        mapping: mapped(value.mapping),
+  const load = async (next: File) => {
+    const turnOf = ++latest.current;
+    setReading({ file: next });
+    try {
+      const loaded = await locked(async () => {
+        const read = await fileSource(next);
+        const found = await api<Preview>('contacts/import/preview', 'POST', { source: read });
+        return { read, found };
       });
-    });
-    if (preview) draft.setValue({ ...value, preview, reviewed: true });
-  }
-  async function addField(header: string, name: string) {
-    let created = false;
-    await run('Creating field…', async () => {
-      await api('contact-properties', 'POST', { name, type: 'string', fallback: null });
-      await properties.refetch();
-      created = true;
-    });
-    if (created)
+      if (turnOf !== latest.current) return;
+      const { read, found } = loaded;
+      draft.setValue({
+        ...empty,
+        source: { ...read, ...(found.sheet ? { sheet: found.sheet } : {}) },
+        filename: next.name,
+        listName: next.name.replace(/\.[^.]+$/, '').slice(0, 120),
+        preview: found,
+        mapping: suggestedMapping(found.headers, properties.data ?? []),
+      });
+      setReading(undefined);
+      setResumed(false);
+    } catch (error) {
+      if (turnOf === latest.current) setReading({ file: next, failed: messageOf(error) });
+    }
+  };
+  const drop = () => {
+    latest.current++;
+    setReading(undefined);
+    setResumed(false);
+    if (!lock.current) draft.discard();
+  };
+  const selectSheet = async (sheet: string) => {
+    if (!source) return;
+    setFieldProblem({ header: '', text: '' });
+    try {
+      const next = { ...source, sheet };
+      const found = await locked(() =>
+        api<Preview>('contacts/import/preview', 'POST', { source: next }),
+      );
       draft.setValue({
         ...value,
+        source: next,
+        preview: found,
         reviewed: false,
-        mapping: { ...value.mapping, [header]: `properties.${name}` },
+        mapping: suggestedMapping(found.headers, properties.data ?? []),
       });
-  }
-  const validation = value.reviewed ? value.preview?.validation : undefined;
+    } catch (error) {
+      setFieldProblem({ header: 'worksheet', text: messageOf(error) });
+    }
+  };
+  const map = (header: string, target: string) =>
+    draft.setValue({
+      ...value,
+      reviewed: false,
+      mapping: { ...value.mapping, [header]: target },
+    });
+  const addField = async (header: string, name: string) => {
+    setFieldProblem({ header: '', text: '' });
+    try {
+      await locked(async () => {
+        await api('contact-properties', 'POST', { name, type: 'string', fallback: null });
+        await properties.refetch();
+      });
+      map(header, `properties.${name}`);
+    } catch (error) {
+      setFieldProblem({ header, text: messageOf(error) });
+    }
+  };
+  const review = async () => {
+    const checked = await locked(() =>
+      api<Preview>('contacts/import/preview', 'POST', {
+        source,
+        mapping: mapped(value.mapping),
+      }),
+    );
+    draft.setValue({ ...value, preview: checked, reviewed: true });
+  };
+  const validation = value.reviewed ? preview?.validation : undefined;
   const errors = validation?.error_count ?? validation?.errors.length ?? 0;
-  const usable = !!validation && (validation.valid > 0 || !!validation.opt_outs);
-  const canImport =
-    usable &&
-    (errors === 0 || !!value.skipInvalid) &&
-    (value.listMode === 'new' ? !!value.listName.trim() : !!value.listId);
-  return (
-    <Modal
-      open
-      onOpenChange={(open) => !open && close()}
-      pending={busy}
-      title="Import contacts"
-      description="Bring in a CSV, TSV, JSON or Excel (.xlsx) file and keep it as a list you can send to."
-      wide
-    >
-      {result ? (
-        <section className={styles.success} aria-live="polite">
-          <CheckCircle2 size={30} aria-hidden="true" />
-          <h2>Contacts are ready</h2>
-          <p>
-            {result.imported} {result.imported === 1 ? 'contact' : 'contacts'} saved to{' '}
-            <strong>{result.list_name ?? 'your contacts'}</strong>.
-          </p>
-          <p className="muted">
-            {result.created} new · {result.updated} updated · {result.duplicates} duplicate rows
-            merged
-            {result.skipped_deleted ? ` · ${result.skipped_deleted} deleted contacts skipped` : ''}
-            {result.skipped_invalid
-              ? ` · ${result.skipped_invalid} rows with problems skipped`
-              : ''}
-          </p>
-          {!!result.opt_outs_kept && (
-            <p>
-              {result.opt_outs_kept} {result.opt_outs_kept === 1 ? 'opt-out' : 'opt-outs'} kept from
-              skipped rows: campaigns do not reach these addresses.
-            </p>
-          )}
-          <p>
-            People who unsubscribed stay unsubscribed. Campaigns skip them, and skip blocked
-            addresses.
-          </p>
-          <div className="actions">
-            <Link
-              className="button primary"
-              href={`/broadcasts?create=1${result.list_id ? `&list_id=${encodeURIComponent(result.list_id)}` : ''}`}
-            >
-              Create campaign <ArrowRight size={16} />
-            </Link>
-            <Button onClick={close}>View contacts</Button>
-          </div>
-        </section>
-      ) : (
-        <div className={styles.flow}>
-          <DraftNotice
-            dirty={draft.dirty}
-            pending={busy}
-            onDiscard={() => {
-              draft.discard();
-              setError(undefined);
-            }}
-          />
-          <section>
-            <h3 className={styles.stepTitle}>
-              <span>1</span> Choose a file
-            </h3>
+  const usable = Boolean(validation && (validation.valid > 0 || validation.opt_outs));
+  const save = () =>
+    locked(async () => {
+      const saved = await api<ImportResult>('contacts/import', 'POST', {
+        source,
+        mapping: mapped(value.mapping),
+        ...(errors > 0 && value.skipInvalid ? { skip_invalid: true } : {}),
+        ...(value.listMode === 'new'
+          ? { list_name: value.listName.trim() }
+          : { list_id: value.listId }),
+      });
+      draft.saved(value, empty);
+      setResult(saved);
+      complete(saved.list_id);
+    });
+
+  const targets = Object.values(value.mapping).filter(Boolean);
+  const twice = targets.find((target, index) => targets.indexOf(target) !== index);
+  const labelOf = (field: string) => fieldLabels[field] ?? field.replace('properties.', '');
+  const columnsProblem = !targets.includes('email')
+    ? 'Choose the column that holds the email address.'
+    : twice
+      ? `Two columns go to “${labelOf(twice)}”. Keep one of them.`
+      : '';
+  const listProblem =
+    value.listMode === 'new'
+      ? value.listName.trim()
+        ? ''
+        : 'Give the list a name.'
+      : lists.data?.some(({ id }) => id === value.listId)
+        ? ''
+        : 'Choose a list.';
+  const reviewProblem = !usable
+    ? 'No row can be imported. Correct the file and choose it again.'
+    : errors > 0 && !value.skipInvalid
+      ? 'Skip the rows with a problem, or correct the file.'
+      : '';
+  const listLabel =
+    value.listMode === 'new'
+      ? value.listName.trim()
+      : lists.data?.find(({ id }) => id === value.listId)?.name;
+  const used = targets.length;
+  const only = (id: string, message: string) => (message ? [{ id, message }] : []);
+
+  const steps: WizardStep[] = [
+    {
+      label: 'File',
+      title: 'Choose a file',
+      description:
+        'Up to 5,000 rows and 2 MB, with a header row. JSON takes an array of contact objects. Save older .xls files as .xlsx or CSV first.',
+      errors: only(`${ids}-file`, preview && !reading ? '' : 'Choose a file to import.'),
+      content: ({ showErrors }) => (
+        <>
+          <Field
+            id={`${ids}-file`}
+            label="Contact file"
+            error={showErrors && !reading && !preview ? 'Choose a file to import.' : ''}
+          >
+            <Dropzone
+              file={reading?.file ?? file}
+              extensions={extensions}
+              maxBytes={maxBytes}
+              title="Drop a CSV or Excel file here"
+              hint="CSV, TSV, JSON or .xlsx"
+              disabled={properties.isPending}
+              upload={
+                reading
+                  ? {
+                      state: reading.failed ? 'failed' : 'uploading',
+                      sent: reading.failed ? undefined : reading.file.size,
+                      detail: reading.failed ?? 'Reading the rows…',
+                    }
+                  : preview && { state: 'done', detail: count(preview.rows, 'row') }
+              }
+              onRetry={() => reading && void load(reading.file)}
+              onFileChange={(next) => (next ? void load(next) : drop())}
+            />
+          </Field>
+          {!reading && Boolean(preview?.sheets?.length) && (
             <Field
-              label="Contact file"
-              hint="Up to 5,000 rows and 2 MiB. Use a header row; JSON accepts an array of contact objects. Older .xls files must be saved as .xlsx or CSV."
+              label="Worksheet"
+              error={fieldProblem.header === 'worksheet' ? fieldProblem.text : ''}
             >
-              <input
-                type="file"
-                accept=".csv,.tsv,.json,.xlsx,text/csv,text/tab-separated-values,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                disabled={busy || properties.isPending}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void load(file);
-                  event.target.value = '';
-                }}
+              <Select
+                disabled={busy}
+                value={source?.sheet ?? preview!.sheet}
+                onValueChange={(sheet) => void selectSheet(sheet)}
+              >
+                {preview!.sheets!.map((sheet) => (
+                  <SelectItem key={sheet} value={sheet}>
+                    {sheet}
+                  </SelectItem>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </>
+      ),
+    },
+    {
+      label: 'Columns',
+      title: 'Match your columns',
+      description:
+        'Say what each column holds. Skip the ones you do not need, or keep them as custom fields.',
+      errors: only(`${ids}-columns`, columnsProblem),
+      content: () => (
+        <ul id={`${ids}-columns`} tabIndex={-1} className={styles.columns}>
+          {preview?.headers.map((header, index) => {
+            const name = fieldName(header);
+            const samples = preview.sample
+              .map((row) => row[index])
+              .filter(Boolean)
+              .slice(0, 2);
+            return (
+              <li key={`${header}-${index}`}>
+                <span className={styles.column}>
+                  <strong title={header}>{header}</strong>
+                  <span title={samples.join(', ')}>
+                    {samples.length ? samples.join(', ') : 'Empty in the first rows'}
+                  </span>
+                </span>
+                <ArrowRight size={14} aria-hidden="true" className={styles.arrow} />
+                <span className={styles.target}>
+                  <Select
+                    aria-label={`Map ${header}`}
+                    disabled={busy}
+                    value={value.mapping[header] || skip}
+                    onValueChange={(next) => {
+                      if (next === create) void addField(header, name);
+                      else map(header, next === skip ? '' : next);
+                    }}
+                  >
+                    <SelectItem value={skip}>Skip column</SelectItem>
+                    <SelectSeparator />
+                    {fields.map((field) => (
+                      <SelectItem key={field} value={field}>
+                        {field in fieldLabels
+                          ? fieldLabels[field]
+                          : `Custom field: ${labelOf(field)}`}
+                      </SelectItem>
+                    ))}
+                    {name && !fields.includes(`properties.${name}`) && (
+                      <SelectItem value={create}>{`Create custom field “${name}”`}</SelectItem>
+                    )}
+                  </Select>
+                  {fieldProblem.header === header && (
+                    <span role="alert" className={styles.problem}>
+                      {fieldProblem.text}
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ),
+    },
+    {
+      label: 'List',
+      title: 'Choose where they go',
+      description: 'A list lets you send a campaign to exactly these people.',
+      errors: only(`${ids}-list`, listProblem),
+      continueLabel: 'Review import',
+      onContinue: review,
+      content: ({ showErrors }) => (
+        <>
+          <ChoiceCards
+            label="Save contacts to"
+            value={value.listMode}
+            onValueChange={(next) =>
+              draft.setValue({ ...value, listMode: next as ImportDraft['listMode'] })
+            }
+          >
+            <ChoiceCard
+              value="new"
+              icon={<ListPlus aria-hidden="true" />}
+              title="A new list"
+              description="Named after your file, or as you like."
+            />
+            <ChoiceCard
+              value="existing"
+              icon={<ListTree aria-hidden="true" />}
+              title="An existing list"
+              description="People already on it stay on it."
+              disabled={!lists.data?.length}
+            />
+          </ChoiceCards>
+          {value.listMode === 'new' ? (
+            <Field
+              id={`${ids}-list`}
+              label="List name"
+              error={showErrors ? listProblem : ''}
+              help="If you already have a list with this name, the contacts are added to it."
+            >
+              <Input
+                maxLength={120}
+                autoComplete="off"
+                value={value.listName}
+                onChange={(event) => draft.setValue({ ...value, listName: event.target.value })}
               />
             </Field>
-            {value.filename && (
-              <p className="small muted">
-                <FileUp size={14} aria-hidden="true" /> {value.filename} ·{' '}
-                {value.preview?.rows ?? 0} rows
-              </p>
-            )}
-            {!!value.preview?.sheets?.length && (
-              <Field label="Worksheet">
-                <select
-                  disabled={busy}
-                  value={value.source?.sheet ?? value.preview.sheet}
-                  onChange={(event) => void selectSheet(event.target.value)}
-                >
-                  {value.preview.sheets.map((sheet) => (
-                    <option key={sheet}>{sheet}</option>
-                  ))}
-                </select>
-              </Field>
-            )}
-          </section>
-          {value.preview && (
+          ) : (
+            <Field id={`${ids}-list`} label="Contact list" error={showErrors ? listProblem : ''}>
+              <Select
+                value={value.listId}
+                placeholder="Choose a list"
+                onValueChange={(listId) => draft.setValue({ ...value, listId })}
+              >
+                {lists.data?.map((list) => (
+                  <SelectItem
+                    key={list.id}
+                    value={list.id}
+                    hint={list.contact_count.toLocaleString('en')}
+                  >
+                    {list.name}
+                  </SelectItem>
+                ))}
+              </Select>
+            </Field>
+          )}
+          <p className={styles.quiet}>
+            Importing does not send any email. Only import people who agreed to hear from you.
+          </p>
+        </>
+      ),
+    },
+    {
+      label: 'Review',
+      title: 'Review before importing',
+      errors: only(
+        `${ids}-skip`,
+        validation ? reviewProblem : 'Go back and review the import again.',
+      ),
+      continueLabel: 'Import contacts',
+      onContinue: save,
+      content: ({ goTo }) => (
+        <section aria-label="Import review" className={styles.review}>
+          <ReviewList>
+            <ReviewItem
+              label="File"
+              detail={source?.sheet && `Worksheet: ${source.sheet}`}
+              onEdit={() => goTo(0)}
+            >
+              {value.filename}
+            </ReviewItem>
+            <ReviewItem label="Columns" onEdit={() => goTo(1)}>
+              {used} of {preview?.headers.length ?? 0} used
+            </ReviewItem>
+            <ReviewItem label="List" onEdit={() => goTo(2)}>
+              {listLabel}
+            </ReviewItem>
+          </ReviewList>
+          {validation && (
             <>
-              <section>
-                <h3 className={styles.stepTitle}>
-                  <span>2</span> Match your columns
-                </h3>
-                <p className="small muted">
-                  Choose which column holds the email address. Skip the columns you do not need, or
-                  keep them as custom fields.
-                </p>
-                <div className={styles.mapping}>
-                  {value.preview.headers.map((header, index) => (
-                    <Field
-                      key={header}
-                      label={`Map ${header}`}
-                      hint={`Sample: ${value.preview?.sample[0]?.[index] || '—'}`}
-                    >
-                      <select
-                        value={value.mapping[header] ?? ''}
-                        disabled={busy}
-                        onChange={(event) => {
-                          if (event.target.value === 'create') {
-                            void addField(header, fieldName(header));
-                            return;
-                          }
-                          draft.setValue({
-                            ...value,
-                            reviewed: false,
-                            mapping: { ...value.mapping, [header]: event.target.value },
-                          });
-                        }}
-                      >
-                        <option value="">Skip column</option>
-                        {fields.map((field) => (
-                          <option key={field} value={field}>
-                            {fieldLabels[field] ?? field.replace('properties.', 'Custom field: ')}
-                          </option>
-                        ))}
-                        {fieldName(header) &&
-                          !fields.includes(`properties.${fieldName(header)}`) && (
-                            <option value="create">
-                              Create custom field “{fieldName(header)}”
-                            </option>
-                          )}
-                      </select>
-                    </Field>
-                  ))}
-                </div>
-              </section>
-              <section>
-                <h3 className={styles.stepTitle}>
-                  <span>3</span> Choose your contact list
-                </h3>
-                <div className={styles.columns}>
-                  <Field label="Save contacts to">
-                    <select
-                      disabled={busy}
-                      value={value.listMode}
-                      onChange={(event) =>
-                        draft.setValue({
-                          ...value,
-                          listMode: event.target.value as ImportDraft['listMode'],
-                        })
-                      }
-                    >
-                      <option value="new">A new list</option>
-                      <option value="existing">An existing list</option>
-                    </select>
-                  </Field>
-                  {value.listMode === 'new' ? (
-                    <Field
-                      label="List name"
-                      hint="If you already have a list with this name, the contacts are added to it."
-                    >
-                      <input
-                        required
-                        maxLength={120}
-                        disabled={busy}
-                        value={value.listName}
-                        onChange={(event) =>
-                          draft.setValue({ ...value, listName: event.target.value })
-                        }
-                      />
-                    </Field>
-                  ) : (
-                    <Field label="Contact list">
-                      <select
-                        required
-                        disabled={busy}
-                        value={value.listId}
-                        onChange={(event) =>
-                          draft.setValue({ ...value, listId: event.target.value })
-                        }
-                      >
-                        <option value="">Choose a list</option>
-                        {lists.data?.map((list) => (
-                          <option value={list.id} key={list.id}>
-                            {list.name} · {list.contact_count} contacts
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                  )}
-                </div>
-                <p className="small muted">
-                  Importing does not send any email. Only import people who agreed to hear from you.
-                </p>
-              </section>
-              {validation && (
-                <section className={styles.review} aria-label="Import review" aria-live="polite">
-                  <h3>Review before importing</h3>
-                  <p>
-                    <strong>{validation.valid}</strong> contacts to import ·{' '}
-                    <strong>{validation.duplicates}</strong> duplicate rows ·{' '}
-                    <strong>{validation.existing}</strong> existing contacts
-                  </p>
-                  {!!validation.skipped_deleted && (
-                    <p>{validation.skipped_deleted} previously deleted contacts will be skipped.</p>
-                  )}
-                  {errors > 0 ? (
-                    <div role="alert">
-                      <p>
-                        {errors} {errors === 1 ? 'row has' : 'rows have'} a problem. Correct the
-                        file and upload it again, or skip {errors === 1 ? 'this row' : 'these rows'}
-                        . Nothing has been imported yet.
-                      </p>
-                      <ul>
-                        {validation.errors.map((error, index) => (
-                          <li key={`${error.row}-${index}`}>
-                            Row {error.row}: {error.message}
-                          </li>
-                        ))}
-                      </ul>
-                      {errors > validation.errors.length && (
-                        <p>…and {errors - validation.errors.length} more.</p>
-                      )}
-                      {!!validation.opt_outs && (
-                        <p>
-                          {validation.opt_outs}{' '}
-                          {validation.opt_outs === 1 ? 'opt-out is' : 'opt-outs are'} kept even if
-                          you skip: campaigns will not reach{' '}
-                          {validation.opt_outs === 1 ? 'that address' : 'those addresses'}.
-                        </p>
-                      )}
-                      {usable && (
-                        <label className="inline-check">
-                          <input
-                            type="checkbox"
-                            checked={!!value.skipInvalid}
-                            disabled={busy}
-                            onChange={(event) =>
-                              draft.setValue({ ...value, skipInvalid: event.target.checked })
-                            }
-                          />
-                          Skip {errors === 1 ? 'this row' : 'these rows'} and import the rest
-                        </label>
-                      )}
-                    </div>
-                  ) : (
+              <dl className={styles.figures}>
+                {[
+                  [
+                    'To import',
+                    validation.valid - validation.duplicates - validation.skipped_deleted,
+                  ],
+                  ['Already here', validation.existing],
+                  ['Duplicate rows', validation.duplicates],
+                  ['Problems', errors],
+                ].map(([label, amount]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{Number(amount).toLocaleString('en')}</dd>
+                  </div>
+                ))}
+              </dl>
+              {errors > 0 ? (
+                <Banner
+                  tone="red"
+                  title={`${errors.toLocaleString('en')} ${errors === 1 ? 'row has' : 'rows have'} a problem`}
+                >
+                  Correct the file and choose it again, or skip{' '}
+                  {errors === 1 ? 'this row' : 'these rows'}. Nothing has been imported yet.
+                  <ul className={styles.errors} tabIndex={0} aria-label="Rows with a problem">
+                    {validation.errors.map((error, index) => (
+                      <li key={`${error.row}-${index}`}>
+                        <b>Row {error.row}</b>
+                        <span>{error.message}</span>
+                      </li>
+                    ))}
+                    {errors > validation.errors.length && (
+                      <li>…and {(errors - validation.errors.length).toLocaleString('en')} more</li>
+                    )}
+                  </ul>
+                  {Boolean(validation.opt_outs) && (
                     <p>
-                      Ready to import. Duplicate addresses are merged, and people who unsubscribed
-                      stay unsubscribed.
+                      {validation.opt_outs}{' '}
+                      {validation.opt_outs === 1 ? 'opt-out is' : 'opt-outs are'} kept even if you
+                      skip: campaigns will not reach{' '}
+                      {validation.opt_outs === 1 ? 'that address' : 'those addresses'}.
                     </p>
                   )}
-                </section>
+                </Banner>
+              ) : (
+                <p className={styles.quiet}>
+                  Ready to import. Duplicate addresses are merged, and people who unsubscribed stay
+                  unsubscribed.
+                </p>
+              )}
+              {errors > 0 && usable && (
+                <Checkbox
+                  id={`${ids}-skip`}
+                  checked={Boolean(value.skipInvalid)}
+                  disabled={busy}
+                  onCheckedChange={(checked) =>
+                    draft.setValue({ ...value, skipInvalid: checked === true })
+                  }
+                  label={`Skip ${errors === 1 ? 'this row' : 'these rows'} and import the rest`}
+                />
+              )}
+              {validation.skipped_deleted > 0 && (
+                <p className={styles.quiet}>
+                  {count(validation.skipped_deleted, 'previously deleted contact')} will be skipped.
+                </p>
               )}
             </>
           )}
-          <ErrorBox error={error || properties.error || lists.error} />
-          {(properties.error || lists.error) && (
-            <Button
-              onClick={() => {
-                void properties.refetch();
-                void lists.refetch();
-              }}
-            >
-              Retry import options
-            </Button>
+        </section>
+      ),
+    },
+  ];
+  const failed = properties.error ?? lists.error;
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+      <DialogContent size="wide" className={styles.dialog}>
+        <DialogHeader
+          title="Import contacts"
+          description="Bring in a file and keep it as a list you can send to."
+          closeDisabled={busy}
+        />
+        <DialogBody className={styles.body}>
+          {(failed || (resumed && !result)) && (
+            <div className={styles.notices}>
+              {failed && (
+                <RetryBanner
+                  error={failed}
+                  retry={() => {
+                    void properties.refetch();
+                    void lists.refetch();
+                  }}
+                >
+                  Your fields or lists did not load
+                </RetryBanner>
+              )}
+              {resumed && !result && (
+                <Banner
+                  title="We kept your unfinished import"
+                  action={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        drop();
+                        setTurn(turn + 1);
+                      }}
+                    >
+                      Start over
+                    </Button>
+                  }
+                >
+                  {value.filename} stays in this tab until you import it or start over.
+                </Banner>
+              )}
+            </div>
           )}
-          <div className={`dialog-actions ${styles.footer}`}>
-            {operation && <span role="status">{operation}</span>}
-            {value.preview && (
-              <Button disabled={busy || !!properties.error} onClick={() => void review()}>
-                Review import
-              </Button>
-            )}
-            <Button
-              className="primary"
-              disabled={busy || !canImport}
-              onClick={() =>
-                void run('Importing contacts…', async () => {
-                  const saved = await api<ImportResult>('contacts/import', 'POST', {
-                    source: value.source,
-                    mapping: mapped(value.mapping),
-                    ...(errors > 0 && value.skipInvalid ? { skip_invalid: true } : {}),
-                    ...(value.listMode === 'new'
-                      ? { list_name: value.listName.trim() }
-                      : { list_id: value.listId }),
-                  });
-                  draft.saved(value, empty);
-                  setResult(saved);
-                  complete(saved.list_id);
-                })
-              }
-            >
-              {operation === 'Importing contacts…' ? 'Importing…' : 'Import contacts'}
-            </Button>
-          </div>
-        </div>
+          <Wizard
+            key={turn}
+            label="Import contacts"
+            className={styles.wizard}
+            headingLevel={3}
+            defaultStep={turn || !preview ? 0 : value.reviewed ? 3 : 1}
+            steps={steps}
+            onCancel={close}
+            done={
+              result && (
+                <WizardDone
+                  headingLevel={3}
+                  title="Contacts are ready"
+                  actions={
+                    <>
+                      <Button
+                        variant="primary"
+                        trailing={<ArrowRight aria-hidden="true" />}
+                        href={`/broadcasts?create=1${result.list_id ? `&list_id=${encodeURIComponent(result.list_id)}` : ''}`}
+                      >
+                        Create campaign
+                      </Button>
+                      <Button variant="outline" onClick={close}>
+                        View contacts
+                      </Button>
+                    </>
+                  }
+                >
+                  <Result result={result} />
+                </WizardDone>
+              )
+            }
+          />
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Result({ result }: { result: ImportResult }) {
+  const parts = [
+    `${result.created.toLocaleString('en')} new`,
+    `${result.updated.toLocaleString('en')} updated`,
+    ...(result.duplicates ? [`${count(result.duplicates, 'duplicate row')} merged`] : []),
+    ...(result.skipped_deleted
+      ? [`${count(result.skipped_deleted, 'deleted contact')} skipped`]
+      : []),
+    ...(result.skipped_invalid
+      ? [`${count(result.skipped_invalid, 'row with a problem', 'rows with problems')} skipped`]
+      : []),
+  ];
+  return (
+    <div className={styles.result}>
+      <p>
+        {count(result.imported, 'contact')} saved to{' '}
+        <strong>{result.list_name ?? 'your contacts'}</strong>.
+      </p>
+      <p>{parts.join(' · ')}</p>
+      {Boolean(result.opt_outs_kept) && (
+        <p>
+          {count(result.opt_outs_kept!, 'opt-out')} kept from skipped rows: campaigns do not reach
+          these addresses.
+        </p>
       )}
-    </Modal>
+      <p>People who unsubscribed stay unsubscribed. Campaigns skip them and blocked addresses.</p>
+    </div>
   );
 }

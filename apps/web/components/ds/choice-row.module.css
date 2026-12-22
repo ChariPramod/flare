@@ -1,0 +1,96 @@
+.row {
+  position: relative;
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+  padding-block: var(--spacing-1-5);
+  cursor: pointer;
+}
+.row[data-side='end'] {
+  width: 100%;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-6);
+  padding-block: var(--spacing-3);
+}
+.row[data-disabled] {
+  cursor: not-allowed;
+}
+.row [role]::after {
+  content: none;
+}
+.control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+}
+.text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  transition: opacity var(--duration-2) var(--ease-soft);
+}
+.row[data-disabled] .text {
+  opacity: 0.4;
+}
+.label {
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-body);
+  letter-spacing: var(--tracking-body-strong);
+}
+.description {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: var(--tracking-small);
+  text-wrap: pretty;
+  transition: color var(--duration-2) var(--ease-soft);
+}
+.description[data-invalid] {
+  color: var(--color-red-ink);
+}
+.group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.group[data-invalid] {
+  --choice-line: var(--color-red);
+  --choice-message: var(--color-red-ink);
+}
+.legend {
+  margin-bottom: var(--spacing-1-5);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-small);
+}
+.options {
+  display: flex;
+  flex-direction: column;
+}
+.options[data-orientation='horizontal'] {
+  flex-flow: row wrap;
+  column-gap: var(--spacing-6);
+}
+.message {
+  min-height: 18px;
+  margin-top: var(--spacing-1-5);
+  color: var(--choice-message, var(--color-muted));
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  transition: color var(--duration-2) var(--ease-soft);
+}
+@media (pointer: coarse) {
+  .row {
+    min-height: 44px;
+    padding-block: var(--spacing-3);
+  }
+}

@@ -21,6 +21,7 @@ import {
   getSendingPolicy,
   sendingReadiness,
 } from '@flare/mail';
+import { suppressionSummary } from '@flare/platform';
 import { Access } from './auth.js';
 import { config, parse, sql } from './context.js';
 import type { AuthRequest } from './context.js';
@@ -266,6 +267,9 @@ export class MailController {
       (tx) =>
         tx`select address as email,reason,protected,created_at from suppressions order by created_at desc limit 100`,
     );
+  }
+  @Get('suppressions/summary') async suppressionTotals(@Req() req: AuthRequest) {
+    return suppressionSummary(sql, req.principal);
   }
   @Post('suppressions') async suppress(@Req() req: AuthRequest, @Body() body: unknown) {
     const { email } = parse(z.object({ email: z.string().email().toLowerCase() }).strict(), body);

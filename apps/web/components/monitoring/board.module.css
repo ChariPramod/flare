@@ -1,0 +1,227 @@
+.board {
+  container: board / inline-size;
+  min-width: 0;
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--spacing-4);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--spacing-4);
+}
+@container board (max-width: 819px) {
+  .grid,
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.card {
+  --card-padding: var(--spacing-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+@container board (max-width: 519px) {
+  .card {
+    --card-padding: var(--spacing-4);
+  }
+}
+.rateShape {
+  display: grid;
+  gap: var(--spacing-3);
+}
+.arch {
+  justify-self: center;
+  max-width: 100%;
+  border-radius: 123px 123px var(--radius-xs) var(--radius-xs);
+}
+.speeds dt {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-ink-soft);
+}
+.speeds dd {
+  margin: 0;
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+}
+.speeds {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--spacing-4);
+  margin: 0;
+}
+.speeds > div {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+.speeds .inkDot {
+  background: var(--color-ink);
+}
+.speed ol {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.speed li,
+.scale {
+  display: grid;
+  grid-template-columns: minmax(0, 148px) minmax(0, 1fr) 132px;
+  align-items: center;
+  gap: var(--spacing-4);
+}
+.speed li {
+  height: 36px;
+  border-bottom: 1px solid var(--color-line);
+}
+.provider {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.range {
+  position: relative;
+  height: 8px;
+}
+.range::before {
+  content: '';
+  position: absolute;
+  inset: 3px calc(100% - var(--to)) 3px var(--from);
+  border-radius: var(--radius-full);
+  background: var(--color-line-strong);
+}
+.range::after,
+.range i {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: clamp(0px, calc(var(--from) - 4px), calc(100% - 8px));
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-sage);
+}
+.range i {
+  left: clamp(0px, calc(var(--to) - 4px), calc(100% - 8px));
+  background: var(--color-ink);
+}
+.times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  line-height: var(--leading-mono);
+  text-align: right;
+}
+.times b {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-regular);
+}
+.scale > span {
+  position: relative;
+  grid-column: 2;
+  height: 16px;
+  margin-top: var(--spacing-2);
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  line-height: var(--leading-label);
+}
+.scale i {
+  position: absolute;
+  left: var(--at);
+  font-style: normal;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+.scale i:first-child {
+  translate: 0 0;
+}
+.scale i:last-child {
+  translate: -100% 0;
+}
+@container board (max-width: 519px) {
+  .speeds {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .speed li,
+  .scale {
+    grid-template-columns: minmax(0, 1fr) 120px;
+    gap: var(--spacing-1) var(--spacing-3);
+  }
+  .speed li {
+    height: auto;
+    padding-block: var(--spacing-2);
+  }
+  .range {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .scale > span {
+    grid-column: 1 / -1;
+  }
+}
+.alerts {
+  display: grid;
+  gap: var(--spacing-4);
+  justify-items: start;
+}
+.alerts > ul,
+.alerts > section {
+  width: 100%;
+}
+.calm {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-ink-soft);
+}
+.resolved {
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--color-line);
+}
+.resolved h4 {
+  margin: 0 0 var(--spacing-3);
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.nothing {
+  display: grid;
+  place-items: center;
+  min-height: 340px;
+}
+.stack {
+  display: grid;
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+.domain {
+  width: 168px;
+}
+.period {
+  width: 156px;
+}
+.rate {
+  display: grid;
+  gap: var(--spacing-4);
+}

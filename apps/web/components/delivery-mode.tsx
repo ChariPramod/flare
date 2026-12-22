@@ -1,44 +1,54 @@
 'use client';
+
+import { ArrowLeftRight } from 'lucide-react';
 import { useState } from 'react';
 import type { Session } from '../lib/api';
 import { isMissing, useAction, useApi } from '../lib/api';
-import { Badge, ConfirmButton, ErrorBox, Field } from './ui';
-import styles from './platform.module.css';
+import styles from './delivery-mode.module.css';
+import { StatusPill } from './ds/badge';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { ChoiceCard, ChoiceCards } from './ds/choice-card';
+import { ConfirmDialog } from './ds/dialog';
+import { SectionCard } from './ds/page-layout';
+import { Field, Input } from './ds/text-field';
 
 export type DeliverySettings = {
   delivery_mode: 'live' | 'capture' | 'redirect';
   redirect_to: string | null;
 };
+type Mode = DeliverySettings['delivery_mode'];
 const modes = {
   live: {
     label: 'Live',
-    tone: 'verified',
+    tone: 'sage',
     help: 'Emails go to their real recipients.',
     confirm: 'From now on, emails from this environment reach their real recipients.',
   },
   capture: {
     label: 'Capture',
-    tone: 'pending',
+    tone: 'amber',
     help: 'Nothing is sent. Every email is kept in the test inbox.',
     confirm:
       'Recipients stop receiving email from this environment until you switch it back to live.',
   },
   redirect: {
     label: 'Redirect',
-    tone: 'pending',
+    tone: 'amber',
     help: 'Every email goes to one address of yours, instead of its real recipients.',
     confirm:
       'Every email from this environment goes to this address instead of its real recipients.',
   },
-};
+} as const;
 
 export function DeliveryMode({ session }: { session: Session }) {
   const query = useApi<DeliverySettings>('platform/settings');
   const save = useAction('platform/settings', 'PATCH', false, {
     successMessage: 'Delivery mode changed',
   });
-  const [choice, setChoice] = useState<DeliverySettings['delivery_mode']>();
+  const [choice, setChoice] = useState<Mode>();
   const [address, setAddress] = useState<string>();
+  const [asking, setAsking] = useState(false);
   if (query.isPending || isMissing(query.error)) return null;
   const { orgId, environmentId, role } = session.principal;
   const environment = session.organizations
@@ -52,71 +62,83 @@ export function DeliveryMode({ session }: { session: Session }) {
     mode !== current?.delivery_mode ||
     (mode === 'redirect' && redirectTo !== (current.redirect_to ?? ''));
   return (
-    <section className="panel" aria-labelledby="delivery-mode">
-      <div className={`panel-heading ${styles.heading}`}>
-        <div>
-          <h2 id="delivery-mode">Delivery mode</h2>
-          <p>
-            Where emails from {environment?.name ?? 'this environment'} go. Other environments keep
-            their own mode.
-          </p>
-        </div>
-        {current && (
-          <Badge tone={modes[current.delivery_mode].tone}>
+    <SectionCard
+      role="region"
+      aria-label="Delivery mode"
+      title="Delivery mode"
+      description={`Where emails from ${environment?.name ?? 'this environment'} go. Other environments keep their own mode.`}
+      action={
+        current && (
+          <StatusPill tone={modes[current.delivery_mode].tone}>
             {modes[current.delivery_mode].label}
-          </Badge>
+          </StatusPill>
+        )
+      }
+    >
+      <div className={styles.form}>
+        {query.error && (
+          <Banner
+            tone="red"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
+                Try again
+              </Button>
+            }
+          >
+            {query.error.message}
+          </Banner>
         )}
-      </div>
-      <ErrorBox error={query.error} />
-      {current && (
-        <>
-          <fieldset className={styles.options} disabled={!writable || save.isPending}>
-            <legend className="sr-only">Delivery mode</legend>
-            {Object.entries(modes).map(([value, { label, help }]) => (
-              <label key={value}>
-                <input
-                  type="radio"
-                  name="delivery_mode"
-                  value={value}
-                  checked={mode === value}
-                  onChange={() => setChoice(value as DeliverySettings['delivery_mode'])}
+        {current && (
+          <>
+            <ChoiceCards
+              label="Delivery mode"
+              value={mode}
+              onValueChange={(value) => setChoice(value as Mode)}
+              disabled={!writable || save.isPending}
+            >
+              {Object.entries(modes).map(([value, { label, help }]) => (
+                <ChoiceCard key={value} value={value} title={label} description={help} />
+              ))}
+            </ChoiceCards>
+            {mode === 'redirect' && (
+              <Field label="Send every email to" className={styles.address}>
+                <Input
+                  type="email"
+                  placeholder="you@yourcompany.com"
+                  value={redirectTo}
+                  disabled={!writable}
+                  onChange={(event) => setAddress(event.target.value)}
                 />
-                <span>
-                  <strong className="strong">{label}</strong>
-                  <small>{help}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          {mode === 'redirect' && (
-            <Field label="Send every email to">
-              <input
-                type="email"
-                placeholder="you@yourcompany.com"
-                value={redirectTo}
-                disabled={!writable}
-                onChange={(event) => setAddress(event.target.value)}
-              />
-            </Field>
-          )}
-          <div className={styles.save}>
-            <ConfirmButton
-              className="primary"
-              disabled={!writable || !changed || (mode === 'redirect' && !redirectTo)}
+              </Field>
+            )}
+            <div className={styles.save}>
+              {!writable && <span>Only people who can edit this workspace can change it.</span>}
+              <Button
+                variant="primary"
+                disabled={!writable || !changed || (mode === 'redirect' && !redirectTo)}
+                onClick={() => setAsking(true)}
+              >
+                Save delivery mode
+              </Button>
+            </div>
+            <ConfirmDialog
+              open={asking}
+              onOpenChange={setAsking}
+              icon={<ArrowLeftRight size={18} aria-hidden="true" />}
               title={`Switch to ${modes[mode].label.toLowerCase()}?`}
               description={modes[mode].confirm}
-              onConfirm={() =>
-                save.mutateAsync({
+              confirmLabel="Confirm"
+              cancelLabel="Keep it"
+              onConfirm={async () => {
+                await save.mutateAsync({
                   delivery_mode: mode,
                   ...(mode === 'redirect' && { redirect_to: redirectTo }),
-                })
-              }
-            >
-              Save delivery mode
-            </ConfirmButton>
-          </div>
-        </>
-      )}
-    </section>
+                });
+              }}
+            />
+          </>
+        )}
+      </div>
+    </SectionCard>
   );
 }

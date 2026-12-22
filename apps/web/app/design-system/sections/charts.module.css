@@ -1,0 +1,76 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+  gap: var(--spacing-4);
+}
+.shares {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 5fr);
+  gap: var(--spacing-4);
+}
+.health {
+  display: flex;
+  flex-direction: column;
+}
+.gauges {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: center;
+  justify-items: center;
+  gap: var(--spacing-6);
+  padding: var(--spacing-4) 0;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-4);
+}
+.pair > [data-theme] {
+  min-width: 0;
+  padding: var(--spacing-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-ring);
+}
+.stack {
+  display: grid;
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+.results {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  align-items: stretch;
+  gap: var(--spacing-3);
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.sparks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--spacing-6);
+}
+.sparks > div {
+  display: grid;
+  gap: var(--spacing-2);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.small {
+  max-width: 240px;
+}
+@media (max-width: 1000px) {
+  .pair,
+  .shares,
+  .results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

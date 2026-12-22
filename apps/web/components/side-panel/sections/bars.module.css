@@ -1,0 +1,51 @@
+.chart {
+  display: grid;
+  gap: var(--spacing-1-5);
+  padding: var(--spacing-1-5) var(--spacing-2) 0;
+}
+.bars {
+  display: flex;
+  height: 40px;
+}
+.bars > span {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  padding-inline-end: 2px;
+}
+.bars > span:last-child {
+  padding-inline-end: 0;
+}
+.bars i {
+  width: 100%;
+  border-radius: 2px;
+  background: var(--color-sage);
+  transition: opacity var(--duration-1) var(--ease-soft);
+}
+.bars > [data-top] > i {
+  background: var(--color-amber);
+}
+.bars > [data-none] > i {
+  height: 2px;
+  background: var(--color-line-strong);
+}
+.bars[data-pointed] > :not([data-on]) > i {
+  opacity: 0.45;
+}
+.axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-xs);
+  line-height: var(--leading-label);
+}
+.caption {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-small);
+}

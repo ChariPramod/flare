@@ -1,0 +1,92 @@
+.group {
+  --end: var(--radius-full);
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  isolation: isolate;
+  border-radius: var(--end);
+  background: var(--color-surface);
+  box-shadow:
+    var(--shadow-raised),
+    0 0 0 1px light-dark(transparent, color-mix(in srgb, var(--color-ink) 5%, transparent));
+}
+.group[data-shape='square'] {
+  --end: var(--radius-md);
+}
+.group.group.group > :is(button, a) {
+  --fill: transparent;
+  --fill-over: var(--color-subtle);
+  --fill-down: var(--color-selected);
+  --edge: 0 0 0 0 transparent;
+  --text: var(--color-ink);
+  --text-over: var(--color-ink);
+  --press-scale: 1;
+  flex: 0 1 auto;
+  border-radius: 0;
+}
+.group.group.group > :first-child {
+  border-start-start-radius: var(--end);
+  border-end-start-radius: var(--end);
+}
+.group.group.group > :last-child {
+  border-start-end-radius: var(--end);
+  border-end-end-radius: var(--end);
+}
+.group > * + *::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: var(--color-line);
+  pointer-events: none;
+}
+.group.group.group > [aria-pressed='true'] {
+  --fill: var(--color-selected);
+  --fill-over: var(--color-selected);
+}
+.group.group.group > :is(button, a):focus-visible {
+  z-index: 1;
+  border-radius: var(--radius-md);
+  outline: none;
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-focus);
+}
+.group.group.group > [aria-pressed='true']:focus-visible {
+  background-color: var(--color-selected);
+}
+.group > :is(button, a) > span {
+  transition:
+    scale var(--duration-1) var(--ease-soft),
+    opacity var(--duration-2) var(--ease-soft);
+}
+.group > :is(button, a):active:not(:disabled, [aria-disabled='true']) > span {
+  scale: 0.97;
+}
+.text {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--spacing-3);
+  color: var(--color-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.group.group.group > [data-disabled] {
+  opacity: 1;
+}
+.group > [data-disabled] > span {
+  opacity: 0.4;
+}
+@media (pointer: coarse) {
+  .group > :is(button, a) {
+    min-width: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .group > :is(button, a):active > span {
+    scale: none;
+  }
+}

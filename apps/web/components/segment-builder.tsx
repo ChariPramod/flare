@@ -1,6 +1,17 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+
+import {
+  Braces,
+  Calendar,
+  Hash,
+  Mail,
+  Plus,
+  ToggleLeft,
+  UserRound,
+  UserRoundCheck,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, useApi } from '../lib/api';
 import {
   cleanSegment,
@@ -16,8 +27,24 @@ import {
   type SegmentDefinition,
   type SegmentField,
 } from '../lib/segment-rules';
-import { Button, ErrorBox, Field, Loading, Modal } from './ui';
-import styles from './contacts.module.css';
+import { messageOf, RetryBanner } from './audience-parts';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+} from './ds/dialog';
+import { AppliedFilter } from './ds/filter-chip';
+import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuTrigger } from './ds/menu';
+import { AnimatedNumber } from './ds/motion';
+import { Segment, Segmented } from './ds/segmented';
+import { SkeletonSwap, SkeletonText } from './ds/skeleton';
+import { Field, Input } from './ds/text-field';
+import styles from './segment-builder.module.css';
 
 export type SavedSegment = { id: string; name: string; definition: SegmentDefinition };
 type SegmentPreview = {
@@ -25,46 +52,36 @@ type SegmentPreview = {
   subscribed: number;
   sample: { id: string; email: string }[];
 };
+type Entry = { key: number; rule: Rule };
 
-function RuleValue({
-  rule,
-  field,
-  label,
-  onChange,
-}: {
-  rule: Rule;
-  field: SegmentField;
-  label: string;
-  onChange: (value: Rule['value']) => void;
-}) {
-  if (rule.op === 'exists') return null;
-  if (field.kind === 'boolean' || field.kind === 'subscription') {
-    const [yes, no] =
-      field.kind === 'subscription' ? ['Unsubscribed', 'Subscribed'] : ['Yes', 'No'];
-    return (
-      <select
-        aria-label={label}
-        value={String(rule.value)}
-        onChange={(event) => onChange(event.target.value === 'true')}
-      >
-        <option value="true">{yes}</option>
-        <option value="false">{no}</option>
-      </select>
-    );
+const kindIcons: Record<string, LucideIcon> = {
+  string: Braces,
+  number: Hash,
+  boolean: ToggleLeft,
+  date: Calendar,
+  subscription: UserRoundCheck,
+};
+const fieldIcons: Record<string, LucideIcon> = {
+  email: Mail,
+  first_name: UserRound,
+  last_name: UserRound,
+};
+function FieldIcon({ field }: { field: SegmentField }) {
+  const Icon = fieldIcons[field.id] ?? kindIcons[field.kind] ?? Braces;
+  return <Icon size={14} aria-hidden="true" />;
+}
+
+const isSwitch = ({ kind }: SegmentField) => kind === 'boolean' || kind === 'subscription';
+const answersOf = ({ kind }: SegmentField) =>
+  kind === 'subscription' ? ['Unsubscribed', 'Subscribed'] : ['Yes', 'No'];
+const calendarDay = /^(\d{4}-\d{2}-\d{2})?$/;
+
+function valueWords(rule: Rule, field: SegmentField) {
+  if (isSwitch(field)) {
+    const [yes, no] = answersOf(field);
+    return rule.value === true ? yes : no;
   }
-  const text = String(rule.value ?? '');
-  const calendar = field.kind === 'date' && /^(\d{4}-\d{2}-\d{2})?$/.test(text);
-  return (
-    <input
-      aria-label={label}
-      type={calendar ? 'date' : field.kind === 'number' ? 'number' : 'text'}
-      step={field.kind === 'number' ? 'any' : undefined}
-      maxLength={field.kind === 'string' ? 4000 : undefined}
-      value={text}
-      placeholder={field.id === 'email' ? '@company.com' : undefined}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  );
+  return String(rule.value ?? '').trim() || 'Choose';
 }
 
 export function SegmentBuilder({
@@ -77,25 +94,184 @@ export function SegmentBuilder({
   saved: () => void;
 }) {
   const custom = useApi<CustomField[]>('contact-properties');
+  const [busy, setBusy] = useState(false);
   return (
-    <Modal
-      open
-      onOpenChange={(open) => !open && close()}
-      title={segment ? 'Edit segment' : 'Create a segment'}
-      description="A segment fills itself: everyone who matches your conditions when a campaign goes out."
-      wide
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+      <DialogContent size="wide">
+        <DialogHeader
+          title={segment ? 'Edit segment' : 'Create a segment'}
+          description="A segment fills itself: everyone who matches your conditions when a campaign goes out."
+          closeDisabled={busy}
+        />
+        {custom.data ? (
+          <SegmentForm
+            segment={segment}
+            custom={custom.data}
+            saved={saved}
+            busy={busy}
+            setBusy={setBusy}
+          />
+        ) : (
+          <DialogBody>
+            {custom.isPending ? (
+              <SkeletonSwap loading skeleton={<SkeletonText lines={4} />}>
+                {null}
+              </SkeletonSwap>
+            ) : (
+              <RetryBanner error={custom.error} retry={() => void custom.refetch()}>
+                Your fields did not load
+              </RetryBanner>
+            )}
+          </DialogBody>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ValueForm({
+  rule,
+  field,
+  label,
+  onChange,
+  onDone,
+}: {
+  rule: Rule;
+  field: SegmentField;
+  label: string;
+  onChange: (value: string) => void;
+  onDone: () => void;
+}) {
+  const text = String(rule.value ?? '');
+  const calendar = field.kind === 'date' && calendarDay.test(text);
+  return (
+    <form
+      className={styles.valueForm}
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onDone();
+      }}
     >
-      {custom.data ? (
-        <SegmentForm segment={segment} custom={custom.data} saved={saved} />
-      ) : custom.isPending ? (
-        <Loading />
-      ) : (
-        <>
-          <ErrorBox error={custom.error} />
-          <Button onClick={() => void custom.refetch()}>Try again</Button>
-        </>
-      )}
-    </Modal>
+      <Input
+        size="sm"
+        aria-label={label}
+        type={calendar ? 'date' : 'text'}
+        inputMode={field.kind === 'number' ? 'decimal' : undefined}
+        maxLength={field.kind === 'string' ? 4000 : undefined}
+        autoComplete="off"
+        placeholder={field.id === 'email' ? '@company.com' : undefined}
+        value={text}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <Button type="submit" size="sm" variant="primary">
+        Done
+      </Button>
+    </form>
+  );
+}
+
+function RuleChip({
+  rule,
+  position,
+  fields,
+  open,
+  onOpenChange,
+  onChange,
+  onRemove,
+}: {
+  rule: Rule;
+  position: number;
+  fields: SegmentField[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: (rule: Rule) => void;
+  onRemove: () => void;
+}) {
+  const field = fieldOf(fields, rule.field);
+  const operators = operatorsOf(field, rule.op);
+  const operator = operators.find(({ id }) => id === rule.op)!.label;
+  const words = valueWords(rule, field);
+  const label = `Value of condition ${position}`;
+  const value = isSwitch(field)
+    ? {
+        label: `${label}: ${words}. Change`,
+        open,
+        onOpenChange,
+        menu: (
+          <MenuRadioGroup
+            value={String(rule.value)}
+            onValueChange={(next) => onChange({ ...rule, value: next === 'true' })}
+          >
+            {answersOf(field).map((answer, index) => (
+              <MenuRadioItem key={answer} value={String(!index)}>
+                {answer}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        ),
+      }
+    : {
+        label: `${label}: ${words}. Change`,
+        open,
+        onOpenChange,
+        form: (
+          <ValueForm
+            rule={rule}
+            field={field}
+            label={label}
+            onChange={(next) => onChange({ ...rule, value: next })}
+            onDone={() => onOpenChange(false)}
+          />
+        ),
+      };
+  return (
+    <AppliedFilter
+      aria-label={`Condition ${position}`}
+      name={field.label}
+      icon={<FieldIcon field={field} />}
+      operator={operator}
+      onRemove={onRemove}
+      data-missing={words === 'Choose' || undefined}
+      className={styles.chip}
+      editors={{
+        field: {
+          label: `Field of condition ${position}: ${field.label}. Change`,
+          menu: (
+            <MenuRadioGroup
+              value={field.id}
+              onValueChange={(next) => {
+                if (next !== field.id) onChange(newRule(fieldOf(fields, next)));
+              }}
+            >
+              {fields.map((item) => (
+                <MenuRadioItem key={item.id} value={item.id} icon={<FieldIcon field={item} />}>
+                  {item.label}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          ),
+        },
+        operator: {
+          label: `Comparison of condition ${position}: ${operator}. Change`,
+          menu: (
+            <MenuRadioGroup
+              value={rule.op}
+              onValueChange={(next) => onChange(withOperator(rule, next as RuleOperator, field))}
+            >
+              {operators.map((item) => (
+                <MenuRadioItem key={item.id} value={item.id}>
+                  {item.label}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          ),
+        },
+        value: rule.op === 'exists' ? undefined : value,
+      }}
+    >
+      {rule.op === 'exists' ? 'any value' : words}
+    </AppliedFilter>
   );
 }
 
@@ -103,20 +279,27 @@ function SegmentForm({
   segment,
   custom,
   saved,
+  busy,
+  setBusy,
 }: {
   segment: SavedSegment | null;
   custom: CustomField[];
   saved: () => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
 }) {
   const fields = useMemo(() => segmentFields(custom), [custom]);
   const [name, setName] = useState(segment?.name ?? '');
-  const [draft, setDraft] = useState<SegmentDefinition>(
-    segment?.definition ?? { mode: 'all', rules: [newRule(fields[0]!)] },
+  const [mode, setMode] = useState<SegmentDefinition['mode']>(segment?.definition.mode ?? 'all');
+  const [entries, setEntries] = useState<Entry[]>(() =>
+    (segment?.definition.rules ?? []).map((rule, key) => ({ key, rule })),
   );
+  const [editing, setEditing] = useState<number | null>(null);
+  const [checked, setChecked] = useState(false);
   const [preview, setPreview] = useState<{ body: string; result: SegmentPreview }>();
-  const [error, setError] = useState<unknown>();
-  const [busy, setBusy] = useState(false);
-  const definition = cleanSegment(draft, fields);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [problem, setProblem] = useState('');
+  const definition = cleanSegment({ mode, rules: entries.map(({ rule }) => rule) }, fields);
   const body = definition ? JSON.stringify({ definition }) : '';
   useEffect(() => {
     if (!body) return;
@@ -130,11 +313,11 @@ function SegmentForm({
         request.signal,
       ).then(
         (result) => {
-          setError(undefined);
+          setPreviewFailed(false);
           setPreview({ body, result });
         },
-        (error) => {
-          if (!request.signal.aborted) setError(error);
+        () => {
+          if (!request.signal.aborted) setPreviewFailed(true);
         },
       );
     }, 350);
@@ -143,147 +326,169 @@ function SegmentForm({
       request.abort();
     };
   }, [body]);
-  const count = preview?.body === body ? preview.result : undefined;
-  const update = (index: number, rule: Rule) =>
-    setDraft({
-      ...draft,
-      rules: draft.rules.map((current, position) => (position === index ? rule : current)),
-    });
+  const current = preview?.body === body;
+  const count = definition ? preview?.result : undefined;
+  const add = (field: SegmentField) => {
+    const key = Math.max(-1, ...entries.map((entry) => entry.key)) + 1;
+    setEntries([...entries, { key, rule: newRule(field) }]);
+    if (!isSwitch(field)) setEditing(key);
+  };
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (busy) return;
+    setChecked(true);
+    if (!definition || !name.trim()) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      await api(
+        segment ? `audience-segments/${segment.id}` : 'audience-segments',
+        segment ? 'PATCH' : 'POST',
+        { name: name.trim(), definition },
+      );
+      saved();
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!definition || busy) return;
-        setBusy(true);
-        setError(undefined);
-        void api(
-          segment ? `audience-segments/${segment.id}` : 'audience-segments',
-          segment ? 'PATCH' : 'POST',
-          { name: name.trim(), definition },
-        )
-          .then(saved, setError)
-          .finally(() => setBusy(false));
-      }}
-    >
-      <Field label="Segment name">
-        <input
-          required
-          maxLength={120}
-          value={name}
-          placeholder="Customers in Abidjan"
-          onChange={(event) => setName(event.target.value)}
-        />
-      </Field>
-      <fieldset className={styles.rules} disabled={busy}>
-        <legend>
-          Include contacts who match{' '}
-          <select
-            aria-label="Match all or any condition"
-            value={draft.mode}
-            onChange={(event) =>
-              setDraft({ ...draft, mode: event.target.value as SegmentDefinition['mode'] })
-            }
+    <form noValidate className={styles.form} onSubmit={(event) => void save(event)}>
+      <DialogBody>
+        <div className={styles.fields}>
+          <Field
+            label="Segment name"
+            error={checked && !name.trim() ? 'Give the segment a name.' : ''}
           >
-            <option value="all">all of these conditions</option>
-            <option value="any">any of these conditions</option>
-          </select>
-        </legend>
-        {draft.rules.map((rule, index) => {
-          const field = fieldOf(fields, rule.field);
-          const known = fields.includes(field);
-          const position = index + 1;
-          return (
-            <div className={styles.rule} key={index}>
-              <select
-                aria-label={`Field of condition ${position}`}
-                value={rule.field}
-                onChange={(event) => update(index, newRule(fieldOf(fields, event.target.value)))}
+            <Input
+              maxLength={120}
+              autoComplete="off"
+              value={name}
+              placeholder="Customers in Abidjan"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Field>
+          <div role="group" aria-label="Conditions" className={styles.rules}>
+            <div className={styles.match}>
+              <span>Include people who match</span>
+              <Segmented
+                size="sm"
+                label="Match all or any condition"
+                value={mode}
+                onValueChange={(next) => setMode(next as SegmentDefinition['mode'])}
               >
-                {!known && <option value={field.id}>{field.label}</option>}
-                {fields.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={`Comparison of condition ${position}`}
-                value={rule.op}
-                onChange={(event) =>
-                  update(index, withOperator(rule, event.target.value as RuleOperator, field))
-                }
-              >
-                {operatorsOf(field, rule.op).map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <RuleValue
-                rule={rule}
-                field={field}
-                label={`Value of condition ${position}`}
-                onChange={(value) => update(index, { ...rule, value })}
-              />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Remove condition ${position}`}
-                disabled={draft.rules.length === 1}
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    rules: draft.rules.filter((_, position) => position !== index),
-                  })
-                }
-              >
-                <Trash2 size={16} />
-              </button>
+                <Segment value="all">all</Segment>
+                <Segment value="any">any</Segment>
+              </Segmented>
+              <span>of these conditions</span>
             </div>
-          );
-        })}
-        <Button
-          type="button"
-          className="compact"
-          disabled={draft.rules.length >= maxRules}
-          onClick={() => setDraft({ ...draft, rules: [...draft.rules, newRule(fields[0]!)] })}
-        >
-          <Plus size={14} aria-hidden="true" />
-          Add condition
-        </Button>
-      </fieldset>
-      <p className="small muted">
-        Names and custom fields are compared exactly, capital letters included. Unsubscribed and
-        blocked contacts never receive a campaign, even when they match.
-      </p>
-      <div className={styles.count} role="status" aria-label="Matching contacts">
-        {!definition ? (
-          'Complete every condition to see who matches.'
-        ) : !count ? (
-          error ? (
-            'The count is not available right now.'
-          ) : (
-            'Counting…'
-          )
-        ) : (
-          <>
-            <strong>
-              {count.total.toLocaleString()}{' '}
-              {count.total === 1 ? 'contact matches' : 'contacts match'}
-            </strong>{' '}
-            · {count.subscribed.toLocaleString()} can receive campaigns
-            {count.sample.length > 0 && (
-              <small>For example {count.sample.map((contact) => contact.email).join(', ')}</small>
+            {entries.length > 0 && (
+              <ol className={styles.list}>
+                {entries.map(({ key, rule }, index) => (
+                  <li key={key}>
+                    <span className={styles.joiner}>
+                      {index ? (mode === 'any' ? 'or' : 'and') : 'who'}
+                    </span>
+                    <RuleChip
+                      rule={rule}
+                      position={index + 1}
+                      fields={fields}
+                      open={editing === key}
+                      onOpenChange={(open) => setEditing(open ? key : null)}
+                      onChange={(next) =>
+                        setEntries((now) =>
+                          now.map((entry) => (entry.key === key ? { key, rule: next } : entry)),
+                        )
+                      }
+                      onRemove={() => setEntries((now) => now.filter((entry) => entry.key !== key))}
+                    />
+                  </li>
+                ))}
+              </ol>
             )}
-          </>
-        )}
-      </div>
-      <ErrorBox error={error} />
-      <div className="dialog-actions">
-        <Button className="primary" disabled={busy || !definition || !name.trim()}>
-          {busy ? 'Saving…' : 'Save segment'}
+            <Menu>
+              <MenuTrigger asChild>
+                <Button
+                  variant="dashed"
+                  size="sm"
+                  className={styles.add}
+                  leading={<Plus aria-hidden="true" />}
+                  disabled={entries.length >= maxRules}
+                >
+                  Add condition
+                </Button>
+              </MenuTrigger>
+              <MenuContent
+                className={styles.longMenu}
+                onCloseAutoFocus={(event) => {
+                  if (editing !== null) event.preventDefault();
+                }}
+              >
+                {fields.map((field) => (
+                  <MenuItem
+                    key={field.id}
+                    icon={<FieldIcon field={field} />}
+                    onSelect={() => add(field)}
+                  >
+                    {field.label}
+                  </MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
+            {entries.length >= maxRules && (
+              <p className={styles.quiet}>A segment holds up to {maxRules} conditions.</p>
+            )}
+          </div>
+          <div
+            role="status"
+            aria-label="Matching contacts"
+            data-stale={(definition && !current) || undefined}
+            className={styles.count}
+          >
+            {!definition ? (
+              <p className={checked ? styles.missing : undefined}>
+                {entries.length
+                  ? 'Complete every condition to see who matches.'
+                  : 'Add a condition to see who matches.'}
+              </p>
+            ) : previewFailed && !current ? (
+              <p>The count is not available right now. You can still save.</p>
+            ) : !count ? (
+              <p>Counting…</p>
+            ) : (
+              <>
+                <p className={styles.total}>
+                  <strong>
+                    <AnimatedNumber value={count.total} motion="change" />{' '}
+                    {count.total === 1 ? 'contact matches' : 'contacts match'}
+                  </strong>
+                  <span>{count.subscribed.toLocaleString('en')} can receive campaigns</span>
+                </p>
+                {count.sample.length > 0 && (
+                  <p>For example {count.sample.map(({ email }) => email).join(', ')}</p>
+                )}
+              </>
+            )}
+          </div>
+          <p className={styles.quiet}>
+            Names and custom fields are compared exactly, capital letters included. Unsubscribed and
+            blocked contacts never receive a campaign, even when they match.
+          </p>
+          {problem && <Banner tone="red">{problem}</Banner>}
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="outline" disabled={busy}>
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" loading={busy}>
+          Save segment
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }

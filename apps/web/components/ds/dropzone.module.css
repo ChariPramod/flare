@@ -1,0 +1,136 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-3);
+  width: 100%;
+  min-width: 0;
+  min-height: 176px;
+  padding: var(--spacing-5) var(--spacing-4);
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-2) var(--ease-soft),
+    border-color var(--duration-2) var(--ease-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .root:hover:not([data-disabled]) {
+    border-color: var(--color-muted);
+  }
+}
+.root[data-state='over'] {
+  border-color: var(--color-sage);
+  background: var(--color-sage-soft);
+}
+.root[data-state='over'] :is(.icon, .first, .second) {
+  color: var(--color-sage-ink);
+}
+.root[data-state='over'] .actions {
+  visibility: hidden;
+}
+.root:is(
+  [data-state='rejected'],
+  [data-state='failed'],
+  [data-state='uploading'],
+  [data-state='done']
+) {
+  border-style: solid;
+}
+.root:is([data-state='rejected'], [data-state='failed']) .icon {
+  background: var(--color-red-soft);
+  box-shadow: none;
+}
+.root[data-state='over'] .icon {
+  background: none;
+  box-shadow: none;
+}
+.root[data-state='uploading'] {
+  cursor: default;
+}
+.root[data-state='done'] .icon {
+  background: var(--color-sage-soft);
+  box-shadow: none;
+  color: var(--color-sage-ink);
+}
+.root[data-state='over'] > * {
+  pointer-events: none;
+}
+.root[data-state='chosen'] {
+  border-style: solid;
+}
+.root:is([data-state='rejected'], [data-state='failed']),
+.root[data-invalid] {
+  border-color: var(--color-red);
+}
+.root[data-disabled] {
+  border-color: var(--color-line);
+  cursor: not-allowed;
+}
+.root[data-disabled] .first {
+  color: var(--color-muted);
+}
+.root[data-disabled] .icon {
+  color: var(--color-faint);
+}
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink-soft);
+}
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  max-width: 100%;
+  min-width: 0;
+}
+.first {
+  overflow: hidden;
+  color: var(--color-ink);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.second {
+  display: grid;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.second > * {
+  grid-area: 1 / 1;
+}
+.room {
+  visibility: hidden;
+}
+.size {
+  font-variant-numeric: tabular-nums;
+}
+.root:is([data-state='rejected'], [data-state='failed']) .icon {
+  color: var(--color-red-ink);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-1);
+  width: 100%;
+  max-width: 260px;
+  min-height: 32px;
+}
+.actions > button[hidden] {
+  display: none;
+}

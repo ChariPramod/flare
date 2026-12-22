@@ -317,6 +317,10 @@ const mappings = {
   MailController_suppressions: arr(
     obj({ email: str, reason: str, protected: bool, created_at: str }),
   ),
+  MailController_suppressionTotals: obj({
+    total: int,
+    reasons: arr(obj({ reason: str, count: int })),
+  }),
   PublicationController_create: publication,
   PublicationController_list: arr(publication),
   PublicationController_detail: publication,
@@ -453,10 +457,16 @@ const mappings = {
   OperationsController_endpoints: arr(json),
   OperationsController_deliveries: page(json),
   OperationsController_logs: page(json),
+  OperationsController_logTotals: obj({
+    window_hours: int,
+    total: int,
+    classes: arr(obj({ status_class: int, count: int })),
+  }),
   OperationsController_alerts: arr(json),
   IdentityController_environments: arr(json),
   IdentityController_keys: arr(json),
   IdentityController_team: arr(json),
+  IdentityController_invites: arr(obj({ id: str, email: str, role: str, expires_at: str })),
   IdentityController_auditLogs: arr(json),
   IntegrationController_list: arr(json),
   IntegrationController_catalog: arr(json),
