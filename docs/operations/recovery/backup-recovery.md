@@ -13,7 +13,7 @@ A backup holds:
 
 DNS, firewall rules, cloud accounts and the settings of a Vercel project are not in it. Write those down somewhere else.
 
-The tool runs on the host itself, with Node 22 and a local Docker. It refuses a remote Docker, a Compose file it does not know, and a container whose settings differ from `.env`. Name the files you run with by profile:
+The tool runs on the host itself, with Node 22 and a local Docker. It refuses a remote Docker, a Compose file it does not know, and a container whose settings differ from `.env`; it then names the service and the settings. Run `docker compose up -d` for that service first. Services that only set things up, such as `flare-migrate`, may have run with older settings. Name the files you run with by profile:
 
 | Profile                  | Compose files, in this order                                                                                       |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ |

@@ -330,6 +330,15 @@ function envMap(values = []) {
     }),
   );
 }
+function setupServices(services) {
+  return new Set(
+    Object.values(services).flatMap((service) =>
+      Object.entries(service.depends_on ?? {})
+        .filter(([, dependency]) => dependency.condition === 'service_completed_successfully')
+        .map(([name]) => name),
+    ),
+  );
+}
 
 export async function inspectSource(options, runner = createRunner()) {
   const root = await canonical(options.root),
@@ -412,6 +421,7 @@ export async function inspectSource(options, runner = createRunner()) {
     (container) => container.Config?.Labels?.[`${COMPOSE_LABEL}project`] === project,
   );
   if (!selected.length) die('No verified source containers exist');
+  const setup = setupServices(config.services ?? {});
   const seen = new Set();
   const stores = {};
   const runtime = {};
@@ -439,11 +449,13 @@ export async function inspectSource(options, runner = createRunner()) {
       die('Container Compose identity mismatch');
     seen.add(service);
     const environment = envMap(container.Config.Env);
-    for (const [key, value] of Object.entries(definition.environment ?? {}))
-      if (environment[key] !== String(value))
-        die(
-          'Runtime environment differs from private Compose configuration; reconcile before backup',
-        );
+    const drifted = Object.entries(definition.environment ?? {})
+      .filter(([key, value]) => environment[key] !== String(value))
+      .map(([key]) => key);
+    if (drifted.length && !setup.has(service))
+      die(
+        `Runtime environment of ${service} differs from private Compose configuration (${drifted.join(', ')}); recreate the service before backup`,
+      );
     runtime[service] = { image: container.Image, environment };
     if (
       splitEnvironment &&

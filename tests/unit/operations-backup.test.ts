@@ -48,6 +48,7 @@ type FixtureConfig = {
     {
       image?: string;
       environment: Record<string, string>;
+      depends_on?: Record<string, { condition: string }>;
       command?: string[];
       entrypoint?: string[];
       volumes?: { type: string; source: string; target: string; read_only: boolean }[];
@@ -556,6 +557,30 @@ describe('deployment backup and isolated restore orchestration', () => {
     await expect(backup(f.options, f.runner)).rejects.toThrow();
     expect(f.calls.some(({ args }) => mutating(args))).toBe(false);
     await expect(lstat(f.options.output)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+  it('names the service and the setting that drifted, never their values', async () => {
+    const f = await fixture();
+    f.source[0].Config.Env = [
+      'POSTGRES_PASSWORD=drift',
+      'POSTGRES_USER=flare',
+      'POSTGRES_DB=flare',
+    ];
+    const failure = await inspectSource(f.options, f.runner).catch((error: Error) => error.message);
+    expect(failure).toContain('postgres');
+    expect(failure).toContain('(POSTGRES_PASSWORD)');
+    expect(failure).not.toContain('=');
+    expect(failure).not.toContain('literal-');
+  });
+  it('accepts a finished setup service that ran with older settings', async () => {
+    const f = await fixture();
+    f.config.services.helper.environment = { FLARE_OPERATOR_USER_IDS: 'added later' };
+    await expect(inspectSource(f.options, f.runner)).rejects.toThrow('FLARE_OPERATOR_USER_IDS');
+    f.config.services.minio.depends_on = {
+      helper: { condition: 'service_completed_successfully' },
+    };
+    await expect(backup(f.options, f.runner)).resolves.toMatchObject({
+      status: 'backed-up-source-stopped',
+    });
   });
   it('requires maintenance acknowledgment and refuses key inside deployment', async () => {
     const f = await fixture();
