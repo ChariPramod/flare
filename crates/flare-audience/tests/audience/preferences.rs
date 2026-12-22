@@ -198,7 +198,7 @@ async fn links_from_the_typescript_engine_work_and_false_ones_do_not() {
         )
         .await
         .0,
-        404
+        401
     );
     assert!(!unsubscribed(&app).await);
     let token = sign(&app.app.config.jwt_secret);
@@ -217,7 +217,7 @@ async fn links_from_the_typescript_engine_work_and_false_ones_do_not() {
         )
         .await
         .0,
-        422
+        400
     );
     assert_eq!(
         visit(
@@ -229,7 +229,7 @@ async fn links_from_the_typescript_engine_work_and_false_ones_do_not() {
         )
         .await
         .0,
-        200
+        201
     );
     assert!(unsubscribed(&app).await);
     let noted: i64 =

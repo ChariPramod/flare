@@ -14,6 +14,9 @@ use sqlx::QueryBuilder;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+pub const MAX_NAME: usize = 50;
+pub const MAX_DESCRIPTION: usize = 200;
+
 pub fn router() -> Router<App> {
     Router::new()
         .route("/topics", get(list).post(create))
@@ -36,7 +39,7 @@ impl From<bool> for Subscription {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
-enum Visibility {
+pub enum Visibility {
     Public,
     #[default]
     Private,
@@ -53,6 +56,9 @@ pub async fn require_all(tx: &mut Tx, choices: &[Choice]) -> Result<BTreeMap<Uui
         .iter()
         .map(|choice| (choice.id, choice.subscription == Subscription::OptIn))
         .collect();
+    if choices.is_empty() {
+        return Ok(choices);
+    }
     let ids: Vec<Uuid> = choices.keys().copied().collect();
     let known: Vec<Uuid> = sqlx::query_scalar("select id from audience_topics where id = any($1)")
         .bind(&ids)
@@ -109,11 +115,11 @@ pub async fn choose(
 }
 
 #[derive(sqlx::FromRow)]
-struct Topic {
+pub struct Topic {
     id: Uuid,
     name: String,
     description: String,
-    default_opt_in: bool,
+    pub default_opt_in: bool,
     visibility: Visibility,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
@@ -151,7 +157,7 @@ impl Topic {
     }
 }
 
-async fn find(tx: &mut Tx, id: Uuid) -> Result<Topic> {
+pub async fn find(tx: &mut Tx, id: Uuid) -> Result<Topic> {
     sqlx::query_as(
         "select id, name, description, default_opt_in, visibility, created_at, updated_at
          from audience_topics where id = $1",
@@ -172,42 +178,94 @@ struct Create {
     visibility: Visibility,
 }
 
+#[derive(Default)]
+pub struct Fields {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub default_opt_in: Option<bool>,
+    pub visibility: Option<Visibility>,
+}
+
+pub async fn insert(tx: &mut Tx, principal: &Principal, fields: Fields) -> Result<Uuid> {
+    let topic: Topic = sqlx::query_as(
+        "insert into audience_topics(org_id, environment_id, name, description, default_opt_in, visibility)
+         values ($1, $2, $3, coalesce($4, ''), coalesce($5, true), coalesce($6, 'public'))
+         returning id, name, description, default_opt_in, visibility, created_at, updated_at",
+    )
+    .bind(principal.tenant.org_id)
+    .bind(principal.tenant.environment_id)
+    .bind(fields.name)
+    .bind(fields.description)
+    .bind(fields.default_opt_in)
+    .bind(fields.visibility)
+    .fetch_one(&mut **tx)
+    .await?;
+    audit::record(
+        tx,
+        principal,
+        "topic.created",
+        topic.id,
+        json!({"name": topic.name}),
+    )
+    .await?;
+    topic.emit(tx, principal.tenant, "topic.created").await?;
+    Ok(topic.id)
+}
+
+pub async fn change(tx: &mut Tx, tenant: Tenant, id: Uuid, fields: Fields) -> Result<()> {
+    let topic: Topic = sqlx::query_as(
+        "update audience_topics set name = coalesce($2, name), description = coalesce($3, description),
+            default_opt_in = coalesce($4, default_opt_in), visibility = coalesce($5, visibility),
+            updated_at = now()
+         where id = $1
+         returning id, name, description, default_opt_in, visibility, created_at, updated_at",
+    )
+    .bind(id)
+    .bind(fields.name)
+    .bind(fields.description)
+    .bind(fields.default_opt_in)
+    .bind(fields.visibility)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Topic"))?;
+    topic.emit(tx, tenant, "topic.updated").await?;
+    Ok(())
+}
+
+pub async fn delete(app: &App, principal: &Principal, id: Uuid) -> Result<()> {
+    let mut reading = app.tenant(principal.tenant).await?;
+    let mut topic = find(&mut reading, id).await?;
+    reading.commit().await?;
+    let (mut tx, at) = retire(app, principal, Resource::Topic, id).await?;
+    topic.updated_at = at;
+    topic
+        .emit(&mut tx, principal.tenant, "topic.deleted")
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn create(
     State(app): State<App>,
     principal: Principal,
     Body(body): Body<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let name = input::required_text("name", &body.name, 50)?;
-    let description = input::text("description", &body.description.unwrap_or_default(), 200)?;
+    let topic = Fields {
+        name: Some(input::required_text("name", &body.name, MAX_NAME)?),
+        description: Some(input::text(
+            "description",
+            &body.description.unwrap_or_default(),
+            MAX_DESCRIPTION,
+        )?),
+        default_opt_in: Some(body.default_subscription == Subscription::OptIn),
+        visibility: Some(body.visibility),
+    };
     let mut tx = app.tenant(principal.tenant).await?;
-    let topic: Topic = sqlx::query_as(
-        "insert into audience_topics(org_id, environment_id, name, description, default_opt_in, visibility)
-         values ($1, $2, $3, $4, $5, $6)
-         returning id, name, description, default_opt_in, visibility, created_at, updated_at",
-    )
-    .bind(principal.tenant.org_id)
-    .bind(principal.tenant.environment_id)
-    .bind(&name)
-    .bind(&description)
-    .bind(body.default_subscription == Subscription::OptIn)
-    .bind(body.visibility)
-    .fetch_one(&mut *tx)
-    .await?;
-    audit::record(
-        &mut tx,
-        &principal,
-        "topic.created",
-        topic.id,
-        json!({"name": name}),
-    )
-    .await?;
-    topic
-        .emit(&mut tx, principal.tenant, "topic.created")
-        .await?;
+    let id = insert(&mut tx, &principal, topic).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"object": "topic", "id": topic.id})),
+        Json(json!({"object": "topic", "id": id})),
     ))
 }
 
@@ -248,44 +306,25 @@ async fn update(
     Id(id): Id,
     Body(body): Body<Update>,
 ) -> Result<Json<Value>> {
-    let name = body
-        .name
-        .map(|name| input::required_text("name", &name, 50))
-        .transpose()?;
-    let description = body
-        .description
-        .map(|text| input::text("description", &text.unwrap_or_default(), 200))
-        .transpose()?;
+    let fields = Fields {
+        name: body
+            .name
+            .map(|name| input::required_text("name", &name, MAX_NAME))
+            .transpose()?,
+        description: body
+            .description
+            .map(|text| input::text("description", &text.unwrap_or_default(), MAX_DESCRIPTION))
+            .transpose()?,
+        default_opt_in: None,
+        visibility: body.visibility,
+    };
     let mut tx = app.tenant(principal.tenant).await?;
-    let topic: Topic = sqlx::query_as(
-        "update audience_topics set name = coalesce($2, name), description = coalesce($3, description),
-            visibility = coalesce($4, visibility), updated_at = now()
-         where id = $1
-         returning id, name, description, default_opt_in, visibility, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(name)
-    .bind(description)
-    .bind(body.visibility)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| ApiError::not_found("Topic"))?;
-    topic
-        .emit(&mut tx, principal.tenant, "topic.updated")
-        .await?;
+    change(&mut tx, principal.tenant, id, fields).await?;
     tx.commit().await?;
     Ok(Json(json!({"object": "topic", "id": id})))
 }
 
 async fn remove(State(app): State<App>, principal: Principal, Id(id): Id) -> Result<Json<Value>> {
-    let mut reading = app.tenant(principal.tenant).await?;
-    let mut topic = find(&mut reading, id).await?;
-    reading.commit().await?;
-    let (mut tx, at) = retire(&app, &principal, Resource::Topic, id).await?;
-    topic.updated_at = at;
-    topic
-        .emit(&mut tx, principal.tenant, "topic.deleted")
-        .await?;
-    tx.commit().await?;
+    delete(&app, &principal, id).await?;
     Ok(Json(json!({"object": "topic", "id": id, "deleted": true})))
 }

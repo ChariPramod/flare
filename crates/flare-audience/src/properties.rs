@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 const MAX_TEXT: usize = 4000;
+const MAX_KEY: usize = 50;
+const LARGEST_WHOLE: f64 = 9_007_199_254_740_992.0;
 const RESERVED: &[&str] = &[
     "constructor",
     "prototype",
@@ -40,8 +42,22 @@ pub enum Kind {
 }
 
 pub fn parse_date(value: &str) -> bool {
-    DateTime::parse_from_rfc3339(value).is_ok()
-        || NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+    match value.as_bytes().get(10) {
+        None => value.len() == 10 && NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok(),
+        Some(b'T') => DateTime::parse_from_rfc3339(value).is_ok(),
+        Some(_) => false,
+    }
+}
+
+fn parse_number(text: &str) -> Option<Value> {
+    if let Ok(whole) = text.parse::<i64>() {
+        return Some(whole.into());
+    }
+    let number: f64 = text.parse().ok()?;
+    if number.fract() == 0.0 && number.abs() < LARGEST_WHOLE {
+        return Some((number as i64).into());
+    }
+    serde_json::Number::from_f64(number).map(Value::Number)
 }
 
 impl Kind {
@@ -69,10 +85,9 @@ impl Kind {
         let value =
             match self {
                 Self::String | Self::Date => Value::from(text),
-                Self::Number => text
-                    .parse::<serde_json::Number>()
-                    .map(Value::Number)
-                    .map_err(|_| format!("`{text:.40}` is not a number."))?,
+                Self::Number => {
+                    parse_number(text).ok_or_else(|| format!("`{text:.40}` is not a number."))?
+                }
                 Self::Boolean => Value::Bool(read_bool(text).ok_or_else(|| {
                     format!("`{text:.40}` is not a boolean such as true or false.")
                 })?),
@@ -89,14 +104,30 @@ pub fn read_bool(text: &str) -> Option<bool> {
     }
 }
 
-pub fn check_key(key: &str) -> Result<()> {
+pub fn is_reserved(name: &str) -> bool {
+    RESERVED[..3].contains(&name)
+}
+
+pub fn is_key(key: &str) -> bool {
     let mut bytes = key.bytes();
-    let valid = bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        && key.len() <= 50;
-    if !valid || RESERVED.contains(&key) {
+        && key.len() <= 64
+        && !RESERVED.contains(&key)
+}
+
+pub fn is_scalar(value: &Value) -> bool {
+    match value {
+        Value::Array(_) | Value::Object(_) => false,
+        Value::String(text) => text.chars().count() <= MAX_TEXT,
+        _ => true,
+    }
+}
+
+pub fn check_key(key: &str) -> Result<()> {
+    if !is_key(key) || key.len() > MAX_KEY {
         return Err(ApiError::validation(format!(
-            "`{key:.60}` cannot be a property key. Use up to 50 letters, digits and underscores, starting with a letter."
+            "`{key:.60}` cannot be a property key. Use up to {MAX_KEY} letters, digits and underscores, starting with a letter."
         )));
     }
     Ok(())
@@ -190,7 +221,55 @@ async fn find(tx: &mut Tx, id: Uuid) -> Result<Property> {
     .ok_or_else(|| ApiError::not_found("Contact property"))
 }
 
-fn check_fallback(kind: Kind, value: Option<Value>) -> Result<Option<Value>> {
+pub async fn insert(
+    tx: &mut Tx,
+    principal: &Principal,
+    key: &str,
+    kind: Kind,
+    fallback: Option<Value>,
+) -> Result<Uuid> {
+    let id: Uuid = sqlx::query_scalar(
+        "insert into contact_properties(org_id, environment_id, name, type, fallback)
+         values ($1, $2, $3, $4, $5) returning id",
+    )
+    .bind(principal.tenant.org_id)
+    .bind(principal.tenant.environment_id)
+    .bind(key)
+    .bind(kind)
+    .bind(fallback)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| {
+        if violates(&error, "contact_properties_pkey") {
+            ApiError::conflict(
+                "validation_error",
+                format!("The contact property `{key}` already exists."),
+            )
+        } else {
+            error.into()
+        }
+    })?;
+    audit::record(
+        tx,
+        principal,
+        "contact_property.created",
+        id,
+        json!({"key": key}),
+    )
+    .await?;
+    Ok(id)
+}
+
+pub async fn set_fallback(tx: &mut Tx, id: Uuid, fallback: Option<Value>) -> sqlx::Result<()> {
+    sqlx::query("update contact_properties set fallback = $2 where id = $1")
+        .bind(id)
+        .bind(fallback)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub fn check_fallback(kind: Kind, value: Option<Value>) -> Result<Option<Value>> {
     let value = value.filter(|value| !value.is_null());
     if let Some(value) = &value {
         kind.check(value).map_err(|message| {
@@ -216,35 +295,7 @@ async fn create(
     check_key(&body.key)?;
     let fallback = check_fallback(body.r#type, body.fallback_value)?;
     let mut tx = app.tenant(principal.tenant).await?;
-    let id: Uuid = sqlx::query_scalar(
-        "insert into contact_properties(org_id, environment_id, name, type, fallback)
-         values ($1, $2, $3, $4, $5) returning id",
-    )
-    .bind(principal.tenant.org_id)
-    .bind(principal.tenant.environment_id)
-    .bind(&body.key)
-    .bind(body.r#type)
-    .bind(fallback)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|error| {
-        if violates(&error, "contact_properties_pkey") {
-            ApiError::conflict(
-                "validation_error",
-                format!("The contact property `{}` already exists.", body.key),
-            )
-        } else {
-            error.into()
-        }
-    })?;
-    audit::record(
-        &mut tx,
-        &principal,
-        "contact_property.created",
-        id,
-        json!({"key": body.key}),
-    )
-    .await?;
+    let id = insert(&mut tx, &principal, &body.key, body.r#type, fallback).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
@@ -289,11 +340,7 @@ async fn update(
     let mut tx = app.tenant(principal.tenant).await?;
     let property = find(&mut tx, id).await?;
     if let Some(value) = body.fallback_value {
-        sqlx::query("update contact_properties set fallback = $2 where id = $1")
-            .bind(id)
-            .bind(check_fallback(property.r#type, value)?)
-            .execute(&mut *tx)
-            .await?;
+        set_fallback(&mut tx, id, check_fallback(property.r#type, value)?).await?;
     }
     tx.commit().await?;
     Ok(Json(json!({"object": "contact_property", "id": id})))

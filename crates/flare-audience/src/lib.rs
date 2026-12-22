@@ -1,16 +1,22 @@
+mod activity;
 mod audit;
+mod batch;
 mod broadcasts;
 mod contacts;
+mod erase;
+mod export;
 mod filter;
 mod imports;
 mod input;
 mod preferences;
 mod properties;
+mod search;
 mod segments;
 mod shared;
 mod templates;
 mod token;
 mod topics;
+mod v1;
 
 use axum::Router;
 use flare_core::{App, Job};
@@ -18,13 +24,18 @@ use std::time::Duration;
 
 pub fn router() -> Router<App> {
     Router::new()
+        .merge(activity::router())
+        .merge(batch::router())
         .merge(broadcasts::router())
         .merge(contacts::router())
+        .merge(erase::router())
+        .merge(export::router())
         .merge(imports::router())
         .merge(properties::router())
         .merge(segments::router())
         .merge(templates::router())
         .merge(topics::router())
+        .merge(v1::router())
 }
 
 pub fn public_router() -> Router<App> {

@@ -59,7 +59,7 @@ async fn a_mapped_import_reports_every_row() {
     let report = String::from_utf8(report.bytes.to_vec()).unwrap();
     assert_eq!(
         report,
-        "line,email,error\n6,broken,The email address is not valid.\n7,bad@example.org,Invalid `seats`: `many` is not a number.\n"
+        "line,email,error\n6,broken,“broken” is not a valid email address\n7,bad@example.org,Invalid `seats`: `many` is not a number.\n"
     );
     assert_eq!(app.events("contact.created").await.len(), 3);
 }

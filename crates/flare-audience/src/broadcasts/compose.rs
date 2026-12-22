@@ -181,7 +181,12 @@ impl Composer {
         tenant: Tenant,
         person: Person,
     ) -> Result<Value> {
-        let identity = Identity::new(tenant, person.contact_id, self.broadcast.id, Utc::now());
+        let identity = Identity::new(
+            tenant,
+            person.contact_id,
+            Some(self.broadcast.id),
+            Utc::now(),
+        );
         let url = page_url(app, &identity.sign(&app.config.jwt_secret)?);
         let address = person.email.clone();
         let email = self.render(person, &url).await?;

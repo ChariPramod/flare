@@ -1,5 +1,9 @@
 mod process;
+pub mod rows;
+pub mod store;
+pub mod table;
 mod upload;
+mod workbook;
 
 pub use process::run;
 
@@ -33,24 +37,34 @@ pub fn router() -> Router<App> {
         .route("/contacts/imports/{id}/errors", get(errors))
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-struct Plan {
-    delimiter: u8,
-    columns: Vec<Column>,
-    skip_existing: bool,
-    segments: Vec<Uuid>,
-    topics: BTreeMap<Uuid, bool>,
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Plan {
+    pub delimiter: u8,
+    pub columns: Vec<Column>,
+    pub skip_existing: bool,
+    pub segments: Vec<Uuid>,
+    pub topics: BTreeMap<Uuid, bool>,
+    #[serde(default)]
+    pub width: Option<usize>,
+    #[serde(default)]
+    pub exact: bool,
+}
+
+impl Plan {
+    fn maps(&self, target: &Target) -> bool {
+        self.columns.iter().any(|column| column.target == *target)
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Column {
-    index: usize,
-    target: Target,
+pub struct Column {
+    pub index: usize,
+    pub target: Target,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Target {
+pub enum Target {
     Email,
     FirstName,
     LastName,

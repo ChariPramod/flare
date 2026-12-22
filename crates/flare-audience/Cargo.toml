@@ -11,9 +11,11 @@ flare-delivery.workspace = true
 anyhow.workspace = true
 axum = { workspace = true, features = ["multipart"] }
 base64.workspace = true
+calamine.workspace = true
 chrono.workspace = true
 csv.workspace = true
 futures.workspace = true
+indexmap.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -23,6 +25,7 @@ tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 flare-core = { workspace = true, features = ["testing"] }
