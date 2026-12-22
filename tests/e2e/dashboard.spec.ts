@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { openPage, startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 async function login(page: Page) {
   await startInDeveloperView(page);
   await page.goto('/login');
@@ -9,37 +10,44 @@ async function login(page: Page) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 }
+async function turnOnTwoFactor(page: Page) {
+  await page.getByRole('button', { name: 'Set up two-factor', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Set up authenticator', exact: true }),
+  ).toBeDisabled();
+  await page.getByLabel('Current password').fill('browser-test-password');
+  await page.getByRole('button', { name: 'Set up authenticator', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toBeVisible();
+  await page.getByLabel('Six-digit code').fill('123456');
+  await expect(page.getByText('Save these recovery codes')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toHaveCount(0);
+  await expect(page.getByText('browser-recovery-one', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'I’ve saved my codes', exact: true }).click();
+  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
+  await expect(page.getByText('Save these recovery codes')).toHaveCount(0);
+}
+async function turnOffTwoFactor(page: Page) {
+  await page.getByRole('button', { name: 'Turn off', exact: true }).click();
+  await page.getByLabel('Current password').fill('browser-test-password');
+  await page.getByLabel('Authenticator or recovery code').fill('browser-recovery-two');
+  await page
+    .getByRole('button', { name: 'Disable two-factor authentication', exact: true })
+    .click();
+  await expect(page.getByText('Not enabled', { exact: true })).toBeVisible();
+  await expect(page.getByText('Save these recovery codes')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toHaveCount(0);
+}
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 test('enrolls MFA, shows recovery codes once, requires recovery on login and clears disabled setup', async ({
   page,
 }) => {
   await login(page);
   await page.goto('/settings');
-  await page.getByLabel('Current password').fill('browser-test-password');
-  await page.getByRole('button', { name: 'Set up authenticator', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toBeVisible();
-  await page.getByLabel('Authenticator or recovery code').fill('123456');
-  await page.getByRole('button', { name: 'Enable two-factor authentication', exact: true }).click();
-  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
-  await expect(page.getByText('Save these recovery codes')).toBeVisible();
-  await expect(page.getByText('browser-recovery-one', { exact: false })).toBeVisible();
-  await page.getByLabel('Current password').fill('browser-test-password');
-  await page.getByLabel('Authenticator or recovery code').fill('browser-recovery-two');
-  await page
-    .getByRole('button', { name: 'Disable two-factor authentication', exact: true })
-    .click();
-  await expect(
-    page.getByRole('button', { name: 'Set up authenticator', exact: true }),
-  ).toBeDisabled();
-  await expect(page.getByText('Save these recovery codes')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toHaveCount(0);
-  await page.getByLabel('Current password').fill('browser-test-password');
-  await page.getByRole('button', { name: 'Set up authenticator', exact: true }).click();
-  await page.getByLabel('Authenticator or recovery code').fill('123456');
-  await page.getByRole('button', { name: 'Enable two-factor authentication', exact: true }).click();
-  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
+  await turnOnTwoFactor(page);
+  await turnOffTwoFactor(page);
+  await turnOnTwoFactor(page);
   await page.reload();
   await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
   await expect(page.getByText('Save these recovery codes')).toHaveCount(0);
@@ -49,21 +57,13 @@ test('enrolls MFA, shows recovery codes once, requires recovery on login and cle
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toHaveCount(0);
-  await page.getByLabel('Authenticator or recovery code').fill('browser-recovery-one');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByLabel('Six-digit code')).toBeFocused();
+  await page.getByRole('button', { name: 'Use a recovery code', exact: true }).click();
+  await page.getByLabel('Recovery code', { exact: true }).fill('browser-recovery-one');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await page.goto('/settings');
-  await page.getByLabel('Current password').fill('browser-test-password');
-  await page.getByLabel('Authenticator or recovery code').fill('browser-recovery-two');
-  await page
-    .getByRole('button', { name: 'Disable two-factor authentication', exact: true })
-    .click();
-  await expect(page.getByText('Not enabled', { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Set up authenticator', exact: true }),
-  ).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Copy authenticator secret' })).toHaveCount(0);
-  await expect(page.getByText('Save these recovery codes')).toHaveCount(0);
+  await turnOffTwoFactor(page);
 });
 test('sign in, create and edit a workflow, trigger it, and inspect activity', async ({ page }) => {
   const errors: string[] = [];
@@ -119,7 +119,7 @@ test('activity retains saved state during engine outages and cancels a fanout pa
   page,
   request,
 }) => {
-  const fixture = await (await request.post('http://127.0.0.1:4311/fixtures/activity')).json();
+  const fixture = await (await request.post(`${fixtureUrl}/fixtures/activity`)).json();
   await login(page);
   await page.goto(`/activity/${fixture.accepted}`);
   await expect(page.getByRole('heading', { name: 'Run timeline' })).toBeVisible();
@@ -146,7 +146,7 @@ test('native delayed progress offers parent cancellation while completed and mis
   page,
   request,
 }) => {
-  const fixture = await (await request.post('http://127.0.0.1:4311/fixtures/activity')).json();
+  const fixture = await (await request.post(`${fixtureUrl}/fixtures/activity`)).json();
   await login(page);
   for (const [id, label] of [
     [fixture.completed, 'Notification: completed'],
@@ -191,7 +191,7 @@ test('domain DNS records, verification contract, email submission and raw source
     page.getByText('flare._domainkey.notifications.example.test', { exact: true }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Verify DNS records' }).click();
-  await expect(page.locator('.page-heading').getByText('verified', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Verified');
   await page.screenshot({ path: 'test-results/domain-records.png', fullPage: true });
   await openPage(page, 'Email', 'Emails');
   await page.getByRole('button', { name: 'Send email', exact: true }).click();
@@ -202,7 +202,7 @@ test('domain DNS records, verification contract, email submission and raw source
   await page.getByRole('dialog').getByRole('button', { name: 'Send email', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Browser contract email' })).toBeVisible();
   await expect(page.getByText('smtp · accepted')).toBeVisible();
-  await page.getByRole('button', { name: 'Raw MIME' }).click();
+  await page.getByRole('tab', { name: 'Raw MIME' }).click();
   await expect(page.getByText('Browser fixture MIME', { exact: false })).toBeVisible();
 });
 test('production guard, origin validation, tenant switch denial, responsive shell', async ({
@@ -224,13 +224,13 @@ test('production guard, origin validation, tenant switch denial, responsive shel
   expect(
     (
       await page.request.post('/novu/v1/inbox/session', {
-        headers: { Origin: 'http://localhost:4310' },
+        headers: { Origin: webUrl },
         data: { applicationIdentifier: 'test', subscriber: { subscriberId: 'demo' } },
       })
     ).status(),
   ).toBe(401);
   const wrongTenant = await page.request.post('/api/session/switch', {
-    headers: { Origin: 'http://localhost:4310' },
+    headers: { Origin: webUrl },
     data: {
       orgId: '00000000-0000-4000-8000-000000000099',
       environmentId: '00000000-0000-4000-8000-000000000003',
@@ -256,26 +256,35 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   await page.getByLabel('URL', { exact: true }).fill('https://receiver.example.test/events');
   await page.getByRole('button', { name: 'Save endpoint' }).click();
   await expect(page.getByRole('heading', { name: 'Save your signing secret' })).toBeVisible();
-  await expect(page.locator('.secret-box code')).toContainText('whsec_');
+  await expect(page.locator('[data-slot="secret-value"]')).toContainText('whsec_');
   await page.getByRole('button', { name: 'I’ve saved it' }).click();
-  await page.getByRole('button', { name: 'Test', exact: true }).click();
-  await page.getByRole('link', { name: 'webhook.test', exact: true }).click();
+  await page.getByRole('link', { name: /Production receiver/ }).click();
+  await expect(page.getByRole('heading', { name: 'Production receiver' })).toBeVisible();
+  await page.getByRole('button', { name: 'Send test', exact: true }).click();
+  await page.getByRole('button', { name: /^webhook\.test/ }).click();
   await expect(page.getByRole('heading', { name: 'Attempt history' })).toBeVisible();
   await expect(page.getByText('Attempt 1 · 204')).toBeVisible();
   await page.getByRole('button', { name: 'Replay', exact: true }).click();
   const replayResponse = page.waitForResponse(
     (r) => r.url().includes('/replay') && r.request().method() === 'POST',
   );
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
+  await page.getByRole('button', { name: 'Replay event', exact: true }).click();
   expect((await replayResponse).ok()).toBe(true);
-  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByRole('alertdialog')).toBeHidden();
   await page.screenshot({ path: 'test-results/webhook-delivery.png', fullPage: true });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
   await openPage(page, 'Monitoring', 'Logs');
-  await page.getByLabel('HTTP status code').fill('201');
-  await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
-  await page.getByRole('link', { name: /\/v1\/webhooks/ }).click();
+  await page.getByRole('button', { name: 'Add filter' }).click();
+  await page.getByRole('menuitem', { name: 'Status code', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Status code', exact: true }).fill('201');
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page).toHaveURL(/status=201/);
+  await page.getByRole('button', { name: /\/v1\/webhooks/ }).click();
   await expect(page.getByRole('heading', { name: 'Response body' })).toBeVisible();
   await expect(page.locator('pre').filter({ hasText: 'REDACTED' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
   await openPage(page, 'Monitoring', 'Logs');
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
@@ -285,8 +294,8 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   await expect(page.getByRole('heading', { name: 'Delivery metrics' })).toBeVisible();
   await expect(page.getByText('Bounce rate exceeds 4%.')).toBeVisible();
   await expect(
-    page.locator('.metric-card').filter({ hasText: 'Accepted messages' }).locator('strong'),
-  ).toHaveText('12');
+    page.getByRole('group', { name: 'Totals' }).locator('[data-slot="card"]').first(),
+  ).toHaveText('Accepted messages12');
   const first = await initialMetrics;
   const firstTo = new URL(first.url()).searchParams.get('to');
   const refreshed = page.waitForResponse(
@@ -294,7 +303,12 @@ test('webhook creation, signed-event details, replay, redacted logs and metrics'
   );
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   expect((await refreshed).ok()).toBe(true);
-  await expect(page.locator('.recharts-area-curve').first()).toHaveAttribute('d', /^M/);
+  await expect(
+    page
+      .getByRole('application', { name: /^Email delivery over time/ })
+      .locator('svg path')
+      .first(),
+  ).toHaveAttribute('d', /^M/);
   await page.screenshot({ path: 'test-results/delivery-metrics.png', fullPage: true });
   expect(errors).toEqual([]);
 });
@@ -311,7 +325,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
   await page.getByLabel('Email address', { exact: true }).fill('alex@example.test');
   await page.getByLabel('First name', { exact: true }).fill('Alex');
   await page.getByRole('button', { name: 'Save contact', exact: true }).click();
-  await page.getByRole('link', { name: 'alex@example.test', exact: true }).click();
+  await page.getByRole('link', { name: /alex@example\.test/ }).click();
   await page.getByRole('button', { name: 'Create preference link', exact: true }).click();
   const preference = await page.getByLabel('Preference link', { exact: true }).inputValue();
   const publicContext = await browser.newContext();
@@ -320,7 +334,7 @@ test('audience preferences, template preview/version and scheduled broadcast can
   await expect(publicPage.getByRole('heading', { name: 'Email preferences' })).toBeVisible();
   await publicPage.getByRole('checkbox', { name: /Unsubscribe from all marketing emails/ }).check();
   await publicPage.getByRole('button', { name: 'Save preferences', exact: true }).click();
-  await expect(publicPage.getByRole('status')).toContainText('saved');
+  await expect(publicPage.getByRole('status').filter({ hasText: 'saved' })).toBeVisible();
   await publicPage.screenshot({ path: 'test-results/preference-page.png', fullPage: true });
   await publicContext.close();
   await openPage(page, 'Campaigns', 'Templates');
@@ -346,31 +360,44 @@ test('audience preferences, template preview/version and scheduled broadcast can
   expect(
     (
       await page.request.post('/api/contacts', {
-        headers: { Origin: 'http://localhost:4310' },
+        headers: { Origin: webUrl },
         data: { email: 'campaign-reader@example.test', first_name: 'Reader' },
       })
     ).ok(),
   ).toBe(true);
   await openPage(page, 'Campaigns', 'Campaigns');
-  await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: /^(New|Write a) campaign$/ })
+    .first()
+    .click();
   await page.getByLabel('Campaign name').fill('October news');
   await page.getByLabel('From address').fill('news@example.test');
-  await page.getByRole('button', { name: 'Use saved template', exact: true }).click();
-  await page.getByLabel('Email template').selectOption({ label: 'Monthly news · v2' });
-  await page.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByRole('radio', { name: 'Use saved template', exact: true }).click();
+  await page.getByLabel('Email template').fill('Monthly');
+  await page.getByRole('option', { name: 'Monthly news · v2' }).click();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'October news' })).toBeVisible();
-  await page.getByLabel('Delivery timing').selectOption('later');
-  const future = new Date(Date.now() + 7200000);
-  const local = new Date(future.getTime() - future.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16);
-  await page.getByLabel('Send date and time').fill(local);
-  await page.getByRole('button', { name: 'Review schedule', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Scheduled');
+  const delivery = page.getByRole('region', { name: 'Delivery', exact: true });
+  await delivery.getByRole('radio', { name: 'Schedule', exact: true }).click();
+  await delivery.getByRole('button', { name: /^Send date and time/ }).click();
+  await page.keyboard.press('PageDown');
+  await page.keyboard.press('Enter');
+  await delivery.getByRole('spinbutton', { name: 'Hours', exact: true }).fill('09');
+  await delivery.getByRole('spinbutton', { name: 'Minutes', exact: true }).fill('30');
+  await delivery.getByRole('button', { name: 'Review schedule', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Schedule this campaign?' })
+    .getByRole('button', { name: 'Schedule campaign', exact: true })
+    .click();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Scheduled');
   await page.getByRole('button', { name: 'Cancel campaign', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(page.locator('.inline-tags .badge').first()).toHaveText('Cancelled');
+  await page
+    .getByRole('alertdialog', { name: 'Cancel campaign?' })
+    .getByRole('button', { name: 'Cancel campaign', exact: true })
+    .click();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Cancelled');
   expect(errors).toEqual([]);
 });
 
@@ -406,7 +433,9 @@ test('automation sequence editor, test event, wait timeline and cancellation', a
     .getByRole('checkbox', { name: /welcome-sequence/ })
     .check();
   await page.getByRole('button', { name: 'Publish 1 selected', exact: true }).click();
-  await expect(page.getByText('automation · welcome-sequence', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('dialog').getByRole('listitem').filter({ hasText: 'welcome-sequence' }),
+  ).toContainText('Automation');
   await expect(
     page.getByText('All selected resources and engine updates are verified.', { exact: true }),
   ).toBeVisible();
@@ -425,7 +454,7 @@ test('inbound envelope, sandboxed HTML and authenticated downloads', async ({ pa
   page.on('request', (r) => {
     if (r.url().includes('remote-image.invalid')) outbound.push(r.url());
   });
-  await page.getByRole('button', { name: 'HTML preview', exact: true }).click();
+  await page.getByRole('tab', { name: 'HTML preview', exact: true }).click();
   await expect(
     page
       .frameLocator('iframe[title="Received HTML preview"]')
@@ -469,9 +498,8 @@ test('layout versions and translation dictionary import/export', async ({ page }
     .click();
   await expect(page.getByRole('heading', { name: 'Localized welcome', exact: true })).toBeVisible();
   await openPage(page, 'Notifications', 'Translations');
-  await page
-    .getByRole('combobox', { name: /Translation workflow/ })
-    .selectOption({ label: 'Localized welcome' });
+  await page.getByRole('combobox', { name: 'Translation workflow' }).click();
+  await page.getByRole('option', { name: 'Localized welcome', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'Dictionary JSON', exact: true })
     .fill('{"greeting":"Hello"}');
@@ -508,7 +536,9 @@ test('publication selection, durable status and completed resource timeline', as
   await expect(
     page.getByText('All selected resources and engine updates are verified.', { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('workflow · publish-example', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('dialog').getByRole('listitem').filter({ hasText: 'publish-example' }),
+  ).toContainText('Workflow');
   await page.screenshot({ path: 'test-results/publication-status.png', fullPage: true });
 });
 
@@ -534,7 +564,8 @@ test('lets an owner explicitly delegate publication when creating a full-access 
   await page
     .getByRole('dialog')
     .getByRole('combobox', { name: /Permission/ })
-    .selectOption('full_access');
+    .click();
+  await page.getByRole('option', { name: 'Full access', exact: true }).click();
   await page.getByRole('checkbox', { name: /Allow publication/ }).check();
   const request = page.waitForRequest(
     (r) => r.url().endsWith('/api/api-keys') && r.method() === 'POST',

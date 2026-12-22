@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 // Baselines are generated with ops/Dockerfile.browser-tests, never on macOS.
 test.skip(process.platform !== 'linux', 'Visual baselines use the pinned Linux browser');
@@ -16,7 +17,7 @@ async function snapshot(page: Page, name: string) {
 for (const theme of ['light', 'dark'] as const) {
   test(`${theme} editorial screens retain their visual hierarchy`, async ({ page, request }) => {
     test.setTimeout(90000);
-    await request.post('http://127.0.0.1:4311/reset');
+    await request.post(`${fixtureUrl}/reset`);
     await page.clock.setFixedTime(new Date('2026-10-21T12:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.addInitScript((value) => localStorage.setItem('flare-theme', value), theme);
@@ -34,7 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
     await snapshot(page, `overview-${theme}.png`);
 
     await page.request.post('/api/workflows', {
-      headers: { Origin: 'http://localhost:4310' },
+      headers: { Origin: webUrl },
       data: {
         workflowId: 'visual-welcome',
         name: 'Customer welcome',

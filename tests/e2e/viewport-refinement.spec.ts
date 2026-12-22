@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { openPageGroup, pageGroups, startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 test('navigation breakpoints and mobile policy status remain usable', async ({ page, request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
   await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
@@ -42,7 +43,7 @@ test('CSS magnification at 200 percent keeps editor actions and dialog controls 
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
   await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
@@ -50,7 +51,7 @@ test('CSS magnification at 200 percent keeps editor actions and dialog controls 
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   const created = await page.request.post('/api/workflows', {
-    headers: { Origin: 'http://localhost:4310' },
+    headers: { Origin: webUrl },
     data: { workflowId: 'zoom-welcome', name: 'Zoom welcome', steps: [] },
   });
   expect(created.ok()).toBe(true);
@@ -73,7 +74,7 @@ test('the 720 by 480 viewport equivalent of 200 percent browser zoom reflows the
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
   // Browser zoom on a 1440×960 window halves its CSS viewport at 200%.
   // Exercise that reflow separately from CSS zoom, which retains desktop media queries.
   await page.setViewportSize({ width: 720, height: 480 });
@@ -84,7 +85,7 @@ test('the 720 by 480 viewport equivalent of 200 percent browser zoom reflows the
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   const created = await page.request.post('/api/workflows', {
-    headers: { Origin: 'http://localhost:4310' },
+    headers: { Origin: webUrl },
     data: { workflowId: 'reflow-welcome', name: 'Reflow welcome', steps: [] },
   });
   expect(created.ok()).toBe(true);

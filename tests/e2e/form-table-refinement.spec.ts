@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startInDeveloperView } from './workspace-view';
+import { fixtureUrl, webUrl } from './origins';
 
 async function login(page: Page) {
   await startInDeveloperView(page);
@@ -11,7 +12,7 @@ async function login(page: Page) {
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('login links validation errors to inputs and retries unavailable SSO configuration', async ({
@@ -32,7 +33,7 @@ test('login links validation errors to inputs and retries unavailable SSO config
   const password = page.getByLabel('Password', { exact: true });
   await expect(password).toHaveAttribute('aria-invalid', 'true');
   await expect(password).toHaveAccessibleDescription('Enter your password.');
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('Enter your password.');
+  await expect(page.getByText('Enter your password.', { exact: true })).toBeVisible();
   await expect(password).toBeFocused();
   unavailable = false;
   await page.getByRole('button', { name: 'Retry sign-in options' }).click();
@@ -73,7 +74,7 @@ test('preference retries keep selected choices, lock pending changes and clear s
   expect(
     (
       await page.request.post('/api/contacts', {
-        headers: { Origin: 'http://localhost:4310' },
+        headers: { Origin: webUrl },
         data: { email: 'preferences@example.test', first_name: 'Alex' },
       })
     ).ok(),
@@ -105,12 +106,15 @@ test('preference retries keep selected choices, lock pending changes and clear s
   await expect(unsubscribe).toBeChecked();
   await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
   await expect(unsubscribe).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Saving preferences…' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Save preferences' })).toBeDisabled();
   await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
   release();
-  await expect(page.getByRole('main').getByRole('status')).toHaveText(
-    'Your preferences have been saved.',
-  );
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('status')
+      .filter({ hasText: /^Your preferences have been saved\.$/ }),
+  ).toBeVisible();
   await expect(unsubscribe).toBeEnabled();
   await expect(unsubscribe).toBeChecked();
   await page.reload();
@@ -121,7 +125,7 @@ test('table failures have a retry state and background failures retain previousl
   page,
   request,
 }) => {
-  await request.post('http://127.0.0.1:4311/fixtures/inbound-pagination');
+  await request.post(`${fixtureUrl}/fixtures/inbound-pagination`);
   await login(page);
   let unavailable = true;
   await page.route('**/api/forwarding-rules', (route) =>
@@ -130,18 +134,16 @@ test('table failures have a retry state and background failures retain previousl
       : route.continue(),
   );
   await page.goto('/inbound');
-  const panel = page
-    .locator('.table-panel')
-    .filter({ has: page.getByRole('table', { name: 'Forwarding rules', exact: true }) });
+  const panel = page.getByRole('group', { name: 'Forwarding rules', exact: true });
   await expect(panel.getByRole('alert')).toContainText('Forwarding rules unavailable');
-  await expect(panel.getByRole('heading', { name: 'Nothing here yet' })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'No forwarding rule yet' })).toHaveCount(0);
   unavailable = false;
   await panel.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(panel.locator('tbody tr')).toHaveCount(25);
   await expect(panel.getByRole('alert')).toHaveCount(0);
   unavailable = true;
   await panel.getByRole('button', { name: 'Refresh Forwarding rules', exact: true }).click();
-  await expect(panel.getByRole('status')).toContainText('showing previously loaded results');
+  await expect(panel.getByRole('alert')).toContainText('showing previously loaded results');
   await expect(panel.locator('tbody tr')).toHaveCount(25);
 });
 
@@ -150,18 +152,26 @@ test('request logs use the server filter without a second misleading local searc
 }) => {
   await login(page);
   await page.goto('/logs');
-  const table = page.getByRole('table', { name: 'Request logs', exact: true });
-  await expect(table).toBeVisible();
-  const panel = page.locator('.table-panel').filter({ has: table });
-  await expect(panel.getByRole('textbox')).toHaveCount(0);
-  await page.getByRole('textbox', { name: 'Search request ID or path' }).fill('/emails');
+  const list = page.getByRole('region', { name: 'Requests', exact: true });
+  await expect(list.getByRole('table', { name: 'Requests', exact: true })).toBeVisible();
+  const search = list.getByRole('searchbox');
+  await expect(search).toHaveCount(1);
   const filtered = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return url.pathname === '/api/logs' && url.searchParams.get('q') === '/emails';
   });
-  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await search.fill('/emails');
   await filtered;
+  await expect(page.getByRole('heading', { name: 'No matching results' })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('q')).toBe('/emails');
+  await page.evaluate(() =>
+    history.pushState(null, '', '/logs?q=webhooks&from=2026-12-01&to=2026-12-02'),
+  );
+  await expect(search).toHaveValue('webhooks');
+  await expect(list.getByRole('button', { name: /Dec 1 – 2, 2026/ })).toBeVisible();
+  await list.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect(page).toHaveURL(/\/logs$/);
+  await expect(search).toHaveValue('');
 });
 
 test('one contact search reaches beyond the first server page and explains unmatched queries', async ({
@@ -172,7 +182,7 @@ test('one contact search reaches beyond the first server page and explains unmat
     expect(
       (
         await page.request.post('/api/contacts', {
-          headers: { Origin: 'http://localhost:4310' },
+          headers: { Origin: webUrl },
           data: { email, first_name: email.split('@')[0] },
         })
       ).ok(),
@@ -183,12 +193,12 @@ test('one contact search reaches beyond the first server page and explains unmat
   for (let index = 0; index < 26; index++) await create(`recent-${index}@example.test`);
   await page.goto('/audience/contacts');
   const table = page.getByRole('table', { name: 'Contacts', exact: true });
-  const search = page.getByRole('textbox', { name: 'Search contacts', exact: true });
+  const search = page.getByRole('searchbox', { name: 'Search contacts', exact: true });
   await expect(search).toHaveCount(1);
   await expect(table.locator('tbody tr')).toHaveCount(25);
-  await expect(table.getByRole('link', { name: target, exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(table.getByRole('link', { name: target, exact: true })).toBeVisible();
+  await expect(table.getByRole('link', { name: target })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Next page', exact: true }).click();
+  await expect(table.getByRole('link', { name: target })).toBeVisible();
   const filtered = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return (
@@ -200,13 +210,14 @@ test('one contact search reaches beyond the first server page and explains unmat
   await search.fill(target);
   await filtered;
   await expect(table.locator('tbody tr')).toHaveCount(1);
-  await expect(table.getByRole('link', { name: target, exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Previous', exact: true })).toBeDisabled();
+  await expect(table.getByRole('link', { name: target })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`[?&]q=${encodeURIComponent(target)}`));
+  await expect(page.getByText('1–1 of 1', { exact: true })).toBeVisible();
   await search.fill('no-such-contact');
+  await expect(page.getByRole('heading', { name: 'Nobody matches', exact: true })).toBeVisible();
   await expect(
-    page.getByRole('heading', { name: 'No matching results', exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Nothing here yet', exact: true })).toHaveCount(0);
+    page.getByRole('heading', { name: 'Add the people you write to', exact: true }),
+  ).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear search and show all', exact: true }).click();
   await expect(search).toHaveValue('');
   await expect(table.locator('tbody tr')).toHaveCount(25);

@@ -52,16 +52,24 @@ function timeseries(params: URLSearchParams) {
   const hourly = params.get('granularity') === 'hourly';
   const start = new Date(params.get('start_date')!);
   const step = hourly ? 3600000 : 86400000;
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: params.get('timezone') ?? 'UTC',
+  }).format(new Date());
+  const end = hourly ? Date.now() : Date.parse(today);
   const scale =
     (params.get('domain_id') === otherDomain ? 0 : hourly ? 8 : 180) *
     (params.get('domain_id') ? 0.5 : 1);
   const rows: ReturnType<typeof counts>[] = [];
   const data: Row[] = [];
-  for (let at = start.getTime(), index = 0; at <= Date.now(); at += step, index++) {
+  for (let at = start.getTime(), index = 0; at <= end; at += step, index++) {
     const row = counts(scale, index);
     const iso = new Date(at).toISOString();
+    const period = hourly ? iso : iso.slice(0, 10);
     rows.push(row);
-    data.push({ period: hourly ? iso : iso.slice(0, 10), ...withRates(row) });
+    if (params.get('by') === 'provider')
+      for (const provider of params.get('provider')!.split(','))
+        data.push({ period, provider, ...withRates(row) });
+    else data.push({ period, ...withRates(row) });
   }
   const totals = rows.reduce(
     (sum, row) =>
@@ -99,6 +107,13 @@ const latency = {
     p99_ms,
   })),
 };
+const breakdown = () =>
+  list(
+    latency.data.map(({ provider, recipients }) => {
+      const row = { ...counts(0, 0), received: recipients, sent: recipients };
+      return { provider, ...withRates({ ...row, delivered: recipients }) };
+    }),
+  );
 const bounces = {
   object: 'metrics_bounces',
   totals: { bounced: 64 },
@@ -577,6 +592,7 @@ export function platformFixture() {
     const [, section, id, action] = path.split('/');
     if (path === '/metrics/timeseries') return [timeseries(params)];
     if (path === '/metrics/latency') return [latency];
+    if (path === '/metrics/breakdown') return [breakdown()];
     if (path === '/metrics/bounces') return [bounces];
     if (path === '/metrics/links') return [links];
     if (path === '/health/deliverability') return [deliverability];

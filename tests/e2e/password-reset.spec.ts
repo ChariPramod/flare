@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { fixtureUrl } from './origins';
 
 test.beforeEach(async ({ request }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
 });
 
 test('asks for a reset link from the sign-in page', async ({ page }) => {

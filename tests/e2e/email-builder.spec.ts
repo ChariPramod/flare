@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { fixtureUrl, webUrl } from './origins';
 
 async function login(page: Page) {
   await page.goto('/login');
@@ -25,10 +26,11 @@ const blocks = (page: Page) =>
     .evaluateAll((items) => items.map((item) => item.getAttribute('data-block')));
 const add = (page: Page, name: string) =>
   page.getByRole('button', { name: `Add ${name}`, exact: true }).click();
+const unsaved = (page: Page) => page.getByRole('group', { name: 'Changes not saved' });
 const settings = (page: Page) => page.getByRole('complementary', { name: 'Settings' });
 
 test.beforeEach(async ({ request, page }) => {
-  await request.post('http://127.0.0.1:4311/reset');
+  await request.post(`${fixtureUrl}/reset`);
   await login(page);
 });
 
@@ -67,7 +69,7 @@ test('designs an email by typing, personalizes it and returns to the same design
     'Read on',
   );
   expect(await blocks(page)).toEqual(['heading', 'text', 'button', 'footer']);
-  await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
 });
 
 test('blocks can be moved, copied, deleted, dragged and restored', async ({ page }) => {
@@ -101,32 +103,33 @@ test('the preview runs nothing, shows missing details and offers phone and dark 
   page,
 }) => {
   await create(page, 'Announcement');
-  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.getByRole('radio', { name: 'Preview', exact: true }).click();
   const preview = page.getByRole('region', { name: 'Design preview', exact: true });
   const frame = preview.getByTitle('Email preview');
   await expect(frame).toHaveAttribute('sandbox', '');
   await expect(frame.contentFrame().getByText(/^Hi Alex, say/)).toBeVisible();
-  await preview.getByLabel('Preview contact').selectOption('empty');
+  await preview.getByRole('combobox', { name: 'Preview contact' }).click();
+  await page.getByRole('option', { name: 'Contact with missing details' }).click();
   await expect(frame.contentFrame().getByText(/^Hi there, say/)).toBeVisible();
-  await preview.getByRole('button', { name: 'Phone', exact: true }).click();
+  await preview.getByRole('radio', { name: 'Phone', exact: true }).click();
   expect((await frame.boundingBox())!.width).toBeLessThanOrEqual(390);
   const card = frame.contentFrame().locator('.fl-card');
   await expect(card).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await preview.getByRole('button', { name: 'Dark', exact: true }).click();
+  await preview.getByRole('radio', { name: 'Dark', exact: true }).click();
   await expect(card).toHaveCSS('background-color', 'rgb(35, 35, 41)');
-  await preview.getByRole('button', { name: 'Plain text', exact: true }).click();
+  await preview.getByRole('radio', { name: 'Plain text', exact: true }).click();
   await expect(preview.locator('pre')).toContainText('Unsubscribe: https://example.test/');
 });
 
 test('switching to HTML is confirmed first and a new design can replace HTML', async ({ page }) => {
   await create(page, 'Simple text');
   await page.getByRole('button', { name: 'Edit as HTML', exact: true }).click();
-  const confirm = page.getByRole('dialog', { name: 'Switch to HTML?', exact: true });
+  const confirm = page.getByRole('alertdialog', { name: 'Switch to HTML?', exact: true });
   await expect(confirm).toContainText('This is one-way');
-  await confirm.getByRole('button', { name: 'Keep it', exact: true }).click();
+  await confirm.getByRole('button', { name: 'Keep the design', exact: true }).click();
   await expect(page.locator('[data-canvas]')).toBeVisible();
   await page.getByRole('button', { name: 'Edit as HTML', exact: true }).click();
-  await confirm.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await confirm.getByRole('button', { name: 'Switch to HTML', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'HTML', exact: true })).toHaveValue(
     /Start with the reason you are writing/,
   );
@@ -139,18 +142,19 @@ test('switching to HTML is confirmed first and a new design can replace HTML', a
   await expect(page.locator('[data-canvas]')).toContainText('Something new is here');
 });
 
-test('the editor fits a phone and puts settings under the selected block', async ({ page }) => {
+test('the editor fits a phone and opens the settings of the selected block', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await create(page, 'Newsletter');
   await page.getByRole('textbox', { name: 'Button text', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Button settings', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Block settings', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Button settings', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 const footer = { id: 'foot', type: 'footer', company: '', address: 'Rue 1', unsubscribe: 'Leave' };
 async function openDesign(page: Page, blocks: unknown[], preheader = '') {
   const response = await page.request.post('/api/templates', {
-    headers: { Origin: 'http://localhost:4310' },
+    headers: { Origin: webUrl },
     data: {
       name: 'Stored',
       identifier: 'stored',
@@ -174,7 +178,7 @@ async function openDesign(page: Page, blocks: unknown[], preheader = '') {
   expect(response.ok()).toBe(true);
   await page.goto(`/templates/${(await response.json()).id}`);
 }
-const alert = (page: Page) => page.locator('.error-box');
+const alert = (page: Page) => page.locator('[data-slot="banner-body"][data-tone="red"]');
 const headingBlock = (text: string) => ({
   id: 'h',
   type: 'heading',
@@ -235,7 +239,7 @@ test('text over a limit is cut or refused with a reason, and undo still works', 
   await expect(reason).toContainText('too many lines');
   await expect(text).toHaveText('Body');
 
-  await page.getByRole('button', { name: 'Whole email', exact: true }).click();
+  await page.getByRole('radio', { name: 'Whole email', exact: true }).click();
   const line = settings(page).getByLabel('Preview line', { exact: true });
   await settings(page).getByRole('button', { name: 'Insert contact detail' }).click();
   await page.getByRole('menuitem', { name: 'First name', exact: true }).click();
@@ -264,8 +268,11 @@ test('a stored design over a limit can be shortened or kept as HTML', async ({ p
   await expect(page.getByRole('textbox', { name: 'HTML', exact: true })).toHaveValue(
     '<p>The stored email</p>',
   );
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await unsaved(page).getByRole('button', { name: 'Discard', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Discard changes', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Shorten it to fit', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Heading text', exact: true })).toHaveText(
     'x'.repeat(2000),
@@ -283,16 +290,16 @@ test('looking into text without typing changes nothing, and typing in a bold lin
     textBlock([{ text: 'Read  our ' }, { text: 'news', bold: true, link: 'https://example.test' }]),
   ]);
   const text = page.locator('[data-canvas]').getByRole('textbox', { name: 'Text', exact: true });
-  const whole = page.getByRole('button', { name: 'Whole email', exact: true });
+  const whole = page.getByRole('radio', { name: 'Whole email', exact: true });
   await text.click();
-  await expect(whole).toHaveAttribute('aria-pressed', 'false');
+  await expect(whole).not.toBeChecked();
   await whole.click();
-  await expect(whole).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
+  await expect(whole).toBeChecked();
+  await expect(unsaved(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await text.locator('b').click();
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.type('XYZ');
   await expect(text).toHaveText(/XYZ/);
-  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  await expect(unsaved(page)).toBeVisible();
 });
