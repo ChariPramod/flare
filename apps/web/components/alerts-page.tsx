@@ -16,7 +16,9 @@ import styles from './monitoring/board.module.css';
 import type { Listed } from './monitoring/data';
 import { EngineMissing, ReportCard } from './monitoring/parts';
 import { RuleDialog } from './monitoring/rule-dialog';
+import { RuleDrawer } from './monitoring/rule-drawer';
 import { TableCard } from './monitoring/table-card';
+import { useAddressItem } from './operations/address';
 import { plural } from './side-panel/sections/numbers';
 
 const title = 'Alerts';
@@ -43,6 +45,7 @@ export function AlertsPage({ writable }: { writable: boolean }) {
   const asked = useSearchParams().get('create') === 'rule';
   const [editing, setEditing] = useState<Rule | 'new'>();
   const [removing, setRemoving] = useState<Rule>();
+  const looking = useAddressItem('rule');
   const shown = editing ?? (asked && writable ? 'new' : undefined);
   const close = () => {
     setEditing(undefined);
@@ -124,6 +127,7 @@ export function AlertsPage({ writable }: { writable: boolean }) {
         rows={rules.data?.data ?? []}
         rowId={({ id }) => id}
         rowName={({ name }) => name}
+        onRowOpen={({ id }) => looking.show(id)}
         noun="rules"
         lines={2}
         skeletonRows={4}
@@ -214,6 +218,19 @@ export function AlertsPage({ writable }: { writable: boolean }) {
               ]
             : []),
         ]}
+      />
+      <RuleDrawer
+        rule={rules.data?.data.find(({ id }) => id === looking.id)}
+        open={looking.open}
+        onClose={looking.close}
+        onEdit={
+          writable
+            ? (rule) => {
+                looking.close();
+                setEditing(rule);
+              }
+            : undefined
+        }
       />
       {shown && <RuleDialog rule={shown === 'new' ? undefined : shown} onClose={close} />}
       {removing && <DeleteRule rule={removing} onClose={() => setRemoving(undefined)} />}

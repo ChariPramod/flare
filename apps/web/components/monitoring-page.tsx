@@ -13,23 +13,18 @@ import { PageHeader } from './ds/page-header';
 import { PageBody, PageSection } from './ds/page-layout';
 import { Select, SelectItem } from './ds/select';
 import type { Alert, Rule } from './monitoring/alerts';
-import {
-  AlertsCard,
-  BusyCard,
-  RateCard,
-  SpeedCard,
-  VolumeChart,
-  sendsAndErrors,
-} from './monitoring/board';
+import { AlertsCard, RateCard, SpeedCard, VolumeChart, sendsAndErrors } from './monitoring/board';
 import styles from './monitoring/board.module.css';
+import { BusyCard } from './monitoring/busy-card';
 import {
+  beforeName,
+  changeOf,
   periods,
-  rateChange,
   reportRange,
-  weekRange,
   type Days,
   type Latency,
   type Listed,
+  type Overview,
   type Volume,
 } from './monitoring/data';
 import { Destinations } from './monitoring/destinations';
@@ -41,6 +36,7 @@ import {
   UsageCard,
   outcomes,
 } from './monitoring/details';
+import { HeldBack } from './monitoring/held-back';
 import { LiveEvents } from './monitoring/live-events';
 import { EngineMissing } from './monitoring/parts';
 import { plural } from './side-panel/sections/numbers';
@@ -69,9 +65,11 @@ export function MonitoringPage() {
     ...(sandbox && { include_sandbox: 'true' }),
   };
   const scope = new URLSearchParams({ ...reportRange(days, now), ...chosen }).toString();
-  const weekScope = new URLSearchParams({ ...weekRange(now), ...chosen }).toString();
+  const busyScope = hourly
+    ? new URLSearchParams({ ...reportRange('7', now), ...chosen }).toString()
+    : scope;
   const volume = useApi<Volume>(`platform/metrics/timeseries?${scope}`, 30000, true);
-  const week = useApi<Volume>(`platform/metrics/timeseries?${weekScope}`, 60000, true);
+  const overview = useApi<Overview>(`platform/metrics?${scope}`, 60000, true);
   const latency = useApi<Latency>(`platform/metrics/latency?${scope}`, 60000, true);
   const open = useApi<Listed<Alert>>('platform/alerts?status=open&limit=10', 60000);
   const resolved = useApi<Listed<Alert>>('platform/alerts?status=resolved&limit=2', 60000);
@@ -94,7 +92,8 @@ export function MonitoringPage() {
   const alerts = open.data?.data ?? [];
   const alertCount = `${alerts.length}${open.data?.has_more ? '+' : ''}`;
   const domainName = domains.data?.find(({ id }) => id === domainId)?.name;
-  const nothing = volume.data?.totals.received === 0 && week.data?.totals.received === 0;
+  const nothing =
+    volume.data?.totals.received === 0 && overview.data?.previous.totals.received === 0;
   const slowFrom =
     1000 *
     Math.min(
@@ -207,11 +206,12 @@ export function MonitoringPage() {
             />
             <RateCard
               query={volume}
-              change={hourly && week.data ? rateChange(week.data.data, now) : undefined}
+              change={changeOf(overview.data, 'delivery_rate')}
+              before={beforeName(days)}
             />
             <SpeedCard query={latency} />
             {alertsCard}
-            <BusyCard query={week} />
+            <BusyCard scope={busyScope} period={hourly ? 'Last 7 days' : periodName} />
             <LiveEvents />
           </div>
         )}
@@ -226,9 +226,18 @@ export function MonitoringPage() {
             latency={latency}
             slowFrom={slowFrom}
           />
-          <PageSection title="Every outcome" description="Choose a number to chart it.">
+          <HeldBack />
+          <PageSection
+            title="Every outcome"
+            description={`Choose a number to chart it.${
+              overview.data?.previous.totals.sent
+                ? ` Changes compare with ${beforeName(days)}.`
+                : ''
+            }`}
+          >
             <Outcomes
               query={volume}
+              overview={overview.data}
               chosen={outcome}
               hourly={hourly}
               onChoose={(key) => change('metric', key)}

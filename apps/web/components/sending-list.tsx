@@ -5,7 +5,13 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Banner } from './ds/banner';
 import { Button, IconButton } from './ds/button';
-import { DataTable, type TableColumn, type TableSort } from './ds/data-table';
+import {
+  DataTable,
+  type DataTableProps,
+  type TableColumn,
+  type TableSelection,
+  type TableSort,
+} from './ds/data-table';
 import { EmptyPicture } from './ds/empty-picture';
 import { EmptyState } from './ds/empty-state';
 import { formatNumber } from './ds/motion';
@@ -27,6 +33,22 @@ const usualSize = 25;
 const typingPause = 300;
 
 const nameOf = (prefix: string, key: string) => (prefix ? `${prefix}_${key}` : key);
+
+type Selecting<Row> = Pick<
+  DataTableProps<Row>,
+  'selection' | 'onSelectionChange' | 'bulkActions' | 'total'
+>;
+const nothing: TableSelection = { ids: new Set() };
+
+export function useSelection(place: string) {
+  const [state, setState] = useState({ place, selection: nothing });
+  if (place !== state.place) setState({ place, selection: nothing });
+  return [
+    place === state.place ? state.selection : nothing,
+    (selection: TableSelection) => setState({ place, selection }),
+    () => setState({ place, selection: nothing }),
+  ] as const;
+}
 
 export function writeAddress(
   prefix: string,
@@ -109,6 +131,8 @@ export function ListTable<Row>({
   footer,
   lines = 1,
   arrived,
+  actions,
+  bulkActions,
 }: {
   label: string;
   noun: string;
@@ -133,6 +157,8 @@ export function ListTable<Row>({
   footer?: ReactNode;
   lines?: 1 | 2;
   arrived?: ReadonlySet<string>;
+  actions?: ReactNode;
+  bulkActions?: (chosen: Row[], clear: () => void) => ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const params = useSearchParams();
@@ -157,6 +183,11 @@ export function ListTable<Row>({
   const askedPage = readPage(read('page'));
   const page = Math.min(askedPage, pageCountOf(sorted.length, pageSize));
   const shown = paged ? sorted.slice((page - 1) * pageSize, page * pageSize) : sorted;
+
+  const settings = new URLSearchParams(params);
+  settings.delete(nameOf(prefix, 'page'));
+  const [selection, select, unselect] = useSelection(`${words}?${settings}`);
+  const chosen = selection.all ? sorted : all.filter((row) => selection.ids.has(rowId(row)));
 
   const settled = search === read('q');
   const beyond = paged && settled && rows !== undefined && !query.error && askedPage !== page;
@@ -213,6 +244,9 @@ export function ListTable<Row>({
         loading={query.isPending}
         refreshing={query.isFetching && !query.isPending}
         arrived={arrived}
+        selection={bulkActions && selection}
+        onSelectionChange={select}
+        bulkActions={bulkActions?.(chosen, unselect)}
         sort={sort}
         onSortChange={(next) => {
           setSort(next);
@@ -230,15 +264,18 @@ export function ListTable<Row>({
                 />
               }
               action={
-                <IconButton
-                  label={`Refresh ${label}`}
-                  size="sm"
-                  variant="outline"
-                  disabled={query.isFetching}
-                  onClick={() => void query.refetch()}
-                >
-                  <RotateCw size={16} aria-hidden="true" />
-                </IconButton>
+                <>
+                  {actions}
+                  <IconButton
+                    label={`Refresh ${label}`}
+                    size="sm"
+                    variant="outline"
+                    disabled={query.isFetching}
+                    onClick={() => void query.refetch()}
+                  >
+                    <RotateCw size={16} aria-hidden="true" />
+                  </IconButton>
+                </>
               }
             >
               {filters}
@@ -366,8 +403,9 @@ export function CursorList<Row extends { id: string }>({
   empty: ReactNode;
   columns: TableColumn<Row>[];
   rowName: (row: Row) => string;
-  rowHref: (row: Row) => string;
-}) {
+  rowHref?: (row: Row) => string;
+  onRowOpen?: (row: Row) => void;
+} & Selecting<Row>) {
   const rows = query.data?.data ?? [];
   const last = rows.at(-1);
   const arrived = useArrivals(query.isPlaceholderData ? undefined : query.data?.data, rowId, place);

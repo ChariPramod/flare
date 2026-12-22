@@ -13,6 +13,6 @@ export function WebhooksPage({ id, writable }: { id?: string; writable: boolean 
   return <WebhookPage key={id} id={id} writable={writable} />;
 }
 
-export function LogsPage({ id }: { id?: string }) {
-  return id ? <LogPage key={id} id={id} /> : <LogList />;
+export function LogsPage({ id, writable }: { id?: string; writable: boolean }) {
+  return id ? <LogPage key={id} id={id} writable={writable} /> : <LogList writable={writable} />;
 }

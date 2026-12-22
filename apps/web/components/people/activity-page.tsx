@@ -23,6 +23,7 @@ import {
 import { ProblemBanner, When, words } from '../sending-parts';
 import { RunStatusPill } from '../workflows/run-steps';
 import { errorOf, runStatuses, type RunSummary } from '../workflows/run-text';
+import { EventList } from './event-list';
 import { PagedTable, pageSize } from './paged-table';
 import styles from './people.module.css';
 import { RunDetail, TriggerDetail } from './run-detail';
@@ -44,11 +45,12 @@ export function ActivityPage({ id, writable = true }: { id?: string; writable?: 
 
 function ActivityList() {
   const params = useSearchParams();
-  const view = params.get('view') === 'people' ? 'people' : 'triggers';
+  const asked = params.get('view');
+  const view = asked === 'people' || asked === 'events' ? asked : 'triggers';
   const workflows = useApi<{ data: WorkflowRow[] }>('workflows?limit=100');
   const known = workflows.data?.data ?? [];
-  const asked = params.get('workflow') ?? '';
-  const workflow = asked || (view === 'people' ? (known[0]?.identifier ?? '') : '');
+  const named = params.get('workflow') ?? '';
+  const workflow = named || (view === 'people' ? (known[0]?.identifier ?? '') : '');
   const name = (key: string) =>
     known.find(({ identifier }) => identifier === key)?.definition.name ?? key;
   const choice = (
@@ -75,7 +77,11 @@ function ActivityList() {
     <PageBody>
       <PageHeader
         title="Activity feed"
-        description="Follow a notification from its trigger to each person, and see why someone did not get it."
+        description={
+          view === 'events'
+            ? 'Everything that happened in this environment, and who or what did it.'
+            : 'Follow a notification from its trigger to each person, and see why someone did not get it.'
+        }
         controls={
           <Segmented
             label="Show"
@@ -83,13 +89,17 @@ function ActivityList() {
             onValueChange={(next) =>
               writeAddress(
                 '',
-                { view: next === 'people' ? next : '', status: '', page: '', after: '', q: '' },
+                {
+                  view: next === 'triggers' ? '' : next,
+                  ...{ status: '', page: '', after: '', q: '', kind: '' },
+                },
                 'push',
               )
             }
           >
             <Segment value="triggers">Triggers</Segment>
             <Segment value="people">People</Segment>
+            <Segment value="events">Events</Segment>
           </Segmented>
         }
       />
@@ -99,7 +109,9 @@ function ActivityList() {
         busy={workflows.isFetching}
         onRetry={() => void workflows.refetch()}
       />
-      {view === 'triggers' ? (
+      {view === 'events' ? (
+        <EventList />
+      ) : view === 'triggers' ? (
         <Triggers workflow={workflow} name={name} choice={choice} />
       ) : workflow || workflows.isPending ? (
         <Runs workflow={workflow} choice={choice} />

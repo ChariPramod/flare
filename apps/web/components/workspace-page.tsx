@@ -88,7 +88,7 @@ export function WorkspacePage({ section, id }: { section: string; id?: string })
     case 'webhooks':
       return <WebhooksPage id={id} writable={writable} />;
     case 'logs':
-      return <LogsPage id={id} />;
+      return <LogsPage id={id} writable={writable} />;
     case 'dead-letters':
       return <DeadLettersPage writable={writable} />;
     case 'metrics':

@@ -18,6 +18,7 @@ import { Select, SelectItem } from '../ds/select';
 import { Skeleton } from '../ds/skeleton';
 import { TextLink } from '../ds/text-link';
 import board from '../monitoring/board.module.css';
+import { BusyCard } from '../monitoring/busy-card';
 import details from '../monitoring/details.module.css';
 import { ReadError } from '../monitoring/parts';
 import { TableCard } from '../monitoring/table-card';
@@ -221,6 +222,18 @@ export function MetricsPage() {
         <>
           <Totals data={query.data} />
           <Delivery query={query} range={times} />
+          {!chosen.length && (!channel || channel === 'email') && (
+            <BusyCard
+              first="opened"
+              period="The days you chose"
+              scope={new URLSearchParams({
+                start_date: range.start,
+                end_date: range.end,
+                timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                ...(domain && { domain_id: domain }),
+              }).toString()}
+            />
+          )}
           <div className={board.board}>
             <div className={board.pair}>
               <TableCard<WorkflowCount>

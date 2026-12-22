@@ -1,8 +1,7 @@
 'use client';
-import { useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Pencil, Plus, Send } from 'lucide-react';
 import { useState } from 'react';
-import { ApiError, date, useAction, useApi } from '../../lib/api';
+import { ApiError, date, useApi } from '../../lib/api';
 import { Badge } from '../ds/badge';
 import { Banner } from '../ds/banner';
 import { Button } from '../ds/button';
@@ -18,16 +17,17 @@ import { PageTrail } from '../page-trail';
 import { NotFound, ReadOnly } from '../sending-parts';
 import { useAddressItem } from './address';
 import styles from './operations.module.css';
+import { webhookName, type Webhook } from './webhook-data';
+import { ResumeDialog, TestDialog } from './webhook-dialogs';
+import { EndpointDialog } from './webhook-form';
 import {
   Deliveries,
   DeliveryContent,
-  EndpointDialog,
   EndpointPill,
   ReplayButton,
   RotateDialog,
   SecretDialog,
   useDelivery,
-  type Endpoint,
 } from './webhook-parts';
 
 const readOnly =
@@ -69,23 +69,48 @@ function DeliveryFace({ id, writable }: { id: string; writable: boolean }) {
   );
 }
 
-function useEndpoints() {
-  const client = useQueryClient();
-  const endpoints = useApi<Endpoint[]>('webhooks', 10000);
-  const refresh = () =>
-    void client.invalidateQueries({
-      predicate: ({ queryKey: [, path] }) =>
-        typeof path === 'string' && /^(webhook|operation-alerts)/.test(path),
-    });
-  return { endpoints, refresh };
+const useWebhooks = () => useApi<{ data: Webhook[] }>('platform/webhooks?limit=100', 10000);
+
+function PausedBanner({
+  webhook,
+  named = false,
+  writable,
+  onResume,
+}: {
+  webhook: Webhook;
+  named?: boolean;
+  writable: boolean;
+  onResume: () => void;
+}) {
+  return (
+    <Banner
+      tone="amber"
+      title={named ? `“${webhookName(webhook)}” gets no events` : 'This endpoint gets no events'}
+      action={
+        writable && (
+          <Button size="sm" onClick={onResume}>
+            Resume
+          </Button>
+        )
+      }
+    >
+      {webhook.disabled_reason}
+    </Banner>
+  );
 }
 
+type OperationAlert = { id: string; kind: string; message: string };
+
 export function WebhookList({ writable }: { writable: boolean }) {
-  const { endpoints, refresh } = useEndpoints();
-  const alerts = useApi<{ id: string; message: string }[]>('operation-alerts', 10000);
+  const webhooks = useWebhooks();
+  const alerts = useApi<OperationAlert[]>('operation-alerts', 10000);
   const [adding, setAdding] = useState(false);
+  const [resuming, setResuming] = useState<Webhook>();
   const [secret, setSecret] = useState('');
   const delivery = useAddressItem('delivery');
+  const paused = webhooks.data?.data.filter(
+    ({ status, disabled_reason }) => status === 'disabled' && disabled_reason,
+  );
   return (
     <PageBody>
       <PageHeader
@@ -98,17 +123,28 @@ export function WebhookList({ writable }: { writable: boolean }) {
         }
       />
       {!writable && <ReadOnly>{readOnly}</ReadOnly>}
-      {alerts.data?.map(({ id, message }) => (
-        <Banner key={id} tone="amber">
-          {message}
-        </Banner>
+      {paused?.map((webhook) => (
+        <PausedBanner
+          key={webhook.id}
+          named
+          webhook={webhook}
+          writable={writable}
+          onResume={() => setResuming(webhook)}
+        />
       ))}
-      <TableCard<Endpoint>
+      {alerts.data
+        ?.filter(({ kind }) => kind !== 'webhook.disabled')
+        .map(({ id, message }) => (
+          <Banner key={id} tone="amber">
+            {message}
+          </Banner>
+        ))}
+      <TableCard<Webhook>
         title="Endpoints"
-        query={endpoints}
-        rows={endpoints.data ?? []}
+        query={webhooks}
+        rows={webhooks.data?.data ?? []}
         rowId={({ id }) => id}
-        rowName={({ name }) => name}
+        rowName={webhookName}
         rowHref={({ id }) => `/webhooks/${id}`}
         noun="endpoints"
         lines={2}
@@ -128,10 +164,10 @@ export function WebhookList({ writable }: { writable: boolean }) {
           {
             id: 'name',
             header: 'Endpoint',
-            cell: ({ name, url }) => (
+            cell: (webhook) => (
               <TableTitle
-                title={<span title={name}>{name}</span>}
-                detail={<span title={url}>{url}</span>}
+                title={<span title={webhookName(webhook)}>{webhookName(webhook)}</span>}
+                detail={<span title={webhook.endpoint}>{webhook.endpoint}</span>}
               />
             ),
           },
@@ -140,7 +176,7 @@ export function WebhookList({ writable }: { writable: boolean }) {
             header: 'Status',
             kind: 'pill',
             width: 176,
-            cell: (endpoint) => <EndpointPill endpoint={endpoint} />,
+            cell: (webhook) => <EndpointPill webhook={webhook} />,
           },
           {
             id: 'events',
@@ -162,60 +198,52 @@ export function WebhookList({ writable }: { writable: boolean }) {
       {adding && (
         <EndpointDialog
           onClose={() => setAdding(false)}
-          onSaved={(result) => {
-            if (result.secret) setSecret(result.secret);
-            refresh();
-          }}
+          onSaved={({ signing_secret }) => signing_secret && setSecret(signing_secret)}
         />
       )}
+      {resuming && <ResumeDialog webhook={resuming} onClose={() => setResuming(undefined)} />}
       {secret && <SecretDialog secret={secret} onClose={() => setSecret('')} />}
     </PageBody>
   );
 }
 
 export function WebhookPage({ id, writable }: { id: string; writable: boolean }) {
-  const { endpoints, refresh } = useEndpoints();
-  const endpoint = endpoints.data?.find((item) => item.id === id);
-  const [open, setOpen] = useState<'edit' | 'rotate'>();
+  const webhooks = useWebhooks();
+  const webhook = webhooks.data?.data.find((item) => item.id === id);
+  const [open, setOpen] = useState<'edit' | 'rotate' | 'test'>();
+  const [resuming, setResuming] = useState<Webhook>();
   const [secret, setSecret] = useState('');
   const delivery = useAddressItem('delivery');
-  const test = useAction(`webhooks/${id}/test`, 'POST', false, {
-    successMessage: 'Test event sent',
-  });
   const close = () => setOpen(undefined);
-  if (!endpoint && !endpoints.isPending)
+  if (!webhook && !webhooks.isPending)
     return (
       <PageBody>
         <PageTrail items={[{ label: 'Not found' }]} />
         <PageHeader title="Webhook" />
         <NotFound
           title="This webhook could not be opened"
-          error={endpoints.error ?? new Error('It may have been removed, or the link is wrong.')}
+          error={webhooks.error ?? new Error('It may have been removed, or the link is wrong.')}
           back={{ label: 'All webhooks', href: '/webhooks' }}
-          busy={endpoints.isFetching}
-          onRetry={() => void endpoints.refetch()}
+          busy={webhooks.isFetching}
+          onRetry={() => void webhooks.refetch()}
         />
       </PageBody>
     );
+  const name = webhook ? webhookName(webhook) : 'Webhook';
   return (
     <PageBody>
-      <PageTrail items={[{ label: endpoint?.name ?? 'Webhook' }]} />
+      <PageTrail items={[{ label: name }]} />
       <PageHeader
-        title={endpoint?.name ?? 'Webhook'}
-        status={endpoint && <EndpointPill endpoint={endpoint} />}
+        title={name}
+        status={webhook && <EndpointPill webhook={webhook} />}
         description="What Flare sends to this endpoint, and what it answered."
         primary={
-          writable && endpoint?.enabled
-            ? {
-                label: 'Send test',
-                icon: <Send size={16} />,
-                loading: test.isPending,
-                onSelect: () => test.mutate({}, { onSuccess: refresh }),
-              }
+          writable && webhook
+            ? { label: 'Send test', icon: <Send size={16} />, onSelect: () => setOpen('test') }
             : undefined
         }
         actions={
-          writable && endpoint
+          writable && webhook
             ? [
                 { label: 'Edit', icon: <Pencil size={16} />, onSelect: () => setOpen('edit') },
                 {
@@ -228,56 +256,48 @@ export function WebhookPage({ id, writable }: { id: string; writable: boolean })
         }
       />
       {!writable && <ReadOnly>{readOnly}</ReadOnly>}
-      <ReadError query={endpoints} />
-      {test.error && (
-        <Banner tone="red" title="The test was not sent">
-          {test.error.message}
-        </Banner>
-      )}
-      {endpoint?.disabled_reason && !endpoint.enabled && (
-        <Banner
-          tone="amber"
-          title="Flare turned this endpoint off"
-          action={
-            writable && (
-              <Button size="sm" onClick={() => setOpen('edit')}>
-                Turn it on again
-              </Button>
-            )
-          }
-        >
-          {endpoint.disabled_reason}
-        </Banner>
+      <ReadError query={webhooks} />
+      {webhook?.status === 'disabled' && webhook.disabled_reason && (
+        <PausedBanner webhook={webhook} writable={writable} onResume={() => setResuming(webhook)} />
       )}
       <SectionCard title="Endpoint" role="region" aria-label="Endpoint">
-        <SkeletonSwap loading={!endpoint} skeleton={<SkeletonText lines={4} />}>
-          {endpoint && (
+        <SkeletonSwap loading={!webhook} skeleton={<SkeletonText lines={4} />}>
+          {webhook && (
             <KeyValueList>
-              <KeyValue label="URL" mono copy={endpoint.url}>
-                <span className={styles.wide}>{endpoint.url}</span>
+              <KeyValue label="URL" mono copy={webhook.endpoint}>
+                <span className={styles.wide}>{webhook.endpoint}</span>
               </KeyValue>
               <KeyValue label="Events">
                 <span className={styles.events}>
-                  {endpoint.events.map((event) => (
+                  {webhook.events.map((event) => (
                     <Badge key={event}>{event}</Badge>
                   ))}
                 </span>
               </KeyValue>
-              {endpoint.created_at && (
-                <KeyValue label="Added">{date(endpoint.created_at)}</KeyValue>
+              {webhook.header_names.length > 0 && (
+                <KeyValue label="Request headers">
+                  <span className={styles.events}>
+                    {webhook.header_names.map((header) => (
+                      <Badge key={header}>{header}</Badge>
+                    ))}
+                  </span>
+                </KeyValue>
               )}
+              <KeyValue label="Added">{date(webhook.created_at)}</KeyValue>
             </KeyValueList>
           )}
         </SkeletonSwap>
       </SectionCard>
-      {endpoint && <Deliveries endpoint={endpoint} title="Deliveries" onOpen={delivery.show} />}
+      {webhook && <Deliveries endpoint={webhook} title="Deliveries" onOpen={delivery.show} />}
       <DeliveryDrawer {...delivery} writable={writable} onClose={delivery.close} />
-      {endpoint && open === 'edit' && (
-        <EndpointDialog endpoint={endpoint} onClose={close} onSaved={refresh} />
+      {webhook && open === 'edit' && (
+        <EndpointDialog webhook={webhook} onClose={close} onSaved={() => undefined} />
       )}
-      {endpoint && open === 'rotate' && (
-        <RotateDialog endpoint={endpoint} onClose={close} onSecret={setSecret} />
+      {webhook && open === 'rotate' && (
+        <RotateDialog webhook={webhook} onClose={close} onSecret={setSecret} />
       )}
+      {webhook && open === 'test' && <TestDialog webhook={webhook} onClose={close} />}
+      {resuming && <ResumeDialog webhook={resuming} onClose={() => setResuming(undefined)} />}
       {secret && <SecretDialog secret={secret} onClose={() => setSecret('')} />}
     </PageBody>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { useDelayed } from '../delayed';
 import { useExplore } from './explore';
 import { counts, type NumberStyle } from './format';
@@ -32,6 +32,7 @@ export type HeatGridProps = FigureProps & {
   corner: string;
   numbers?: NumberStyle;
   size?: keyof typeof sizes;
+  picker?: ReactNode;
 };
 type Shape = (typeof sizes)['sm'];
 
@@ -93,6 +94,7 @@ export function HeatGrid({
   empty = 'Nothing to show yet.',
   ticks,
   unit,
+  picker,
   ...figure
 }: HeatGridProps) {
   const held = useDelayed(pending);
@@ -115,7 +117,17 @@ export function HeatGrid({
     <Figure
       {...figure}
       kind="heat-grid"
-      aside={figure.aside ?? (size === 'sm' ? undefined : <Steps />)}
+      aside={
+        figure.aside ??
+        (size === 'sm' ? undefined : picker ? (
+          <div className={styles.pickers}>
+            {picker}
+            <Steps />
+          </div>
+        ) : (
+          <Steps />
+        ))
+      }
       loading={loading}
       table={max > 0 && size !== 'sm' ? table : undefined}
     >
@@ -144,7 +156,7 @@ function Squares({
   numbers = counts,
   size = 'md',
   max,
-}: Omit<HeatGridProps, 'corner' | 'summary'> & { max: number }) {
+}: Omit<HeatGridProps, 'corner' | 'summary' | 'picker'> & { max: number }) {
   const { ref: widthRef, width } = useWidth<HTMLDivElement>();
   const { cell, gap, radius } = sizes[size];
   const shape = useMemo(
@@ -180,7 +192,7 @@ function Squares({
             <span
               key={label}
               data-on={(point.shown && row === index) || undefined}
-              data-quiet={(size === 'md' && index % 2 === 1) || undefined}
+              data-quiet={(pitch < 16 && index % 2 === 1) || undefined}
               style={vars({ '--y': `${index * pitch + shape.cell / 2}px` })}
             >
               {label}

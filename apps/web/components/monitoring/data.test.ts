@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   speedScale,
-  busyHours,
+  beforeName,
+  busiestText,
+  changeOf,
   destinationHealth,
   destinations,
   errorsOf,
   fineOf,
   foldRest,
+  heatGrid,
+  holdsBack,
   markOf,
+  measured,
   ordered,
   periodTitle,
-  rateChange,
   reportRange,
   strips,
   stripText,
@@ -18,7 +22,8 @@ import {
   type Destination,
   type ProviderRow,
   type ProviderVolume,
-  type VolumeRow,
+  type HeldBack,
+  type Overview,
 } from './data';
 
 const place = (name: string, sent: number, more: Partial<Destination> = {}): Destination => ({
@@ -53,15 +58,15 @@ describe('periods', () => {
     );
     expect(periodTitle('2026-12-20', now)).toBe('Sunday, Dec 20');
   });
-  it('compares the delivery rate with the day before', () => {
-    const row = (hoursAgo: number, sent: number, delivered: number) =>
-      ({
-        period: new Date(2026, 11, 22, 14 - hoursAgo).toISOString(),
-        sent,
-        delivered,
-      }) as VolumeRow;
-    expect(rateChange([row(30, 100, 98), row(2, 100, 99)], now)).toBeCloseTo(1);
-    expect(rateChange([row(2, 100, 99)], now)).toBeUndefined();
+  it('compares only when the period before had email', () => {
+    const overview = (sent: number, change: number | null) =>
+      ({ previous: { totals: { sent } }, change: { bounced: change } }) as Overview;
+    expect(changeOf(overview(10, 25), 'bounced')).toBe(25);
+    expect(changeOf(overview(10, null), 'bounced')).toBeUndefined();
+    expect(changeOf(overview(0, 0), 'bounced')).toBeUndefined();
+    expect(changeOf(undefined, 'bounced')).toBeUndefined();
+    expect(beforeName('1')).toBe('the 24 hours before');
+    expect(beforeName('30')).toBe('the 30 days before');
   });
 });
 
@@ -73,13 +78,32 @@ describe('counts', () => {
     expect(tryingOf(totals)).toBe(6);
     expect(tryingOf({ sent: 2, delivered: 2, bounced: 1 })).toBe(0);
   });
-  it('puts every hour of the week in its row', () => {
-    const grid = busyHours([
-      { period: new Date(2026, 11, 21, 9).toISOString(), sent: 4 },
-      { period: new Date(2026, 11, 20, 23).toISOString(), sent: 2 },
+  it('puts every hour of the week in its row and names the busiest', () => {
+    const grid = heatGrid([
+      { weekday: 1, hour: 9, count: 4 },
+      { weekday: 7, hour: 23, count: 2 },
     ]);
     expect(grid[0]![9]).toBe(4);
     expect(grid[6]![23]).toBe(2);
+    expect(busiestText('People open most', { weekday: 2, hour: 9, count: 4 })).toBe(
+      'People open most on Tuesday, 09:00 to 10:00.',
+    );
+    expect(busiestText('People open most', null)).toBeUndefined();
+  });
+  it('leaves out periods without a delivery time', () => {
+    expect(
+      measured([
+        { period: '2026-12-20', p50_ms: null, p95_ms: null },
+        { period: '2026-12-21', p50_ms: 10, p95_ms: 20 },
+      ]),
+    ).toEqual([{ period: '2026-12-21', p50_ms: 10, p95_ms: 20 }]);
+  });
+  it('lists providers that hold email back, longest queue first', () => {
+    const row = (provider: string, deferred: number, waiting: number) =>
+      ({ provider, deferred, waiting, deferral_rate: deferred }) as HeldBack;
+    expect(
+      holdsBack([row('a', 0, 0), row('b', 5, 0), row('c', 1, 1)]).map(({ provider }) => provider),
+    ).toEqual(['c', 'b']);
   });
 });
 

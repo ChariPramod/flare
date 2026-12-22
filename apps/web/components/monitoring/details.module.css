@@ -21,6 +21,18 @@
   font-size: var(--text-sm);
   line-height: var(--leading-small);
 }
+.figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-2);
+  min-width: 0;
+}
+.tile[data-tone='inverse'] [data-slot='badge'] {
+  --tone-soft: var(--color-selected);
+  --tone-line: var(--color-line);
+  --tone-ink: var(--color-ink);
+}
 .tile strong {
   overflow: hidden;
   color: var(--color-ink);
