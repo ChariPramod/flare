@@ -1,3 +1,4 @@
+use crate::audience::Subscriber;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use flare_core::{
@@ -19,6 +20,8 @@ pub struct Identity {
     exp: i64,
     #[serde(default)]
     read_only: bool,
+    #[serde(default)]
+    row: Option<Uuid>,
 }
 
 pub struct Issued {
@@ -36,6 +39,10 @@ impl Identity {
 
     pub fn subscriber_id(&self) -> &str {
         &self.sub
+    }
+
+    pub fn belongs_to(&self, row: Uuid) -> bool {
+        self.row.is_none_or(|issued| issued == row)
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -69,16 +76,17 @@ impl Identity {
 pub fn issue(
     app: &App,
     tenant: Tenant,
-    subscriber_id: &str,
+    subscriber: &Subscriber,
     read_only: bool,
 ) -> serde_json::Result<Issued> {
     let expires_at = (Utc::now() + LIFETIME).trunc_subsecs(0);
     let identity = Identity {
         org: tenant.org_id,
         env: tenant.environment_id,
-        sub: subscriber_id.to_owned(),
+        sub: subscriber.subscriber_id.clone(),
         exp: expires_at.timestamp(),
         read_only,
+        row: Some(subscriber.id),
     };
     Ok(Issued {
         token: identity.sign(&app.config.jwt_secret)?,
@@ -99,6 +107,7 @@ mod tests {
             sub: sub.into(),
             exp: (now + LIFETIME).timestamp(),
             read_only: false,
+            row: None,
         };
         let token = identity("ada").sign("secret").unwrap();
         let read = Identity::read(&token, "secret", now).unwrap();

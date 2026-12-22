@@ -96,16 +96,21 @@ impl Listener {
             if !self.reader.identity.is_current(Utc::now()) {
                 return Ok(None);
             }
-            let frames = self.poll().await?;
+            let Some(frames) = self.poll().await? else {
+                return Ok(None);
+            };
             if !frames.is_empty() {
                 return Ok(Some(frames));
             }
         }
     }
 
-    async fn poll(&mut self) -> Result<Vec<Frame>> {
+    async fn poll(&mut self) -> Result<Option<Vec<Frame>>> {
         let since = (self.newest - LATE).max(self.floor);
         let mut tx = self.app.tenant(self.reader.tenant).await?;
+        if !self.reader.exists(&mut tx).await? {
+            return Ok(None);
+        }
         let items = items::changed(&mut tx, &self.reader.id, since, &self.sent, BATCH).await?;
         let unread = items::unread(&mut tx, &self.reader.id).await?;
         tx.commit().await?;
@@ -124,7 +129,7 @@ impl Listener {
             let data = json!({"object": "inbox_unread_count", "unread": unread}).to_string();
             frames.push(Frame::default().event("unread_count").data(data));
         }
-        Ok(frames)
+        Ok(Some(frames))
     }
 }
 

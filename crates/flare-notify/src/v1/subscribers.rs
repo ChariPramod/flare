@@ -92,9 +92,9 @@ async fn inbox_token(
     Key(id): Key,
 ) -> Result<Json<Value>> {
     let mut tx = app.tenant(principal.tenant).await?;
-    subscribers::find(&mut tx, &id).await?;
+    let subscriber = subscribers::find(&mut tx, &id).await?;
     let read_only = !principal.can(Action::Write);
-    let issued = token::issue(&app, principal.tenant, &id, read_only)?;
+    let issued = token::issue(&app, principal.tenant, &subscriber, read_only)?;
     Ok(Json(json!({
         "subscriberId": id,
         "applicationIdentifier": principal.tenant.environment_id,

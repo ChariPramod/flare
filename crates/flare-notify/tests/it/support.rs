@@ -328,6 +328,20 @@ impl Fixture {
             .1
     }
 
+    pub async fn read_only_key(&self) -> String {
+        let (id, key) = self.create_key(self.tenant(), "full_access", None).await;
+        sqlx::query(
+            "with full_key as (update api_keys set revoked_at = now() where id = $1 returning *)
+             insert into api_keys(org_id, environment_id, name, token_hash, prefix, permission)
+             select org_id, environment_id, name, 'restricted:' || token_hash, prefix, 'read_only' from full_key",
+        )
+        .bind(id)
+        .execute(&self.app.db)
+        .await
+        .unwrap();
+        key
+    }
+
     pub async fn set_role(&self, role: &str) {
         sqlx::query("update memberships set role = $1")
             .bind(role)

@@ -177,6 +177,27 @@ fn stored_statuses(filter: &str) -> Result<Vec<String>> {
     Ok(found)
 }
 
+pub async fn of_subscriber(
+    tx: &mut Tx,
+    id: &str,
+    status: Option<&str>,
+    page: Page,
+) -> Result<Listing<Value>> {
+    let mut query = QueryBuilder::new(SELECT);
+    query
+        .push("workflow_executions.subscriber_id = ")
+        .push_bind(id);
+    if let Some(status) = status {
+        query
+            .push(" and workflow_executions.status = any(")
+            .push_bind(stored_statuses(status)?)
+            .push(")");
+    }
+    page.push(&mut query, "workflow_executions");
+    let runs: Vec<Run> = query.build_query_as().fetch_all(&mut **tx).await?;
+    Ok(page.finish(runs).map(|run| summary(&run)))
+}
+
 fn summary(run: &Run) -> Value {
     json!({
         "object": "workflow_run",

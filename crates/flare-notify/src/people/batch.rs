@@ -1,10 +1,9 @@
-use crate::{audience, audit, model::Profile};
+use crate::{audience, audit, model::Profile, steps::http::without_nul};
 use axum::{
-    Json, Router,
+    Json,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::post,
 };
 use flare_core::{
     ApiError, App, Body, Principal, Result,
@@ -16,10 +15,6 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
 const MAX_ROWS: usize = 500;
-
-pub fn router() -> Router<App> {
-    Router::new().route("/subscribers/batch", post(batch))
-}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +54,17 @@ struct Input {
     subscribers: Vec<Value>,
 }
 
+pub fn refused(index: usize, row: &Value, error: &ApiError) -> Value {
+    let mut body = json!({
+        "index": index, "subscriber_id": row["subscriber_id"].as_str(), "status": "failed",
+        "error": {"name": error.name, "message": error.message},
+    });
+    if let Some(hint) = &error.hint {
+        body["error"]["hint"] = json!(hint);
+    }
+    body
+}
+
 fn read(row: &Value, seen: &mut HashSet<String>) -> Result<Profile> {
     let profile = parse_value::<Person>(row.clone())?.profile()?;
     if !seen.insert(profile.subscriber_id.clone()) {
@@ -70,13 +76,13 @@ fn read(row: &Value, seen: &mut HashSet<String>) -> Result<Profile> {
     Ok(profile)
 }
 
-async fn batch(
+pub async fn batch(
     State(app): State<App>,
     principal: Principal,
     headers: HeaderMap,
     Body(body): Body<Value>,
 ) -> Result<Response> {
-    let input: Input = parse_value(body.clone())?;
+    let input: Input = parse_value(without_nul(body.clone()))?;
     if !(1..=MAX_ROWS).contains(&input.subscribers.len()) {
         return Err(ApiError::validation(format!(
             "The `subscribers` must have between 1 and {MAX_ROWS} rows."
@@ -106,13 +112,14 @@ async fn batch(
         .map(|(index, row)| match row {
             Ok(profile) => {
                 let id = &profile.subscriber_id;
-                let status = if created.contains(id) { "created" } else { "updated" };
+                let status = if created.contains(id) {
+                    "created"
+                } else {
+                    "updated"
+                };
                 json!({"index": index, "subscriber_id": id, "status": status})
             }
-            Err(error) => json!({
-                "index": index, "subscriber_id": input.subscribers[index]["subscriber_id"].as_str(), "status": "failed",
-                "error": {"name": error.name, "message": error.message},
-            }),
+            Err(error) => refused(index, &input.subscribers[index], error),
         })
         .collect();
     if !profiles.is_empty() {

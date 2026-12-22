@@ -32,6 +32,7 @@ pub struct Provider {
     pub name: &'static str,
     pub channel: Channel,
     pub credentials: &'static [&'static str],
+    pub optional: &'static [&'static str],
 }
 
 pub const PROVIDERS: &[Provider] = &[
@@ -40,30 +41,35 @@ pub const PROVIDERS: &[Provider] = &[
         name: "Twilio",
         channel: Channel::Sms,
         credentials: &["accountSid", "token", "from"],
+        optional: &[],
     },
     Provider {
         id: "plivo",
         name: "Plivo",
         channel: Channel::Sms,
         credentials: &["accountSid", "token", "from"],
+        optional: &[],
     },
     Provider {
         id: "apns",
         name: "Apple Push",
         channel: Channel::Push,
         credentials: &["privateKey", "keyId", "teamId", "bundleId"],
+        optional: &["sandbox"],
     },
     Provider {
         id: "slack",
         name: "Slack",
         channel: Channel::Chat,
         credentials: &[],
+        optional: &["webhookUrl"],
     },
     Provider {
         id: "discord",
         name: "Discord",
         channel: Channel::Chat,
         credentials: &[],
+        optional: &["webhookUrl"],
     },
 ];
 
@@ -73,7 +79,7 @@ pub fn find(channel: Channel, id: &str) -> Option<&'static Provider> {
         .find(|provider| provider.channel == channel && provider.id == id)
 }
 
-struct Call {
+pub struct Call {
     url: Url,
     headers: HeaderMap,
     body: String,
@@ -123,7 +129,7 @@ pub fn check(integration: &Integration, message: &Message) -> Result<(), Failure
     Ok(())
 }
 
-fn prepare(
+pub fn prepare(
     app: &App,
     integration: &Integration,
     message: &Message,
@@ -160,8 +166,7 @@ fn never_sent(error: &Error) -> bool {
         .is_none_or(reqwest::Error::is_connect)
 }
 
-async fn deliver(app: &App, integration: &Integration, call: Call) -> Result<Value, Failure> {
-    let provider = integration.provider.as_str();
+async fn post(app: &App, provider: &str, call: Call) -> Result<SafeResponse, Failure> {
     let request = SafeRequest {
         method: Method::POST,
         url: call.url,
@@ -171,7 +176,7 @@ async fn deliver(app: &App, integration: &Integration, call: Call) -> Result<Val
         max_response_bytes: MAX_RESPONSE,
         truncate: true,
     };
-    let response = app.http.send(request).await.map_err(|error| {
+    app.http.send(request).await.map_err(|error| {
         if never_sent(&error) {
             return Failure::retry(
                 "provider_unreachable",
@@ -179,21 +184,48 @@ async fn deliver(app: &App, integration: &Integration, call: Call) -> Result<Val
             );
         }
         unknown_outcome(provider)
-    })?;
+    })
+}
+
+fn judge(provider: &str, response: &SafeResponse) -> Result<Value, Failure> {
     match response.status {
         200..300 => {
-            Ok(json!({"status": response.status, "message_id": message_id(provider, &response)}))
+            Ok(json!({"status": response.status, "message_id": message_id(provider, response)}))
         }
         status @ (429 | 500..600) => Err(Failure::retry(
             "provider_failed",
             format!("{provider} answered with status {status}."),
         )
-        .answered(json!({"provider": provider, "response": answer(&response)}))),
+        .answered(json!({"provider": provider, "response": answer(response)}))),
         status => Err(Failure::fatal(
             "provider_refused",
             format!("{provider} refused the message with status {status}."),
         )
-        .answered(json!({"provider": provider, "response": answer(&response)}))),
+        .answered(json!({"provider": provider, "response": answer(response)}))),
+    }
+}
+
+async fn deliver(app: &App, integration: &Integration, call: Call) -> Result<Value, Failure> {
+    let provider = integration.provider.as_str();
+    judge(provider, &post(app, provider, call).await?)
+}
+
+pub struct Attempt {
+    pub outcome: Result<Value, Failure>,
+    pub response: Option<Value>,
+}
+
+pub async fn attempt(app: &App, integration: &Integration, call: Call) -> Attempt {
+    let provider = integration.provider.as_str();
+    match post(app, provider, call).await {
+        Ok(response) => Attempt {
+            outcome: judge(provider, &response),
+            response: Some(answer(&response)),
+        },
+        Err(failure) => Attempt {
+            outcome: Err(failure),
+            response: None,
+        },
     }
 }
 

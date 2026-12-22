@@ -1,13 +1,28 @@
+mod change;
+mod trial;
+
+use self::{change::Update, trial::Trial};
 use crate::{
     failure::Failure,
     logic,
     model::{Channel, within},
     providers,
     scope::Scope,
+    steps::http::without_nul,
+};
+use axum::{
+    Json, Router,
+    extract::State,
+    routing::{patch, post},
 };
 use chrono::{DateTime, Utc};
 use flare_core::{
-    ApiError, App, Principal, Result, Tenant, crypto::new_api_key, db::Tx, error::violates,
+    ApiError, App, Body, Id, Principal, Result, Tenant,
+    auth::Action,
+    crypto::new_api_key,
+    db::{Tx, advisory_lock},
+    error::violates,
+    extract::parse_value,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,6 +30,33 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub type Credentials = BTreeMap<String, String>;
+
+pub fn router() -> Router<App> {
+    Router::new()
+        .route("/integrations/{id}", patch(update))
+        .route("/integrations/{id}/test", post(test))
+}
+
+async fn update(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+    Body(body): Body<Value>,
+) -> Result<Json<Value>> {
+    principal.require(Action::ManageIntegrations)?;
+    let update: Update = parse_value(without_nul(body))?;
+    update.save(&app, &principal, id).await.map(Json)
+}
+
+async fn test(
+    State(app): State<App>,
+    principal: Principal,
+    Id(id): Id,
+    Body(trial): Body<Trial>,
+) -> Result<Json<Value>> {
+    principal.require(Action::ManageIntegrations)?;
+    trial.run(&app, &principal, id).await.map(Json)
+}
 
 #[derive(Clone, Debug)]
 pub struct Integration {
@@ -175,6 +217,11 @@ fn check_priority(priority: i32) -> Result<()> {
     ))
 }
 
+fn check_condition(field: &str, condition: &Value) -> Result<()> {
+    logic::check(condition)
+        .map_err(|error| ApiError::validation(format!("The `{field}` is wrong: {error}.")))
+}
+
 const PRIMARY_INACTIVE: &str = "A primary integration must be active";
 
 impl NewIntegration {
@@ -266,6 +313,10 @@ pub async fn list(tx: &mut Tx) -> sqlx::Result<Vec<Listed>> {
     .await
 }
 
+async fn lock(tx: &mut Tx, tenant: Tenant) -> sqlx::Result<()> {
+    advisory_lock(tx, &format!("{}/integrations", tenant.environment_id)).await
+}
+
 async fn leave_primary(tx: &mut Tx, channel: &str) -> sqlx::Result<()> {
     sqlx::query("update integrations set is_primary = false where channel = $1 and is_primary")
         .bind(channel)
@@ -278,6 +329,7 @@ pub async fn create(app: &App, principal: &Principal, input: NewIntegration) -> 
     input.check()?;
     let tenant = principal.tenant;
     let mut tx = app.tenant(tenant).await?;
+    lock(&mut tx, tenant).await?;
     let taken: bool = sqlx::query_scalar(
         "select exists(select 1 from integrations where identifier = $1 or (channel = 'in_app' and $2 = 'in_app'))",
     )
@@ -355,6 +407,7 @@ pub async fn create(app: &App, principal: &Principal, input: NewIntegration) -> 
 pub async fn change(app: &App, principal: &Principal, id: Uuid, change: &Change) -> Result<Value> {
     check_priority(change.priority)?;
     let mut tx = app.tenant(principal.tenant).await?;
+    lock(&mut tx, principal.tenant).await?;
     let channel: String =
         sqlx::query_scalar("select channel from integrations where id = $1 for update")
             .bind(id)

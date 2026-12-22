@@ -98,6 +98,21 @@ async fn the_stream_tells_about_new_and_changed_notifications() {
 }
 
 #[tokio::test]
+async fn the_stream_ends_when_the_subscriber_is_deleted() {
+    let app = Fixture::new().await;
+    app.subscriber("ada").await;
+    let token = app.inbox_token("ada").await;
+    let mut listener = Listener::open(&app, &token, None).await.unwrap();
+    listener.next().await;
+    app.request("DELETE", "/subscribers/ada", Value::Null)
+        .await
+        .expect(200);
+    let end = tokio::time::timeout(Duration::from_secs(20), listener.body.next());
+    assert!(end.await.unwrap().is_none());
+    assert_eq!(Listener::open(&app, &token, None).await.err().unwrap(), 401);
+}
+
+#[tokio::test]
 async fn a_subscriber_has_a_limited_number_of_streams() {
     let app = Fixture::new().await;
     app.subscriber("ada").await;

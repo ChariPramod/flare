@@ -5,7 +5,7 @@ use axum::{
     http::{Method, StatusCode, header, request::Parts},
 };
 use chrono::Utc;
-use flare_core::{ApiError, App, Result, Tenant, crypto::sha256_hex};
+use flare_core::{ApiError, App, Result, Tenant, crypto::sha256_hex, db::Tx};
 use uuid::Uuid;
 
 const PER_SECOND: u32 = 10;
@@ -16,6 +16,13 @@ pub struct Reader {
     pub tenant: Tenant,
     pub id: String,
     pub identity: Identity,
+}
+
+impl Reader {
+    pub async fn exists(&self, tx: &mut Tx) -> sqlx::Result<bool> {
+        let found = audience::find(tx, &self.id).await?;
+        Ok(found.is_some_and(|subscriber| self.identity.belongs_to(subscriber.id)))
+    }
 }
 
 fn unauthorized() -> ApiError {
@@ -72,14 +79,15 @@ impl FromRequestParts<App> for Reader {
                 1,
             ));
         }
-        let mut tx = app.tenant(tenant).await?;
-        if audience::find(&mut tx, &id).await?.is_none() {
-            return Err(unauthorized());
-        }
-        Ok(Self {
+        let reader = Self {
             tenant,
             id,
             identity,
-        })
+        };
+        let mut tx = app.tenant(tenant).await?;
+        if !reader.exists(&mut tx).await? {
+            return Err(unauthorized());
+        }
+        Ok(reader)
     }
 }

@@ -8,6 +8,7 @@ mod inbox;
 mod integrations;
 mod logic;
 mod model;
+mod named;
 mod people;
 mod preferences;
 mod providers;
@@ -18,6 +19,7 @@ mod scope;
 mod simulate;
 mod steps;
 mod subscribers;
+mod topics;
 mod trigger;
 mod v1;
 mod workflows;
@@ -48,6 +50,8 @@ pub fn router(config: &Config) -> Router<App> {
         .merge(v1::router())
         .merge(runs::router())
         .merge(people::router())
+        .merge(topics::router())
+        .merge(integrations::router())
         .merge(simulate::router())
 }
 

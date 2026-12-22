@@ -215,11 +215,11 @@ pub fn check_context(context: &ContextKeys) -> Check {
     Ok(())
 }
 
-fn default_locale() -> String {
+pub fn default_locale() -> String {
     "en_US".into()
 }
 
-fn default_timezone() -> String {
+pub fn default_timezone() -> String {
     "UTC".into()
 }
 

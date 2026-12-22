@@ -305,8 +305,9 @@ pub async fn create(app: &App, principal: &Principal, selection: &Selection) -> 
     if principal.production || !principal.can(Action::Publish) {
         return Err(ApiError::forbidden(
             "invalid_permission",
-            "An authorized Development publication credential is required",
-        ));
+            "Publishing needs a publication credential of the Development environment.",
+        )
+        .hint("Use a Development API key with `Allow publication` turned on, or publish from the dashboard as an admin or an owner."));
     }
     selection.check()?;
     let tenant = principal.tenant;

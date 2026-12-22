@@ -29,7 +29,24 @@ async fn calls(app: &Fixture) -> Vec<Call> {
     };
     let trigger = json!({"name": "welcome", "to": "ada"});
     let twilio = json!({"identifier": "two", "name": "Two", "provider": "twilio", "channel": "sms", "credentials": credentials});
+    let rename = json!({"name": "Renamed"});
+    let row = json!({"subscribers": [{"subscriber_id": "ada"}]});
     vec![
+        call("GET", "/subscribers/ada", Value::Null),
+        call("PATCH", "/subscribers/ada", json!({"first_name": "Eve"})),
+        call("DELETE", "/subscribers/ada", Value::Null),
+        call("GET", "/subscribers/ada/runs", Value::Null),
+        call("GET", "/subscribers/ada/topics", Value::Null),
+        call("GET", "/topics/news/subscribers", Value::Null),
+        call("POST", "/topics/news/subscribers/batch", row),
+        call("PATCH", "/workflow-topics/news", rename.clone()),
+        call("DELETE", "/workflow-topics/news", Value::Null),
+        call("PATCH", &format!("/integrations/{integration}"), rename),
+        call(
+            "POST",
+            &format!("/integrations/{integration}/test"),
+            json!({"to": "+15550001"}),
+        ),
         call("GET", "/v1/workflows/welcome", Value::Null),
         call("PUT", "/v1/workflows/welcome", workflow("welcome", vec![])),
         call("DELETE", "/v1/workflows/welcome", Value::Null),
@@ -119,6 +136,7 @@ async fn calls(app: &Fixture) -> Vec<Call> {
         ),
         call("POST", "/v1/integrations", twilio),
         call("POST", "/v1/publish", json!({"workflows": ["welcome"]})),
+        call("GET", "/subscribers", Value::Null),
         call("GET", "/v1/workflows", Value::Null),
         call("GET", "/v1/activity", Value::Null),
         call(
@@ -144,6 +162,7 @@ const STATE: &str = "select jsonb_build_object(
     'topics', (select jsonb_agg(to_jsonb(t) order by id) from topics t),
     'members', (select jsonb_agg(to_jsonb(m)) from topic_subscriptions m),
     'integrations', (select jsonb_agg(to_jsonb(i) order by id) from integrations i),
+    'usage', (select jsonb_agg(to_jsonb(u)) from sending_usage u),
     'publications', (select jsonb_agg(to_jsonb(p) order by id) from publication_operations p))";
 
 #[tokio::test]
@@ -152,6 +171,7 @@ async fn weak_credentials_are_refused_and_change_nothing() {
     let calls = calls(&app).await;
     let before = app.values(STATE).await;
     let (_, sending) = app.create_key(app.tenant(), "sending_access", None).await;
+    let reading = app.read_only_key().await;
     app.set_role("viewer").await;
     for Call { method, path, body } in calls {
         let nobody = app.as_key("fl_wrong", method, &path, body.clone()).await;
@@ -162,18 +182,16 @@ async fn weak_credentials_are_refused_and_change_nothing() {
             "{method} {path}: {}",
             sender.status
         );
-        let viewer = app.as_owner(method, &path, body).await.status.as_u16();
+        let viewer = app.as_owner(method, &path, body.clone()).await.status;
+        let reader = app.as_key(&reading, method, &path, body).await.status;
         let secret = path == "/workflows/signing-secret";
-        if method == "GET" && !secret {
-            let expected = if path.contains("/publications/") {
-                404
-            } else {
-                200
-            };
-            assert_eq!(viewer, expected, "{method} {path}");
-        } else {
-            assert_eq!(viewer, 403, "{method} {path}");
-        }
+        let expected = match method == "GET" && !secret {
+            true if path.contains("/publications/") => 404,
+            true => 200,
+            false => 403,
+        };
+        assert_eq!(viewer, expected, "viewer: {method} {path}");
+        assert_eq!(reader, expected, "read-only key: {method} {path}");
     }
     assert_eq!(app.values(STATE).await, before);
 }
@@ -181,23 +199,33 @@ async fn weak_credentials_are_refused_and_change_nothing() {
 #[tokio::test]
 async fn another_organization_sees_and_changes_nothing() {
     let app = Fixture::new().await;
-    let calls = calls(&app).await;
-    let before = app.values(STATE).await;
     let foreign = app.foreign_key().await;
-    for Call { method, path, body } in calls.into_iter().take(20) {
-        let answer = app.as_key(&foreign, method, &path, body).await;
-        let expected = if path.ends_with("/retry") && path.starts_with("/v1/publications") {
-            403
-        } else {
-            404
-        };
+    outsiders_change_nothing(&app, &foreign).await;
+}
+
+#[tokio::test]
+async fn another_environment_sees_and_changes_nothing() {
+    let app = Fixture::new().await;
+    let production = app.production_key().await;
+    outsiders_change_nothing(&app, &production).await;
+}
+
+async fn outsiders_change_nothing(app: &Fixture, foreign: &str) {
+    let calls = calls(app).await;
+    let before = app.values(STATE).await;
+    for Call { method, path, body } in calls.into_iter().take(31) {
+        let answer = app.as_key(foreign, method, &path, body).await;
+        let retry = path.ends_with("/retry") && path.starts_with("/v1/publications");
+        let locked = answer.json["name"] == "production_read_only";
+        let expected = if retry || locked { 403 } else { 404 };
         assert_eq!(answer.status, expected, "{method} {path}: {}", answer.json);
     }
     let started = &before[0]["runs"][0]["parent_transaction_id"];
     let cancel = format!("/v1/events/trigger/{}", started.as_str().unwrap());
-    let canceled = app.as_key(&foreign, "DELETE", &cancel, Value::Null).await;
+    let canceled = app.as_key(foreign, "DELETE", &cancel, Value::Null).await;
     assert_eq!(canceled.expect(200)["canceled"], 0);
     for path in [
+        "/subscribers",
         "/v1/workflows",
         "/v1/activity",
         "/v1/subscribers",
@@ -205,7 +233,7 @@ async fn another_organization_sees_and_changes_nothing() {
         "/v1/integrations",
     ] {
         let list = app
-            .as_key(&foreign, "GET", path, Value::Null)
+            .as_key(foreign, "GET", path, Value::Null)
             .await
             .expect(200);
         assert_eq!(list["data"], json!([]), "{path}");
