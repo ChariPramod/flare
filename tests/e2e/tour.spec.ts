@@ -10,6 +10,24 @@ const memory = (page: Page) =>
     (key) => JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>,
     `flare-tour:${testerId}`,
   );
+const ring = (page: Page) => page.locator('[data-slot="tour-ring"][data-open]');
+const veil = (page: Page) => page.locator('[data-slot="tour-veil"]');
+
+async function clearOfTheCard(page: Page) {
+  await expect(ring(page)).toBeInViewport();
+  await expect(async () => {
+    const part = (await ring(page).boundingBox())!;
+    const over = (await card(page).boundingBox())!;
+    expect(part.width).toBeGreaterThan(40);
+    expect(part.height).toBeGreaterThan(20);
+    expect(
+      part.x + part.width <= over.x ||
+        part.x >= over.x + over.width ||
+        part.y + part.height <= over.y ||
+        part.y >= over.y + over.height,
+    ).toBe(true);
+  }).toPass();
+}
 
 async function start(page: Page, request: APIRequestContext) {
   await request.post(`${fixtureUrl}/fixtures/platform`, { data: {} });
@@ -54,13 +72,15 @@ test.describe('on the first visit', () => {
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(card(page).getByRole('button', { name: 'Next page' })).toBeFocused();
     await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/\/overview$/);
     await expect(card(page)).toHaveCount(0);
+    await expect(veil(page)).toHaveCount(0);
     expect(await memory(page)).toEqual({
       seen: true,
       paused: { view: 'developer', page: 'emails' },
     });
 
-    await page.goto('/overview');
+    await page.reload();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
     await page.waitForTimeout(1200);
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -68,6 +88,38 @@ test.describe('on the first visit', () => {
     await page.getByRole('menuitem', { name: 'Continue the tour' }).click();
     await expect(page).toHaveURL(/\/emails$/);
     await expect(heading(page)).toHaveText('Emails');
+  });
+
+  test('browser Back and Exit leave the tour for the homepage', async ({ page, request }) => {
+    await start(page, request);
+    await page.getByRole('dialog').getByRole('button', { name: 'Start the tour' }).click();
+    await expect(heading(page)).toHaveText('Overview');
+    const next = card(page).getByRole('button', { name: 'Next page' });
+    const place = await next.boundingBox();
+    await next.click();
+    await expect(page).toHaveURL(/\/workflows$/);
+    await clearOfTheCard(page);
+    const entries = await page.evaluate(() => history.length);
+    for (const path of ['subscribers', 'topics', 'activity']) {
+      await next.click();
+      await expect(page).toHaveURL(new RegExp(`/${path}$`));
+      await clearOfTheCard(page);
+    }
+    expect(await next.boundingBox()).toEqual(place);
+    expect(await page.evaluate(() => history.length)).toBe(entries);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/overview$/);
+    await expect(card(page)).toHaveCount(0);
+    await expect(veil(page)).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Continue the tour' }).click();
+    await expect(page).toHaveURL(/\/activity$/);
+    await card(page).getByRole('button', { name: 'Exit', exact: true }).click();
+    await expect(page).toHaveURL(/\/overview$/);
+    await expect(card(page)).toHaveCount(0);
+    await expect(veil(page)).toHaveCount(0);
   });
 
   test('declining the tour is remembered', async ({ page, request }) => {
@@ -84,9 +136,10 @@ test('a page explains itself, and Settings explains the open part', async ({ pag
   await page.getByRole('button', { name: 'Help', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Explain this page' }).click();
   await expect(card(page)).toContainText('1 of');
-  await expect(page.locator('[data-slot="tour-ring"]')).toBeVisible();
+  await clearOfTheCard(page);
   await page.keyboard.press('Escape');
   await expect(card(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/emails$/);
 
   await page.goto('/settings/api?tour=1');
   await expect(heading(page)).toHaveText('Send from your code');
@@ -99,17 +152,12 @@ test('the tour scrolls the page and never the frame around it', async ({ page, r
   await start(page, request);
   await page.goto(`/domains/${platformIds.domain}?tour=1`);
   await expect(card(page)).toBeVisible();
-  const steps = [
-    { part: 'records', shown: true },
-    { part: 'actions', shown: true },
-    { part: 'health', shown: true },
-    { part: 'dmarc', shown: false },
-    { part: 'settings', shown: true },
-  ];
-  for (const [index, { part, shown }] of steps.entries()) {
+  const absent = 'dmarc';
+  for (const [index, part] of ['records', 'actions', 'health', absent, 'settings'].entries()) {
     await expect(card(page)).toContainText(`${index + 1} of 5`);
-    if (shown) await expect(page.locator(`[data-tour~="domains-${part}"]`)).toBeInViewport();
-    await expect(page.locator('[data-slot="tour-ring"]')).toHaveCount(shown ? 1 : 0);
+    if (part !== absent)
+      await expect(page.locator(`[data-tour~="domains-${part}"]`)).toBeInViewport();
+    await clearOfTheCard(page);
     expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
     await page.keyboard.press('ArrowRight');
   }
@@ -126,12 +174,12 @@ test('the tour fits a phone and shows each part above its card', async ({ page, 
     expect(box.x + box.width).toBeLessThanOrEqual(391);
     expect(box.y + box.height).toBeLessThanOrEqual(845);
   }).toPass();
-  await page.keyboard.press('ArrowRight');
-  const ring = page.locator('[data-slot="tour-ring"]');
-  await expect(ring).toBeInViewport();
-  await expect
-    .poll(async () => (await ring.boundingBox())!.y)
-    .toBeLessThan((await card(page).boundingBox())!.y);
+  for (let step = 0; step < 2; step++) {
+    await clearOfTheCard(page);
+    const part = (await ring(page).boundingBox())!;
+    expect(part.y + part.height).toBeLessThanOrEqual((await card(page).boundingBox())!.y);
+    await page.keyboard.press('ArrowRight');
+  }
 });
 
 test('an object names what it is connected to and links to it', async ({ page, request }) => {

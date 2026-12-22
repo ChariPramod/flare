@@ -26,7 +26,9 @@ The page of a subscriber shows the inbox that the person sees in your product. T
 
 ## The tour
 
-The steps of each page are in `apps/web/components/tour/pages`. A step names a part of the page by its `data-tour` attribute; without one, the card is in the middle. A test checks that every part of Settings has a step and that texts stay short. `?tour=1` on any address opens the tour of that page. What a person has seen is kept in their browser, not on the server.
+The steps of each page are in `apps/web/components/tour/pages`. A step names a part of the page by its `data-tour` attribute; without one, the part of the step before stays visible, and when the part is not on the page, the whole page is. The card stands in a corner and never covers the visible part. A test checks that every part of Settings has a step and that texts stay short. `?tour=1` on any address opens the tour of that page. What a person has seen is kept in their browser, not on the server.
+
+The tour of all pages ends in three ways: finish it, press Exit or Escape, or press Back in the browser. Each one leads to the homepage of the view, and the rest of the screen stays blurred until that page is there. The whole tour is one entry in the browser history. The explanation of a single page closes on that page.
 
 ## What an object is connected to
 

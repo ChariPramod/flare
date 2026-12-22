@@ -38,7 +38,7 @@ export function planTour(
         title,
         text: tour?.summary ?? describe(page) ?? '',
         how: tour?.how,
-        target: tour?.focus ?? tour?.steps[0]?.target,
+        target: tour?.focus ?? tour?.steps[0]?.target ?? '',
         deeper: tour?.steps.length || undefined,
       });
     }
@@ -48,12 +48,11 @@ export function planTour(
 }
 
 export function pageStops(tour: PageTour, chapter: string, steps = tour.steps): TourStop[] {
-  return steps.map((step, index) => ({
-    ...step,
-    key: `${tour.page}/${index}`,
-    page: tour.page,
-    chapter,
-  }));
+  let target = steps === tour.steps ? (tour.focus ?? '') : '';
+  return steps.map((step, index) => {
+    target = step.target ?? target;
+    return { ...step, target, key: `${tour.page}/${index}`, page: tour.page, chapter };
+  });
 }
 
 export function lookCloser(stops: TourStop[], index: number, tour: PageTour): TourStop[] {

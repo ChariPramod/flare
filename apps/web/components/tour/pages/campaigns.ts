@@ -39,6 +39,7 @@ export const campaignTours: PageTour[] = [
     focus: 'broadcasts-list',
     steps: [
       {
+        target: 'broadcasts-head',
         title: 'Write one in four steps',
         text: 'New campaign asks who gets it, what it says and when it goes. Then it checks your sender, your links and your audience. Save draft keeps your work and never sends.',
         action: { label: 'Start a campaign', href: '/broadcasts?create=1' },
@@ -223,7 +224,7 @@ export const campaignTours: PageTour[] = [
         },
       },
       {
-        target: 'automations-events',
+        target: 'automations-views',
         title: 'Try it before your app does',
         text: 'Open an event, choose a contact and press Send this event. It is a real event: every active automation that waits for it starts, and Follow the run shows each step.',
       },

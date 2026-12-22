@@ -72,8 +72,8 @@ export function Welcome({
               />
             </ChoiceCards>
             <p className={styles.promise}>
-              Move with the arrow keys, jump between parts, or leave at any time. The ? at the top
-              of every page brings the tour back.
+              Go forward and back inside the tour, or press Exit to return to the homepage. The ? at
+              the top of every page brings the tour back.
             </p>
           </div>
         </DialogBody>

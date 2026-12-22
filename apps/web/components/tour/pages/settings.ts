@@ -22,6 +22,7 @@ export const settingsTours: PageTour[] = [
         text: 'Choose Sending only unless it has to read data too. You can also tie a key to one domain, to a few addresses and to an end date.',
       },
       {
+        target: 'keys-list',
         title: 'Use it',
         text: 'Put the key in an environment variable and send it as a bearer token. Over SMTP it is the password.',
         code: {
@@ -30,10 +31,12 @@ export const settingsTours: PageTour[] = [
         },
       },
       {
+        target: 'keys-list',
         title: 'Look inside a key',
         text: 'Open a row to see its requests, its errors and the emails it sent, each one a link. Below that is code that uses the key, and everything connected to it.',
       },
       {
+        target: 'keys-list',
         title: 'Replace a key without a break',
         text: 'Rotate makes a new key and lets the old one work for as long as you choose. Put the new key in your application before that time ends.',
       },
@@ -119,16 +122,19 @@ export const settingsTours: PageTour[] = [
         text: 'Pick the theme, the view that opens first and the language of the code samples. They are kept in this browser.',
       },
       {
+        target: 'settings-parts',
         title: 'Decide where email goes',
         text: 'Under Sending you choose if email reaches real people, goes to one address of yours, or stays in the test inbox. The default sender is there too.',
         action: { label: 'Open Sending', href: '/settings/sending' },
       },
       {
+        target: 'settings-parts',
         title: 'Connect your code',
         text: 'API and SMTP has every address, port and limit with a copy button, a .env file and samples you can paste.',
         action: { label: 'Open API and SMTP', href: '/settings/api' },
       },
       {
+        target: 'settings-parts',
         title: 'Try any request',
         text: 'The API console sends real requests as you, in this environment, and shows the answer. It asks before it sends mail or deletes.',
         action: { label: 'Open the API console', href: '/settings/console' },

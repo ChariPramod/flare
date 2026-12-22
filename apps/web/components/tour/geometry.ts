@@ -1,8 +1,10 @@
 export type Box = { x: number; y: number; width: number; height: number };
 export type Size = { width: number; height: number };
+export type Corner = 'bottom-right' | 'top-right' | 'bottom-left';
 
-const gap = 16;
+const gap = 12;
 const edge = 16;
+const enough = 90000;
 
 export function boxOf(element: Element, view: Size, room = 6): Box | null {
   const rect = element.getBoundingClientRect();
@@ -42,30 +44,51 @@ function rounded({ x, y, width, height }: Box, radius: number) {
   ].join('');
 }
 
-export function veilPath(view: Size, holes: [Box | null, Box | null], radius = 14) {
-  const closed = { x: view.width / 2, y: view.height / 2, width: 0, height: 0 };
+export function veilPath(view: Size, holes: (Box | null)[], radius = 14) {
   return [
     `M0 0H${view.width}V${view.height}H0Z`,
-    ...holes.map((hole) => rounded(hole ?? closed, radius)),
+    ...holes.flatMap((hole) => (hole ? [rounded(hole, radius)] : [])),
   ].join('');
 }
 
-const clamp = (value: number, low: number, high: number) =>
-  Math.max(low, Math.min(high, Math.max(low, value)));
+const area = (box: Box | null) => (box ? box.width * box.height : 0);
 
-export function placeCard(target: Box | null, card: Size, view: Size): { x: number; y: number } {
-  const most = { x: view.width - card.width - edge, y: view.height - card.height - edge };
-  if (!target)
-    return { x: Math.max(edge, (view.width - card.width) / 2), y: Math.max(edge, most.y / 2) };
-  const alongX = clamp(target.x + target.width / 2 - card.width / 2, edge, most.x);
-  const alongY = clamp(target.y, edge, most.y);
-  const right = target.x + target.width + gap;
-  if (right <= most.x) return { x: right, y: alongY };
-  const below = target.y + target.height + gap;
-  if (below <= most.y) return { x: alongX, y: below };
-  const left = target.x - gap - card.width;
-  if (left >= edge) return { x: left, y: alongY };
-  const above = target.y - gap - card.height;
-  if (above >= edge) return { x: alongX, y: above };
-  return { x: Math.max(edge, most.x - edge), y: Math.max(edge, most.y - edge) };
+export function clearOf(box: Box, card: Box): Box | null {
+  const right = box.x + box.width;
+  const bottom = box.y + box.height;
+  const cardRight = card.x + card.width + gap;
+  const cardBottom = card.y + card.height + gap;
+  if (right <= card.x - gap || bottom <= card.y - gap || box.x >= cardRight || box.y >= cardBottom)
+    return box;
+  return [
+    { ...box, height: card.y - gap - box.y },
+    { ...box, width: card.x - gap - box.x },
+    { ...box, x: cardRight, width: right - cardRight },
+    { ...box, y: cardBottom, height: bottom - cardBottom },
+  ]
+    .filter(({ width, height }) => width >= 40 && height >= 24)
+    .reduce<Box | null>((best, part) => (area(part) > area(best) ? part : best), null);
+}
+
+export function layoutOf(
+  target: Box | null,
+  card: Size,
+  view: Size,
+): { corner: Corner; shown: Box | null } {
+  if (!target) return { corner: 'bottom-right', shown: null };
+  const right = view.width - card.width - edge;
+  const bottom = view.height - card.height - edge;
+  const corners: [Corner, number, number][] = [
+    ['bottom-right', right, bottom],
+    ['top-right', right, edge],
+    ['bottom-left', edge, bottom],
+  ];
+  const tries = corners.map(([corner, x, y]) => ({
+    corner,
+    shown: clearOf(target, { x, y, ...card }),
+  }));
+  return (
+    tries.find(({ shown }) => area(shown) >= Math.min(area(target) * 0.4, enough)) ??
+    tries.reduce((best, one) => (area(one.shown) > area(best.shown) ? one : best))
+  );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Session } from '../../lib/api';
 import { pageDetails } from '../command-palette';
 import { landingPage, pageId, pageTitle, searchGroups, type WorkspaceView } from '../navigation';
@@ -21,6 +21,7 @@ type Run = {
   stops: TourStop[];
   chapters: Chapter[];
   index: number;
+  left?: 'home' | 'here';
 };
 
 const isObject = (page: string, id?: string) =>
@@ -44,14 +45,16 @@ export function TourHost({
   section,
   id,
   onSwitchView,
-  onOpen,
+  mayLeave,
+  onGo,
 }: {
   session: Session;
   view: WorkspaceView;
   section: string;
   id?: string;
   onSwitchView: (view: WorkspaceView) => void;
-  onOpen: (href: string) => boolean;
+  mayLeave: () => boolean;
+  onGo: (href: string, how: 'push' | 'replace') => void;
 }) {
   const user = session.user.id;
   const page = pageId(section);
@@ -61,13 +64,12 @@ export function TourHost({
   const { setup } = useSetup(session, Boolean(run) && session.principal.role !== 'viewer');
   const next = setup?.next;
 
-  const move = (current: Run, index: number) => {
-    const stop = current.stops[index];
-    if (!stop) return;
-    const here = stop.page === page && (current.kind === 'page' || !isObject(page, id));
-    if (!here && !onOpen(`/${stop.page}`)) return;
-    setRun({ ...current, index });
-  };
+  const trail = useRef({ rooted: false, pushed: false, stop: '' });
+  const home = landingPage(run?.view ?? view);
+  const atHome = page === home && !id;
+  const stop = run?.stops[run.index];
+  const here = stop?.page === page && (run?.kind === 'page' || !isObject(page, id));
+
   const startAll = (chosen: WorkspaceView, from?: string) => {
     const { stops, chapters } = planOf(chosen);
     const end: TourStop = {
@@ -81,10 +83,12 @@ export function TourHost({
       0,
       stops.findIndex((stop) => stop.page === from),
     );
+    if (!mayLeave()) return;
     writeTour(user, { seen: true });
     setWelcome(undefined);
     if (chosen !== view) onSwitchView(chosen);
-    move({ kind: 'all', view: chosen, stops: [...stops, end], chapters, index: 0 }, first);
+    trail.current = { rooted: false, pushed: false, stop: '' };
+    setRun({ kind: 'all', view: chosen, stops: [...stops, end], chapters, index: first });
   };
   const startPage = () => {
     const tour = pageTours.get(page);
@@ -101,6 +105,7 @@ export function TourHost({
               title,
               text: tour?.summary ?? pageDetails[page]?.description ?? '',
               how: tour?.how,
+              target: '',
             },
           ];
     setRun({ kind: 'page', view, stops, chapters: [], index: 0 });
@@ -134,30 +139,71 @@ export function TourHost({
     return () => clearTimeout(timer);
   }, [asked]);
 
-  const leave = useCallback(
-    (finished: boolean) => {
-      if (run?.kind === 'all') {
-        const memory = readTour(user);
-        const stop = run.stops[run.index]!;
-        writeTour(user, {
-          paused: finished || stop.key === 'end' ? undefined : { view: run.view, page: stop.page },
-          finished: finished
-            ? [...new Set([...(memory.finished ?? []), run.view])]
-            : memory.finished,
-        });
-      }
-      setRun(undefined);
-    },
-    [run, user],
-  );
+  const walk = useEffectEvent(() => {
+    if (!run || !stop || run.left || run.kind === 'page') return;
+    if (!trail.current.rooted) {
+      if (!atHome) return onGo(`/${home}`, 'replace');
+      trail.current.rooted = true;
+    }
+    if (!atHome) trail.current.pushed = true;
+    if (trail.current.stop === stop.key) return;
+    trail.current.stop = stop.key;
+    writeTour(user, {
+      paused: stop.key === 'end' ? undefined : { view: run.view, page: stop.page },
+    });
+    if (!here) onGo(`/${stop.page}`, trail.current.pushed ? 'replace' : 'push');
+  });
+  useEffect(() => walk(), [run, page, id]);
 
-  const stop = run?.stops[run.index];
+  const wentBack = useEffectEvent(() => {
+    if (!run) return;
+    if (run.kind === 'page') return setRun({ ...run, left: 'here' });
+    setRun({ ...run, left: 'home' });
+    if (location.pathname !== `/${home}`) onGo(`/${home}`, 'replace');
+  });
+  useEffect(() => {
+    const listener = () => wentBack();
+    window.addEventListener('popstate', listener);
+    return () => window.removeEventListener('popstate', listener);
+  }, []);
+
+  const gone = run?.left === 'here' || (run?.left === 'home' && atHome);
+  useEffect(() => {
+    if (!run?.left) return;
+    const timer = setTimeout(() => setRun(undefined), gone ? 240 : 4000);
+    return () => clearTimeout(timer);
+  }, [run?.left, gone]);
+
+  const leave = (finished: boolean) => {
+    if (!run) return;
+    if (run.kind === 'page') return setRun({ ...run, left: 'here' });
+    if (finished)
+      writeTour(user, {
+        paused: undefined,
+        finished: [...new Set([...(readTour(user).finished ?? []), run.view])],
+      });
+    setRun({ ...run, left: 'home' });
+    if (trail.current.pushed) history.back();
+    else if (!atHome) onGo(`/${home}`, 'replace');
+  };
+  const openFrom = (href: string) => {
+    if (!run || !mayLeave()) return;
+    const whole = run.kind === 'all';
+    if (whole)
+      writeTour(user, {
+        paused: undefined,
+        finished: [...new Set([...(readTour(user).finished ?? []), run.view])],
+      });
+    setRun({ ...run, left: 'here' });
+    onGo(href, whole && trail.current.pushed ? 'replace' : 'push');
+  };
+
   const stops =
-    run && next
+    run?.kind === 'all'
       ? run.stops.map((value) =>
-          value.key === 'end'
+          value.key === 'end' && next
             ? { ...value, how: [next.text], action: { label: next.action, href: next.href } }
-            : value,
+            : { ...value, action: undefined },
         )
       : run?.stops;
   return (
@@ -179,8 +225,10 @@ export function TourHost({
           stops={stops}
           chapters={run.chapters}
           index={run.index}
-          ready={stop.page === page && (run.kind === 'page' || !isObject(page, id))}
-          onMove={(index) => move(run, index)}
+          ready={here}
+          whole={run.kind === 'all'}
+          state={gone ? 'gone' : run.left ? 'leaving' : 'open'}
+          onMove={(index) => setRun({ ...run, index })}
           onLookCloser={() => {
             const tour = pageTours.get(stop.page);
             if (tour)
@@ -190,10 +238,7 @@ export function TourHost({
                 index: run.index + 1,
               });
           }}
-          onOpen={(href) => {
-            leave(false);
-            onOpen(href);
-          }}
+          onOpen={openFrom}
           onLeave={leave}
         />
       )}

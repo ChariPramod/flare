@@ -13,7 +13,7 @@ At the side you choose the **organization** and the **environment**. Development
 
 The switch between **Campaigns** and **Developer** changes the menu, not what you may do. `Ctrl K` or `⌘K` finds any page.
 
-At the first sign-in Flare offers a tour: it opens each page, says what it is for and what to do there, and blurs the rest. The **?** at the top of every page explains that page, continues the tour or starts it again.
+At the first sign-in Flare offers a tour: it opens each page, says what it is for and what to do there, and blurs all but the part it talks about. Go forward and back inside the tour, or press Exit to return to the homepage. The **?** at the top of every page explains that page, continues the tour or starts it again.
 
 | Role   | May                                                       |
 | ------ | --------------------------------------------------------- |

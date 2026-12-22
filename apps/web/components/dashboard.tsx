@@ -67,12 +67,11 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<unknown>();
-  const [seen, setSeen] = useState({ address, path, moved: false });
+  const [seen, setSeen] = useState({ address, path });
   if (seen.address !== address) {
-    const moved = seen.path !== path;
-    setSeen({ address, path, moved: seen.moved || moved });
+    setSeen({ address, path });
     setNavigationOpen(false);
-    if (moved) {
+    if (seen.path !== path) {
       setError(undefined);
       setSearch(false);
       setPublishing(false);
@@ -442,12 +441,7 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
           className={styles.content}
           key={`${data.principal.environmentId}/${section}/${section === 'settings' ? '' : (id ?? '')}`}
         >
-          <main
-            id="main-content"
-            tabIndex={-1}
-            data-arriving={seen.moved || undefined}
-            className={editing ? 'editor-main' : 'page'}
-          >
+          <main id="main-content" tabIndex={-1} className={editing ? 'editor-main' : 'page'}>
             <WorkspaceSession value={data}>{children}</WorkspaceSession>
           </main>
         </div>
@@ -472,11 +466,8 @@ function Shell({ onSignedOut, children }: { onSignedOut: () => void; children: R
           saveView(data.user.id, next);
           setChosenView(next);
         }}
-        onOpen={(href) => {
-          if (!confirmNavigation()) return false;
-          router.push(href);
-          return true;
-        }}
+        mayLeave={confirmNavigation}
+        onGo={(href, how) => router[how](href)}
       />
       <PublicationPanel open={publishing} close={() => setPublishing(false)} />
     </div>

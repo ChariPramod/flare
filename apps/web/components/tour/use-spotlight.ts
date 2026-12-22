@@ -1,9 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { boxOf, sameBox, type Box, type Size } from './geometry';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { boxOf, layoutOf, sameBox, type Box, type Corner, type Size } from './geometry';
 
-const patience = 2600;
+const cover = 110;
+const calm = 90;
+const patience = 700;
+const longest = 2000;
+const loading = '[data-slot="skeleton"], [data-slot="skeleton-swap"]:not([data-state="ready"])';
 
 const visible = (selector: string) =>
   [...document.querySelectorAll<HTMLElement>(selector)].find(
@@ -13,67 +17,125 @@ const anchor = (name: string) => visible(`[data-tour~="${CSS.escape(name)}"]`);
 const rowOf = (page: string) =>
   visible(`#workspace-navigation [data-slot="nav-row"][href="/${CSS.escape(page)}"]`);
 
-function bringIntoView(element: Element, height: number, narrow: boolean) {
+function bringIntoView(element: Element, card: HTMLElement) {
   const content = document.getElementById('main-content')?.parentElement;
   if (!content?.contains(element)) return;
   const inside = getComputedStyle(content).overflowY !== 'visible';
   const box = element.getBoundingClientRect();
-  const frame = inside ? content.getBoundingClientRect() : { top: 0, height };
-  const atTop = narrow || box.height > height * 0.6;
-  const room = atTop ? 12 : Math.max(12, (frame.height - box.height) / 2);
+  const dock = card.getBoundingClientRect();
+  const frame = inside ? content.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+  const end =
+    box.right > dock.left ? Math.min(frame.bottom, innerHeight - dock.height) : frame.bottom;
+  const free = end - frame.top;
+  const room = Math.max(12, (free - box.height) / 2);
   (inside ? content : document.documentElement).scrollTop += box.top - frame.top - room;
 }
 
 export type Spotlight = {
   view: Size;
+  corner: Corner;
   main: Box | null;
   row: Box | null;
-  settled: boolean;
+  open: boolean;
+  rowOpen: boolean;
 };
 
-const nothing: Spotlight = { view: { width: 0, height: 0 }, main: null, row: null, settled: false };
+const nothing: Spotlight = {
+  view: { width: 0, height: 0 },
+  corner: 'bottom-right',
+  main: null,
+  row: null,
+  open: false,
+  rowOpen: false,
+};
 
 export function useSpotlight(
   stop: { key: string; page: string; target?: string } | undefined,
   ready: boolean,
-  cardHeight: number,
+  card: RefObject<HTMLDivElement | null>,
 ): Spotlight {
   const [spot, setSpot] = useState(nothing);
+  const arrived = useRef(ready);
+  const before = useRef<{ page: string; target?: string; open: boolean }>({
+    page: '',
+    open: false,
+  });
+  useEffect(() => {
+    arrived.current = ready;
+  }, [ready]);
   const { key, page, target } = stop ?? {};
   useEffect(() => {
     if (!key || !page) return;
-    const started = performance.now();
+    const last = before.current;
+    const turned = last.page !== page;
+    let open = !turned && last.open && last.target === target;
+    const steady = open;
+    before.current = { page, target, open };
+    const began = performance.now();
+    let since = 0;
+    let still = 0;
+    let box: Box | null = null;
     let scrolled: Element | undefined;
+    let tall = 0;
     let frame = 0;
     const look = () => {
-      const view = { width: innerWidth, height: innerHeight };
-      const narrow = view.width < 720;
-      const element = ready && target ? anchor(target) : undefined;
-      const row = narrow ? undefined : rowOf(page);
-      if (element && element !== scrolled) {
-        scrolled = element;
-        bringIntoView(element, view.height, narrow);
+      frame = requestAnimationFrame(look);
+      const now = performance.now();
+      const dock = card.current;
+      if (!dock) return;
+      if (!steady && now - began < cover) {
+        setSpot((old) =>
+          old.open ? { ...old, open: false, rowOpen: old.rowOpen && !turned } : old,
+        );
+        return;
       }
-      const room = narrow ? { width: view.width, height: view.height - cardHeight - 24 } : view;
+      if (arrived.current) since ||= now;
+      else since = 0;
+      const waited = since ? now - since : 0;
+      const element =
+        since && target !== undefined
+          ? (target && anchor(target)) ||
+            (!target || waited > patience ? visible('#main-content') : undefined)
+          : undefined;
+      const height = element?.getBoundingClientRect().height ?? 0;
+      if (element && (element !== scrolled || (!open && Math.abs(height - tall) > 1))) {
+        scrolled = element;
+        tall = height;
+        bringIntoView(element, dock);
+      }
+      const view = { width: innerWidth, height: innerHeight };
+      const size = { width: dock.offsetWidth, height: dock.offsetHeight };
+      const { corner, shown } = layoutOf(element ? boxOf(element, view) : null, size, view);
+      if (!sameBox(shown, box)) {
+        box = shown;
+        still = now;
+      }
+      const loaded = element && box && !element.querySelector(loading) && now - still > calm;
+      if (since && (target === undefined || loaded || waited > longest)) open = true;
+      before.current.open = open;
+      const row = view.width < 720 || (turned && !open) ? undefined : rowOf(page);
       const next: Spotlight = {
         view,
-        main: element ? boxOf(element, room) : null,
+        corner,
+        main: open ? box : null,
         row: row ? boxOf(row, view, 3) : null,
-        settled: ready && (!target || Boolean(element) || performance.now() - started > patience),
+        open,
+        rowOpen: Boolean(row),
       };
-      setSpot((last) =>
-        last.settled === next.settled &&
-        last.view.width === view.width &&
-        last.view.height === view.height &&
-        sameBox(last.main, next.main) &&
-        sameBox(last.row, next.row)
-          ? last
-          : next,
+      setSpot((old) =>
+        old.open === next.open &&
+        old.rowOpen === next.rowOpen &&
+        (!open || old.corner === corner) &&
+        old.view.width === view.width &&
+        old.view.height === view.height &&
+        sameBox(old.main, next.main) &&
+        sameBox(old.row, next.row)
+          ? old
+          : { ...next, corner: open ? corner : old.corner },
       );
-      frame = requestAnimationFrame(look);
     };
     frame = requestAnimationFrame(look);
     return () => cancelAnimationFrame(frame);
-  }, [key, page, target, ready, cardHeight]);
+  }, [key, page, target, card]);
   return stop ? spot : nothing;
 }

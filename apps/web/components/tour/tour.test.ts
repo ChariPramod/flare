@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { searchGroups } from '../navigation';
 import { settingsParts } from '../settings/parts';
-import { boxOf, placeCard, veilPath } from './geometry';
+import { boxOf, clearOf, layoutOf, veilPath, type Box } from './geometry';
 import { lookCloser, pageStops, planTour, progressOf } from './plan';
 import { pageTours } from './pages';
 import type { PageTour } from './types';
@@ -41,6 +41,18 @@ it('adds the steps of a page behind it and counts them', () => {
   expect(progressOf(pageStops(emails, 'Emails'), 1)).toEqual({ at: 2, of: 2, text: '2 of 2' });
 });
 
+it('keeps the last part in sight when a step names none', () => {
+  const steps = [{ title: 'One', text: '1' }, emails.steps[1]!, { title: 'Three', text: '3' }];
+  const targets = (tour: PageTour, list = tour.steps) =>
+    pageStops(tour, 'Emails', list).map(({ target }) => target);
+  expect(targets({ ...emails, focus: 'emails-list', steps })).toEqual([
+    'emails-list',
+    'emails-send',
+    'emails-send',
+  ]);
+  expect(targets(emails, steps)).toEqual(['', 'emails-send', 'emails-send']);
+});
+
 it('writes page tours that stand alone', () => {
   for (const tour of pageTours.values()) {
     expect(tour.how.length, tour.page).toBeLessThanOrEqual(3);
@@ -59,31 +71,57 @@ it('explains every part of Settings', () => {
 
 const view = { width: 1440, height: 900 };
 const card = { width: 384, height: 300 };
-const inside = ({ x, y }: { x: number; y: number }) =>
-  x >= 0 && y >= 0 && x + card.width <= view.width && y + card.height <= view.height;
+const apart = (a: Box, b: Box) =>
+  a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
 
-it('puts the card beside the target and always on the screen', () => {
-  expect(placeCard({ x: 100, y: 100, width: 200, height: 40 }, card, view)).toEqual({
-    x: 316,
-    y: 100,
-  });
-  expect(placeCard({ x: 1270, y: 90, width: 130, height: 50 }, card, view)).toEqual({
-    x: 1040,
-    y: 156,
-  });
+it('keeps the card in its corner and shows all of a part that is clear of it', () => {
   for (const box of [
-    { x: 0, y: 0, width: 1440, height: 900 },
-    { x: 350, y: 60, width: 1050, height: 830 },
+    { x: 360, y: 340, width: 1040, height: 180 },
+    { x: 1270, y: 90, width: 130, height: 50 },
     { x: 20, y: 850, width: 200, height: 40 },
-    null,
   ])
-    expect(inside(placeCard(box, card, view))).toBe(true);
+    expect(layoutOf(box, card, view)).toEqual({ corner: 'bottom-right', shown: box });
+  expect(layoutOf(null, card, view)).toEqual({ corner: 'bottom-right', shown: null });
 });
 
-it('draws the same shape with and without a target, so it can move', () => {
-  const commands = (path: string) => path.replace(/[^A-Z]/g, '');
+it('never puts the card over what it shows', () => {
+  const dock = { x: 1040, y: 584, ...card };
+  for (const box of [
+    { x: 350, y: 60, width: 1060, height: 830 },
+    { x: 350, y: 180, width: 1060, height: 520 },
+    { x: 4, y: 4, width: 1432, height: 892 },
+    { x: 700, y: 560, width: 700, height: 330 },
+  ]) {
+    const { corner, shown } = layoutOf(box, card, view);
+    expect(corner).toBe('bottom-right');
+    expect(apart(shown!, dock)).toBe(true);
+    expect(shown!.width * shown!.height).toBeGreaterThan(90000);
+  }
+});
+
+it('moves the card away when it would hide the whole part', () => {
+  const box = { x: 1060, y: 620, width: 340, height: 240 };
+  expect(clearOf(box, { x: 1040, y: 584, ...card })).toBeNull();
+  expect(layoutOf(box, card, view)).toEqual({ corner: 'top-right', shown: box });
+});
+
+it('shows the part above the card on a phone', () => {
+  const phone = { width: 390, height: 844 };
+  const { corner, shown } = layoutOf(
+    { x: 8, y: 60, width: 374, height: 700 },
+    { width: 366, height: 320 },
+    phone,
+  );
+  expect(corner).toBe('bottom-right');
+  expect(shown!.y + shown!.height).toBeLessThan(844 - 320 - 16);
+});
+
+it('closes the blur when there is nothing to show', () => {
   const box = { x: 10, y: 10, width: 100, height: 50 };
-  expect(commands(veilPath(view, [null, null]))).toBe(commands(veilPath(view, [box, box])));
+  const openings = (holes: (Box | null)[]) => veilPath(view, holes).split('M').length - 2;
+  expect(openings([null, null])).toBe(0);
+  expect(openings([box, null])).toBe(1);
+  expect(openings([box, box])).toBe(2);
 });
 
 it('ignores a target that is out of sight', () => {

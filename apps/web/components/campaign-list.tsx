@@ -327,6 +327,7 @@ export function CampaignList({ writable }: { writable: boolean }) {
   return (
     <PageBody>
       <PageHeader
+        data-tour="broadcasts-head"
         title="Campaigns"
         description={`Everything you wrote, planned and sent.${
           next?.scheduled_at ? ` The next one goes out ${momentText(next.scheduled_at)}.` : ''

@@ -76,10 +76,12 @@ export const notificationTours: PageTour[] = [
         text: 'Filter by topic or by a channel people turned off. Tick several people to add them to a topic at once.',
       },
       {
+        target: 'subscribers-head',
         title: 'Bring the people you have',
         text: 'Add many takes a list with IDs, names, addresses and languages. The form shows the same thing as an API request, so your product can keep them up to date.',
       },
       {
+        target: 'subscribers-list',
         title: 'The language decides the words',
         text: 'A person with the language fr_FR gets the French texts of a workflow. Without a language, or when a text is missing, they get English.',
         action: { label: 'Open translations', href: '/translations' },

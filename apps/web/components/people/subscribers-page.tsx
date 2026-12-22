@@ -133,6 +133,7 @@ function SubscriberList({ writable }: { writable: boolean }) {
   return (
     <PageBody>
       <PageHeader
+        data-tour="subscribers-head"
         title="Subscribers"
         description="The people your workflows write to, by the ID your product knows them by."
         primary={writable ? add : undefined}

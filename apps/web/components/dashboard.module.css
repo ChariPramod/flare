@@ -52,14 +52,6 @@
   outline: 2px solid transparent;
   box-shadow: none;
 }
-.content > main[data-arriving] {
-  transition: opacity var(--duration-2) var(--ease-soft);
-}
-@starting-style {
-  .content > main[data-arriving] {
-    opacity: 0;
-  }
-}
 .topbar {
   display: flex;
   flex: none;
