@@ -4,9 +4,85 @@ This document moved to [docs/development/developer-tools.md](development/develop
 
 Browse the [documentation index](README.md).
 
-# SDK, CLI and local MCP
+<a id="sdk-cli-and-local-mcp"></a>
 
 [Open this section](development/developer-tools.md#sdk-cli-and-local-mcp).
+
+# Command line, MCP server and Rust SDK
+
+[Open this section](development/developer-tools.md#command-line-mcp-server-and-rust-sdk).
+
+## Start a local server
+
+[Open this section](development/developer-tools.md#start-a-local-server).
+
+## Command line
+
+[Open this section](development/developer-tools.md#command-line).
+
+### Sign in
+
+[Open this section](development/developer-tools.md#sign-in).
+
+### Find out what is wrong
+
+[Open this section](development/developer-tools.md#find-out-what-is-wrong).
+
+### Send and read back
+
+[Open this section](development/developer-tools.md#send-and-read-back).
+
+### Work on many emails
+
+[Open this section](development/developer-tools.md#work-on-many-emails).
+
+### Suppressions
+
+[Open this section](development/developer-tools.md#suppressions).
+
+### Domains and DNS
+
+[Open this section](development/developer-tools.md#domains-and-dns).
+
+### Contacts
+
+[Open this section](development/developer-tools.md#contacts).
+
+### Templates as files
+
+[Open this section](development/developer-tools.md#templates-as-files).
+
+### Workflows
+
+[Open this section](development/developer-tools.md#workflows).
+
+### Publish to production
+
+[Open this section](development/developer-tools.md#publish-to-production).
+
+### Follow events
+
+[Open this section](development/developer-tools.md#follow-events).
+
+### Everything else
+
+[Open this section](development/developer-tools.md#everything-else).
+
+### What you can rely on
+
+[Open this section](development/developer-tools.md#what-you-can-rely-on).
+
+## MCP server
+
+[Open this section](development/developer-tools.md#mcp-server).
+
+## Rust SDK
+
+[Open this section](development/developer-tools.md#rust-sdk).
+
+## API contract
+
+[Open this section](development/developer-tools.md#api-contract).
 
 ## Container source builds
 

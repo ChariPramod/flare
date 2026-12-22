@@ -1,5 +1,7 @@
 # Command line, MCP server and Rust SDK
 
+<a id="sdk-cli-and-local-mcp"></a>
+
 Three tools use the Flare API with an API key:
 
 - `flare`, the command line tool (`crates/flare-cli`)
