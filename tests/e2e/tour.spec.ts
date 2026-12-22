@@ -120,10 +120,12 @@ test('the tour fits a phone and shows each part above its card', async ({ page, 
   await start(page, request);
   await page.goto('/emails?tour=1');
   await expect(card(page)).toBeVisible();
-  const box = (await card(page).boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(391);
-  expect(box.y + box.height).toBeLessThanOrEqual(845);
+  await expect(async () => {
+    const box = (await card(page).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(391);
+    expect(box.y + box.height).toBeLessThanOrEqual(845);
+  }).toPass();
   await page.keyboard.press('ArrowRight');
   const ring = page.locator('[data-slot="tour-ring"]');
   await expect(ring).toBeInViewport();
