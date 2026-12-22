@@ -1,0 +1,82 @@
+.link {
+  --link: var(--color-blue-ink);
+  --link-over: var(--color-blue-ink);
+  --link-line: color-mix(in srgb, currentcolor 40%, transparent);
+  position: relative;
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--link);
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  box-decoration-break: clone;
+  -webkit-tap-highlight-color: transparent;
+  transition: color var(--duration-2) var(--ease-soft);
+}
+.link[data-variant='standalone'] {
+  --link: var(--color-ink);
+  --link-over: var(--color-ink);
+  --link-line: transparent;
+  font-weight: var(--font-weight-medium);
+}
+.link[data-variant='quiet'] {
+  --link: var(--color-muted);
+  --link-over: var(--color-ink);
+  --link-line: transparent;
+}
+.link[data-variant='inherit'] {
+  --link: currentcolor;
+  --link-over: currentcolor;
+}
+.words {
+  text-decoration: underline;
+  text-decoration-color: var(--link-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--duration-2) var(--ease-soft);
+}
+.end {
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.end svg {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-inline-start: var(--spacing-1);
+  vertical-align: -2px;
+}
+.link[data-variant='inherit'] .end {
+  color: inherit;
+}
+.link:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+@media (hover: hover) and (pointer: fine) {
+  .link:hover:not(:disabled) {
+    color: var(--link-over);
+  }
+  .link:hover:not(:disabled) .words {
+    text-decoration-color: currentcolor;
+  }
+}
+.link:active:not(:disabled) .words {
+  text-decoration-color: currentcolor;
+}
+.link:focus {
+  outline: none;
+}
+.link:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+@media (pointer: coarse) {
+  .link:is([data-variant='standalone'], [data-variant='quiet'], button)::after {
+    content: '';
+    position: absolute;
+    inset: -13px -4px;
+  }
+}

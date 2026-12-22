@@ -1,5 +1,21 @@
-import { Coming } from '../specimen';
+import { EmptySpecimens } from './patterns-empty';
+import { FormSpecimens } from './patterns-forms';
+import { HeaderSpecimens } from './patterns-header';
+import { LinkSpecimens } from './patterns-links';
+import { PageSpecimens } from './patterns-page';
+import { SavingSpecimens } from './patterns-saving';
+import { WizardSpecimens } from './patterns-wizard';
 
 export default function PatternsSection() {
-  return <Coming>Coming: page headings, filter bars, forms and setup steps.</Coming>;
+  return (
+    <>
+      <HeaderSpecimens />
+      <SavingSpecimens />
+      <LinkSpecimens />
+      <FormSpecimens />
+      <WizardSpecimens />
+      <EmptySpecimens />
+      <PageSpecimens />
+    </>
+  );
 }

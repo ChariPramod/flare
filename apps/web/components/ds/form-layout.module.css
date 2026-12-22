@@ -1,0 +1,193 @@
+.card,
+.danger {
+  --ground: var(--color-surface);
+  container: form / inline-size;
+  min-width: 0;
+  width: 100%;
+  border-radius: var(--radius-lg);
+  background: var(--ground);
+  box-shadow: var(--shadow-raised);
+}
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--spacing-5) var(--spacing-10);
+  min-width: 0;
+  padding: var(--spacing-6);
+}
+.section + .section {
+  border-top: 1px solid var(--color-line);
+}
+.heading {
+  min-width: 0;
+}
+.title.title {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-subheading);
+  letter-spacing: var(--tracking-subheading);
+}
+.description {
+  margin-top: var(--spacing-0-5);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: 0;
+  text-wrap: pretty;
+}
+.heading .description {
+  max-width: 44ch;
+  margin-top: var(--spacing-1);
+}
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--spacing-4);
+  row-gap: var(--spacing-3);
+  align-items: start;
+  min-width: 0;
+}
+.settings {
+  container: form / inline-size;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3) var(--spacing-6);
+  min-width: 0;
+  padding-block: var(--spacing-4);
+}
+.setting + .setting {
+  border-top: 1px solid var(--color-line);
+}
+.settings > .setting:first-child {
+  padding-top: 0;
+}
+.settings > .setting:last-child {
+  padding-bottom: 0;
+}
+.words {
+  flex: 1;
+  min-width: 0;
+}
+.words > .description {
+  max-width: 56ch;
+}
+.label {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-body-strong);
+  letter-spacing: var(--tracking-body-strong);
+}
+.control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.control:has(> [data-slot='select']) {
+  width: 216px;
+}
+.danger {
+  box-shadow: 0 0 0 1px var(--color-red-line);
+}
+.dangerHeading {
+  padding: var(--spacing-4) var(--spacing-6);
+  border-bottom: 1px solid var(--color-red-line);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--color-red-soft);
+}
+.danger .title {
+  color: var(--color-red-ink);
+}
+.dangerHeading .description {
+  color: var(--color-ink-soft);
+}
+.dangerRows {
+  padding: 0 var(--spacing-6);
+}
+.footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-6);
+  border-top: 1px solid var(--color-line);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: var(--ground, var(--color-surface));
+}
+.note {
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.buttons {
+  display: flex;
+  flex: none;
+  gap: var(--spacing-2);
+  margin-inline-start: auto;
+}
+@container form (max-width: 719px) {
+  .section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container form (max-width: 479px) {
+  .section {
+    padding: var(--spacing-5) var(--spacing-4);
+  }
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setting:has([data-slot='select']) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .control:has(> [data-slot='select']) {
+    width: 100%;
+  }
+  .dangerHeading {
+    padding-inline: var(--spacing-4);
+  }
+  .dangerRows {
+    padding-inline: var(--spacing-4);
+  }
+  .danger .setting {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .danger .control > * {
+    flex: 1;
+  }
+  .footer {
+    flex-wrap: wrap;
+    padding-inline: var(--spacing-4);
+  }
+  .buttons {
+    flex: 1 0 auto;
+    justify-content: flex-end;
+  }
+}

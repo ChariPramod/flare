@@ -1,0 +1,130 @@
+.root {
+  container: page-header / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+}
+.trail {
+  margin: 0 0 var(--spacing-2) calc(-1 * var(--spacing-1));
+}
+.back {
+  position: relative;
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--spacing-1);
+  margin: 0 0 var(--spacing-2) -3px;
+  padding: var(--spacing-0-5) var(--spacing-1) var(--spacing-0-5) 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+  letter-spacing: 0;
+  transition: color var(--duration-1) var(--ease-soft);
+}
+.back::after {
+  content: '';
+  position: absolute;
+  inset: -11px 0;
+}
+.back:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+@media (hover: hover) and (pointer: fine) {
+  .back:hover {
+    color: var(--color-ink);
+  }
+}
+.row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-4) var(--spacing-6);
+  min-width: 0;
+}
+.words {
+  min-width: 0;
+}
+.name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+}
+.root .title {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-title);
+  letter-spacing: var(--tracking-title);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.status {
+  display: inline-flex;
+  flex: none;
+}
+.description {
+  max-width: 68ch;
+  margin-top: var(--spacing-1);
+  color: var(--color-muted);
+  text-wrap: pretty;
+}
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-top: -3px;
+}
+.set {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.set[data-fits='narrow'] {
+  display: none;
+}
+.actions .more {
+  border-radius: var(--radius-full);
+}
+.primary {
+  display: flex;
+}
+.menu {
+  min-width: 184px;
+}
+.tabs {
+  margin-top: var(--spacing-3);
+}
+@container page-header (max-width: 639px) {
+  .row {
+    flex-direction: column;
+  }
+  .actions {
+    width: 100%;
+    margin-top: 0;
+  }
+  .set[data-fits='wide'] {
+    display: none;
+  }
+  .set[data-fits='narrow'] {
+    display: flex;
+    order: 1;
+  }
+  .set[data-fits='narrow']:last-child {
+    flex: 1;
+  }
+  .primary,
+  .primary > *,
+  .set > [data-slot='button'] {
+    flex: 1;
+  }
+  .set:has([data-slot='button']) {
+    flex: 1;
+  }
+}
