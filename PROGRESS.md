@@ -11,7 +11,7 @@ Updated: 2026-12-22, America/Chicago.
 - **Local verification:** 1,043 Rust tests, clippy and fmt pass on all 14 crates; 869 other unit tests and 284 browser tests pass, with 2 screenshot comparisons skipped outside Linux. A copy of a local installation was upgraded and 160 addresses were read on the old and the new server: no data was lost. Migrate, seed and a full demo work on an empty database.
 - **CI on the Docker images:** 11 acceptance steps, 10 live browser tests, and an encrypted backup with an isolated restore pass.
 - **Not verified:** an upgrade of a real production installation, real mailboxes, SES, SNS and Postal accounts, real DNS checks, a real single sign-on provider, and real SMS, push and chat providers.
-- **Next:** review and merge pull requests 7 to 12 in order.
+- **Next:** review and merge pull requests 7, 8, 9 and 10 in order, then 12 into the branch of 11, then 11. The pages in 11 need the Rust server that 12 makes the default.
 
 ## Previous work — dashboard pages for the new backend
 
