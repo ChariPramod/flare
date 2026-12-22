@@ -3,7 +3,7 @@ use crate::{
     inboxes::{self, Inbox},
     input::{Period, Segments, like, list as values, nullable, period},
     labels,
-    people::{self, Member},
+    people::{self, Assigned, Member},
     search::Words,
 };
 use axum::{Json, extract::State, http::StatusCode};
@@ -56,6 +56,7 @@ pub struct Query {
     folders: Option<String>,
     labels: Option<String>,
     read: Option<bool>,
+    assignee: Option<String>,
     limit: Option<i64>,
     after: Option<Uuid>,
     before: Option<Uuid>,
@@ -73,6 +74,7 @@ struct Filter {
     folders: Vec<String>,
     labels: BTreeSet<Uuid>,
     read: Option<bool>,
+    assigned: Option<Assigned>,
     has_attachment: Option<bool>,
     email: Option<EmailFilter>,
 }
@@ -91,6 +93,7 @@ impl Filter {
             folders: parse_folders(query.folders.as_deref(), !labels.is_empty())?,
             labels,
             read: query.read,
+            assigned: None,
             has_attachment: None,
             email: None,
         })
@@ -217,6 +220,18 @@ fn push_thread_filter(query: &mut QueryBuilder<Postgres>, inbox_id: Uuid, filter
         );
         query.push_bind(read);
     }
+    match &filter.assigned {
+        Some(Assigned::To(member)) => {
+            query
+                .push(" and inbox_threads.assignee_id = ")
+                .push_bind(*member);
+        }
+        Some(Assigned::Nobody(team)) => {
+            query.push(" and (inbox_threads.assignee_id = any(");
+            query.push_bind(team.clone()).push(")) is not true");
+        }
+        None => {}
+    }
     if let Some(has_attachment) = filter.has_attachment {
         query.push(
             " and exists(select 1 from inbox_emails h where h.thread_id = inbox_threads.id and h.has_attachment) = ",
@@ -299,6 +314,7 @@ async fn push_cursor(
                 folders: filter.folders.clone(),
                 labels: BTreeSet::new(),
                 read: None,
+                assigned: None,
                 has_attachment: None,
                 email: None,
             },
@@ -337,9 +353,13 @@ async fn respond(
     app: &App,
     principal: &Principal,
     inbox: &str,
-    filter: Filter,
-    page: Page,
+    mut filter: Filter,
+    query: &Query,
 ) -> Result<Json<Listing<Thread>>> {
+    let page = page(query)?;
+    if let Some(assignee) = &query.assignee {
+        filter.assigned = Some(people::assigned(app, principal.tenant.org_id, assignee).await?);
+    }
     let mut tx = app.tenant(principal.tenant).await?;
     let inbox = inboxes::find(&mut tx, principal, inbox).await?;
     let mut listing = page_of(&mut tx, &inbox, &filter, page).await?;
@@ -363,7 +383,7 @@ pub async fn list(
     Params(query): Params<Query>,
 ) -> Result<Json<Listing<Thread>>> {
     let filter = Filter::read(&query)?;
-    respond(&app, &principal, &inbox, filter, page(&query)?).await
+    respond(&app, &principal, &inbox, filter, &query).await
 }
 
 pub async fn search(
@@ -373,7 +393,7 @@ pub async fn search(
     Params(query): Params<Query>,
 ) -> Result<Json<Listing<Thread>>> {
     let filter = Filter::search(&query)?;
-    respond(&app, &principal, &inbox, filter, page(&query)?).await
+    respond(&app, &principal, &inbox, filter, &query).await
 }
 
 pub async fn lock(tx: &mut Tx, inbox_id: Uuid, id: Uuid) -> Result<String> {

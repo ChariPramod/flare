@@ -313,3 +313,37 @@ async fn a_conversation_is_given_to_a_teammate() {
         "owner@example.com"
     );
 }
+
+#[tokio::test]
+async fn conversations_are_found_by_who_takes_care_of_them() {
+    let fixture = Fixture::new().await;
+    let inbox = fixture.inbox(SUPPORT).await;
+    for subject in ["Refund", "Delivery"] {
+        let raw = letter(ADA, subject, &format!("{subject}@a"), "", "Hello");
+        fixture.receive(ADA, SUPPORT, &raw).await;
+    }
+    let all = rows(&fixture, &inbox, "").await;
+    let [delivery, refund] = [&all["data"][0], &all["data"][1]].map(id);
+    let [delivery, refund] = [delivery.as_str(), refund.as_str()];
+    let body = json!({"assignee": "owner@example.com"});
+    let path = format!("/inboxes/{inbox}/threads/{refund}");
+    fixture.call("PATCH", &path, Some(body)).await.expect(200);
+    for (query, expected) in [
+        ("?assignee=owner@example.com", vec![refund]),
+        ("?assignee=none", vec![delivery]),
+        ("?assignee=none&read=true", vec![]),
+        ("/search?query=hel&assignee=OWNER@example.com", vec![refund]),
+        ("/search?query=refund&assignee=none", vec![]),
+    ] {
+        let found = rows(&fixture, &inbox, query).await;
+        assert_eq!(ids(&found), expected, "{query}");
+    }
+    let unknown = format!("/inboxes/{inbox}/threads?assignee=stranger@example.com");
+    fixture.call("GET", &unknown, None).await.expect(422);
+    sqlx::query("delete from memberships")
+        .execute(&fixture.test.app.db)
+        .await
+        .unwrap();
+    let free = rows(&fixture, &inbox, "?assignee=none").await;
+    assert_eq!(ids(&free), [delivery, refund]);
+}

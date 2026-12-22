@@ -1316,7 +1316,7 @@ async fn inboxes(api: &mut Api) {
     api.call(&format!("POST {labels}"), &[inbox, &thread], chosen.clone())
         .await;
     api.get(
-        "/inboxes/{inbox}/threads/search?query=help&has_attachment=false",
+        "/inboxes/{inbox}/threads/search?query=help&has_attachment=false&assignee=none",
         &[inbox],
     )
     .await;

@@ -13399,7 +13399,13 @@
             "schema": { "type": "string" },
             "description": "Comma-separated label ids"
           },
-          { "name": "read", "in": "query", "schema": { "type": "boolean" } }
+          { "name": "read", "in": "query", "schema": { "type": "boolean" } },
+          {
+            "name": "assignee",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Email address of the member of your team who takes care of it, or `none` for threads that nobody has"
+          }
         ],
         "responses": {
           "200": {
@@ -13483,6 +13489,12 @@
             "description": "Comma-separated label ids"
           },
           { "name": "read", "in": "query", "schema": { "type": "boolean" } },
+          {
+            "name": "assignee",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Email address of the member of your team who takes care of it, or `none` for threads that nobody has"
+          },
           {
             "name": "query",
             "in": "query",
