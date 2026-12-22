@@ -49,6 +49,8 @@ pub struct Plan {
     pub width: Option<usize>,
     #[serde(default)]
     pub exact: bool,
+    #[serde(default)]
+    pub actor: Option<String>,
 }
 
 impl Plan {

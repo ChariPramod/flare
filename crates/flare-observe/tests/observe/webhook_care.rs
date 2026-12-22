@@ -147,7 +147,8 @@ async fn activity_names_who_caused_each_entry() {
         .expect(200);
     bench
         .sql(
-            "insert into event_outbox(org_id, environment_id, type, data)
+            "alter table event_outbox drop constraint every_event_names_its_actor;
+            insert into event_outbox(org_id, environment_id, type, data)
             select org_id, environment_id, 'domain.created', '{}' from webhook_endpoints",
         )
         .await;
@@ -171,4 +172,58 @@ async fn activity_names_who_caused_each_entry() {
     );
     assert_eq!(actor("domain.created"), Value::Null);
     assert!(!id.is_empty());
+}
+
+#[tokio::test]
+async fn every_type_of_event_names_its_actor() {
+    let bench = Bench::new(&[]).await;
+    let reference: Value =
+        serde_json::from_str(include_str!("../../../flare-server/src/openapi.json")).unwrap();
+    let kinds = reference["components"]["schemas"]["EventType"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(kinds.len() > 40);
+    let (key, user) = (bench.test.key_id, bench.test.user_id);
+    let run = uuid::Uuid::new_v4();
+    let causes = [
+        (
+            format!("user:{user}"),
+            json!({"type": "person", "id": user, "name": "Owner"}),
+        ),
+        (
+            format!("api_key:{key}"),
+            json!({"type": "api_key", "id": key, "name": "test"}),
+        ),
+        (
+            format!("automation_run:{run}"),
+            json!({"type": "automation", "id": null, "name": null, "run_id": run}),
+        ),
+        (
+            format!("contact:{run}"),
+            json!({"type": "system", "id": null, "name": "The contact"}),
+        ),
+        (
+            "system".to_owned(),
+            json!({"type": "system", "id": null, "name": "Flare"}),
+        ),
+    ];
+    let tenant = bench.test.tenant();
+    for (cause, actor) in causes {
+        for kind in kinds {
+            let kind = kind.as_str().unwrap();
+            let app = &bench.test.app;
+            let id = flare_core::cause::caused_by(cause.clone(), async {
+                let mut tx = app.db.begin().await.unwrap();
+                let id = flare_core::outbox::emit(&mut tx, tenant, kind, json!({}))
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                id
+            })
+            .await;
+            let entries = bench.get(&format!("/activity?limit=1&types={kind}")).await;
+            assert_eq!(entries["data"][0]["id"], json!(id), "{kind}");
+            assert_eq!(entries["data"][0]["actor"], actor, "{kind}");
+        }
+    }
 }

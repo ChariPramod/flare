@@ -5,6 +5,8 @@ use serde::{Deserialize, Deserializer};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
+pub use flare_core::input::included;
+
 pub fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
@@ -19,22 +21,6 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
-}
-
-pub fn included<'a>(value: Option<&'a str>, known: &[&str]) -> Result<Vec<&'a str>> {
-    let names: Vec<&str> = value
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .collect();
-    match names.iter().find(|name| !known.contains(name)) {
-        None => Ok(names),
-        Some(name) => Err(ApiError::validation(format!(
-            "The `include` does not know {name:?}. It can hold: {}.",
-            known.join(", ")
-        ))),
-    }
 }
 
 pub fn page(mut query: PageQuery, default_limit: i64) -> Result<Page> {

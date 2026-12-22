@@ -28372,10 +28372,270 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                  "type": "object",
+                  "properties": {
+                    "channels": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "credentials": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials the provider needs"
+                              },
+                              "optional": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false`"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ]
+                          }
+                        },
+                        "sms": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "credentials": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials the provider needs"
+                              },
+                              "optional": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false`"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ]
+                          }
+                        },
+                        "push": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "credentials": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials the provider needs"
+                              },
+                              "optional": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false`"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ]
+                          }
+                        },
+                        "chat": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "credentials": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials the provider needs"
+                              },
+                              "optional": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false`"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ]
+                          }
+                        },
+                        "in_app": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "credentials": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials the provider needs"
+                              },
+                              "optional": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false`"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "email",
+                        "sms",
+                        "push",
+                        "chat",
+                        "in_app"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "channels"
+                  ]
+                },
+                "example": {
+                  "channels": {
+                    "email": [
+                      {
+                        "id": "smtp",
+                        "name": "Flare SMTP relay",
+                        "description": "All workflow email enters the Flare email pipeline."
+                      }
+                    ],
+                    "sms": [
+                      {
+                        "id": "twilio",
+                        "name": "Twilio",
+                        "credentials": [
+                          "accountSid",
+                          "token",
+                          "from"
+                        ],
+                        "optional": []
+                      },
+                      {
+                        "id": "plivo",
+                        "name": "Plivo",
+                        "credentials": [
+                          "accountSid",
+                          "token",
+                          "from"
+                        ],
+                        "optional": []
+                      }
+                    ],
+                    "push": [
+                      {
+                        "id": "apns",
+                        "name": "Apple Push",
+                        "credentials": [
+                          "privateKey",
+                          "keyId",
+                          "teamId",
+                          "bundleId"
+                        ],
+                        "optional": [
+                          "sandbox"
+                        ]
+                      }
+                    ],
+                    "chat": [
+                      {
+                        "id": "slack",
+                        "name": "Slack",
+                        "credentials": [],
+                        "optional": [
+                          "webhookUrl"
+                        ]
+                      },
+                      {
+                        "id": "discord",
+                        "name": "Discord",
+                        "credentials": [],
+                        "optional": [
+                          "webhookUrl"
+                        ]
+                      }
+                    ],
+                    "in_app": [
+                      {
+                        "id": "flare",
+                        "name": "Flare Inbox"
+                      }
+                    ]
                   }
                 }
               }
@@ -28620,11 +28880,103 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": true
-                  }
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "channel": {
+                            "type": "string",
+                            "enum": [
+                              "email",
+                              "sms",
+                              "push",
+                              "chat",
+                              "in_app"
+                            ]
+                          },
+                          "active": {
+                            "type": "boolean"
+                          },
+                          "is_primary": {
+                            "type": "boolean"
+                          },
+                          "priority": {
+                            "type": "integer"
+                          },
+                          "conditions": {
+                            "type": "object",
+                            "nullable": true,
+                            "additionalProperties": true
+                          },
+                          "credentials": {
+                            "type": "array",
+                            "nullable": true,
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "The names of the credentials that are set, never a value. `null` when Flare cannot read the stored credentials"
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "identifier",
+                          "name",
+                          "provider",
+                          "channel",
+                          "active",
+                          "is_primary",
+                          "priority",
+                          "conditions",
+                          "credentials",
+                          "created_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                },
+                "example": {
+                  "data": [
+                    {
+                      "id": "c81d4e2e-bcf2-41e6-869b-7df92533d2db",
+                      "identifier": "twilio-main",
+                      "name": "Twilio",
+                      "provider": "twilio",
+                      "channel": "sms",
+                      "active": true,
+                      "is_primary": true,
+                      "priority": 0,
+                      "conditions": null,
+                      "credentials": [
+                        "accountSid",
+                        "token",
+                        "from"
+                      ],
+                      "created_at": "2026-12-22T08:40:07.753395Z"
+                    }
+                  ]
                 }
               }
             },

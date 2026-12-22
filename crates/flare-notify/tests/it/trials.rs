@@ -223,3 +223,41 @@ async fn an_email_test_is_a_real_email() {
     let inbox = format!("/integrations/{}", text(&inbox, "id"));
     assert_eq!(tested(&app, &inbox, "ada").await.status, 422);
 }
+
+#[tokio::test]
+async fn an_address_that_cannot_be_right_never_reaches_the_provider() {
+    let (app, server) = Fixture::with_server().await;
+    let texts = sms(&app).await;
+    let apple = json!({"privateKey": "x", "keyId": "K", "teamId": "T", "bundleId": "com.acme.app"});
+    let mut paths = vec![(texts.clone(), "twilio")];
+    for (channel, provider, credentials) in [
+        ("sms", "plivo", account()),
+        ("push", "apns", apple),
+        ("chat", "slack", json!({})),
+        ("chat", "discord", json!({})),
+        ("email", "smtp", json!({"from": "hi@example.com"})),
+    ] {
+        let created = app.integration(channel, provider, credentials).await;
+        paths.push((format!("/integrations/{}", text(&created, "id")), provider));
+    }
+    for (path, provider) in &paths {
+        let refused = tested(&app, path, "hello").await.expect(422);
+        assert_eq!(refused["name"], "validation_error", "{provider}");
+        assert!(text(&refused, "message").contains("`to`"), "{provider}");
+        assert!(text(&refused, "hint").contains("Use"), "{provider}");
+    }
+    assert_eq!(server.calls().len(), 0);
+    assert_eq!(app.count(USED).await, 0);
+    let audit = "select count(*) from audit_logs where action = 'integration.tested'";
+    assert_eq!(app.count(audit).await, 0);
+
+    let body = json!({"to": "+15550001"});
+    let path = format!("{texts}/test");
+    let reader = app.read_only_key().await;
+    let refused = app.as_key(&reader, "POST", &path, body.clone()).await;
+    assert_eq!(refused.status, 403);
+    let foreign = app.foreign_key().await;
+    let missing = app.as_key(&foreign, "POST", &path, body).await;
+    assert_eq!(missing.status, 404);
+    assert_eq!(server.calls().len(), 0);
+}

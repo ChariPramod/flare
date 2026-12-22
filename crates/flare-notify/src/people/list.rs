@@ -42,13 +42,7 @@ impl Filter {
     }
 
     pub fn page(&self) -> Result<Page> {
-        if let Some(search) = &self.search
-            && (search.chars().count() > LONGEST_SEARCH || search.contains('\0'))
-        {
-            return Err(ApiError::validation(format!(
-                "The `search` can have at most {LONGEST_SEARCH} characters."
-            )));
-        }
+        check_search(self.search.as_deref())?;
         Page::try_from(PageQuery {
             limit: self.limit,
             after: self.after,
@@ -76,7 +70,18 @@ impl Filter {
     }
 }
 
-fn pattern(search: &str) -> String {
+pub fn check_search(search: Option<&str>) -> Result<()> {
+    match search {
+        Some(search) if search.chars().count() > LONGEST_SEARCH || search.contains('\0') => {
+            Err(ApiError::validation(format!(
+                "The `search` can have at most {LONGEST_SEARCH} characters."
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn pattern(search: &str) -> String {
     let escaped = search
         .replace('\\', "\\\\")
         .replace('%', "\\%")

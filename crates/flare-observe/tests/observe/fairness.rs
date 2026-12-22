@@ -35,8 +35,8 @@ async fn a_bulk_import_does_not_hold_back_another_customer() {
         .endpoints(bench.test.tenant(), "https://quiet.example.com/hook", 1)
         .await;
     sqlx::query(
-        "insert into event_outbox(org_id, environment_id, type, data, created_at)
-         select $1, $2, 'contact.created', jsonb_build_object('number', n), now() + n * interval '1 microsecond'
+        "insert into event_outbox(org_id, environment_id, type, data, created_at, actor)
+         select $1, $2, 'contact.created', jsonb_build_object('number', n), now() + n * interval '1 microsecond', 'system'
          from generate_series(1, 5000) n",
     )
     .bind(importer.org_id)

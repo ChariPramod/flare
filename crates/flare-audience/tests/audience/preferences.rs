@@ -278,3 +278,17 @@ async fn leaving_through_a_campaign_shows_the_campaign_in_the_activity() {
     assert_eq!(left[1]["broadcast"]["id"], json!(broadcast));
     assert!(left[1]["broadcast"]["name"].is_string());
 }
+
+#[tokio::test]
+async fn an_unsubscribe_names_the_contact() {
+    let app = Audience::new().await;
+    let (_, path) = received(&app).await;
+    visit(&app, "POST", &path, FORM, "List-Unsubscribe=One-Click").await;
+    let ada = app.get("/contacts/ada@example.org").await;
+    let actor: String =
+        sqlx::query_scalar("select actor from event_outbox where type = 'contact.updated'")
+            .fetch_one(&app.app.db)
+            .await
+            .unwrap();
+    assert_eq!(actor, format!("contact:{}", ada["id"].as_str().unwrap()));
+}

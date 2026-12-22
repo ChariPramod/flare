@@ -177,13 +177,43 @@ pub struct Row {
     pub priority: i32,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
-pub struct Listed {
-    #[serde(flatten)]
+#[derive(sqlx::FromRow)]
+struct Kept {
     #[sqlx(flatten)]
     row: Row,
+    credential_cipher: String,
     conditions: Option<Value>,
     created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    row: Row,
+    conditions: Option<Value>,
+    credentials: Option<Vec<&'static str>>,
+    created_at: DateTime<Utc>,
+}
+
+impl Kept {
+    fn names_set(&self, app: &App, tenant: Tenant) -> anyhow::Result<Vec<&'static str>> {
+        let channel = serde_json::from_value(json!(self.row.channel))?;
+        let credentials = open(app, tenant, &self.credential_cipher)?;
+        Ok(change::names_set(channel, &self.row.provider, &credentials))
+    }
+
+    fn listed(self, app: &App, tenant: Tenant) -> Listed {
+        let credentials = self
+            .names_set(app, tenant)
+            .inspect_err(|_| tracing::warn!(integration_id = %self.row.id, "could not read the credentials of an integration"))
+            .ok();
+        Listed {
+            row: self.row,
+            conditions: self.conditions,
+            credentials,
+            created_at: self.created_at,
+        }
+    }
 }
 
 pub fn catalog() -> Value {
@@ -191,7 +221,8 @@ pub fn catalog() -> Value {
         providers::PROVIDERS
             .iter()
             .filter(|provider| provider.channel == channel)
-            .map(|provider| json!({"id": provider.id, "name": provider.name, "credentials": provider.credentials}))
+            .map(|provider| json!({"id": provider.id, "name": provider.name, "credentials": provider.credentials,
+                "optional": provider.optional}))
             .collect()
     };
     json!({
@@ -304,13 +335,20 @@ fn configured() -> ApiError {
     ApiError::conflict("integration_exists", "Integration is already configured")
 }
 
-pub async fn list(tx: &mut Tx) -> sqlx::Result<Vec<Listed>> {
-    sqlx::query_as(
-        "select id, identifier, name, provider, channel, active, is_primary, priority, conditions, created_at
+pub async fn list(app: &App, tenant: Tenant) -> Result<Vec<Listed>> {
+    let mut tx = app.tenant(tenant).await?;
+    let rows: Vec<Kept> = sqlx::query_as(
+        "select id, identifier, name, provider, channel, active, is_primary, priority, credential_cipher,
+            conditions, created_at
          from integrations order by channel, priority",
     )
-    .fetch_all(&mut **tx)
-    .await
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| row.listed(app, tenant))
+        .collect())
 }
 
 async fn lock(tx: &mut Tx, tenant: Tenant) -> sqlx::Result<()> {

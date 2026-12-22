@@ -11,7 +11,7 @@ use axum::{
     http::StatusCode,
 };
 use csv::{ByteRecord, ReaderBuilder};
-use flare_core::{ApiError, App, Principal, Result, Tenant, db::Tx, extract::parse_json};
+use flare_core::{ApiError, App, Principal, Result, Tenant, cause, db::Tx, extract::parse_json};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -431,6 +431,7 @@ async fn queue(intake: Intake<'_>, principal: &Principal, fields: Fields) -> Res
         segments,
         width: Some(header.len()),
         exact: false,
+        actor: Some(cause::current()),
     };
     sqlx::query(
         "update contact_imports set status = 'queued', plan = $2, total = $3, parts = $4 where id = $1",

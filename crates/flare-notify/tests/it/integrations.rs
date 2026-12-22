@@ -132,4 +132,64 @@ async fn the_catalogue_names_only_what_flare_can_send_through() {
     assert_eq!(ids("push"), ["apns"]);
     assert_eq!(ids("chat"), ["slack", "discord"]);
     assert_eq!(ids("email"), ["smtp"]);
+    let apple = &catalogue["channels"]["push"][0];
+    assert_eq!(
+        apple["credentials"],
+        json!(["privateKey", "keyId", "teamId", "bundleId"])
+    );
+    assert_eq!(apple["optional"], json!(["sandbox"]));
+    assert_eq!(
+        catalogue["channels"]["chat"][0]["optional"],
+        json!(["webhookUrl"])
+    );
+    assert_eq!(catalogue["channels"]["sms"][0]["optional"], json!([]));
+}
+
+#[tokio::test]
+async fn the_list_names_the_credentials_that_are_set_and_nothing_more() {
+    let app = Fixture::new().await;
+    let hook = "https://hooks.slack.com/services/T1/B1/private-part";
+    app.integration("chat", "slack", json!({"webhookUrl": hook}))
+        .await;
+    app.integration("chat", "discord", json!({"webhookUrl": ""}))
+        .await;
+    app.integration("email", "smtp", json!({"from": "hi@example.com"}))
+        .await;
+    app.post("/v1/integrations", twilio("sms-main")).await;
+    let reader = app.read_only_key().await;
+    let listed = app
+        .as_key(&reader, "GET", "/v1/integrations", Value::Null)
+        .await;
+    let shown = String::from_utf8_lossy(&listed.bytes).into_owned();
+    for hidden in [
+        "private-part",
+        "secret",
+        "AC1",
+        "flare-smtp-relay",
+        "cipher",
+    ] {
+        assert!(!shown.contains(hidden), "{hidden} in {shown}");
+    }
+    let listed = listed.expect(200);
+    let names = |provider: &str| {
+        let rows = listed["data"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["provider"] == provider);
+        row.unwrap()["credentials"].clone()
+    };
+    assert_eq!(names("slack"), json!(["webhookUrl"]));
+    assert_eq!(names("discord"), json!([]));
+    assert_eq!(names("smtp"), json!(["from"]));
+    assert_eq!(names("twilio"), json!(["accountSid", "token", "from"]));
+    app.sql("update integrations set credential_cipher = 'broken' where provider = 'slack'")
+        .await;
+    let listed = app.get("/v1/integrations").await;
+    let rows = listed["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    let slack = rows.iter().find(|row| row["provider"] == "slack").unwrap();
+    assert_eq!(slack["credentials"], Value::Null);
+    let foreign = app.foreign_key().await;
+    let other = app
+        .as_key(&foreign, "GET", "/v1/integrations", Value::Null)
+        .await;
+    assert_eq!(other.expect(200)["data"], json!([]));
 }

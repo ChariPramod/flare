@@ -1449,6 +1449,10 @@ async fn members(api: &mut Api) {
     let members = "/topics/{key}/subscribers?search=ada";
     assert_eq!(api.get(members, &["releases"]).await["total"], 1);
     api.get("/subscribers/{id}/topics", &["ada"]).await;
+    let listed = "/workflow-topics?search=rel&include=total&limit=5";
+    let topics = api.get(listed, &[]).await;
+    assert_eq!(topics["total"], 1);
+    assert_eq!(topics["data"][0]["subscribers"], 2);
     let quiet = api.get("/subscribers/{id}", &["eve"]).await;
     assert_eq!(quiet["last_run"], Value::Null);
     let change = json!({"phone": "+2250102030405", "last_name": null, "data": {"plan": "pro"}});

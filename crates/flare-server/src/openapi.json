@@ -3212,6 +3212,7 @@
       "get": {
         "tags": ["Activity and logs"],
         "summary": "List recent events",
+        "description": "Newest first, each with who or what caused it.",
         "parameters": [
           { "$ref": "#/components/parameters/Limit" },
           { "$ref": "#/components/parameters/After" },
@@ -3242,6 +3243,27 @@
                     }
                   },
                   "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "0b8f6f0e-3f0c-4f4e-9f43-6a3f3c1f7d52",
+                      "type": "contact.updated",
+                      "created_at": "2026-12-22T09:30:00.000Z",
+                      "data": {
+                        "id": "5f0c1a52-6c1e-4b8e-9b0b-0f7a4a2d9c11",
+                        "email": "ada@example.org",
+                        "unsubscribed": true
+                      },
+                      "actor": {
+                        "type": "system",
+                        "id": null,
+                        "name": "The contact"
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -3298,7 +3320,7 @@
       "get": {
         "tags": ["Activity and logs"],
         "summary": "List failed requests by cause",
-        "description": "Failed API requests grouped by route and error, most frequent first.",
+        "description": "Failed API requests with one group for each mistake, most frequent first. A group has the same route, status, error name and message. Links, email addresses, ids and numbers inside a message do not count, and only its first 200 characters do.",
         "parameters": [
           {
             "name": "from",
@@ -11859,6 +11881,93 @@
         }
       }
     },
+    "/workflow-topics": {
+      "get": {
+        "tags": ["Workflows"],
+        "summary": "List workflow topics",
+        "description": "Newest first, each with the number of people in it. These are the topics workflows are sent to; `/topics` lists the ones contacts subscribe to.",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "Part of a key or a name"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/After"
+          },
+          {
+            "$ref": "#/components/parameters/Before"
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "`total` counts every topic that matches, on all pages together",
+            "schema": {
+              "type": "string",
+              "enum": ["total"]
+            },
+            "example": "total"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "const": "list"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CountedWorkflowTopic"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Topics that match, on every page together. Only with `include=total`"
+                    }
+                  },
+                  "required": ["object", "has_more", "data"]
+                },
+                "example": {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "object": "workflow_topic",
+                      "id": "a3f1c9b2-7d44-4a0c-8b1e-5c2d9e6f7a10",
+                      "key": "releases",
+                      "name": "Releases",
+                      "created_at": "2026-12-22T08:40:07.753395Z",
+                      "subscribers": 128
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/workflow-topics/{key}": {
       "patch": {
         "tags": ["Workflows"],
@@ -12012,7 +12121,7 @@
       "post": {
         "tags": ["Workflows"],
         "summary": "Send a test message through an integration",
-        "description": "Sends one real message with a fixed text, also when the integration is not active, and returns what the provider answered. It counts against the sending limits of your workspace. An email goes through the usual checks of Flare and is captured when the environment captures email. The in-app inbox has no provider to test.",
+        "description": "Sends one real message with a fixed text, also when the integration is not active, and returns what the provider answered. It counts against the sending limits of your workspace. An email goes through the usual checks of Flare and is captured when the environment captures email. An address that cannot be right is refused with 422 before the provider is called. The in-app inbox has no provider to test.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "requestBody": {
           "required": true,
@@ -12023,7 +12132,7 @@
                 "properties": {
                   "to": {
                     "type": "string",
-                    "description": "An email address, a phone number, a device token, or the webhook URL of a Slack or Discord channel"
+                    "description": "Email: one address. SMS: a phone number in the E.164 format, such as `+2250102030405`; Plivo also takes it without `+`, Twilio also with `whatsapp:` before it. Push: an Apple device token in hexadecimal digits. Chat: the webhook URL of a Slack or Discord channel"
                   }
                 },
                 "required": ["to"]
@@ -16340,7 +16449,7 @@
               }
             },
             "required": ["type", "id", "name"],
-            "description": "Who or what caused it, or null for events older than this field"
+            "description": "Who or what caused it, or null for events older than this field. `person`: someone in the dashboard. `api_key`: a request with that key. `automation`: a run of that automation, with its `run_id`. `system`: nobody of your team. Its `name` is `The contact` when a contact used an unsubscribe link or a preference page, and `Flare` for everything else Flare does by itself. The contacts of a file import name who started the import"
           }
         },
         "required": ["id", "type", "created_at", "data", "actor"]
@@ -19291,6 +19400,34 @@
         },
         "required": ["object", "id", "key", "name", "created_at"],
         "description": "A group of subscribers that a workflow can be sent to"
+      },
+      "CountedWorkflowTopic": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "workflow_topic"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "subscribers": {
+            "type": "integer",
+            "description": "How many people are in it. Someone added with several `context` values counts once"
+          }
+        },
+        "required": ["object", "id", "key", "name", "created_at", "subscribers"]
       },
       "SubscriberTopic": {
         "type": "object",

@@ -15,6 +15,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
 use flare_core::{
     ApiError, App, Result,
+    cause::caused_by,
     consent::{self, Source},
     db::Tx,
     extract::parse_json,
@@ -105,6 +106,11 @@ struct Change {
 }
 
 async fn apply(app: &App, identity: &Identity, change: Change) -> Result<()> {
+    let cause = format!("contact:{}", identity.contact_id);
+    caused_by(cause, save(app, identity, change)).await
+}
+
+async fn save(app: &App, identity: &Identity, change: Change) -> Result<()> {
     let tenant = identity.tenant();
     let mut tx = app.tenant(tenant).await?;
     consent::given_by(&mut tx, Source::Recipient).await?;

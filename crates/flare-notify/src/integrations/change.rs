@@ -62,15 +62,6 @@ impl Saved {
     }
 
     fn describe(&self, credentials: &Credentials) -> Result<Value> {
-        let named = accepted(self.channel()?, &self.row.provider);
-        let set: Vec<&str> = named
-            .into_iter()
-            .filter(|name| {
-                credentials
-                    .get(*name)
-                    .is_some_and(|value| !value.is_empty())
-            })
-            .collect();
         Ok(json!({
             "object": "integration",
             "id": self.row.id,
@@ -82,7 +73,7 @@ impl Saved {
             "primary": self.row.is_primary,
             "priority": self.row.priority,
             "condition": self.conditions,
-            "credentials": set,
+            "credentials": names_set(self.channel()?, &self.row.provider, credentials),
             "created_at": self.created_at,
         }))
     }
@@ -98,6 +89,17 @@ fn required(channel: Channel, provider: &str) -> &'static [&'static str] {
 fn accepted(channel: Channel, provider: &str) -> Vec<&'static str> {
     let optional = providers::find(channel, provider).map_or(&[][..], |found| found.optional);
     [required(channel, provider), optional].concat()
+}
+
+pub fn names_set(channel: Channel, provider: &str, credentials: &Credentials) -> Vec<&'static str> {
+    accepted(channel, provider)
+        .into_iter()
+        .filter(|name| {
+            credentials
+                .get(*name)
+                .is_some_and(|value| !value.is_empty())
+        })
+        .collect()
 }
 
 fn merge(

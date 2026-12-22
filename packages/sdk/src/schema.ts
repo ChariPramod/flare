@@ -17230,9 +17230,129 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "channels": {
+                     *         "email": [
+                     *           {
+                     *             "id": "smtp",
+                     *             "name": "Flare SMTP relay",
+                     *             "description": "All workflow email enters the Flare email pipeline."
+                     *           }
+                     *         ],
+                     *         "sms": [
+                     *           {
+                     *             "id": "twilio",
+                     *             "name": "Twilio",
+                     *             "credentials": [
+                     *               "accountSid",
+                     *               "token",
+                     *               "from"
+                     *             ],
+                     *             "optional": []
+                     *           },
+                     *           {
+                     *             "id": "plivo",
+                     *             "name": "Plivo",
+                     *             "credentials": [
+                     *               "accountSid",
+                     *               "token",
+                     *               "from"
+                     *             ],
+                     *             "optional": []
+                     *           }
+                     *         ],
+                     *         "push": [
+                     *           {
+                     *             "id": "apns",
+                     *             "name": "Apple Push",
+                     *             "credentials": [
+                     *               "privateKey",
+                     *               "keyId",
+                     *               "teamId",
+                     *               "bundleId"
+                     *             ],
+                     *             "optional": [
+                     *               "sandbox"
+                     *             ]
+                     *           }
+                     *         ],
+                     *         "chat": [
+                     *           {
+                     *             "id": "slack",
+                     *             "name": "Slack",
+                     *             "credentials": [],
+                     *             "optional": [
+                     *               "webhookUrl"
+                     *             ]
+                     *           },
+                     *           {
+                     *             "id": "discord",
+                     *             "name": "Discord",
+                     *             "credentials": [],
+                     *             "optional": [
+                     *               "webhookUrl"
+                     *             ]
+                     *           }
+                     *         ],
+                     *         "in_app": [
+                     *           {
+                     *             "id": "flare",
+                     *             "name": "Flare Inbox"
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
                     "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                        channels: {
+                            email: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            sms: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            push: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            chat: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                            in_app: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                /** @description The credentials the provider needs */
+                                credentials?: string[];
+                                /** @description The credentials it takes but does not need. `sandbox` of Apple Push is `true` or `false` */
+                                optional?: string[];
+                            }[];
+                        };
+                    };
                 };
             };
             /** @description Request failed */
@@ -17362,9 +17482,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "c81d4e2e-bcf2-41e6-869b-7df92533d2db",
+                     *           "identifier": "twilio-main",
+                     *           "name": "Twilio",
+                     *           "provider": "twilio",
+                     *           "channel": "sms",
+                     *           "active": true,
+                     *           "is_primary": true,
+                     *           "priority": 0,
+                     *           "conditions": null,
+                     *           "credentials": [
+                     *             "accountSid",
+                     *             "token",
+                     *             "from"
+                     *           ],
+                     *           "created_at": "2026-12-22T08:40:07.753395Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                            identifier: string;
+                            name: string;
+                            provider: string;
+                            /** @enum {string} */
+                            channel: "email" | "sms" | "push" | "chat" | "in_app";
+                            active: boolean;
+                            is_primary: boolean;
+                            priority: number;
+                            conditions: {
+                                [key: string]: unknown;
+                            } | null;
+                            /** @description The names of the credentials that are set, never a value. `null` when Flare cannot read the stored credentials */
+                            credentials: string[] | null;
+                            /** Format: date-time */
+                            created_at: string;
+                        }[];
+                    };
                 };
             };
             /** @description Request failed */

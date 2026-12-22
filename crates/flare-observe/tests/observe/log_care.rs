@@ -293,3 +293,97 @@ async fn a_request_refused_before_its_handler_keeps_the_reason() {
         "{groups}"
     );
 }
+
+async fn refused(bench: &Bench, environment: uuid::Uuid, status: i32, message: Value) {
+    sqlx::query(
+        "insert into request_logs(id, org_id, environment_id, method, path, route, status, latency_ms, response_body)
+         values (gen_random_uuid(), $1, $2, 'POST', '/emails', '/emails', $3, 1,
+            jsonb_build_object('name', 'validation_error', 'message', $4::jsonb))",
+    )
+    .bind(bench.test.org_id)
+    .bind(environment)
+    .bind(status)
+    .bind(message)
+    .execute(&bench.test.app.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn each_mistake_is_one_group_whatever_values_it_names() {
+    let bench = Bench::new(&[]).await;
+    let long = "x".repeat(150);
+    let mistakes = [
+        vec![
+            json!("The `to` address `ada@example.org` is wrong."),
+            json!("The `to` address `Grace.H+1@mail.example.org` is wrong."),
+            json!("The `to` address `bob@x.io` is wrong."),
+        ],
+        vec![json!("The `to` field is missing."); 2],
+        vec![json!("The `from` field is missing.")],
+        vec![
+            json!(format!("There is no template {}.", uuid::Uuid::new_v4())),
+            json!(format!(
+                "There is no template {}.",
+                uuid::Uuid::new_v4().to_string().to_uppercase()
+            )),
+        ],
+        vec![
+            json!("The key re_9aZ81kQmP02xLs77 is unknown."),
+            json!("The key re_Zz4410bbQQpLm2x81 is unknown."),
+        ],
+        vec![
+            json!("You sent 51 of 50 at 2026-12-20T08:12:44.120Z."),
+            json!("You sent 1,200 of 9 at 2026-12-21T19:02:01.004Z."),
+        ],
+        vec![
+            json!("Could not read https://a.example.org/x?y=1 today."),
+            json!("Could not read http://b.example.org today."),
+        ],
+        vec![
+            json!(["The `cc` is wrong.", "Second"]),
+            json!("The `cc` is wrong."),
+        ],
+        vec![
+            json!(format!("{long} {}", "a".repeat(400))),
+            json!(format!("{long} {}", "b".repeat(300))),
+        ],
+        vec![Value::Null; 2],
+    ];
+    for message in mistakes.iter().flatten() {
+        refused(&bench, bench.test.development, 422, message.clone()).await;
+    }
+    refused(
+        &bench,
+        bench.test.development,
+        400,
+        json!("The `to` field is missing."),
+    )
+    .await;
+    refused(
+        &bench,
+        bench.test.production,
+        422,
+        json!("Of another environment."),
+    )
+    .await;
+    let found = bench.get("/logs/errors").await;
+    let mut counts: Vec<i64> = found["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["count"].as_i64().unwrap())
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3], "{found}");
+    assert!(!found.to_string().contains("another environment"));
+    let first = &found["data"][0];
+    assert_eq!(first["count"], 3);
+    assert_eq!(
+        first["example"]["message"],
+        "The `to` address `bob@x.io` is wrong."
+    );
+    let whole = format!("{long} {}", "b".repeat(300));
+    let rows = found["data"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["example"]["message"] == whole));
+}
