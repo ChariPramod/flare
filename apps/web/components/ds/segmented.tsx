@@ -17,7 +17,7 @@ import { useChosen } from './use-chosen';
 const Context = createContext({ chosen: '', group: '', copy: false });
 
 function clipToPill(copy: HTMLElement) {
-  const item = copy.parentElement!.querySelector<HTMLElement>(':scope > [aria-checked="true"]');
+  const item = copy.parentElement!.querySelector<HTMLElement>(':scope > [data-state="checked"]');
   const pill = item?.firstElementChild;
   const slide = pill?.getAnimations()[0];
   if (!item || !pill || !slide?.effect) return;

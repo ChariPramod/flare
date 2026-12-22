@@ -1,19 +1,16 @@
 'use client';
 import { useApi, type Session } from '../../../lib/api';
 import { roleLabel } from '../../navigation';
+import { Mail, Settings } from 'lucide-react';
+import { Avatar } from '../../ds/avatar';
+import type { Tone } from '../../ds/badge';
+import { Count } from '../../ds/count';
+import { NavChild, NavChildren } from '../../ds/nav-row';
 import { useQuiet } from './data';
 import { QuerySection, Row, Rows, Section } from './parts';
-import styles from './sections.module.css';
 
 type Member = { id: string; name: string; role: string };
-const tones = ['sage', 'amber', 'blue', undefined];
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .map((word) => word[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+const tones: Tone[] = ['sage', 'amber', 'blue', 'neutral'];
 
 export function TeamSection() {
   const query = useQuiet<Member[]>('team');
@@ -33,11 +30,7 @@ export function TeamSection() {
           {rows.slice(0, 5).map((member, index) => (
             <Row
               key={member.id}
-              leading={
-                <span className={styles.avatar} data-tone={tones[index % 4]} aria-hidden="true">
-                  {initials(member.name)}
-                </span>
-              }
+              leading={<Avatar name={member.name} tone={tones[index % tones.length]} decorative />}
               title={member.name}
               detail={roleLabel(member.role)}
             />
@@ -45,7 +38,8 @@ export function TeamSection() {
           {waiting > 0 && (
             <Row
               title={waiting === 1 ? 'Invitation pending' : 'Invitations pending'}
-              trailing={<span className={styles.soft}>{waiting}</span>}
+              leading={<Mail />}
+              trailing={<Count value={waiting} variant="soft" />}
             />
           )}
         </Rows>
@@ -69,26 +63,30 @@ function show(id: string, heading: string) {
     );
   if (!(target instanceof HTMLElement)) return;
   target.style.scrollMarginTop = '28px';
-  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  target.scrollIntoView({
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    block: 'start',
+  });
 }
 
 export const SettingsSection = () => (
   <Section label="Sections">
-    <ul className={styles.children}>
+    <Rows>
+      <Row leading={<Settings />} title="On this page" />
+    </Rows>
+    <NavChildren label="Settings sections">
       {parts.map(([id, label, heading]) => (
-        <li key={id}>
-          <a
-            className={styles.row}
-            href={`#${id}`}
-            onClick={(event) => {
-              event.preventDefault();
-              show(id, heading);
-            }}
-          >
-            {label}
-          </a>
-        </li>
+        <NavChild
+          key={id}
+          href={`#${id}`}
+          onClick={(event) => {
+            event.preventDefault();
+            show(id, heading);
+          }}
+        >
+          {label}
+        </NavChild>
       ))}
-    </ul>
+    </NavChildren>
   </Section>
 );

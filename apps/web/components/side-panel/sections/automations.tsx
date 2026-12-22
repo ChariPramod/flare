@@ -16,7 +16,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, useApi, type Session } from '../../../lib/api';
 import { useQuiet, type AutomationRow } from './data';
 import { firstSteps, plural } from './numbers';
-import { More, QuerySection, Toggle } from './parts';
+import { Switch } from '../../ds/switch';
+import { More, QuerySection } from './parts';
 import type { SectionProps } from './types';
 import styles from './sections.module.css';
 
@@ -33,10 +34,10 @@ export function AutomationsSection({ id, writable }: SectionProps) {
       label="Active"
       empty="No automations yet"
       isEmpty={(rows) => !rows.length}
-      note={(rows) => `${rows.filter((row) => row.enabled).length} of ${rows.length}`}
+      note={(rows) => `${rows.filter((row) => row.enabled).length} of ${rows.length} on`}
       action={
         id && (
-          <Link className={styles.iconButton} href="/automations" aria-label="Manage automations">
+          <Link className={styles.addLink} href="/automations" aria-label="Manage automations">
             <SlidersHorizontal size={16} strokeWidth={1.6} aria-hidden="true" />
           </Link>
         )
@@ -92,11 +93,14 @@ function AutomationCard({
           {automation.name}
         </Link>
         {editable && (
-          <Toggle
-            label={`Run ${automation.name}`}
-            on={on}
-            busy={change.isPending}
-            onChange={() => change.mutate(!automation.enabled)}
+          <Switch
+            size="sm"
+            aria-label={`Run ${automation.name}`}
+            checked={on}
+            aria-busy={change.isPending}
+            onCheckedChange={() => {
+              if (!change.isPending) change.mutate(!automation.enabled);
+            }}
           />
         )}
       </div>
@@ -113,7 +117,7 @@ function AutomationCard({
             const Icon = icons[step.type as keyof typeof icons] ?? Workflow;
             return (
               <Fragment key={step.id}>
-                <ChevronRight size={14} strokeWidth={1.6} />
+                <ChevronRight size={12} strokeWidth={1.6} />
                 <span className={styles.tile}>
                   <Icon size={14} strokeWidth={1.6} />
                 </span>

@@ -4,15 +4,16 @@ import { countOf, domainDot } from './counts';
 it('leaves out empty counts and says what the number counts', () => {
   expect(countOf(undefined, 'contact')).toBeUndefined();
   expect(countOf(0, 'contact')).toBeUndefined();
-  expect(countOf(1, 'contact')).toEqual({ text: '1', label: '1 contact', style: 'plain' });
+  expect(countOf(1, 'contact')).toEqual({ value: 1, label: '1 contact' });
   expect(countOf(8240, 'contact')).toMatchObject({
-    text: (8240).toLocaleString(),
+    value: 8240,
     label: `${(8240).toLocaleString()} contacts`,
   });
-  expect(countOf(25, 'new test email', { more: true, style: 'attention' })).toEqual({
-    text: '25+',
+  expect(countOf(25, 'new test email', { more: true, variant: 'attention' })).toEqual({
+    value: 25,
+    more: true,
     label: '25+ new test emails',
-    style: 'attention',
+    variant: 'attention',
   });
 });
 

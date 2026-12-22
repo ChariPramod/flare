@@ -1,9 +1,13 @@
 'use client';
-import { useId, type ReactNode } from 'react';
+import { useId, type ComponentProps, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Plus } from 'lucide-react';
-import type { Tone } from './charts';
+import { IconButton } from '../../ds/button';
+import { useDelayed } from '../../ds/delayed';
+import { NavLabel } from '../../ds/nav-row';
+import { Skeleton } from '../../ds/skeleton';
+import { StatusDot, type DotTone } from '../../ds/status-dot';
 import styles from './sections.module.css';
 
 export function Section({
@@ -20,17 +24,15 @@ export function Section({
   const id = useId();
   return (
     <div className={styles.section} role="group" aria-labelledby={id}>
-      <div className={styles.label}>
-        <span id={id}>{label}</span>
-        {note && <span className={styles.note}>{note}</span>}
-        {action}
-      </div>
+      <NavLabel id={id} note={note} action={action}>
+        {label}
+      </NavLabel>
       {children}
     </div>
   );
 }
 
-type Query<T> = { data: T | undefined; isError: boolean; isPending: boolean };
+export type Query<T> = { data: T | undefined; isError: boolean; isPending: boolean };
 export function QuerySection<T>({
   query,
   empty,
@@ -52,7 +54,7 @@ export function QuerySection<T>({
   return (
     <Section {...section} note={data !== undefined && !isEmpty(data) && note?.(data)}>
       {data === undefined ? (
-        <Skeleton />
+        <Waiting />
       ) : isEmpty(data) ? (
         <p className={styles.quiet}>{empty}</p>
       ) : (
@@ -62,12 +64,15 @@ export function QuerySection<T>({
   );
 }
 
-function Skeleton() {
+function Waiting() {
+  const shown = useDelayed(true);
   return (
-    <div className={styles.skeleton} aria-hidden="true">
-      <i />
-      <i />
-      <i />
+    <div className={styles.waiting} aria-hidden="true" data-shown={shown || undefined}>
+      {['82%', '64%', '73%'].map((width) => (
+        <span key={width}>
+          <Skeleton shape="text" width={width} />
+        </span>
+      ))}
     </div>
   );
 }
@@ -75,12 +80,7 @@ function Skeleton() {
 export function FreshLink({
   href,
   ...props
-}: {
-  href: string;
-  className?: string;
-  'aria-label'?: string;
-  children: ReactNode;
-}) {
+}: Omit<ComponentProps<'a'>, 'href'> & { href: string }) {
   const path = usePathname();
   return path === href.split('?')[0] ? (
     <a href={href} {...props} />
@@ -91,14 +91,14 @@ export function FreshLink({
 
 export function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" className={styles.iconButton} aria-label={label} onClick={onClick}>
-      <Plus size={16} strokeWidth={1.6} aria-hidden="true" />
-    </button>
+    <IconButton label={label} size="xs" className={styles.add} onClick={onClick}>
+      <Plus strokeWidth={1.6} aria-hidden="true" />
+    </IconButton>
   );
 }
 export function AddLink({ label, href }: { label: string; href: string }) {
   return (
-    <FreshLink className={styles.iconButton} aria-label={label} href={href}>
+    <FreshLink className={styles.addLink} aria-label={label} href={href}>
       <Plus size={16} strokeWidth={1.6} aria-hidden="true" />
     </FreshLink>
   );
@@ -116,6 +116,7 @@ export function Row({
   href,
   fresh,
   selected,
+  mono,
 }: {
   title: string;
   detail?: ReactNode;
@@ -124,30 +125,41 @@ export function Row({
   href?: string;
   fresh?: boolean;
   selected?: boolean;
+  mono?: boolean;
 }) {
   const body = (
     <>
-      {leading}
+      {leading !== undefined && (
+        <span aria-hidden="true" className={styles.leading}>
+          {leading}
+        </span>
+      )}
       <span className={styles.text}>
-        <span className={styles.title} title={title}>
+        <span className={styles.title} title={title} data-mono={mono || undefined}>
           {title}
         </span>
         {detail && <span className={styles.detail}>{detail}</span>}
       </span>
-      {trailing !== undefined && <span className={styles.trailing}>{trailing}</span>}
+      {trailing !== undefined && trailing !== null && (
+        <span className={styles.trailing}>{trailing}</span>
+      )}
     </>
   );
-  const className = `${styles.row} ${detail ? styles.tall : ''}`;
+  const shared = {
+    className: styles.row,
+    'data-tall': detail ? '' : undefined,
+    'aria-current': selected ? ('true' as const) : undefined,
+  };
   return (
     <li>
       {!href ? (
-        <div className={className}>{body}</div>
+        <div {...shared}>{body}</div>
       ) : fresh ? (
-        <FreshLink className={className} href={href}>
+        <FreshLink {...shared} href={href}>
           {body}
         </FreshLink>
       ) : (
-        <Link className={className} href={href} aria-current={selected ? 'true' : undefined}>
+        <Link {...shared} href={href}>
           {body}
         </Link>
       )}
@@ -164,9 +176,13 @@ export function More({ href, shown, total }: { href: string; shown: number; tota
   );
 }
 
-export const Dot = ({ tone }: { tone: Tone }) => (
-  <i className={styles.dot} data-tone={tone} aria-hidden="true" />
-);
+export type Tone = DotTone | 'ink' | 'soft';
+export const Dot = ({ tone }: { tone: Tone }) =>
+  tone === 'ink' || tone === 'soft' ? (
+    <StatusDot className={tone === 'ink' ? styles.ink : styles.soft} />
+  ) : (
+    <StatusDot tone={tone} />
+  );
 
 export const State = ({ tone, children }: { tone: 'sage' | 'amber' | 'red'; children: string }) => (
   <span className={styles.state} data-tone={tone}>
@@ -175,28 +191,20 @@ export const State = ({ tone, children }: { tone: 'sage' | 'amber' | 'red'; chil
   </span>
 );
 
-export function Toggle({
+export function SegmentedBar({
+  parts,
   label,
-  on,
-  busy,
-  onChange,
 }: {
+  parts: { value: number; tone: Tone }[];
   label: string;
-  on: boolean;
-  busy: boolean;
-  onChange: () => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={on}
-      aria-busy={busy}
-      className={styles.toggle}
-      onClick={() => {
-        if (!busy) onChange();
-      }}
-    />
+    <div className={styles.segments} role="img" aria-label={label}>
+      {parts
+        .filter((part) => part.value > 0)
+        .map((part) => (
+          <span key={part.tone} data-tone={part.tone} style={{ flexGrow: part.value }} />
+        ))}
+    </div>
   );
 }

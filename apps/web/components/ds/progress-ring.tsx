@@ -12,6 +12,7 @@ export type ProgressRingProps = Omit<ComponentProps<'span'>, 'children'> & {
   size?: 'sm' | 'md' | 'lg' | 'xl';
   caption?: ReactNode;
   tone?: 'sage' | 'amber' | 'red' | 'ink';
+  instant?: boolean;
 };
 
 const shapes = {
@@ -27,11 +28,12 @@ export function ProgressRing({
   size = 'md',
   tone = 'sage',
   caption,
+  instant = false,
   className = '',
   ...rest
 }: ProgressRingProps) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [seen, setSeen] = useState(false);
+  const [seen, setSeen] = useState(instant);
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;

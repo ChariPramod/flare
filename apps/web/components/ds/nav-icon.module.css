@@ -1,0 +1,246 @@
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.icon svg {
+  overflow: visible;
+}
+.icon svg > * {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .icon[data-acting] {
+    --act: calc(600ms * var(--motion-scale)) var(--ease-soft);
+  }
+  .icon[data-acting] svg:is(:global(.lucide-send), :global(.lucide-plug), :global(.lucide-cable)) {
+    animation: nudge var(--act);
+  }
+  .icon[data-acting] svg:is(:global(.lucide-house), :global(.lucide-user-round)) {
+    animation: hop var(--act);
+  }
+  .icon[data-acting] svg:is(:global(.lucide-bell), :global(.lucide-bell-ring)) {
+    transform-origin: 50% 12%;
+    animation: tip var(--act);
+  }
+  .icon[data-acting] svg:is(:global(.lucide-triangle-alert), :global(.lucide-key-round)) {
+    animation: tilt var(--act);
+  }
+  .icon[data-acting] svg:is(:global(.lucide-settings), :global(.lucide-webhook)) {
+    animation: turn var(--act);
+  }
+  .icon[data-acting] :global(.lucide-gauge) > :first-child {
+    transform-origin: 12px 14px;
+    animation: sweep var(--act);
+  }
+  .icon[data-acting] :global(.lucide-globe) > :nth-child(2) {
+    animation: spin var(--act);
+  }
+  .icon[data-acting] :global(.lucide-chart-column) > :not(:first-child) {
+    transform-origin: 12px 17px;
+    animation: grow var(--act);
+  }
+  .icon[data-acting] :global(.lucide-chart-column) > :nth-child(3) {
+    animation-name: grow-later;
+  }
+  .icon[data-acting] :global(.lucide-chart-column) > :nth-child(2) {
+    animation-name: grow-last;
+  }
+  .icon[data-acting]
+    :is(:global(.lucide-mail), :global(.lucide-mail-x), :global(.lucide-mail-open))
+    > :nth-child(2),
+  .icon[data-acting] :global(.lucide-inbox) > :first-child {
+    animation: drop var(--act);
+  }
+  .icon[data-acting] :is(:global(.lucide-users), :global(.lucide-users-round)) > :nth-child(n + 3) {
+    animation: aside var(--act);
+  }
+  .icon[data-acting] :global(.lucide-layers) > :first-child,
+  .icon[data-acting] :global(.lucide-boxes) > :nth-child(n + 9) {
+    animation: hop var(--act);
+  }
+  .icon[data-acting] :global(.lucide-layers) > :last-child {
+    animation: drop var(--act);
+  }
+  .icon[data-acting] :is(:global(.lucide-layout-template), :global(.lucide-layout-dashboard)) > * {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+    animation: pop var(--act);
+  }
+  .icon[data-acting]
+    :is(:global(.lucide-layout-template), :global(.lucide-layout-dashboard))
+    > :nth-child(2) {
+    animation-name: pop-later;
+  }
+  .icon[data-acting]
+    :is(:global(.lucide-layout-template), :global(.lucide-layout-dashboard))
+    > :nth-child(n + 3) {
+    animation-name: pop-last;
+  }
+  .icon[data-acting] :global(.lucide-panels-top-left) > :nth-child(3) {
+    animation: aside var(--act);
+  }
+  .icon[data-acting] :global(.lucide-workflow) > :nth-child(2) {
+    stroke-dasharray: 12;
+    animation: draw var(--act);
+  }
+  .icon[data-acting] :global(.lucide-workflow) > :last-child {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+    animation: pop-last var(--act);
+  }
+  .icon[data-acting] :global(.lucide-shield-ban) > :last-child {
+    stroke-dasharray: 20;
+    animation: draw-long var(--act);
+  }
+  .icon[data-acting] :global(.lucide-activity) > :first-child {
+    stroke-dasharray: 64;
+    animation: draw-longest var(--act);
+  }
+  .icon[data-acting] :global(.lucide-scroll-text) > :nth-child(-n + 2) {
+    stroke-dasharray: 5;
+    animation: draw-short var(--act);
+  }
+  .icon[data-acting] :global(.lucide-languages) > :nth-child(n + 5) {
+    animation: hop var(--act);
+  }
+  .icon[data-acting] :global(.lucide-sliders-horizontal) > :nth-child(n + 7) {
+    animation: aside-back var(--act);
+  }
+  .icon[data-acting] :global(.lucide-sliders-horizontal) > :nth-child(8) {
+    animation-name: aside;
+  }
+}
+@keyframes nudge {
+  40% {
+    transform: translate(2px, -2px);
+  }
+}
+@keyframes hop {
+  40% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes drop {
+  40% {
+    transform: translateY(2px);
+  }
+}
+@keyframes aside {
+  40% {
+    transform: translateX(2px);
+  }
+}
+@keyframes aside-back {
+  40% {
+    transform: translateX(-2px);
+  }
+}
+@keyframes tip {
+  20% {
+    transform: rotate(14deg);
+  }
+  45% {
+    transform: rotate(-10deg);
+  }
+  70% {
+    transform: rotate(5deg);
+  }
+}
+@keyframes tilt {
+  25% {
+    transform: rotate(-9deg);
+  }
+  60% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes turn {
+  to {
+    transform: rotate(60deg);
+  }
+}
+@keyframes sweep {
+  30% {
+    transform: rotate(-80deg);
+  }
+  70% {
+    transform: rotate(10deg);
+  }
+}
+@keyframes spin {
+  50% {
+    transform: scaleX(0.1);
+  }
+}
+@keyframes grow {
+  from {
+    transform: scaleY(0.3);
+  }
+  60% {
+    transform: scaleY(1);
+  }
+}
+@keyframes grow-later {
+  from,
+  20% {
+    transform: scaleY(0.3);
+  }
+  80% {
+    transform: scaleY(1);
+  }
+}
+@keyframes grow-last {
+  from,
+  40% {
+    transform: scaleY(0.3);
+  }
+}
+@keyframes pop {
+  25% {
+    transform: scale(0.8);
+  }
+  55% {
+    transform: scale(1);
+  }
+}
+@keyframes pop-later {
+  20% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(0.8);
+  }
+  75% {
+    transform: scale(1);
+  }
+}
+@keyframes pop-last {
+  40% {
+    transform: scale(1);
+  }
+  65% {
+    transform: scale(0.8);
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 12;
+  }
+}
+@keyframes draw-short {
+  from {
+    stroke-dashoffset: 5;
+  }
+}
+@keyframes draw-long {
+  from {
+    stroke-dashoffset: 20;
+  }
+}
+@keyframes draw-longest {
+  from {
+    stroke-dashoffset: 64;
+  }
+}

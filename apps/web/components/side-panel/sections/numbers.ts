@@ -114,9 +114,6 @@ export function weekGrid(rows: Volume[], now: Date): Bucket[][] {
   return grid;
 }
 
-export const level = (value: number, top: number) =>
-  value > 0 && top > 0 ? Math.max(1, Math.ceil((value / top) * 4)) : 0;
-
 export function gettingWorse(values: number[], higherIsBetter: boolean) {
   if (values.length < 2) return false;
   const change = values.at(-1)! - values[0]!;

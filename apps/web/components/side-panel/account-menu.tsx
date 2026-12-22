@@ -1,9 +1,18 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Check, LogOut, Moon, Settings, ShieldCheck, Sun, UsersRound } from 'lucide-react';
+import { LogOut, Moon, Settings, ShieldCheck, Sun, UsersRound } from 'lucide-react';
 import type { Session } from '../../lib/api';
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from '../ds/menu';
 import { useTheme } from '../theme-provider';
 import styles from './account-menu.module.css';
 
@@ -15,12 +24,6 @@ export type AccountActions = {
   open: (href: string) => void;
   signOut: () => void;
 };
-
-export function initials(name: string) {
-  const words = name.trim().split(/\s+/);
-  const letters = words.length > 1 ? words[0]!.charAt(0) + words.at(-1)!.charAt(0) : name.trim();
-  return letters.slice(0, 2).toUpperCase();
-}
 
 export function AccountMenu({
   session,
@@ -40,72 +43,51 @@ export function AccountMenu({
   const { theme, toggleTheme } = useTheme();
   const ThemeIcon = theme === 'light' ? Moon : Sun;
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>{children}</Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          className={styles.menu}
-          side={side}
-          align={align}
-          sideOffset={8}
-          collisionPadding={12}
+    <Menu>
+      <MenuTrigger asChild>{children}</MenuTrigger>
+      <MenuContent side={side} align={align} className={styles.menu}>
+        <div className={styles.person}>
+          <strong>{session.user.name}</strong>
+          <span>{session.user.email}</span>
+        </div>
+        <MenuSeparator />
+        <MenuLabel aria-hidden="true">Organizations</MenuLabel>
+        <MenuRadioGroup
+          aria-label="Organization"
+          value={session.principal.orgId}
+          onValueChange={changeOrganization}
         >
-          <div className={styles.person}>
-            <strong>{session.user.name}</strong>
-            <span>{session.user.email}</span>
-          </div>
-          <Menu.Separator className={styles.separator} />
-          <div className={styles.label} aria-hidden="true">
-            Organization
-          </div>
-          <Menu.RadioGroup
-            aria-label="Organization"
-            value={session.principal.orgId}
-            onValueChange={changeOrganization}
-          >
-            {session.organizations.map((organization) => (
-              <Menu.RadioItem
-                key={organization.id}
-                value={organization.id}
-                disabled={switching}
-                className={styles.item}
-              >
-                <span className={styles.tile} aria-hidden="true">
-                  {organization.name.charAt(0).toUpperCase()}
-                </span>
-                <span className={styles.name}>{organization.name}</span>
-                <Menu.ItemIndicator className={styles.check}>
-                  <Check size={16} strokeWidth={1.6} aria-hidden="true" />
-                </Menu.ItemIndicator>
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-          <Menu.Separator className={styles.separator} />
-          <Menu.Item className={styles.item} onSelect={() => open('/team')}>
-            <UsersRound size={16} strokeWidth={1.6} aria-hidden="true" />
-            Team
-          </Menu.Item>
-          <Menu.Item className={styles.item} onSelect={() => open('/settings')}>
-            <Settings size={16} strokeWidth={1.6} aria-hidden="true" />
-            Settings
-          </Menu.Item>
-          <Menu.Item className={styles.item} onSelect={toggleTheme}>
-            <ThemeIcon size={16} strokeWidth={1.6} aria-hidden="true" />
-            {theme === 'light' ? 'Dark theme' : 'Light theme'}
-          </Menu.Item>
-          {operator && (
-            <Menu.Item className={styles.item} onSelect={() => open('/operator')}>
-              <ShieldCheck size={16} strokeWidth={1.6} aria-hidden="true" />
-              Platform console
-            </Menu.Item>
-          )}
-          <Menu.Separator className={styles.separator} />
-          <Menu.Item className={styles.item} onSelect={signOut}>
-            <LogOut size={16} strokeWidth={1.6} aria-hidden="true" />
-            Sign out
-          </Menu.Item>
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+          {session.organizations.map((organization) => (
+            <MenuRadioItem
+              key={organization.id}
+              value={organization.id}
+              disabled={switching}
+              icon={<span className={styles.tile}>{organization.name.charAt(0)}</span>}
+            >
+              {organization.name}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuItem icon={<UsersRound strokeWidth={1.6} />} onSelect={() => open('/team')}>
+          Team
+        </MenuItem>
+        <MenuItem icon={<Settings strokeWidth={1.6} />} onSelect={() => open('/settings')}>
+          Settings
+        </MenuItem>
+        <MenuItem icon={<ThemeIcon strokeWidth={1.6} />} onSelect={toggleTheme}>
+          {theme === 'light' ? 'Dark theme' : 'Light theme'}
+        </MenuItem>
+        {operator && (
+          <MenuItem icon={<ShieldCheck strokeWidth={1.6} />} onSelect={() => open('/operator')}>
+            Platform console
+          </MenuItem>
+        )}
+        <MenuSeparator />
+        <MenuItem icon={<LogOut strokeWidth={1.6} />} onSelect={signOut}>
+          Sign out
+        </MenuItem>
+      </MenuContent>
+    </Menu>
   );
 }

@@ -1,12 +1,19 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
+import { createContext, use } from 'react';
 import { api } from '../../../lib/api';
 import { dayStart, hourStart, type Definition, type Series } from './numbers';
 
+export type Load = <T>(path: string, signal: AbortSignal) => Promise<T>;
+export const PanelLoad = createContext<Load>((path, signal) =>
+  api(path, 'GET', undefined, undefined, signal),
+);
+
 export function useQuiet<T>(path: string | undefined, seconds = 60) {
+  const load = use(PanelLoad);
   return useQuery({
     queryKey: ['api', path ?? 'side-panel/off'],
-    queryFn: ({ signal }) => api<T>(path!, 'GET', undefined, undefined, signal),
+    queryFn: ({ signal }) => load<T>(path!, signal),
     enabled: path !== undefined,
     refetchInterval: (query) => (query.state.error ? false : seconds * 1000),
     staleTime: (seconds * 1000) / 2,
@@ -25,6 +32,16 @@ export const useLastDay = () =>
   useQuiet<Series>(volumePath(hourStart(new Date(), 23), 'hourly'), 30);
 export const useLastWeek = () => useQuiet<Series>(volumePath(dayStart(new Date(), 6), 'hourly'));
 export const useDays = (start: Date) => useQuiet<Series>(volumePath(start, 'daily'));
+
+export const health = {
+  healthy: ['sage', 'Healthy'],
+  watch: ['amber', 'Watch'],
+  act: ['red', 'Needs action'],
+} as const;
+export const useDeliveryHealth = (on = true) =>
+  useQuiet<{ status: keyof typeof health }>(
+    on ? 'platform/health/deliverability?days=1' : undefined,
+  );
 
 export type Listed<T> = { data: T[]; has_more?: boolean };
 export type TestEmail = { id: string; to: string[]; subject: string | null; created_at: string };

@@ -1,24 +1,18 @@
 'use client';
-import type { SendingPolicy } from '../../../lib/campaign-home';
-import { Axis, BarHistogram, ProgressBar } from './charts';
-import { useLastDay, useQuiet } from './data';
-import { busiest, clock, lastHours, plural, share, whole } from './numbers';
+import { Card } from '../../ds/card';
+import { BarHistogram } from './bars';
+import { health, useDeliveryHealth, useLastDay } from './data';
+import { busiest, clock, lastHours, plural, whole } from './numbers';
 import { QuerySection, State } from './parts';
 import styles from './sections.module.css';
 
-const health = {
-  healthy: ['sage', 'Healthy'],
-  watch: ['amber', 'Watch'],
-  act: ['red', 'Needs action'],
-} as const;
+const ticks = [0, 6, 12, 18, 23];
 
-export function LastDay() {
+export function LastDay({ card = false }: { card?: boolean }) {
   const query = useLastDay();
-  const { data } = useQuiet<{ status: keyof typeof health }>(
-    'platform/health/deliverability?days=1',
-  );
+  const { data } = useDeliveryHealth();
   const verdict = data && health[data.status];
-  return (
+  const section = (
     <QuerySection
       query={query}
       label="Last 24 hours"
@@ -28,58 +22,39 @@ export function LastDay() {
     >
       {({ data, totals }) => {
         const hours = lastHours(data, new Date());
-        const values = hours.map((item) => item.value);
-        const top = busiest(values);
+        const bounced = `${whole(totals.bounced)} bounced`;
+        const top = busiest(hours.map((item) => item.value));
         return (
-          <div className={styles.chart}>
+          <>
+            {card && (
+              <div className={styles.headline}>
+                <strong>{whole(totals.sent)}</strong>
+                <span>sent</span>
+              </div>
+            )}
             <BarHistogram
-              values={values}
               highlight={top}
-              titles={hours.map(({ at, value }) => `${clock(at)} · ${plural(value, 'email')}`)}
+              bars={hours.map(({ at, value }, index) => ({
+                value,
+                title: `${clock(at)} · ${plural(value, 'email')}`,
+                tick: ticks.includes(index) ? clock(at).slice(0, 2) : undefined,
+              }))}
+              start={card ? bounced : `${whole(totals.sent)} sent`}
+              end={card ? '' : bounced}
               summary={`${plural(totals.sent, 'email')} sent in the last 24 hours${
                 top < 0 ? '' : `, most of them at ${clock(hours[top]!.at)}`
               }`}
             />
-            <Axis labels={[0, 6, 12, 18, 23].map((index) => clock(hours[index]!.at).slice(0, 2))} />
-            <div className={styles.caption}>
-              <span>{whole(totals.sent)} sent</span>
-              <span>{whole(totals.bounced)} bounced</span>
-            </div>
-          </div>
+          </>
         );
       }}
     </QuerySection>
   );
-}
-
-function DailyLimit() {
-  const { data } = useQuiet<SendingPolicy>('sending-policy', 30);
-  if (!data?.daily_limit || !data.usage) return null;
-  const limit = data.daily_limit;
-  const used = data.usage.sent_24h + data.usage.reserved;
-  return (
-    <div className={styles.cards}>
-      <div className={styles.card}>
-        <div className={styles.line}>
-          <span className={styles.cardTitle}>Daily limit</span>
-          <span className={styles.figure}>{share(used, limit)}</span>
-        </div>
-        <ProgressBar
-          value={used / limit}
-          tone={used / limit >= 0.9 ? 'amber' : undefined}
-          label={`${used.toLocaleString()} of ${limit.toLocaleString()} daily emails used`}
-        />
-        <span className={styles.figure}>
-          <b>{used.toLocaleString()}</b> / {limit.toLocaleString()}
-        </span>
-      </div>
-    </div>
+  return card && (query.isPending || query.data) ? (
+    <Card className={styles.pulse}>{section}</Card>
+  ) : (
+    section
   );
 }
 
-export const HomeSection = () => (
-  <>
-    <LastDay />
-    <DailyLimit />
-  </>
-);
+export const HomeSection = () => <LastDay />;

@@ -4,10 +4,18 @@ import { useRouter } from 'next/navigation';
 import type { ContactSummary, HomeDomain } from '../../../lib/campaign-home';
 import { useAction, useApi, type Session } from '../../../lib/api';
 import { Button, ErrorBox, Field, Modal } from '../../ui';
-import { SegmentedBar, type Tone } from './charts';
-import { saveInboxSeen, useDays, useQuiet, useSuppressions, useTestInbox } from './data';
+import { Flag, Hand, Mail, MailX, UserMinus } from 'lucide-react';
+import {
+  inboxSeen,
+  saveInboxSeen,
+  type TestEmail,
+  useDays,
+  useQuiet,
+  useSuppressions,
+  useTestInbox,
+} from './data';
 import { ago, dayStart, outcomes, plural, whole } from './numbers';
-import { AddButton, Dot, More, QuerySection, Row, Rows, State } from './parts';
+import { AddButton, Dot, More, QuerySection, Row, Rows, SegmentedBar, type Tone } from './parts';
 import type { SectionProps } from './types';
 import styles from './sections.module.css';
 
@@ -40,8 +48,13 @@ export function DomainsSection({ id, writable }: SectionProps) {
                     key={domain.id}
                     href={`/domains/${domain.id}`}
                     selected={domain.id === id}
+                    leading={<Dot tone={tone} />}
                     title={domain.name}
-                    trailing={<State tone={tone}>{label}</State>}
+                    trailing={
+                      <span className={styles.word} data-tone={tone}>
+                        {label}
+                      </span>
+                    }
                   />
                 );
               })}
@@ -105,7 +118,14 @@ export function Tally({
   rows,
 }: {
   total: string;
-  rows: { label: string; value: number; tone: Tone; part?: number; href?: string }[];
+  rows: {
+    label: string;
+    code?: string;
+    value: number;
+    tone: Tone;
+    part?: number;
+    href?: string;
+  }[];
 }) {
   return (
     <>
@@ -123,7 +143,12 @@ export function Tally({
             fresh
             leading={<Dot tone={row.tone} />}
             title={row.label}
-            trailing={whole(row.value)}
+            trailing={
+              <>
+                {row.code && <span className={styles.code}>{row.code}</span>}
+                <span className={styles.strong}>{whole(row.value)}</span>
+              </>
+            }
           />
         ))}
       </Rows>
@@ -139,7 +164,7 @@ export function SentSection() {
       label="By status"
       empty="No emails in the last 30 days"
       isEmpty={({ totals }) => !(totals.sent + totals.failed + totals.suppressed)}
-      note={() => '30d'}
+      note={() => '30 days'}
     >
       {({ totals }) => {
         const result = outcomes(totals);
@@ -151,9 +176,9 @@ export function SentSection() {
                 label: 'Delivered',
                 value: result.delivered,
                 part: result.unopened,
-                tone: 'ink',
+                tone: 'sage',
               },
-              { label: 'Opened', value: result.opened, tone: 'sage' },
+              { label: 'Opened', value: result.opened, tone: 'ink' },
               { label: 'Bounced', value: result.bounced, tone: 'amber' },
               { label: 'Failed', value: result.failed, tone: 'red' },
             ]}
@@ -168,29 +193,27 @@ const bounces = ['hard_bounce', 'soft_bounce', 'unknown_bounce'];
 export function SuppressionsSection() {
   const query = useSuppressions();
   const contacts = useQuiet<ContactSummary>('contacts/summary', 30).data;
-  const unsubscribed = contacts?.unsubscribed ?? 0;
   return (
     <QuerySection
       query={query}
       label="By reason"
       empty="No blocked addresses"
-      isEmpty={({ total }) => !total && !unsubscribed}
+      isEmpty={({ total }) => !total && contacts?.unsubscribed === 0}
     >
       {({ reasons }) => {
         const count = (names: string[]) =>
           reasons.reduce((sum, row) => (names.includes(row.reason) ? sum + row.count : sum), 0);
         return (
           <Rows>
-            <Row title="Bounced" trailing={whole(count(bounces))} />
-            <Row title="Complained" trailing={whole(count(['complaint']))} />
-            {contacts && (
-              <Row
-                title="Unsubscribed"
-                href="/audience/contacts?status=unsubscribed"
-                trailing={whole(unsubscribed)}
-              />
-            )}
-            <Row title="Added by hand" trailing={whole(count(['manual']))} />
+            <Row leading={<MailX />} title="Bounced" trailing={whole(count(bounces))} />
+            <Row leading={<Flag />} title="Complained" trailing={whole(count(['complaint']))} />
+            <Row
+              leading={<UserMinus />}
+              title="Unsubscribed"
+              href="/audience/contacts?status=unsubscribed"
+              trailing={contacts && whole(contacts.unsubscribed)}
+            />
+            <Row leading={<Hand />} title="Added by hand" trailing={whole(count(['manual']))} />
           </Rows>
         );
       }}
@@ -202,6 +225,8 @@ export function TestInboxSection({ id }: SectionProps) {
   const query = useTestInbox();
   const environment = useApi<Session>('session').data?.principal.environmentId;
   const newest = query.data?.data[0]?.created_at;
+  const [before] = useState(() => (environment ? inboxSeen(environment) : ''));
+  const unread = (email: TestEmail) => email.created_at > before && email.id !== id;
   useEffect(() => {
     if (environment && newest) saveInboxSeen(environment, newest);
   }, [environment, newest]);
@@ -211,14 +236,19 @@ export function TestInboxSection({ id }: SectionProps) {
       label="Latest"
       empty="Nothing captured yet"
       isEmpty={({ data }) => !data.length}
+      note={({ data }) => {
+        const count = data.filter(unread).length;
+        return count > 0 && `${count} unread`;
+      }}
     >
       {({ data }) => (
         <Rows>
-          {data.slice(0, 3).map((email) => (
+          {data.slice(0, 4).map((email) => (
             <Row
               key={email.id}
               href={`/test-inbox/${email.id}`}
               selected={email.id === id}
+              leading={unread(email) ? <Dot tone="ink" /> : <Mail />}
               title={email.subject || '(No subject)'}
               detail={email.to.join(', ')}
               trailing={ago(email.created_at)}

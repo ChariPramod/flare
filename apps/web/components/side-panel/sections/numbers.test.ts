@@ -9,7 +9,6 @@ import {
   gettingWorse,
   hourStart,
   lastHours,
-  level,
   newestFirst,
   outcomes,
   plural,
@@ -99,10 +98,6 @@ describe('emails per hour', () => {
     expect(grid[0]![8]!.value).toBe(3);
     expect(grid.flat().reduce((sum, cell) => sum + cell.value, 0)).toBe(8);
     expect(grid[0]![0]!.at).toEqual(dayStart(now, 6));
-  });
-  it('gives any activity at least the first shade', () => {
-    expect([0, 1, 50, 100].map((value) => level(value, 100))).toEqual([0, 1, 2, 4]);
-    expect(level(0, 0)).toBe(0);
   });
 });
 

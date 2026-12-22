@@ -4,7 +4,6 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
-import * as Tooltip from '@radix-ui/react-tooltip';
 import { useTheme } from './theme-provider';
 import { useDrafts } from './drafts';
 import { ArrowUpRight, ChevronRight, Menu as MenuIcon, Moon, Search, Sun, X } from 'lucide-react';
@@ -12,6 +11,9 @@ import { api, useApi } from '../lib/api';
 import type { Session } from '../lib/api';
 import { Button, ErrorBox, Loading } from './ui';
 import { CommandPalette } from './command-palette';
+import { Avatar } from './ds/avatar';
+import { Button as DsButton, IconButton } from './ds/button';
+import { Drawer, DrawerClose, DrawerContent, DrawerTrigger } from './ds/drawer';
 import {
   landingPage,
   pageTitle,
@@ -20,7 +22,8 @@ import {
   searchGroups,
   type WorkspaceView,
 } from './navigation';
-import { AccountMenu, initials } from './side-panel/account-menu';
+import { AccountMenu } from './side-panel/account-menu';
+import { setCollapsed, useCollapsed } from './side-panel/collapsed';
 import { SidePanel } from './side-panel/side-panel';
 import navigationStyles from './command-palette.module.css';
 import styles from './dashboard.module.css';
@@ -72,27 +75,22 @@ function Shell({
   const [search, setSearch] = useState(false),
     [publishing, setPublishing] = useState(false),
     [shortcut, setShortcut] = useState('Ctrl K'),
-    [collapsed, setCollapsed] = useState(false),
     [navigationOpen, setNavigationOpen] = useState(false),
     [switching, setSwitching] = useState(false),
     [error, setError] = useState<unknown>();
+  const collapsed = useCollapsed();
   const { theme, toggleTheme } = useTheme();
   const { confirmNavigation, confirmClearAll, clearAll } = useDrafts();
   const switchingRef = useRef(false);
   const mainAction = useRef<HTMLAnchorElement>(null);
   const navigationTrigger = useRef<HTMLButtonElement>(null);
-  const publishFromNavigation = useRef(false);
+  const afterNavigation = useRef<() => void>(undefined);
   const publicationReturnTarget = useRef<HTMLElement | null>(null);
   const searchReturnTarget = useRef<HTMLElement | null>(null);
   const sessionRejected = Boolean(
     session.error && 'status' in session.error && session.error.status === 401,
   );
   useEffect(() => {
-    try {
-      setCollapsed(localStorage.getItem('flare-sidebar-collapsed') === 'true');
-    } catch {
-      // Preferences are optional when browser storage is restricted.
-    }
     setShortcut(/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K');
   }, []);
   useEffect(() => {
@@ -183,15 +181,6 @@ function Shell({
       setSwitching(false);
     }
   };
-  const toggleSidebar = () => {
-    const next = !collapsed;
-    setCollapsed(next);
-    try {
-      localStorage.setItem('flare-sidebar-collapsed', String(next));
-    } catch {
-      /* Keep this session usable. */
-    }
-  };
   const switchView = (next: WorkspaceView) => {
     if (next === view) return;
     const leaving = section === landingPage(view);
@@ -253,7 +242,7 @@ function Shell({
   else if (section === 'test-inbox') content = <TestInboxPage id={id} writable={writable} />;
   else if (section === 'alerts') content = <AlertsPage writable={writable} />;
   else content = <SettingsPages section={section} session={data} />;
-  const openSearch = (trigger: HTMLElement) => {
+  const openSearch = (trigger: HTMLElement | null) => {
     searchReturnTarget.current = trigger;
     setSearch(true);
   };
@@ -291,198 +280,199 @@ function Shell({
     onChangeEnvironment: (environmentId: string) =>
       void change(data.principal.orgId, environmentId),
   };
+  const leaveNavigation = (next: () => void) => {
+    afterNavigation.current = next;
+    setNavigationOpen(false);
+  };
   const editing = Boolean(id && section === 'workflows');
   return (
-    <Tooltip.Provider delayDuration={250}>
-      <div
-        className={`${styles.shell} ${editing ? styles.editorShell : ''}`}
-        data-collapsed={collapsed || undefined}
-      >
-        <a className="skip-link" href="#main-content">
-          Skip to main content
-        </a>
-        <aside
-          id="workspace-navigation"
-          className={styles.sidebar}
-          aria-label="Workspace navigation"
-        >
-          <SidePanel
-            {...panel}
-            collapsed={collapsed}
-            onToggle={toggleSidebar}
-            onSearch={openSearch}
-            mainAction={mainAction}
-          />
-        </aside>
-        <div className={styles.main} aria-busy={switching}>
-          <header className={styles.topbar}>
-            <Dialog.Root open={navigationOpen} onOpenChange={setNavigationOpen}>
-              <Dialog.Trigger asChild>
-                <button
-                  ref={navigationTrigger}
-                  className={`${styles.iconButton} ${styles.mobileToggle}`}
-                  aria-label="Open navigation"
-                >
-                  <MenuIcon size={20} strokeWidth={1.6} aria-hidden="true" />
-                </button>
-              </Dialog.Trigger>
-              <Dialog.Portal>
-                <Dialog.Overlay className={styles.navigationOverlay} />
-                <Dialog.Content
-                  className={styles.drawer}
-                  onOpenAutoFocus={(event) => {
-                    event.preventDefault();
-                    (event.currentTarget as HTMLElement).focus();
-                  }}
-                  onClick={(event) => {
-                    if (event.target instanceof Element && event.target.closest('a[href]'))
-                      setNavigationOpen(false);
-                  }}
-                  onCloseAutoFocus={(event) => {
-                    if (!publishFromNavigation.current) return;
-                    event.preventDefault();
-                    publishFromNavigation.current = false;
-                    // Let the closing scope leave Radix’s stack before opening the next dialog.
-                    queueMicrotask(() => {
-                      if (!navigationTrigger.current?.isConnected) return;
-                      navigationTrigger.current.focus();
-                      setPublishing(true);
-                    });
-                  }}
-                >
-                  <Dialog.Title className="visually-hidden">Workspace navigation</Dialog.Title>
-                  <Dialog.Description className="visually-hidden">
-                    Choose your organization, environment or workspace page.
-                  </Dialog.Description>
-                  <SidePanel
-                    {...panel}
-                    close={
-                      <Dialog.Close className={styles.iconButton} aria-label="Close navigation">
-                        <X size={20} strokeWidth={1.6} aria-hidden="true" />
-                      </Dialog.Close>
-                    }
-                    publish={
-                      canPublish && (
-                        <button
-                          type="button"
-                          className={styles.drawerPublish}
-                          onClick={() => {
-                            publishFromNavigation.current = true;
-                            publicationReturnTarget.current = navigationTrigger.current;
-                            setNavigationOpen(false);
-                          }}
-                        >
-                          <ArrowUpRight size={18} strokeWidth={1.6} aria-hidden="true" />
-                          Publish changes
-                        </button>
-                      )
-                    }
-                  />
-                </Dialog.Content>
-              </Dialog.Portal>
-            </Dialog.Root>
-            <div className={styles.mobileContext}>
-              <strong>{title}</strong>
-              <span>
-                <i data-production={data.principal.production} aria-hidden="true" />
-                <span>{environment?.name ?? 'Environment unavailable'}</span>
-              </span>
-            </div>
-            <div className={styles.breadcrumb}>
-              <span>{organization?.name ?? 'Workspace'}</span>
-              <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
-              <span data-current={!(id && developer) || undefined}>{title}</span>
-              {id && developer && (
-                <>
-                  <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
-                  <span className={styles.breadcrumbId} data-current>
-                    {id}
-                  </span>
-                </>
-              )}
-            </div>
-            {switching && (
-              <span className={styles.switchStatus} role="status">
-                Switching workspace…
-              </span>
-            )}
-            <div className={styles.topActions}>
+    <div
+      className={`${styles.shell} ${editing ? styles.editorShell : ''}`}
+      data-collapsed={collapsed || undefined}
+    >
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
+      <aside id="workspace-navigation" className={styles.sidebar} aria-label="Workspace navigation">
+        <SidePanel
+          {...panel}
+          collapsed={collapsed}
+          onToggle={() => setCollapsed(!collapsed)}
+          onSearch={openSearch}
+          searchShortcut={shortcut.replace(' ', shortcut.startsWith('⌘') ? '' : '+')}
+          mainAction={mainAction}
+        />
+      </aside>
+      <div className={styles.main} aria-busy={switching}>
+        <header className={styles.topbar}>
+          <Drawer open={navigationOpen} onOpenChange={setNavigationOpen}>
+            <DrawerTrigger asChild>
               <button
-                className={navigationStyles.searchTrigger}
-                aria-label="Search pages"
-                aria-haspopup="dialog"
-                aria-expanded={search}
-                title={`Search pages (${shortcut})`}
-                onClick={(event) => openSearch(event.currentTarget)}
+                ref={navigationTrigger}
+                className={`${styles.iconButton} ${styles.mobileToggle}`}
+                aria-label="Open navigation"
               >
-                <Search size={18} strokeWidth={1.6} aria-hidden="true" />
-                <span>Search pages</span>
-                <kbd aria-hidden="true">{shortcut}</kbd>
+                <MenuIcon size={20} strokeWidth={1.6} aria-hidden="true" />
               </button>
-              {canPublish && (
-                <Button
-                  className={`compact ${styles.publish}`}
-                  onClick={(event) => {
-                    publicationReturnTarget.current = event.currentTarget;
-                    setPublishing(true);
-                  }}
-                >
-                  Publish changes
-                  <ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />
-                </Button>
-              )}
-              <button
-                className={styles.iconButton}
-                aria-label="Toggle color theme"
-                onClick={toggleTheme}
-              >
-                {theme === 'light' ? (
-                  <Moon size={18} strokeWidth={1.6} aria-hidden="true" />
-                ) : (
-                  <Sun size={18} strokeWidth={1.6} aria-hidden="true" />
-                )}
-              </button>
-              <AccountMenu {...account} side="bottom" align="end">
-                <button type="button" className={styles.avatar} aria-label="Account menu">
-                  <span aria-hidden="true">{initials(data.user.name)}</span>
-                </button>
-              </AccountMenu>
-            </div>
-          </header>
-          <ErrorBox error={error} />
-          <div
-            className={styles.content}
-            key={`${data.principal.environmentId}/${section}/${id ?? ''}`}
-          >
-            <main id="main-content" tabIndex={-1} className={editing ? 'editor-main' : 'page'}>
-              {content}
-            </main>
+            </DrawerTrigger>
+            <DrawerContent
+              side="left"
+              onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                (event.currentTarget as HTMLElement).focus();
+              }}
+              onClick={(event) => {
+                if (event.target instanceof Element && event.target.closest('a[href]'))
+                  setNavigationOpen(false);
+              }}
+              onCloseAutoFocus={(event) => {
+                const next = afterNavigation.current;
+                if (!next) return;
+                event.preventDefault();
+                afterNavigation.current = undefined;
+                queueMicrotask(() => {
+                  if (!navigationTrigger.current?.isConnected) return;
+                  navigationTrigger.current.focus();
+                  next();
+                });
+              }}
+            >
+              <Dialog.Title className="visually-hidden">Workspace navigation</Dialog.Title>
+              <Dialog.Description className="visually-hidden">
+                Choose your organization, environment or workspace page.
+              </Dialog.Description>
+              <SidePanel
+                {...panel}
+                name="drawer"
+                onSearch={() => leaveNavigation(() => openSearch(navigationTrigger.current))}
+                close={
+                  <DrawerClose asChild>
+                    <IconButton label="Close navigation" size="sm">
+                      <X size={16} strokeWidth={1.6} aria-hidden="true" />
+                    </IconButton>
+                  </DrawerClose>
+                }
+                publish={
+                  canPublish && (
+                    <DsButton
+                      variant="outline"
+                      block
+                      size="lg"
+                      className={styles.drawerPublish}
+                      leading={<ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />}
+                      onClick={() => {
+                        publicationReturnTarget.current = navigationTrigger.current;
+                        leaveNavigation(() => setPublishing(true));
+                      }}
+                    >
+                      Publish changes
+                    </DsButton>
+                  )
+                }
+              />
+            </DrawerContent>
+          </Drawer>
+          <div className={styles.mobileContext}>
+            <strong>{title}</strong>
+            <span>
+              <i data-production={data.principal.production} aria-hidden="true" />
+              <span>{environment?.name ?? 'Environment unavailable'}</span>
+            </span>
           </div>
+          <div className={styles.breadcrumb}>
+            <span>{organization?.name ?? 'Workspace'}</span>
+            <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
+            <span data-current={!(id && developer) || undefined}>{title}</span>
+            {id && developer && (
+              <>
+                <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
+                <span className={styles.breadcrumbId} data-current>
+                  {id}
+                </span>
+              </>
+            )}
+          </div>
+          {switching && (
+            <span className={styles.switchStatus} role="status">
+              Switching workspace…
+            </span>
+          )}
+          <div className={styles.topActions}>
+            <button
+              className={navigationStyles.searchTrigger}
+              aria-label="Search pages"
+              aria-haspopup="dialog"
+              aria-expanded={search}
+              title={`Search pages (${shortcut})`}
+              onClick={(event) => openSearch(event.currentTarget)}
+            >
+              <Search size={18} strokeWidth={1.6} aria-hidden="true" />
+              <span>Search pages</span>
+              <kbd aria-hidden="true">{shortcut}</kbd>
+            </button>
+            {canPublish && (
+              <Button
+                className={`compact ${styles.publish}`}
+                onClick={(event) => {
+                  publicationReturnTarget.current = event.currentTarget;
+                  setPublishing(true);
+                }}
+              >
+                Publish changes
+                <ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />
+              </Button>
+            )}
+            <button
+              className={styles.iconButton}
+              aria-label="Toggle color theme"
+              onClick={toggleTheme}
+            >
+              {theme === 'light' ? (
+                <Moon size={18} strokeWidth={1.6} aria-hidden="true" />
+              ) : (
+                <Sun size={18} strokeWidth={1.6} aria-hidden="true" />
+              )}
+            </button>
+            <AccountMenu {...account} side="bottom" align="end">
+              <button type="button" className={styles.avatar} aria-label="Account menu">
+                <Avatar name={data.user.name} tone="sage" decorative />
+              </button>
+            </AccountMenu>
+          </div>
+        </header>
+        <ErrorBox error={error} />
+        <div
+          className={styles.content}
+          key={`${data.principal.environmentId}/${section}/${id ?? ''}`}
+        >
+          <main id="main-content" tabIndex={-1} className={editing ? 'editor-main' : 'page'}>
+            {content}
+          </main>
         </div>
-        {search && (
-          <CommandPalette
-            groups={searchGroups(view)}
-            section={section}
-            returnTarget={searchReturnTarget.current}
-            onClose={() => setSearch(false)}
-            onNavigate={(href) => {
-              if (!confirmNavigation()) return;
-              router.push(href);
-              setSearch(false);
-            }}
-          />
-        )}
-        {publishing && (
-          <PublicationPanel
-            open={publishing}
-            close={() => setPublishing(false)}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              publicationReturnTarget.current?.focus();
-            }}
-          />
-        )}
       </div>
-    </Tooltip.Provider>
+      {search && (
+        <CommandPalette
+          groups={searchGroups(view)}
+          section={section}
+          returnTarget={searchReturnTarget.current}
+          onClose={() => setSearch(false)}
+          onNavigate={(href) => {
+            if (!confirmNavigation()) return;
+            router.push(href);
+            setSearch(false);
+          }}
+        />
+      )}
+      {publishing && (
+        <PublicationPanel
+          open={publishing}
+          close={() => setPublishing(false)}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            publicationReturnTarget.current?.focus();
+          }}
+        />
+      )}
+    </div>
   );
 }

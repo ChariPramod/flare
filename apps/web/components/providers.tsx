@@ -2,6 +2,7 @@
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { AUTHENTICATION_REQUIRED } from '../lib/api';
+import { TooltipProvider } from './ds/tooltip';
 import { ThemeProvider } from './theme-provider';
 import { DraftProvider } from './drafts';
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -37,7 +38,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       <ThemeProvider>
-        <DraftProvider>{children}</DraftProvider>
+        <TooltipProvider>
+          <DraftProvider>{children}</DraftProvider>
+        </TooltipProvider>
       </ThemeProvider>
       {notice && (
         <div className="toast" role="status">

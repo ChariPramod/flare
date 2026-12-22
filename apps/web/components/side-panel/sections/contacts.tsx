@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { List as ListIcon, ListFilter } from 'lucide-react';
 import { useAction } from '../../../lib/api';
 import { Button, ErrorBox, Field, Modal } from '../../ui';
 import { useQuiet } from './data';
@@ -30,6 +31,7 @@ export function ContactsSection({ writable }: SectionProps) {
         key={item.id}
         href={selected ? table : `${table}?${key}=${item.id}`}
         selected={selected}
+        leading={key === 'list_id' ? <ListIcon /> : <ListFilter />}
         title={item.name}
         trailing={count}
       />

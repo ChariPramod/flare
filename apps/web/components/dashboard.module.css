@@ -7,9 +7,11 @@
   padding: var(--spacing-3);
   background: var(--color-canvas);
   color: var(--color-ink);
+  transition: grid-template-columns var(--duration-snap) var(--spring-snap);
 }
 .shell[data-collapsed] {
   grid-template-columns: 64px minmax(0, 1fr);
+  transition-delay: var(--duration-exit);
 }
 .sidebar {
   min-width: 0;
@@ -124,21 +126,8 @@
   border-radius: 50%;
   background: transparent;
 }
-.avatar > span {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--color-sage-soft);
-  color: var(--color-sage-ink);
-  font-size: var(--text-xs);
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 .iconButton:focus-visible,
-.avatar:focus-visible,
-.drawerPublish:focus-visible {
+.avatar:focus-visible {
   outline: 2px solid transparent;
   box-shadow: var(--shadow-focus);
 }
@@ -146,48 +135,9 @@
 .mobileContext {
   display: none;
 }
-.navigationOverlay {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  background: rgb(17 17 17 / 32%);
-}
-.drawer {
-  position: fixed;
-  inset: var(--spacing-2) auto var(--spacing-2) var(--spacing-2);
-  z-index: 71;
-  width: min(320px, calc(100vw - 16px));
-  overflow: hidden;
-  border-radius: var(--radius-2xl);
-  background: var(--color-panel);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-floating);
-  outline: none;
-}
-.drawer.drawer:focus-visible {
-  outline: 2px solid transparent;
-  box-shadow: var(--shadow-floating);
-}
-.drawer .iconButton {
-  width: 44px;
-  height: 44px;
-}
 .drawerPublish {
-  display: flex;
   flex: none;
-  align-items: center;
-  gap: 10px;
-  height: 44px;
-  margin: calc(-1 * var(--spacing-1)) 0 var(--spacing-3);
-  padding: 0 var(--spacing-3);
-  border: 0;
-  border-radius: 12px;
-  background: var(--color-surface);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-raised);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-medium);
-  letter-spacing: var(--tracking-nav);
+  margin-top: var(--spacing-2);
 }
 .editorShell .content {
   display: flex;
@@ -294,5 +244,10 @@
   .topbar {
     padding-inline: var(--spacing-1);
     gap: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell {
+    transition: none;
   }
 }

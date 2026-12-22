@@ -41,7 +41,15 @@ const sections: Record<string, ComponentType<SectionProps>> = {
   'api-keys': KeysSection,
   webhooks: WebhooksSection,
   workflows: RunsSection,
-  emails: ({ view }) => (view === 'developer' ? <LastDay /> : <SentSection />),
+  emails: ({ view }) =>
+    view === 'developer' ? (
+      <>
+        <LastDay card />
+        <SentSection />
+      </>
+    ) : (
+      <SentSection />
+    ),
 };
 
 class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {

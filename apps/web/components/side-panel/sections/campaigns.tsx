@@ -1,9 +1,11 @@
 'use client';
+import type { ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import type { HomeCampaign } from '../../../lib/campaign-home';
-import { Sparkline } from './charts';
+import { Clock, PenLine } from 'lucide-react';
+import { Sparkline } from '../../ds/chart';
 import { useDays, useQuiet } from './data';
-import { daily, edited, gettingWorse, hourStart, newestFirst, share, when } from './numbers';
+import { daily, edited, gettingWorse, hourStart, newestFirst, share, when, whole } from './numbers';
 import { AddLink, More, QuerySection, Row, Rows } from './parts';
 import type { SectionProps } from './types';
 import styles from './sections.module.css';
@@ -17,12 +19,14 @@ export function CampaignsSection({ id, writable }: SectionProps) {
     String(a.scheduled_at).localeCompare(String(b.scheduled_at)),
   );
   const drafts = newestFirst(pick('draft'));
-  const row = (campaign: Campaign, detail?: string) => (
+  const row = (campaign: Campaign, icon: ReactNode, detail?: string) => (
     <Row
       key={campaign.id}
       href={`/broadcasts/${campaign.id}`}
       selected={campaign.id === id}
+      leading={icon}
       title={campaign.name}
+      trailing={campaign.results?.recipients ? whole(campaign.results.recipients) : undefined}
       detail={detail && <span className={styles.mono}>{detail}</span>}
     />
   );
@@ -39,12 +43,16 @@ export function CampaignsSection({ id, writable }: SectionProps) {
           <Rows>
             {scheduled
               .slice(0, 3)
-              .map((item) => row(item, item.scheduled_at ? when(item.scheduled_at) : 'No date'))}
+              .map((item) =>
+                row(item, <Clock />, item.scheduled_at ? when(item.scheduled_at) : 'No date'),
+              )}
           </Rows>
         )}
       </QuerySection>
       <QuerySection query={query} label="Drafts" empty="No drafts" isEmpty={() => !drafts.length}>
-        {() => <Rows>{drafts.slice(0, 3).map((item) => row(item, edited(item)))}</Rows>}
+        {() => (
+          <Rows>{drafts.slice(0, 3).map((item) => row(item, <PenLine />, edited(item)))}</Rows>
+        )}
       </QuerySection>
     </>
   );
@@ -70,7 +78,7 @@ export function TemplatesSection({ id }: SectionProps) {
                   key={template.id}
                   href={`/templates/${template.id}`}
                   selected={template.id === id}
-                  leading={<Thumbnail />}
+                  leading={<Thumbnail id={template.id} />}
                   title={template.name}
                   detail={<span className={styles.mono}>{edited(template)}</span>}
                 />
@@ -83,26 +91,18 @@ export function TemplatesSection({ id }: SectionProps) {
   );
 }
 
-const Thumbnail = () => (
-  <svg className={styles.thumb} viewBox="0 0 28 36" fill="none" aria-hidden="true">
-    <rect
-      x="0.5"
-      y="0.5"
-      width="27"
-      height="35"
-      rx="4.5"
-      fill="var(--color-surface)"
-      stroke="currentColor"
-    />
-    <rect x="5" y="6" width="18" height="9" rx="2" fill="var(--color-selected)" />
-    <path
-      d="M5 20h18M5 24h12M5 29h6"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-    />
-  </svg>
-);
+const covers = ['sage', 'amber', undefined];
+function Thumbnail({ id }: { id: string }) {
+  const cover = covers[[...id].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % 3];
+  return (
+    <span className={styles.thumb} data-cover={cover}>
+      <i />
+      <b />
+      <i />
+      <i />
+    </span>
+  );
+}
 
 type Day = {
   sent: number;
@@ -128,7 +128,7 @@ export function ResultsSection() {
       label="Key rates"
       empty="No results in this period"
       isEmpty={({ totals }) => !totals.sent}
-      note={() => `${days}d`}
+      note={() => (days === 1 ? '24 hours' : `${days} days`)}
     >
       {({ rates, series }) => (
         <Rows>
@@ -183,11 +183,17 @@ function Rate({
       title={name}
       trailing={
         <>
-          <Sparkline
-            values={days}
-            bad={gettingWorse(days, up)}
-            summary={`${name} by day: ${days.map((item) => share(item, 1)).join(', ')}`}
-          />
+          {days.length > 1 && (
+            <span className={styles.spark}>
+              <Sparkline
+                values={days}
+                height={24}
+                area={false}
+                color={gettingWorse(days, up) ? 'red' : 'sage'}
+                label={`${name} by day: ${days.map((item) => share(item, 1)).join(', ')}`}
+              />
+            </span>
+          )}
           <span className={styles.rate}>{share(value, 1)}</span>
         </>
       }
