@@ -3,8 +3,10 @@ import { useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { List as ListIcon, ListFilter } from 'lucide-react';
-import { useAction } from '../../../lib/api';
-import { Button, ErrorBox, Field, Modal } from '../../ui';
+import { api } from '../../../lib/api';
+import { FormDialog, useAudienceReload } from '../../audience-parts';
+import { Field, Input } from '../../ds/text-field';
+import { toast } from '../../ds/toast';
 import { useQuiet } from './data';
 import { whole } from './numbers';
 import { AddButton, More, QuerySection, Row, Rows } from './parts';
@@ -77,7 +79,7 @@ export function ContactsSection({ writable }: SectionProps) {
           </>
         )}
       </QuerySection>
-      {adding === 'list' && <NewList close={() => setAdding(undefined)} />}
+      <NewList open={adding === 'list'} close={() => setAdding(undefined)} />
       {adding === 'segment' && (
         <SegmentBuilder
           segment={null}
@@ -97,40 +99,34 @@ function SegmentCount({ id }: { id: string }) {
   return data ? whole(data.total) : null;
 }
 
-function NewList({ close }: { close: () => void }) {
+function NewList({ open, close }: { open: boolean; close: () => void }) {
   const router = useRouter();
-  const create = useAction<{ id: string }>('contact-lists', 'POST', false, {
-    successMessage: 'List created',
-  });
+  const reload = useAudienceReload();
+  const [problem, setProblem] = useState('');
   return (
-    <Modal
-      open
-      onOpenChange={(open) => !open && close()}
-      pending={create.isPending}
+    <FormDialog
+      open={open}
+      onClose={() => {
+        setProblem('');
+        close();
+      }}
       title="Create a list"
       description="Then add people to it from the Contacts tab, or import a file into it."
+      submitLabel="Save list"
+      submit={(form) => {
+        const name = String(form.get('name')).trim();
+        setProblem(name ? '' : 'Give the list a name.');
+        if (!name) return;
+        return api<{ id: string }>('contact-lists', 'POST', { name }).then((list) => {
+          toast.success('List created');
+          void reload();
+          router.push(`${table}?list_id=${list.id}`);
+        });
+      }}
     >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          create.mutate(Object.fromEntries(new FormData(event.currentTarget)), {
-            onSuccess: (list) => {
-              close();
-              router.push(`${table}?list_id=${list.id}`);
-            },
-          });
-        }}
-      >
-        <Field label="List name">
-          <input name="name" required maxLength={120} />
-        </Field>
-        <ErrorBox error={create.error} />
-        <div className="dialog-actions">
-          <Button className="primary" disabled={create.isPending}>
-            Save list
-          </Button>
-        </div>
-      </form>
-    </Modal>
+      <Field label="List name" error={problem}>
+        <Input name="name" maxLength={120} autoComplete="off" />
+      </Field>
+    </FormDialog>
   );
 }
