@@ -1,12 +1,14 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ArrowRight, ShieldCheck } from 'lucide-react';
-import { api, useApi } from '../../lib/api';
+import { api, ApiError, useApi } from '../../lib/api';
 import { Button, ErrorBox, Field } from '../../components/ui';
+import entry from '../../components/public-entry.module.css';
 import styles from './login.module.css';
 const schema = z.object({
   email: z.string().email(),
@@ -18,11 +20,14 @@ export default function Login() {
   const config = useApi<{ oidc_url: string | null }>('auth/config');
   const [exchange, setExchange] = useState('');
   const [mfa, setMfa] = useState('');
-  const [next, setNext] = useState('/overview');
+  const [askCode, setAskCode] = useState(false);
+  const [next, setNext] = useState('/');
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     setSessionExpired(params.get('reason') === 'session-expired');
+    setPasswordChanged(params.get('reason') === 'password-changed');
     setExchange(params.get('code') ?? '');
     const target = params.get('next');
     if (target?.startsWith('/invite?')) setNext(target);
@@ -46,7 +51,10 @@ export default function Login() {
       router.replace(result.operator_only ? '/operator' : next);
       router.refresh();
     } catch (e) {
-      setError(e);
+      const needsCode =
+        e instanceof ApiError && e.status === 401 && /recovery code/i.test(e.message);
+      if (needsCode) setAskCode(true);
+      if (!needsCode || values.code) setError(e);
     } finally {
       setBusy(false);
     }
@@ -57,7 +65,7 @@ export default function Login() {
         <a className={styles.brand} href="/" aria-label="Flare home">
           Flare<span>BY PARETO LABS</span>
         </a>
-        <span className={styles.headerNote}>Your notification workspace</span>
+        <span className={styles.headerNote}>Your campaign workspace</span>
       </header>
       <div className={styles.content}>
         <section className={styles.story} aria-labelledby="welcome-heading">
@@ -68,29 +76,29 @@ export default function Login() {
             <em>At the right moment.</em>
           </h1>
           <p className={styles.introduction}>
-            A considered approach to notification operations. Bring your channels, content and
-            delivery into one place.
+            Write to the people who asked to hear from you. Your contacts, your content and your
+            results in one place.
           </p>
           <ol className={styles.capabilities}>
             <li>
               <span aria-hidden="true">01</span>
               <div>
-                <h2>Connect the journey</h2>
-                <p>Build workflows across email, Inbox and your connected channels.</p>
+                <h2>Know your audience</h2>
+                <p>Import your contacts and group them in lists and segments.</p>
               </div>
             </li>
             <li>
               <span aria-hidden="true">02</span>
               <div>
                 <h2>Make it personal</h2>
-                <p>Keep your content, audiences and preferences working together.</p>
+                <p>Design emails that fit your brand and speak to each reader.</p>
               </div>
             </li>
             <li>
               <span aria-hidden="true">03</span>
               <div>
                 <h2>Follow the details</h2>
-                <p>See each operation from acceptance through its recorded outcome.</p>
+                <p>See who received, opened and clicked, campaign by campaign.</p>
               </div>
             </li>
           </ol>
@@ -104,6 +112,11 @@ export default function Login() {
           {sessionExpired && (
             <p className="session-notice" role="status">
               Your session has ended. Sign in again to return to your workspace.
+            </p>
+          )}
+          {passwordChanged && (
+            <p className="session-notice" role="status">
+              Password changed. Sign in with your new password.
             </p>
           )}
           {exchange ? (
@@ -155,7 +168,7 @@ export default function Login() {
                 <input
                   type="email"
                   autoComplete="username"
-                  placeholder="you@paretolabs.com"
+                  placeholder="you@company.com"
                   disabled={busy}
                   {...register('email')}
                 />
@@ -169,22 +182,30 @@ export default function Login() {
                   {...register('password')}
                 />
               </Field>
-              <Field
-                label="Authenticator or recovery code"
-                hint="Only required if you enabled two-factor authentication."
-              >
-                <input
-                  autoComplete="one-time-code"
-                  placeholder="6-digit code"
-                  disabled={busy}
-                  {...register('code')}
-                />
-              </Field>
+              {askCode && (
+                <Field
+                  label="Authenticator or recovery code"
+                  hint="Your account uses two-factor authentication. Enter the code from your authenticator app, or a recovery code."
+                >
+                  <input
+                    autoComplete="one-time-code"
+                    placeholder="6-digit code"
+                    autoFocus
+                    disabled={busy}
+                    {...register('code')}
+                  />
+                </Field>
+              )}
               <ErrorBox error={error} />
               <Button type="submit" className="primary full" disabled={busy}>
                 {busy ? 'Signing in…' : 'Sign in'}
                 <ArrowRight size={16} />
               </Button>
+              <p className={`small ${entry.aside}`}>
+                <Link className={`strong ${entry.forgot}`} href="/reset">
+                  Forgot password?
+                </Link>
+              </p>
             </form>
           )}
           {config.error && (
@@ -209,7 +230,7 @@ export default function Login() {
           )}
           <div className={styles.security}>
             <ShieldCheck size={15} />
-            <span>Secure access to your team’s workspace</span>
+            <span>New here? Your workspace owner can invite you.</span>
           </div>
         </section>
       </div>

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { test, expect, type Download, type Page } from '@playwright/test';
+import { openDeveloperView } from './developer-view';
 
 function required(name: string) {
   const value = process.env[name];
@@ -11,7 +12,7 @@ async function login(page: Page) {
   await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
   await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await openDeveloperView(page);
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Development' });
   const mode = await page.request.get('/api/browser-transfer-config');
   expect(mode.ok()).toBe(true);

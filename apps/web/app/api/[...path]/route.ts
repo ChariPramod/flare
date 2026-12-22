@@ -61,7 +61,14 @@ async function handler(req: NextRequest, context: { params: Promise<{ path: stri
   if (env) headers['x-environment-id'] = env;
   const joined = path.join('/');
   const publicRoute =
-    ['auth/config', 'auth/login', 'auth/exchange', 'auth/accept-invite'].includes(joined) ||
+    [
+      'auth/config',
+      'auth/login',
+      'auth/exchange',
+      'auth/accept-invite',
+      'auth/password-reset',
+      'auth/password-reset/confirm',
+    ].includes(joined) ||
     (path.length === 2 && path[0] === 'preferences' && ['GET', 'PATCH'].includes(req.method));
   if (!publicRoute && !token)
     return NextResponse.json({ message: 'Sign in to continue' }, { status: 401 });

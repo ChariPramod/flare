@@ -1,0 +1,153 @@
+.dense td {
+  padding: 10px 14px;
+}
+.dense th {
+  padding: 9px 14px;
+}
+.dense td:first-child {
+  min-width: 170px;
+}
+.dense :global(.table-panel) {
+  margin-top: 0;
+}
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+.number {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.warn {
+  color: var(--danger);
+  font-weight: 600;
+}
+.verified {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+  font-size: 13px;
+  color: var(--muted);
+}
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.heading h2 {
+  margin-right: var(--space-2);
+}
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
+  background: var(--panel);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.neutral {
+  border-left-color: var(--accent);
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+.tiles > div {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+}
+.tiles dd {
+  margin-top: var(--space-1);
+  text-align: left;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tiles small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.block > h2 {
+  margin-bottom: var(--space-4);
+}
+.block p {
+  margin-top: 0;
+}
+.tabs button {
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tabs.tabs {
+  margin: 0;
+  overflow-x: auto;
+}
+.audit {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.audit li {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.audit li > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+}
+.audit p {
+  margin: var(--space-1) 0 0;
+}
+.audit pre {
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+}
+.audit summary {
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.routeFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 var(--space-4);
+}
+@media (max-width: 900px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

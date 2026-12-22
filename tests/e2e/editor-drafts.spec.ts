@@ -1,7 +1,9 @@
 import { expect, test, type Dialog, type Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 const headers = { Origin: 'http://localhost:4310' };
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');

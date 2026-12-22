@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 const operationId = '2fa650c6-524f-4f14-b2ec-737ed1b2bc1a';
 const recentId = '544e174e-107c-4e25-a6c8-13daf0208119';
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');

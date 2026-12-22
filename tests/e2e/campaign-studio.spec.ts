@@ -5,7 +5,7 @@ async function login(page: Page) {
   await page.getByLabel('Work email', { exact: true }).fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page).toHaveURL(/\/overview$/);
+  await expect(page).toHaveURL(/\/home$/);
 }
 async function editor(page: Page) {
   await page.goto('/broadcasts');
@@ -13,6 +13,7 @@ async function editor(page: Page) {
   const form = page.getByRole('dialog', { name: 'Create campaign', exact: true });
   await form.getByLabel('Campaign name', { exact: true }).fill('Studio update');
   await form.getByLabel('From address', { exact: true }).fill('news@example.test');
+  await form.getByRole('button', { name: 'Write HTML instead', exact: true }).click();
   await form.getByLabel('Email subject', { exact: true }).fill('Hi {{first_name}}');
   return form;
 }
@@ -29,16 +30,10 @@ test('starter replacement is deliberate and personalization inserts into the sel
   );
   const form = await editor(page);
   await form.getByLabel('Email HTML', { exact: true }).fill('<p>Keep my work</p>');
-  await form.getByLabel('Email starter', { exact: true }).selectOption('event');
-  await form.getByRole('button', { name: 'Use starter', exact: true }).click();
-  const confirm = page.getByRole('dialog', { name: 'Replace email content?', exact: true });
-  await confirm.getByRole('button', { name: 'Keep it', exact: true }).click();
+  await form.getByRole('button', { name: 'Use the visual editor', exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: 'Start a visual design?', exact: true });
+  await confirm.getByRole('button', { name: 'Keep the HTML', exact: true }).click();
   await expect(form.getByLabel('Email HTML', { exact: true })).toHaveValue('<p>Keep my work</p>');
-  await form.getByRole('button', { name: 'Use starter', exact: true }).click();
-  await confirm.getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(form.getByLabel('Email HTML', { exact: true })).toHaveValue(/Let us get together/);
-  await expect(form).toContainText('Insert at your last cursor position in the HTML.');
-  await expect(form.getByLabel('From address', { exact: true })).toHaveValue('news@example.test');
   const subject = form.getByLabel('Email subject', { exact: true });
   await subject.fill('Hello team');
   for (let index = 0; index < 8; index++) await subject.press('ArrowLeft');
@@ -47,6 +42,12 @@ test('starter replacement is deliberate and personalization inserts into the sel
   await form.getByRole('button', { name: 'Insert field', exact: true }).click();
   await expect(subject).toHaveValue('He{{company}}llo team');
   await expect(subject).toBeFocused();
+  await form.getByRole('button', { name: 'Use the visual editor', exact: true }).click();
+  await confirm.getByRole('button', { name: 'Start designing', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(form.getByRole('button', { name: 'Edit design', exact: true })).toBeVisible();
+  await expect(subject).toHaveValue('He{{company}}llo team');
+  await expect(form.getByLabel('From address', { exact: true })).toHaveValue('news@example.test');
   expect(await (await page.request.get('/api/broadcasts')).json()).toHaveLength(0);
 });
 
@@ -174,12 +175,13 @@ test('duplicating a scheduled campaign only saves a new idempotent draft and lea
   const all = await (await page.request.get('/api/broadcasts')).json();
   expect(all).toHaveLength(2);
   const duplicate = all.find((item: { id: string }) => item.id !== originalId);
-  expect(duplicate).toMatchObject({
-    status: 'draft',
-    scheduled_at: null,
-    template_id: original.template_id,
-    template_version: original.template_version,
-  });
+  expect(duplicate).toMatchObject({ status: 'draft', scheduled_at: null });
+  expect(duplicate.template_id).not.toBe(original.template_id);
+  const email = async (id: string) => {
+    const { subject, html } = await (await page.request.get(`/api/templates/${id}`)).json();
+    return { subject, html };
+  };
+  expect(await email(duplicate.template_id)).toEqual(await email(original.template_id));
   expect((await (await page.request.get(`/api/broadcasts/${originalId}`)).json()).status).toBe(
     'scheduled',
   );
@@ -228,4 +230,40 @@ test('preview search ignores late results and Enter never submits the campaign',
   await expect(form.getByRole('button', { name: /older@example.test/ })).toHaveCount(0);
   await expect(form.getByRole('button', { name: /newer@example.test/ })).toBeVisible();
   expect(await (await page.request.get('/api/broadcasts')).json()).toHaveLength(0);
+});
+
+test('clearing the HTML box keeps the HTML editor open', async ({ page }) => {
+  await login(page);
+  await page.goto('/broadcasts');
+  await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Create campaign', exact: true });
+  await form.getByRole('button', { name: 'Write HTML instead', exact: true }).click();
+  const html = form.getByLabel('Email HTML', { exact: true });
+  await html.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  await expect(html).toHaveValue('');
+  await page.keyboard.type('<p>Mine</p>');
+  await expect(html).toHaveValue('<p>Mine</p>');
+});
+
+test('a fallback used only in the subject is saved with the campaign', async ({ page }) => {
+  await login(page);
+  await page.goto('/broadcasts');
+  await page.getByRole('button', { name: 'Create campaign', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Create campaign', exact: true });
+  await form.getByLabel('Campaign name', { exact: true }).fill('Subject only');
+  await form.getByLabel('From address', { exact: true }).fill('news@example.test');
+  await form.getByText('Blank', { exact: true }).click();
+  await form.getByRole('button', { name: 'Start designing', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await form.getByLabel('Email subject', { exact: true }).fill('Hi {{first_name}}, news');
+  const request = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/api/broadcasts'),
+  );
+  await form.getByRole('button', { name: 'Save campaign draft', exact: true }).click();
+  expect((await request).postDataJSON().content).toMatchObject({
+    subject: 'Hi {{first_name}}, news',
+    variables: { first_name: 'there' },
+  });
 });

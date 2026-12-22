@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { CheckCircle2, CircleAlert, FlaskConical, RefreshCw } from 'lucide-react';
 import { api, date, useApi } from '../lib/api';
+import { useTestModeText } from './campaign-report';
 import { useDrafts, useEditorDraft } from './drafts';
 import { Badge, Button, ErrorBox, Field, Loading, Modal } from './ui';
 import styles from './campaign-preflight.module.css';
@@ -36,6 +37,7 @@ export function CampaignPreflight({ id, writable }: { id: string; writable: bool
   const query = useApi<Preflight>(`broadcasts/${id}/preflight`);
   const [open, setOpen] = useState(false);
   const checks = query.data;
+  const testMode = useTestModeText();
   return (
     <section className="panel" aria-label="Pre-send checklist">
       <div className="panel-heading">
@@ -45,7 +47,7 @@ export function CampaignPreflight({ id, writable }: { id: string; writable: bool
         </Button>
       </div>
       <p className="muted">
-        Review your saved email, sending setup and audience. These checks never send a message.
+        We check your email, your sending setup and your audience. Nothing is sent.
       </p>
       <ErrorBox error={query.error} />
       {query.isPending && <Loading />}
@@ -53,11 +55,11 @@ export function CampaignPreflight({ id, writable }: { id: string; writable: bool
         <>
           <div className="inline-tags">
             <Badge tone={checks.ready ? 'verified' : 'held'}>
-              {checks.ready ? 'Ready to review' : 'Needs attention'}
+              {checks.ready ? 'Ready to send' : 'Needs attention'}
             </Badge>
             <span className="small muted">
               Checked {date(checks.checked_at)} ·{' '}
-              {checks.sandbox ? 'Mailpit sandbox' : 'Real email transport'}
+              {testMode ? 'Test mode' : checks.sandbox ? 'Mailpit sandbox' : 'Sends real email'}
             </span>
           </div>
           <ul className={styles.checklist}>
@@ -85,15 +87,14 @@ export function CampaignPreflight({ id, writable }: { id: string; writable: bool
             ))}
           </ul>
           <p className="small muted">
-            A snapshot, not a capacity reservation. Approval, preferences, quotas and sender
-            readiness are checked again before delivery. Scheduling may hold until the requirements
-            pass.
+            Everything is checked again when the campaign goes out. If something is missing then,
+            sending waits until it is fixed.
           </p>
           <div className={styles.testCallout}>
             <div>
               <h3>Try one email first</h3>
               <p>
-                Send the saved version to up to three explicit addresses. Tests stay out of campaign
+                Send this email to yourself or up to three people. Tests do not count in the
                 results.
               </p>
             </div>
@@ -145,6 +146,7 @@ function TestEmail({
   const draft = useEditorDraft<TestDraft>(`campaign-test:${id}`, { addresses: '' });
   const value = draft.value!;
   const pending = useRef(false);
+  const testMode = useTestModeText();
   const [error, setError] = useState<unknown>();
   const addresses = value.addresses
     .split(/[\s,;]+/)
@@ -230,9 +232,11 @@ function TestEmail({
         }}
       >
         <p className="info-banner">
-          {(value.request?.sandbox ?? preflight.sandbox)
-            ? 'Mailpit sandbox: mail is captured locally and does not reach external mailboxes.'
-            : 'Real delivery: these tests use your approved marketing route and normal sending allowance.'}
+          {testMode
+            ? testMode.trim()
+            : (value.request?.sandbox ?? preflight.sandbox)
+              ? 'Mailpit sandbox: mail is captured locally and does not reach external mailboxes.'
+              : 'Real delivery: these tests use your approved marketing route and normal sending allowance.'}
         </p>
         <Field
           label="Test recipient addresses"

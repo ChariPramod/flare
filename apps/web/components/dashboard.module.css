@@ -124,6 +124,35 @@
 .environment[data-production='true'] select {
   color: var(--accent);
 }
+.viewSwitch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-bottom: var(--space-6);
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.viewSwitch button {
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.viewSwitch button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.viewSwitch button[aria-pressed='true'] {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px var(--border);
+}
 .group {
   margin-bottom: var(--space-6);
 }
@@ -339,6 +368,7 @@
 .shell:global(.sidebar-collapsed) .wordmark,
 .shell:global(.sidebar-collapsed) .edition,
 .shell:global(.sidebar-collapsed) .selectors,
+.shell:global(.sidebar-collapsed) .viewSwitch,
 .shell:global(.sidebar-collapsed) .groupLabel,
 .shell:global(.sidebar-collapsed) .navLink > span,
 .shell:global(.sidebar-collapsed) .activeArrow,
@@ -553,6 +583,7 @@
 }
 @media (max-width: 900px), (pointer: coarse) {
   .navLink,
+  .viewSwitch button,
   .avatar,
   .publish {
     min-height: 44px;

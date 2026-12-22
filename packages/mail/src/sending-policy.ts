@@ -108,7 +108,7 @@ export async function listSendingPolicies(sql: Sql) {
   return Promise.all(rows.map((row) => getSendingPolicy(sql, String(row.org_id))));
 }
 export async function listSendingPolicyAudit(sql: Sql, orgId: string) {
-  return sql`select id,actor_id,action,resource_id,metadata,created_at from audit_logs where org_id=${orgId} and action like 'operator.%' order by created_at desc limit 100`;
+  return sql`select a.id,a.actor_id,u.email as actor_email,a.action,a.resource_id,a.metadata,a.created_at from audit_logs a left join users u on u.id::text=a.actor_id where a.org_id=${orgId} and a.action like 'operator.%' order by a.created_at desc limit 100`;
 }
 export async function updateSendingPolicy(
   sql: Sql,
@@ -154,7 +154,7 @@ export async function updateSendingPolicy(
     }
     const resuming = before.state === 'suspended' && after.state === 'approved';
     const reviewedFeedback = resuming ? await sendingFeedback(tx, orgId) : null;
-    await tx`update sending_policies set feedback_reviewed_at=case when ${resuming} then clock_timestamp() else feedback_reviewed_at end,state=${after.state!},daily_limit=${after.daily_limit!},per_minute_limit=${after.per_minute_limit!},complaint_threshold=${after.complaint_threshold!},hard_bounce_rate=${after.hard_bounce_rate!},hard_bounce_min=${after.hard_bounce_min!},marketing_enabled=${after.marketing_enabled!},default_traffic_class=${after.default_traffic_class ?? null},trust_tier=${after.trust_tier!},route_bindings=${tx.json(toJson(after.route_bindings))},revision=revision+1,suspension_reason=${after.state === 'suspended' ? reason : null},reviewed_at=now(),updated_at=now() where org_id=${orgId}`;
+    await tx`update sending_policies set feedback_reviewed_at=case when ${resuming} then clock_timestamp() else feedback_reviewed_at end,state=${after.state!},daily_limit=${after.daily_limit!},per_minute_limit=${after.per_minute_limit!},complaint_threshold=${after.complaint_threshold!},hard_bounce_rate=${after.hard_bounce_rate!},hard_bounce_min=${after.hard_bounce_min!},marketing_enabled=${after.marketing_enabled!},default_traffic_class=${after.default_traffic_class ?? null},trust_tier=${after.trust_tier!},route_bindings=${tx.json(toJson(after.route_bindings))},revision=revision+1,suspension_reason=${after.state !== 'suspended' ? null : changes.state || before.state !== 'suspended' ? reason : before.suspension_reason},reviewed_at=now(),updated_at=now() where org_id=${orgId}`;
     await policyAudit(tx, orgId, actor.actorId, 'operator.sending_policy.updated', {
       reason,
       session_id: actor.sessionId,
@@ -276,7 +276,13 @@ export async function sendingAdmission(
 ) {
   await lockSendingPolicy(tx, p.orgId);
   const [policy] = await tx`select * from sending_policies where org_id=${p.orgId}`;
-  if (!policy || policy.state !== 'approved')
+  if (policy?.state === 'suspended')
+    throw new SendingPolicyError(
+      403,
+      'sending_not_approved',
+      'Sending is paused for this organization. Contact your platform operator to resume it.',
+    );
+  if (policy?.state !== 'approved')
     throw new SendingPolicyError(403, 'sending_not_approved', 'Sending requires operator approval');
   const [key] =
     p.kind === 'api_key'

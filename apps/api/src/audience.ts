@@ -9,13 +9,15 @@ import {
   Query,
   Headers,
   Req,
+  Res,
   UnauthorizedException,
   UseInterceptors,
   ForbiddenException,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { NoFilesInterceptor } from '@nestjs/platform-express';
-import { withTenant } from '@flare/db';
+import { withTenant, toJson } from '@flare/db';
 import {
   contactSchema,
   propertySchema,
@@ -37,11 +39,24 @@ import {
   previewContactFile,
   parseContactFile,
   updatePreferences,
-  segmentWhere,
+  contactFilterSchema,
+  contactBulkSchema,
+  listContacts,
+  contactSummary,
+  exportContacts,
+  contactDetail,
+  contactActivity,
+  changeContacts,
+  saveContactList,
+  retireAudience,
+  previewSegment,
+  listBroadcasts,
   scheduleBroadcast,
   cancelBroadcast,
   broadcastStats,
   campaignDraftSchema,
+  campaignUpdateSchema,
+  designSchema,
   createCampaign,
   updateCampaign,
   previewCampaignAudience,
@@ -59,12 +74,9 @@ import { audit } from './identity.js';
 import { mailOptions } from './mail.js';
 const uuid = z.string().uuid(),
   name = z.string().trim().min(1).max(120);
-const pages = z.object({
+const pages = contactFilterSchema.extend({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
-  q: z.string().max(120).default(''),
-  segment_id: uuid.optional(),
-  list_id: uuid.optional(),
 });
 const topicSchema = z
   .object({
@@ -92,6 +104,9 @@ const development = (req: AuthRequest) => {
   if (req.principal.production)
     throw new ForbiddenException('Edit templates in Development and publish to Production');
 };
+const templateVersionSchema = templateSchema.extend({
+  design: designSchema.nullable().default(null),
+});
 function templateInput(raw: unknown) {
   const data = parse(templateSchema, raw);
   try {
@@ -110,26 +125,22 @@ function preferenceIdentity(token: string) {
 @Controller('v1')
 export class AudienceController {
   @Get('contacts') async contacts(@Req() req: AuthRequest, @Query() query: unknown) {
-    const q = parse(pages, query);
-    return withTenant(sql, req.principal, async (tx) => {
-      let match = tx`true`;
-      if (q.segment_id) {
-        const [segment] =
-          await tx`select definition from audience_segments where id=${q.segment_id}`;
-        if (!segment) throw new MailError(404, 'Segment not found');
-        match = segmentWhere(tx, parse(segmentSchema, segment.definition));
-      }
-      if (q.list_id) {
-        const [list] = await tx`select id from contact_lists where id=${q.list_id}`;
-        if (!list) throw new MailError(404, 'Contact list not found');
-        match = tx`(${match} and exists (select 1 from contact_list_members m where m.list_id=${q.list_id} and m.contact_id=c.id and m.org_id=c.org_id and m.environment_id=c.environment_id))`;
-      }
-      return {
-        data: await tx`select c.* from contacts c where c.deleted_at is null and (c.email ilike ${`%${q.q}%`} or c.first_name ilike ${`%${q.q}%`} or c.last_name ilike ${`%${q.q}%`}) and ${match} order by c.created_at desc,c.id desc limit ${q.limit} offset ${(q.page - 1) * q.limit}`,
-        page: q.page,
-        limit: q.limit,
-      };
-    });
+    return listContacts(sql, req.principal, parse(pages, query));
+  }
+  @Get('contacts/summary') async contactTotals(@Req() req: AuthRequest) {
+    return contactSummary(sql, req.principal);
+  }
+  @Get('contacts/export') async contactExport(
+    @Req() req: AuthRequest,
+    @Query() query: unknown,
+    @Res() res: Response,
+  ) {
+    const csv = await exportContacts(sql, req.principal, parse(contactFilterSchema, query));
+    res.type('text/csv').setHeader('Content-Disposition', 'attachment; filename="contacts.csv"');
+    res.send(csv);
+  }
+  @Post('contacts/bulk') async bulk(@Req() req: AuthRequest, @Body() body: unknown) {
+    return changeContacts(sql, req.principal, parse(contactBulkSchema, body));
   }
   @Post('contacts') async upsert(@Req() req: AuthRequest, @Body() body: unknown) {
     return withTenant(sql, req.principal, (tx) =>
@@ -169,20 +180,28 @@ export class AudienceController {
         tx`select l.*,count(c.id)::int as contact_count from contact_lists l left join contact_list_members m on m.list_id=l.id and m.org_id=l.org_id and m.environment_id=l.environment_id left join contacts c on c.id=m.contact_id and c.org_id=m.org_id and c.environment_id=m.environment_id and c.deleted_at is null group by l.id order by l.created_at desc,l.id desc`,
     );
   }
+  @Post('contact-lists') async createList(@Req() req: AuthRequest, @Body() body: unknown) {
+    return saveContactList(sql, req.principal, parse(z.object({ name }).strict(), body).name);
+  }
+  @Patch('contact-lists/:id') async renameList(
+    @Req() req: AuthRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const input = parse(z.object({ name }).strict(), body);
+    return saveContactList(sql, req.principal, input.name, parse(uuid, id));
+  }
+  @Delete('contact-lists/:id') async removeList(@Req() req: AuthRequest, @Param('id') id: string) {
+    return retireAudience(sql, req.principal, 'list', parse(uuid, id));
+  }
   @Post('template-preview') async draftPreview(@Req() req: AuthRequest, @Body() body: unknown) {
     return previewTemplateContent(sql, req.principal, parse(templatePreviewSchema, body));
   }
   @Get('contacts/:id') async contact(@Req() req: AuthRequest, @Param('id') id: string) {
-    return withTenant(sql, req.principal, async (tx) => {
-      const [row] =
-        await tx`select * from contacts where id=${parse(uuid, id)} and deleted_at is null`;
-      if (!row) throw new MailError(404, 'Contact not found');
-      return {
-        ...row,
-        topics:
-          await tx`select t.id,t.name,coalesce(p.enabled,t.default_opt_in) as enabled from audience_topics t left join contact_topic_preferences p on p.topic_id=t.id and p.contact_id=${id} and p.org_id=t.org_id and p.environment_id=t.environment_id`,
-      };
-    });
+    return contactDetail(sql, req.principal, parse(uuid, id));
+  }
+  @Get('contacts/:id/activity') async activity(@Req() req: AuthRequest, @Param('id') id: string) {
+    return contactActivity(sql, req.principal, parse(uuid, id));
   }
   @Patch('contacts/:id') async update(
     @Req() req: AuthRequest,
@@ -278,6 +297,19 @@ export class AudienceController {
         )[0],
     );
   }
+  @Post('audience-segments/preview') async countSegment(
+    @Req() req: AuthRequest,
+    @Body() body: unknown,
+  ) {
+    const input = parse(z.object({ definition: segmentSchema }).strict(), body);
+    return previewSegment(sql, req.principal, input.definition);
+  }
+  @Delete('audience-segments/:id') async removeSegment(
+    @Req() req: AuthRequest,
+    @Param('id') id: string,
+  ) {
+    return retireAudience(sql, req.principal, 'segment', parse(uuid, id));
+  }
   @Patch('audience-segments/:id') async segment(
     @Req() req: AuthRequest,
     @Param('id') id: string,
@@ -304,6 +336,12 @@ export class AudienceController {
           await tx`insert into audience_topics(org_id,environment_id,name,description,default_opt_in) values(${req.principal.orgId},${req.principal.environmentId},${input.name},${input.description},${input.default_opt_in}) returning *`
         )[0],
     );
+  }
+  @Delete('audience-topics/:id') async removeTopic(
+    @Req() req: AuthRequest,
+    @Param('id') id: string,
+  ) {
+    return retireAudience(sql, req.principal, 'topic', parse(uuid, id));
   }
   @Patch('audience-topics/:id') async topic(
     @Req() req: AuthRequest,
@@ -333,6 +371,7 @@ export class AudienceController {
           name,
           identifier: z.string().regex(/^[a-z][a-z0-9_-]{1,99}$/),
           content: templateSchema,
+          design: designSchema.nullable().default(null),
         })
         .strict(),
       body,
@@ -340,9 +379,11 @@ export class AudienceController {
     templateInput(input.content);
     return withTenant(sql, req.principal, async (tx) => {
       const [row] =
-        await tx`insert into email_templates(org_id,environment_id,name,identifier) values(${req.principal.orgId},${req.principal.environmentId},${input.name},${input.identifier}) returning *`;
-      await tx`insert into template_versions(org_id,environment_id,template_id,version,subject,html,text_body,variables) values(${req.principal.orgId},${req.principal.environmentId},${row!.id},1,${input.content.subject},${input.content.html},${input.content.text ?? null},${tx.json(input.content.variables)})`;
-      await audit(tx, req.principal, 'template.created', String(row!.id));
+        await tx`insert into email_templates(org_id,environment_id,name,identifier) values(${req.principal.orgId},${req.principal.environmentId},${input.name},${input.identifier}) on conflict(org_id,environment_id,identifier) do nothing returning *`;
+      if (!row)
+        throw new MailError(409, 'A template with this identifier already exists. Choose another.');
+      await tx`insert into template_versions(org_id,environment_id,template_id,version,subject,html,text_body,variables,design) values(${req.principal.orgId},${req.principal.environmentId},${row.id},1,${input.content.subject},${input.content.html},${input.content.text ?? null},${tx.json(input.content.variables)},${input.design ? tx.json(toJson(input.design)) : null})`;
+      await audit(tx, req.principal, 'template.created', String(row.id));
       return row;
     });
   }
@@ -354,7 +395,7 @@ export class AudienceController {
     const selected = version ? parse(z.coerce.number().int().positive(), version) : null;
     return withTenant(sql, req.principal, async (tx) => {
       const [row] =
-        await tx`select t.*,v.version,v.subject,v.html,v.text_body,v.variables from email_templates t join template_versions v on v.template_id=t.id and v.org_id=t.org_id and v.environment_id=t.environment_id and v.version=coalesce(${selected},t.current_version) where t.id=${parse(uuid, id)}`;
+        await tx`select t.*,v.version,v.subject,v.html,v.text_body,v.variables,v.design from email_templates t join template_versions v on v.template_id=t.id and v.org_id=t.org_id and v.environment_id=t.environment_id and v.version=coalesce(${selected},t.current_version) where t.id=${parse(uuid, id)}`;
       if (!row) throw new MailError(404, 'Template not found');
       return {
         ...row,
@@ -362,6 +403,7 @@ export class AudienceController {
         html: String(row.html),
         text_body: row.text_body as string | null,
         variables: row.variables as Record<string, unknown>,
+        design: row.design as Record<string, unknown> | null,
         versions:
           await tx`select version,created_at from template_versions where template_id=${id} order by version desc`,
       };
@@ -373,12 +415,13 @@ export class AudienceController {
     @Body() body: unknown,
   ) {
     development(req);
-    const input = templateInput(body);
+    const { design, ...content } = parse(templateVersionSchema, body);
+    const input = templateInput(content);
     return withTenant(sql, req.principal, async (tx) => {
       const [row] =
         await tx`update email_templates set current_version=current_version+1,updated_at=now() where id=${parse(uuid, id)} and not archived returning current_version`;
       if (!row) throw new MailError(404, 'Template not found');
-      await tx`insert into template_versions(org_id,environment_id,template_id,version,subject,html,text_body,variables) values(${req.principal.orgId},${req.principal.environmentId},${id},${row.current_version},${input.subject},${input.html},${input.text ?? null},${tx.json(input.variables)})`;
+      await tx`insert into template_versions(org_id,environment_id,template_id,version,subject,html,text_body,variables,design) values(${req.principal.orgId},${req.principal.environmentId},${id},${row.current_version},${input.subject},${input.html},${input.text ?? null},${tx.json(input.variables)},${design ? tx.json(toJson(design)) : null})`;
       await audit(tx, req.principal, 'template.version_created', id, {
         version: row.current_version,
       });
@@ -412,11 +455,7 @@ export class AudienceController {
     }
   }
   @Get('broadcasts') async broadcasts(@Req() req: AuthRequest) {
-    return withTenant(
-      sql,
-      req.principal,
-      (tx) => tx`select * from broadcasts order by created_at desc limit 100`,
-    );
+    return listBroadcasts(sql, req.principal);
   }
   @Post('broadcasts') async createBroadcast(
     @Req() req: AuthRequest,
@@ -450,7 +489,7 @@ export class AudienceController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    return updateCampaign(sql, req.principal, parse(uuid, id), parse(campaignDraftSchema, body));
+    return updateCampaign(sql, req.principal, parse(uuid, id), parse(campaignUpdateSchema, body));
   }
   @Get('broadcasts/:id/audience-preview') async campaignAudience(
     @Req() req: AuthRequest,

@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { test, expect, type Download, type Page } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.route('**/api/browser-transfer-config', (route) =>
     route.fulfill({ json: { enabled: true } }),
   );

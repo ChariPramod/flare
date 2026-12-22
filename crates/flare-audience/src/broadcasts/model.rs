@@ -106,6 +106,11 @@ impl Broadcast {
         self.list_id.or(self.segment_id)
     }
 
+    pub fn variant_name(&self, index: Option<i16>) -> Option<&str> {
+        let variant = self.variants.0.get(usize::try_from(index?).ok()?)?;
+        Some(&variant.name)
+    }
+
     pub fn html(&self) -> Option<&str> {
         Some(self.html.as_str()).filter(|html| !html.is_empty())
     }
@@ -134,7 +139,7 @@ impl Broadcast {
             "test_percent": self.test_percent,
             "winner_metric": self.winner_metric,
             "decide_after_seconds": self.decide_after_seconds,
-            "winner": self.winner.and_then(|index| Some(&self.variants.0.get(index as usize)?.name)),
+            "winner": self.variant_name(self.winner),
             "error": self.error,
         })
     }
@@ -437,6 +442,7 @@ pub async fn save_content(
     broadcast: Uuid,
     name: &str,
     content: &Content,
+    design_of: Option<Uuid>,
 ) -> Result<(Uuid, i32)> {
     let template: Uuid = sqlx::query_scalar(
         "insert into email_templates(org_id, environment_id, name, identifier, archived) values ($1, $2, $3, $4, true)
@@ -449,8 +455,9 @@ pub async fn save_content(
     .fetch_one(&mut **tx)
     .await?;
     let version: i32 = sqlx::query_scalar(
-        "insert into template_versions(org_id, environment_id, template_id, version, subject, html, text_body)
-         values ($1, $2, $3, (select coalesce(max(version), 0) + 1 from template_versions where template_id = $3), $4, $5, $6)
+        "insert into template_versions(org_id, environment_id, template_id, version, subject, html, text_body, design)
+         values ($1, $2, $3, (select coalesce(max(version), 0) + 1 from template_versions where template_id = $3), $4, $5, $6,
+            (select design from broadcasts where id = $7))
          returning version",
     )
     .bind(principal.tenant.org_id)
@@ -459,6 +466,7 @@ pub async fn save_content(
     .bind(&content.subject)
     .bind(&content.html)
     .bind(&content.text)
+    .bind(design_of)
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query("update email_templates set current_version = $2 where id = $1")

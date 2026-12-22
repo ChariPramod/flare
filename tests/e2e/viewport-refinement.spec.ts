@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 test('navigation breakpoints and mobile policy status remain usable', async ({ page, request }) => {
   await request.post('http://127.0.0.1:4311/reset');
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
@@ -35,6 +37,7 @@ test('CSS magnification at 200 percent keeps editor actions and dialog controls 
   request,
 }) => {
   await request.post('http://127.0.0.1:4311/reset');
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
@@ -68,6 +71,7 @@ test('the 720 by 480 viewport equivalent of 200 percent browser zoom reflows the
   // Browser zoom on a 1440×960 window halves its CSS viewport at 200%.
   // Exercise that reflow separately from CSS zoom, which retains desktop media queries.
   await page.setViewportSize({ width: 720, height: 480 });
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');

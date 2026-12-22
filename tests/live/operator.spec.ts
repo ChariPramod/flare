@@ -70,12 +70,17 @@ function interrupt(phase: 'expire' | 'revoke') {
     throw new Error(`Disposable operator session ${phase} failed`);
   }
 }
-async function login(page: Page, email: string, password: string, recovery = '') {
+async function login(page: Page, email: string, password: string, recovery?: string) {
   await page.goto('/login');
   await page.getByLabel('Work email').fill(email);
   await privateFill(page.getByLabel('Password', { exact: true }), password);
-  await privateFill(page.getByLabel('Authenticator or recovery code'), recovery);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+  await signIn.click();
+  if (!recovery) return;
+  const proof = page.getByLabel('Authenticator or recovery code');
+  await expect(proof).toBeVisible();
+  await privateFill(proof, recovery);
+  await signIn.click();
 }
 
 test('live operator-only MFA session governs sending policy and loses access on proof expiry or revocation', async ({
@@ -97,11 +102,15 @@ test('live operator-only MFA session governs sending policy and loses access on 
     owner = await browser.newContext({ baseURL });
   try {
     const page = await operator.newPage();
+    const organizationPath = `/operator/organizations/${fixture.orgId}`;
+    const sections = page.getByRole('navigation', { name: 'Platform console' });
+    const details = page.getByRole('group', { name: 'Organization details' });
     await login(page, fixture.email, fixture.password, fixture.recoveryCodes[0]!);
     await expect(page).toHaveURL(/\/operator$/);
     await expect(
       page.getByRole('heading', { name: 'Verify operator access', exact: true }),
     ).toBeVisible();
+    await expect(sections).toHaveCount(0);
     const session = await page.request.get('/api/operator/session');
     expect(session.status()).toBe(200);
     expect((await session.json()).step_up_required).toBe(true);
@@ -115,13 +124,22 @@ test('live operator-only MFA session governs sending policy and loses access on 
       code(fixture.secret),
     );
     await page.getByRole('button', { name: 'Verify operator access', exact: true }).click();
-    await page.getByLabel('Organization sending policy').selectOption(fixture.orgId);
+    await expect(sections).toBeVisible();
+    await page.getByPlaceholder('Search organizations…').fill('Operator browser review fixture');
+    await page
+      .getByRole('table', { name: 'Organizations' })
+      .locator(`a[href="${organizationPath}"]`)
+      .click();
+    await expect(page).toHaveURL(new RegExp(`${organizationPath}$`));
+    await page.getByRole('button', { name: 'Review for sending' }).click();
+    await expect(page.getByText('Revision 0', { exact: true })).toBeVisible();
     await page.getByLabel('Sending state').selectOption('approved');
     await page
       .getByLabel('Policy change reason')
       .fill('Reviewed isolated operator acceptance organization.');
     await page.getByRole('button', { name: 'Save sending policy', exact: true }).click();
-    await expect(page.getByText('Revision 1', { exact: false })).toBeVisible();
+    await expect(page.getByText('Revision 1', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Suspend sending' })).toBeVisible();
     const policy = await page.request.get(`/api/operator/sending-policies/${fixture.orgId}`);
     expect(policy.status()).toBe(200);
     expect(await policy.json()).toMatchObject({ state: 'approved', revision: 1 });
@@ -140,13 +158,15 @@ test('live operator-only MFA session governs sending policy and loses access on 
     await expect(
       page.getByRole('heading', { name: 'Verify operator access', exact: true }),
     ).toBeVisible();
-    await expect(page.getByLabel('Organization sending policy')).toHaveCount(0);
+    await expect(sections).toHaveCount(0);
+    await expect(details).toHaveCount(0);
     await privateFill(
       page.getByLabel('Operator authenticator or recovery code'),
       fixture.recoveryCodes[1]!,
     );
     await page.getByRole('button', { name: 'Verify operator access', exact: true }).click();
-    await expect(page.getByLabel('Organization sending policy')).toBeVisible();
+    await expect(sections).toBeVisible();
+    await expect(details).toBeVisible();
     const replay = await page.request.post('/api/operator/step-up', {
       headers: { Origin: new URL(page.url()).origin },
       data: { code: fixture.recoveryCodes[1] },
@@ -161,7 +181,7 @@ test('live operator-only MFA session governs sending policy and loses access on 
 
     const tenant = await owner.newPage();
     await login(tenant, required('E2E_EMAIL'), required('E2E_PASSWORD'));
-    await expect(tenant.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(tenant.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
     expect(
       (await tenant.request.get('/api/operator/session')).status(),
       'Tenant ownership is not platform authorization',
@@ -170,7 +190,8 @@ test('live operator-only MFA session governs sending policy and loses access on 
     await expect(tenant.locator('.error-box[role="alert"]')).toContainText(
       'Platform operator access is required',
     );
-    await expect(tenant.getByLabel('Organization sending policy')).toHaveCount(0);
+    await expect(tenant.getByRole('navigation', { name: 'Platform console' })).toHaveCount(0);
+    await expect(tenant.getByRole('table', { name: 'Organizations' })).toHaveCount(0);
     const created = await tenant.request.post('/api/api-keys', {
       headers: { Origin: new URL(tenant.url()).origin },
       data: { name: 'Operator-denial acceptance', permission: 'full_access' },

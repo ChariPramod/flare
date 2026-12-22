@@ -1,5 +1,4 @@
 import { can } from '@flare/shared';
-import { randomBytes } from 'node:crypto';
 import {
   Body,
   Controller,
@@ -9,10 +8,12 @@ import {
   Patch,
   Post,
   Req,
+  Res,
   BadRequestException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { withTenant } from '@flare/db';
 import type { Transaction } from '@flare/db';
@@ -21,6 +22,8 @@ import type { Principal } from '@flare/shared';
 import { Access } from './auth.js';
 import { config, parse, sql } from './context.js';
 import type { AuthRequest } from './context.js';
+import { createInvite, emailInvite } from './operator-invite.js';
+import { enforceLimit } from './rate-limit.js';
 
 export async function audit(
   tx: Transaction,
@@ -162,6 +165,7 @@ export class IdentityController {
   @Access('manage_team') @Post('team/invites') async invite(
     @Req() req: AuthRequest,
     @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const input = parse(
       z
@@ -172,13 +176,23 @@ export class IdentityController {
         .strict(),
       body,
     );
-    const token = randomBytes(32).toString('base64url');
-    return withTenant(sql, req.principal, async (tx) => {
-      const [invite] =
-        await tx`insert into invites (org_id, email, role, token_hash, expires_at) values (${req.principal.orgId}, ${input.email}, ${input.role}, ${hashToken(token)}, now() + interval '7 days') returning id, email, role, expires_at`;
-      await audit(tx, req.principal, 'member.invited', String(invite!.id));
-      return { ...invite, accept_url: `${process.env.WEB_ORIGIN}/invite?token=${token}` };
+    const { orgId } = req.principal;
+    await enforceLimit(res, `team-invites:${orgId}`, 1 / 3600, 50);
+    const { invite, repeated } = await withTenant(sql, req.principal, async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`${orgId}/team-invites`},0))`;
+      const [open] =
+        await tx`select id from invites where org_id = ${orgId} and email = ${input.email} and accepted_at is null and expires_at > now() limit 1`;
+      const invite = await createInvite(tx, orgId, input.email, input.role);
+      await audit(tx, req.principal, 'member.invited', invite.id);
+      return { invite, repeated: Boolean(open) };
     });
+    const [organization] =
+      await sql`select o.name, p.state from organizations o join sending_policies p on p.org_id = o.id where o.id = ${orgId}`;
+    const mayEmail = !repeated && organization!.state !== 'suspended';
+    return {
+      ...invite,
+      email_sent: mayEmail && (await emailInvite(String(organization!.name), invite)),
+    };
   }
   @Access('read') @Post('team/accept-invite') async acceptExisting(
     @Req() req: AuthRequest,
@@ -238,7 +252,8 @@ export class IdentityController {
     return withTenant(
       sql,
       req.principal,
-      (tx) => tx`select * from audit_logs order by created_at desc limit 100`,
+      (tx) =>
+        tx`select * from audit_logs where action not like 'operator.%' order by created_at desc limit 100`,
     );
   }
 }

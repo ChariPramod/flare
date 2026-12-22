@@ -8,6 +8,7 @@ import {
   renderContentPreview,
 } from '../../packages/platform/src/campaign-content.js';
 import { parseContactFile } from '../../packages/platform/src/contact-import.js';
+import { testerId } from './workspace-view.js';
 import { automationSchema } from '../../packages/shared/src/automations.js';
 import { workflowSchema } from '../../packages/shared/src/workflows.js';
 import { platformFixture, platformIds } from './platform-fixture.js';
@@ -26,12 +27,47 @@ const organizations = [
   },
 ];
 const user = {
-  id: randomUUID(),
+  id: testerId,
   name: 'Browser Tester',
   email: 'tester@example.test',
   mfa_enabled: false,
 };
 const token = 'browser-contract-session';
+const recordOperator = (action: string, metadata: Record<string, unknown>) =>
+  operatorAudit.unshift({
+    id: randomUUID(),
+    actor_id: user.id,
+    actor_email: user.email,
+    action: `operator.${action}`,
+    created_at: new Date().toISOString(),
+    metadata,
+  });
+const operatorSummary = (id: string, name: string) => ({
+  id,
+  name,
+  slug: name.toLowerCase().replaceAll(' ', '-'),
+  created_at: '2026-01-05T10:00:00.000Z',
+  state: id === org ? operatorPolicy.state : 'pending_review',
+  suspension_reason: id === org ? operatorPolicy.suspension_reason : null,
+  daily_limit: 100,
+  per_minute_limit: 10,
+  transactional_approved: false,
+  marketing_approved: false,
+  recipients_24h: 0,
+  recipients_30d: id === org ? 1200 : 0,
+  bounced_30d: id === org ? 12 : 0,
+  complained_30d: id === org ? 3 : 0,
+  bounce_rate: id === org ? 0.01 : 0,
+  complaint_rate: id === org ? 0.0025 : 0,
+  verified_domains: id === org ? 1 : 0,
+  members: id === org ? 1 : 0,
+});
+const operatorInvite = (email: string) => ({
+  email,
+  expires_at: new Date(Date.now() + 7 * 86400000).toISOString(),
+  accept_url: `http://localhost:4310/invite?token=${randomUUID()}`,
+  email_sent: true,
+});
 const mfaRecovery = new Set<string>();
 let operatorAllowed = false,
   operatorRevoked = false,
@@ -43,6 +79,7 @@ const operatorRoutes = new Map<string, Record<string, unknown>>();
 const operatorEvidenceDomain = '00000000-0000-4000-8000-000000000099';
 let operatorEvidence: Record<string, unknown> | null = null;
 let operatorEvidenceRevoked: string | null = null;
+const operatorClients: { id: string; name: string; owner_email: string }[] = [];
 const operatorPolicy = {
   org_id: org,
   name: 'Browser test workspace',
@@ -94,6 +131,26 @@ const endpoints = new Map<string, Record<string, unknown>>(),
 const contacts = new Map<string, Record<string, unknown>>(),
   templates = new Map<string, Record<string, unknown>>(),
   broadcasts = new Map<string, Record<string, unknown>>();
+const audienceItems = new Map<string, Map<string, Record<string, unknown>>>(
+  ['audience-segments', 'audience-topics', 'contact-properties'].map((kind) => [kind, new Map()]),
+);
+const contactStatus = (contact: Record<string, unknown>) =>
+  contact.unsubscribed ? 'unsubscribed' : contact.blocked_reason ? 'blocked' : 'subscribed';
+const inSegment = (contact: Record<string, unknown>, definition: unknown) => {
+  const { mode, rules } = definition as {
+    mode: 'all' | 'any';
+    rules: { field: string; op: string; value?: unknown }[];
+  };
+  const matches = ({ field, op, value }: (typeof rules)[number]) => {
+    const actual = field.startsWith('properties.')
+      ? (contact.properties as Record<string, unknown>)[field.slice(11)]
+      : contact[field];
+    if (op === 'exists') return actual !== undefined && actual !== null;
+    if (op === 'contains') return String(actual ?? '').includes(String(value));
+    return (actual === value) === (op === 'eq');
+  };
+  return mode === 'all' ? rules.every(matches) : rules.some(matches);
+};
 const contactLists = new Map<string, { id: string; name: string; members: Set<string> }>();
 const campaignRequests = new Map<string, { body: string; id: string }>();
 const automations = new Map<string, Record<string, unknown>>(),
@@ -131,6 +188,7 @@ const server = createServer(async (req, res) => {
       platform = undefined;
       operatorUntil = 0;
       operatorAudit.length = 0;
+      operatorClients.length = 0;
       operatorRoutes.clear();
       operatorEvidence = null;
       operatorEvidenceRevoked = null;
@@ -180,6 +238,7 @@ const server = createServer(async (req, res) => {
       deliveries.clear();
       contacts.clear();
       contactLists.clear();
+      audienceItems.forEach((items) => items.clear());
       campaignRequests.clear();
       templates.clear();
       broadcasts.clear();
@@ -442,6 +501,10 @@ const server = createServer(async (req, res) => {
       if (body.revoked) operatorRevoked = true;
       if (body.expired) operatorUntil = 0;
       if (body.stale) operatorPolicy.revision++;
+      if (body.policy)
+        Object.assign(operatorPolicy, body.policy, { revision: operatorPolicy.revision + 1 });
+      for (const name of body.clients ?? [])
+        operatorClients.push({ id: randomUUID(), name, owner_email: 'owner@client.test' });
       if (body.disabled_binding) {
         const id = randomUUID();
         operatorPolicy.state = 'approved';
@@ -559,6 +622,11 @@ const server = createServer(async (req, res) => {
         return reply({ message: 'Authenticator or recovery code required' }, 401);
       return reply({ token, user, organizations });
     }
+    if (path === 'auth/password-reset') return reply({ success: true }, 202);
+    if (path === 'auth/password-reset/confirm')
+      return body.token === 'browser-reset-token-that-still-works'
+        ? reply({ success: true }, 201)
+        : reply({ message: 'This reset link is invalid or has expired' }, 400);
     if (path === 'preferences/browser-fixture-link') {
       const contact = [...contacts.values()][0];
       if (!contact) return reply({ message: 'Not found' }, 404);
@@ -691,6 +759,109 @@ const server = createServer(async (req, res) => {
         row.disabled_at = new Date().toISOString();
         return reply(row, 201);
       }
+      if (path === 'operator/organizations') {
+        if (method === 'GET') {
+          const q = (url.searchParams.get('q') ?? '').toLowerCase();
+          const page = Number(url.searchParams.get('page') ?? 1),
+            limit = Number(url.searchParams.get('limit') ?? 25);
+          const rows = [
+            operatorSummary(org, operatorPolicy.name),
+            ...operatorClients.map((client) => operatorSummary(client.id, client.name)),
+          ].filter((row) => row.name.toLowerCase().includes(q));
+          return reply({
+            data: rows.slice((page - 1) * limit, page * limit),
+            total: rows.length,
+            page,
+            limit,
+          });
+        }
+        if (operatorClients.some((client) => client.name === body.name))
+          return reply({ message: 'An organization with this name already exists' }, 409);
+        const client = { id: randomUUID(), name: body.name, owner_email: body.owner_email };
+        operatorClients.push(client);
+        return reply({ ...client, invite: operatorInvite(client.owner_email) }, 201);
+      }
+      const client = operatorClients.find((item) => path.includes(item.id));
+      if (client && path === `operator/organizations/${client.id}/owner-invite`) {
+        client.owner_email = body.email;
+        return reply(operatorInvite(body.email), 201);
+      }
+      if (client && path === `operator/sending-policies/${client.id}`)
+        return reply({
+          ...operatorPolicy,
+          org_id: client.id,
+          name: client.name,
+          state: 'pending_review',
+          revision: 0,
+          route_bindings: {},
+        });
+      if (path === `operator/organizations/${client?.id ?? org}`) {
+        const at = '2026-01-05T10:00:00.000Z';
+        return reply({
+          ...operatorSummary(client?.id ?? org, client?.name ?? operatorPolicy.name),
+          member_list: client
+            ? []
+            : [{ ...user, role: 'owner', mfa_enabled: true, created_at: at }],
+          invites: client
+            ? [
+                {
+                  id: randomUUID(),
+                  email: client.owner_email,
+                  role: 'owner',
+                  expires_at: new Date(Date.now() + 7 * 86400000).toISOString(),
+                  expired: false,
+                },
+              ]
+            : [],
+          environments: [
+            { id: dev, name: 'Development', delivery_mode: 'capture', redirect_to: null },
+            { id: prod, name: 'Production', delivery_mode: 'live', redirect_to: null },
+          ],
+          domains: client
+            ? []
+            : [
+                {
+                  id: operatorEvidenceDomain,
+                  name: 'example.test',
+                  status: 'verified',
+                  sending: true,
+                  receiving: false,
+                  checked_at: at,
+                  environment: 'Development',
+                },
+              ],
+          campaigns: [],
+          failures: [],
+        });
+      }
+      if (path === 'operator/health')
+        return reply({
+          checked_at: new Date().toISOString(),
+          engine: { engine: 'rust', renewed_at: new Date().toISOString(), active: true },
+          mail: {
+            waiting: 4,
+            oldest_seconds: 90,
+            held: 2,
+            scheduled: 1,
+            in_progress: 0,
+            failed_last_hour: 3,
+          },
+          webhooks: { waiting: 0, pending: 0, oldest_seconds: 0 },
+          received: { waiting: 0, oldest_seconds: 0 },
+          transports: [
+            {
+              id: 'fixture-postal',
+              kind: 'postal',
+              state: 'failing',
+              accepted_last_hour: 0,
+              failed_last_hour: 3,
+              last_attempt_at: new Date().toISOString(),
+              last_error: 'Provider refused the connection',
+              routes: [],
+            },
+          ],
+          alerts: { open: 0, latest: [] },
+        });
       if (path === 'operator/sending-policies') return reply([operatorPolicy]);
       if (path === `operator/sending-policies/${org}/audit`) return reply(operatorAudit);
       if (path === `operator/sending-policies/${org}`) {
@@ -725,8 +896,15 @@ const server = createServer(async (req, res) => {
           }
         }
         const { expected_revision: _revision, reason, ...updates } = body;
+        const before = structuredClone(operatorPolicy);
         Object.assign(operatorPolicy, updates, { revision: operatorPolicy.revision + 1 });
-        operatorAudit.push({ action: 'sending_policy.updated', reason });
+        if (body.state)
+          operatorPolicy.suspension_reason = body.state === 'suspended' ? reason : null;
+        recordOperator('sending_policy.updated', {
+          reason,
+          before,
+          after: structuredClone(operatorPolicy),
+        });
         return reply(operatorPolicy);
       }
       if (
@@ -739,12 +917,12 @@ const server = createServer(async (req, res) => {
             409,
           );
         operatorPolicy.revision++;
-        operatorAudit.push({
-          action: path.includes('credentials')
-            ? 'sending_credential.updated'
-            : 'suppression.restored',
-          reason: body.reason,
-        });
+        recordOperator(
+          path.includes('credentials') ? 'credential.updated' : 'suppression.restored',
+          {
+            reason: body.reason,
+          },
+        );
         return reply({ success: true });
       }
       return reply({ message: 'Not found' }, 404);
@@ -1190,9 +1368,27 @@ const server = createServer(async (req, res) => {
       if (method === 'PATCH') row.scheduled_at = body.scheduled_at;
       return reply(row);
     }
-    if (['audience-segments', 'audience-topics', 'contact-properties'].includes(path))
-      return reply([]);
-    if (path === 'contact-lists')
+    if (path === 'audience-segments/preview') {
+      const matching = [...contacts.values()].filter(
+        (contact) => !contact.deleted_at && inSegment(contact, body.definition),
+      );
+      return reply({
+        total: matching.length,
+        subscribed: matching.filter((contact) => contactStatus(contact) === 'subscribed').length,
+        sample: matching.slice(0, 5).map(({ id, email }) => ({ id, email })),
+      });
+    }
+    const [audienceKind, audienceId] = path.split('/');
+    const audience = audienceItems.get(audienceKind!);
+    if (audience) {
+      if (method === 'GET') return reply([...audience.values()]);
+      const id = audienceId ?? randomUUID();
+      if (method === 'DELETE') return reply({ deleted: audience.delete(id) });
+      const row = { id, ...audience.get(id), ...body };
+      audience.set(id, row);
+      return reply(row);
+    }
+    if (path === 'contact-lists' && method === 'GET')
       return reply(
         [...contactLists.values()].map(({ id, name, members }) => ({
           id,
@@ -1200,6 +1396,14 @@ const server = createServer(async (req, res) => {
           contact_count: [...members].filter((id) => !contacts.get(id)?.deleted_at).length,
         })),
       );
+    if (path.startsWith('contact-lists')) {
+      const id = path.split('/')[1] ?? randomUUID();
+      if (method === 'DELETE') return reply({ deleted: contactLists.delete(id) });
+      const list = contactLists.get(id) ?? { id, name: '', members: new Set<string>() };
+      list.name = body.name;
+      contactLists.set(id, list);
+      return reply({ id, name: list.name });
+    }
     if (path === 'contacts/import' || path === 'contacts/import/preview') {
       const parsed = await parseContactFile(body.source ?? { format: 'csv', data: body.csv });
       const preview = {
@@ -1220,14 +1424,25 @@ const server = createServer(async (req, res) => {
       const errors: { row: number; message: string }[] = [];
       const mapped = new Map<string, ReturnType<typeof contactSchema.parse>>();
       let valid = 0,
-        duplicates = 0;
+        duplicates = 0,
+        optOuts = 0;
       for (const [i, cells] of parsed.rows.entries()) {
+        if (cells.length !== parsed.headers.length) {
+          errors.push({ row: parsed.rowNumbers[i]!, message: 'Wrong number of columns' });
+          if (Object.values(mapping).includes('unsubscribed') && cells.includes('yes')) optOuts++;
+          continue;
+        }
         const value: Record<string, unknown> = {};
         for (const [header, target] of Object.entries(mapping)) {
           const cell = cells[parsed.headers.indexOf(header)]!.trim();
           if (target === 'unsubscribed') {
             if (cell.toLowerCase() === 'true') value.unsubscribed = true;
-          } else value[target] = cell;
+          } else if (target.startsWith('properties.'))
+            value.properties = {
+              ...(value.properties as Record<string, unknown> | undefined),
+              [target.slice(11)]: cell || null,
+            };
+          else value[target] = cell;
         }
         const result = contactSchema.safeParse(value);
         if (!result.success) {
@@ -1253,9 +1468,10 @@ const server = createServer(async (req, res) => {
         error_count: errors.length,
         existing: old.filter((contact) => !contact.deleted_at).length,
         skipped_deleted: old.filter((contact) => contact.deleted_at).length,
+        opt_outs: optOuts,
       };
       if (path.endsWith('/preview')) return reply({ ...preview, validation });
-      if (errors.length)
+      if (errors.length && !body.skip_invalid)
         return reply(
           { message: `Row ${errors[0]!.row}: ${errors[0]!.message}; no contacts imported` },
           422,
@@ -1297,6 +1513,8 @@ const server = createServer(async (req, res) => {
         created,
         updated,
         skipped_deleted,
+        skipped_invalid: errors.length,
+        opt_outs_kept: optOuts,
         list_id: list?.id ?? null,
         list_name: list?.name ?? null,
       });
@@ -1313,16 +1531,53 @@ const server = createServer(async (req, res) => {
       contacts.set(row.id, row);
       return reply(row);
     }
-    if (path === 'contacts') {
+    if (path === 'contacts/summary') {
+      const active = [...contacts.values()].filter((contact) => !contact.deleted_at);
+      const count = (status: string) =>
+        active.filter((contact) => contactStatus(contact) === status).length;
+      return reply({
+        total: active.length,
+        subscribed: count('subscribed'),
+        unsubscribed: count('unsubscribed'),
+        blocked: count('blocked'),
+        added_30d: active.length,
+        unsubscribed_30d: count('unsubscribed'),
+      });
+    }
+    if (path === 'contacts/bulk') {
+      let changed = 0;
+      for (const id of body.ids as string[]) {
+        const contact = contacts.get(id);
+        if (!contact || contact.deleted_at) continue;
+        const members = contactLists.get(body.list_id)?.members;
+        if (body.action === 'unsubscribe') {
+          if (contact.unsubscribed) continue;
+          contact.unsubscribed = true;
+        } else if (body.action === 'delete') contact.deleted_at = new Date().toISOString();
+        else if (body.action === 'add_to_list') {
+          if (!members || members.has(id)) continue;
+          members.add(id);
+        } else if (!members?.delete(id)) continue;
+        changed++;
+      }
+      return reply({ changed });
+    }
+    if (path === 'contacts' || path === 'contacts/export') {
       const search = (url.searchParams.get('q') ?? '').toLowerCase();
       const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
       const limit = Math.max(1, Math.min(100, Number(url.searchParams.get('limit') ?? 25)));
+      const status = url.searchParams.get('status');
+      const listId = url.searchParams.get('list_id');
+      const segment = audienceItems
+        .get('audience-segments')!
+        .get(url.searchParams.get('segment_id') ?? '');
       const matching = [...contacts.values()]
         .filter(
           (contact) =>
             !contact.deleted_at &&
-            (!url.searchParams.get('list_id') ||
-              contactLists.get(url.searchParams.get('list_id')!)?.members.has(String(contact.id))),
+            (!listId || contactLists.get(listId)?.members.has(String(contact.id))) &&
+            (!status || contactStatus(contact) === status) &&
+            (!segment || inSegment(contact, segment.definition)),
         )
         .filter(
           (contact) =>
@@ -1332,7 +1587,15 @@ const server = createServer(async (req, res) => {
               .includes(search),
         )
         .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)));
-      return reply({ data: matching.slice((page - 1) * limit, page * limit) });
+      if (path === 'contacts/export') {
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8' });
+        res.end(['email', ...matching.map((contact) => contact.email)].join('\r\n'));
+        return;
+      }
+      return reply({
+        data: matching.slice((page - 1) * limit, page * limit),
+        total: matching.length,
+      });
     }
     if (path.startsWith('contacts/')) {
       const [, id, action] = path.split('/'),
@@ -1340,12 +1603,19 @@ const server = createServer(async (req, res) => {
       if (!row) return reply({ message: 'Not found' }, 404);
       if (action === 'preference-link')
         return reply({ url: 'http://localhost:4310/preferences/browser-fixture-link' });
+      if (action === 'activity') return reply([]);
       if (method === 'PATCH') Object.assign(row, body);
       if (method === 'DELETE') {
         row.deleted_at = new Date().toISOString();
         row.unsubscribed = true;
       }
-      return reply(row);
+      return reply({
+        ...row,
+        properties: row.properties ?? {},
+        lists: [...contactLists.values()]
+          .filter(({ members }) => members.has(id!))
+          .map(({ id, name }) => ({ id, name })),
+      });
     }
     if (path === 'templates' && method === 'POST') {
       const row = {
@@ -1355,6 +1625,8 @@ const server = createServer(async (req, res) => {
         current_version: 1,
         version: 1,
         ...templateSchema.parse(body.content),
+        text_body: body.content.text ?? null,
+        design: body.design ?? null,
         versions: [{ version: 1, created_at: new Date().toISOString() }],
       };
       templates.set(row.id, row);
@@ -1386,7 +1658,7 @@ const server = createServer(async (req, res) => {
         row = templates.get(id!);
       if (!row) return reply({ message: 'Not found' }, 404);
       if (action === 'versions') {
-        Object.assign(row, body);
+        Object.assign(row, body, { text_body: body.text ?? null });
         row.current_version = Number(row.current_version) + 1;
         row.version = row.current_version;
         (row.versions as unknown[]).push({
@@ -1416,6 +1688,7 @@ const server = createServer(async (req, res) => {
           version: 1,
           ...templateSchema.parse(body.content),
           text_body: body.content.text ?? null,
+          design: body.design ?? null,
           versions: [{ version: 1, created_at: new Date().toISOString() }],
         };
         templates.set(template.id, template);
@@ -1501,6 +1774,7 @@ const server = createServer(async (req, res) => {
           const template = templates.get(String(row.template_id))!;
           Object.assign(template, templateSchema.parse(body.content), {
             text_body: body.content.text ?? null,
+            design: body.design ?? null,
             version: Number(template.current_version) + 1,
             current_version: Number(template.current_version) + 1,
           });

@@ -13,6 +13,9 @@ const MAX_ROWS = 5000;
 const MAX_COLUMNS = 100;
 const MAX_CELL = 4000;
 const MAX_ERRORS = 50;
+const yes = new Set(['true', 'yes', 'y', '1']);
+const no = new Set(['false', 'no', 'n', '0']);
+const saysOptedOut = (text: string) => yes.has(text) || /unsubscri|opt(?:ed)?[ -]?out/.test(text);
 const reserved = new Set(['__proto__', 'prototype', 'constructor']);
 const mappingSchema = z.record(z.string().min(1).max(120), z.string().min(1).max(100));
 export const contactImportSourceSchema = z
@@ -35,6 +38,7 @@ export const contactImportSchema = z
     mapping: mappingSchema,
     list_id: z.string().uuid().optional(),
     list_name: z.string().trim().min(1).max(120).optional(),
+    skip_invalid: z.boolean().optional(),
   })
   .strict()
   .refine((v) => !(v.list_id && v.list_name), 'Choose an existing list or a new list name');
@@ -57,6 +61,7 @@ export type ContactImportValidation = {
   error_count: number;
   existing: number;
   skipped_deleted: number;
+  opt_outs: number;
 };
 const invalid = (message: string): never => {
   throw new MailError(422, message);
@@ -90,8 +95,6 @@ function table(all: string[][], numbers?: number[]): ParsedContactFile {
   const rowNumbers = numbers ? numbers.slice(1) : all.map((_r, i) => i + 2);
   if (!all.length) invalid('The file must contain at least one contact row');
   if (all.length > MAX_ROWS) invalid('At most 5,000 contacts per import');
-  if (all.some((row) => row.length !== header.length))
-    invalid('Every row must have the same number of columns as the header');
   return { headers: header, rows: all, rowNumbers };
 }
 function delimited(source: string, delimiter: ',' | '\t') {
@@ -368,6 +371,23 @@ export async function parseContactFile(source: ContactImportSource): Promise<Par
     );
   }
 }
+function skippedOptOut(row: string[], headers: string[], mapping: Record<string, string>) {
+  const column = (target: string) =>
+    headers.findIndex((header) => Object.hasOwn(mapping, header) && mapping[header] === target);
+  const unsubscribed = column('unsubscribed');
+  if (unsubscribed < 0) return undefined;
+  const cells = row.map((text) => text.trim());
+  const aligned = cells.length === headers.length;
+  const words = cells.map((text) => text.toLowerCase());
+  const answer = words[unsubscribed] ?? '';
+  if ((!answer || no.has(answer)) && (aligned || !words.some(saysOptedOut))) return undefined;
+  const mapped = cells[column('email')] ?? '';
+  for (const text of aligned ? [mapped] : [mapped, ...cells]) {
+    const email = contactSchema.shape.email.safeParse(text);
+    if (email.success) return email.data;
+  }
+  return undefined;
+}
 function mapContacts(
   parsed: ParsedContactFile,
   mapping: Record<string, string>,
@@ -389,6 +409,7 @@ function mapContacts(
       invalid(`Define contact property ${target.slice(11)} first`);
   }
   const contacts = new Map<string, Contact>();
+  const optOuts = new Set<string>();
   const validation: ContactImportValidation = {
     valid: 0,
     duplicates: 0,
@@ -396,17 +417,20 @@ function mapContacts(
     error_count: 0,
     existing: 0,
     skipped_deleted: 0,
+    opt_outs: 0,
   };
   for (const [index, row] of parsed.rows.entries()) {
     try {
+      if (row.length !== parsed.headers.length)
+        invalid(`This row has ${row.length} columns, but the header has ${parsed.headers.length}`);
       const value: Record<string, unknown> = { properties: Object.create(null) };
       for (const [source, target] of entries) {
         const text = row[parsed.headers.indexOf(source)]!.trim();
         if (['email', 'first_name', 'last_name'].includes(target)) value[target] = text;
         else if (target === 'unsubscribed') {
-          if (text && !['true', 'false'].includes(text.toLowerCase()))
-            invalid('Unsubscribed must be true or false');
-          if (text.toLowerCase() === 'true') value.unsubscribed = true;
+          if (text && !yes.has(text.toLowerCase()) && !no.has(text.toLowerCase()))
+            invalid('Unsubscribed must be yes or no');
+          if (yes.has(text.toLowerCase())) value.unsubscribed = true;
         } else {
           const name = target.slice(11),
             definition = definitions.find((d) => d.name === name)!;
@@ -425,7 +449,13 @@ function mapContacts(
       if (!result.success)
         invalid(
           result.error.issues
-            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+            .map((issue) =>
+              issue.path[0] === 'email'
+                ? value.email
+                  ? `“${String(value.email).slice(0, 80)}” is not a valid email address`
+                  : 'The email address is missing'
+                : `${issue.path.join('.')}: ${issue.message}`,
+            )
             .join('; '),
         );
       const contact = result.data!;
@@ -438,6 +468,8 @@ function mapContacts(
       contacts.set(contact.email, contact);
     } catch (error) {
       validation.error_count++;
+      const optedOut = skippedOptOut(row, parsed.headers, mapping);
+      if (optedOut) optOuts.add(optedOut);
       if (validation.errors.length < MAX_ERRORS)
         validation.errors.push({
           row: parsed.rowNumbers[index]!,
@@ -445,7 +477,8 @@ function mapContacts(
         });
     }
   }
-  return { contacts, validation };
+  validation.opt_outs = optOuts.size;
+  return { contacts, optOuts, validation };
 }
 async function validateInTenant(
   tx: Transaction,
@@ -492,19 +525,33 @@ export async function previewContactFile(
     ...(validation ? { validation } : {}),
   };
 }
+async function keepOptOut(tx: Transaction, tenant: Tenant, email: string) {
+  const [created] =
+    await tx`insert into contacts(org_id,environment_id,email,unsubscribed) values(${tenant.orgId},${tenant.environmentId},${email},true) on conflict(org_id,environment_id,email) do nothing returning id`;
+  const [changed] = created
+    ? []
+    : await tx`update contacts set unsubscribed=true,updated_at=now() where email=${email} and not unsubscribed returning id`;
+  const row = created ?? changed;
+  if (row)
+    await outbox(tx, tenant, created ? 'contact.created' : 'contact.updated', {
+      id: row.id,
+      email,
+    });
+}
 export async function importContactFile(sql: Sql, tenant: Tenant, input: ContactImportInput) {
   const checked = contactImportSchema.safeParse(input);
   if (!checked.success) invalid('Invalid contact import request');
   input = checked.data!;
   const parsed = await parseContactFile(input.source);
   return withTenant(sql, tenant, async (tx) => {
-    const { contacts, validation } = await validateInTenant(tx, parsed, input.mapping);
-    if (validation.error_count) {
+    const { contacts, optOuts, validation } = await validateInTenant(tx, parsed, input.mapping);
+    if (validation.error_count && !input.skip_invalid) {
       const first = validation.errors[0]!;
       invalid(
         `Row ${first.row}: ${first.message}${validation.error_count > 1 ? ` (${validation.error_count} invalid rows; no contacts imported)` : ''}`,
       );
     }
+    if (!contacts.size && !optOuts.size) invalid('No row in this file can be imported');
     let list: { id: string; name: string } | null = null;
     if (input.list_id) {
       const [found] =
@@ -521,7 +568,13 @@ export async function importContactFile(sql: Sql, tenant: Tenant, input: Contact
       skippedDeleted = 0;
     const targets = Object.values(input.mapping);
     // Stable order avoids deadlocks between concurrent imports of the same emails.
-    for (const contact of [...contacts.values()].sort((a, b) => (a.email < b.email ? -1 : 1))) {
+    for (const email of [...new Set([...contacts.keys(), ...optOuts])].sort()) {
+      const contact = contacts.get(email);
+      if (!contact) {
+        await keepOptOut(tx, tenant, email);
+        continue;
+      }
+      if (optOuts.has(email)) contact.unsubscribed = true;
       const [inserted] =
         await tx`insert into contacts(org_id,environment_id,email,first_name,last_name,properties,unsubscribed) values(${tenant.orgId},${tenant.environmentId},${contact.email},${contact.first_name},${contact.last_name},${tx.json(toJson(contact.properties))},${contact.unsubscribed ?? false}) on conflict(org_id,environment_id,email) do nothing returning id`;
       const [changed] = inserted
@@ -548,6 +601,8 @@ export async function importContactFile(sql: Sql, tenant: Tenant, input: Contact
       created,
       updated,
       skipped_deleted: skippedDeleted,
+      skipped_invalid: validation.error_count,
+      opt_outs_kept: optOuts.size,
       list_id: list?.id ?? null,
       list_name: list?.name ?? null,
     };

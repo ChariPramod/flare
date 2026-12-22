@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
+import { startInDeveloperView } from './workspace-view';
 
 async function login(page: Page) {
+  await startInDeveloperView(page);
   await page.goto('/login');
   await page.getByLabel('Work email').fill('tester@example.test');
   await page.getByLabel('Password', { exact: true }).fill('browser-test-password');
@@ -116,7 +118,7 @@ test('login, invitations and public preferences fit narrow screens and keep form
     }
   }
   await page.setViewportSize({ width: 320, height: 844 });
-  await page.getByRole('checkbox', { name: /Unsubscribe from all broadcasts/ }).check();
+  await page.getByRole('checkbox', { name: /Unsubscribe from all marketing emails/ }).check();
   await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Your preferences have been saved');
   await expectNoPageOverflow(page);
@@ -229,7 +231,7 @@ test('public entry text stays readable in both themes and honors reduced motion'
     for (const locator of [
       page.getByRole('heading', { name: 'Welcome back', exact: true }),
       page.getByText('Sign in to keep things moving.', { exact: true }),
-      page.getByText('Only required if you enabled two-factor authentication.', { exact: true }),
+      page.getByText('New here? Your workspace owner can invite you.', { exact: true }),
       submit,
     ]) {
       expect(await textContrast(locator), `${theme} entry text contrast`).toBeGreaterThanOrEqual(

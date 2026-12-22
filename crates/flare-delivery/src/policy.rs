@@ -46,15 +46,22 @@ pub async fn admit(
     requested: Option<TrafficClass>,
     marketing_source: bool,
 ) -> Result<Admission> {
-    let policy = load_policy(tx, principal.tenant)
-        .await?
-        .filter(|policy| policy.state == "approved")
-        .ok_or_else(|| {
-            ApiError::forbidden(
+    let policy = load_policy(tx, principal.tenant).await?;
+    let policy = match policy {
+        Some(policy) if policy.state == "approved" => policy,
+        Some(policy) if policy.state == "suspended" => {
+            return Err(ApiError::forbidden(
+                "sending_not_approved",
+                "Sending is paused for this organization. Contact your platform operator to resume it.",
+            ));
+        }
+        _ => {
+            return Err(ApiError::forbidden(
                 "sending_not_approved",
                 "Sending requires operator approval.",
-            )
-        })?;
+            ));
+        }
+    };
     let key: Option<(Option<String>, bool)> = match principal.key_id() {
         Some(id) => Some(
             sqlx::query_as(

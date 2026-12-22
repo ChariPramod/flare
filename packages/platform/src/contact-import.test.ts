@@ -82,13 +82,12 @@ describe('contact file parsing', () => {
       ).rowNumbers,
     ).toEqual([3, 5]);
   });
-  it('rejects ambiguous headers, malformed quotes and inconsistent widths', async () => {
+  it('rejects ambiguous headers and malformed quotes', async () => {
     for (const data of [
       'email,email\na@x.com,b@x.com',
       'email, email\na@x.com,b@x.com',
       'email,\na@x.com,A',
       'email\n"a@x.com',
-      'email\na@x.com,A',
       'constructor\nvalue',
     ])
       await expect(parseContactFile({ format: 'csv', data })).rejects.toThrow();
@@ -396,6 +395,101 @@ describe('tenant-isolated contact imports', () => {
     ).rejects.toThrow('75 invalid rows');
     expect(await sql`select id from contacts`).toHaveLength(0);
     expect(await sql`select id from contact_lists`).toHaveLength(0);
+  });
+  it('skips invalid rows only when asked, names each problem and reads yes or no', async () => {
+    const input = {
+      source: {
+        format: 'csv' as const,
+        data: 'Email,Name,Optout\ngood@example.com,Good,no\nleft@example.com,Left,Yes\nnot-an-email,Bad,no\n,Empty,no\nwide@example.com,Wide,no,extra\nmaybe@example.com,Maybe,perhaps',
+      },
+      mapping: { Email: 'email', Name: 'first_name', Optout: 'unsubscribed' },
+      list_name: 'Mixed',
+    };
+    const { validation } = await previewContactFile(sql, tenant, {
+      source: input.source,
+      mapping: input.mapping,
+    });
+    expect(validation).toMatchObject({ valid: 2, error_count: 4 });
+    expect(validation!.errors).toEqual([
+      { row: 4, message: '“not-an-email” is not a valid email address' },
+      { row: 5, message: 'The email address is missing' },
+      { row: 6, message: 'This row has 4 columns, but the header has 3' },
+      { row: 7, message: 'Unsubscribed must be yes or no' },
+    ]);
+    await expect(importContactFile(sql, tenant, input)).rejects.toThrow('4 invalid rows');
+    expect(await importContactFile(sql, tenant, { ...input, skip_invalid: true })).toMatchObject({
+      imported: 2,
+      skipped_invalid: 4,
+      opt_outs_kept: 1,
+    });
+    expect(await sql`select email,unsubscribed from contacts order by email`).toEqual([
+      { email: 'good@example.com', unsubscribed: false },
+      { email: 'left@example.com', unsubscribed: true },
+      { email: 'maybe@example.com', unsubscribed: true },
+    ]);
+    await expect(
+      importContactFile(sql, tenant, {
+        ...input,
+        source: { format: 'csv', data: 'Email,Name,Optout\nbad,Bad,no' },
+        skip_invalid: true,
+      }),
+    ).rejects.toThrow('No row');
+  });
+  it('keeps every opt-out of a row it skips', async () => {
+    await sql`insert into contact_properties(org_id,environment_id,name,type) values(${tenant.orgId},${tenant.environmentId},'seats','number')`;
+    await sql`insert into contacts(org_id,environment_id,email,first_name) values(${tenant.orgId},${tenant.environmentId},'known@example.com','Known')`;
+    const rows = [
+      'known@example.com,Changed,many,yes',
+      'words@example.com,Words,1,Opted out',
+      'twice@example.com,Twice,1,no',
+      'Twice@example.com,Twice,many,yes',
+      'before@example.com,Before,many,yes',
+      'before@example.com,Before,1,no',
+      'stays@example.com,Stays,many,no',
+      'blank@example.com,Blank,many,',
+      'short@example.com,yes',
+      'plain@example.com,Plain',
+      'Comma, Name,shifted@example.com,1,yes',
+      'broken,Broken,1,yes',
+    ];
+    const input = {
+      source: { format: 'csv' as const, data: `Email,Name,Seats,Optout\n${rows.join('\n')}` },
+      mapping: {
+        Email: 'email',
+        Name: 'first_name',
+        Seats: 'properties.seats',
+        Optout: 'unsubscribed',
+      },
+    };
+    const { validation } = await previewContactFile(sql, tenant, input);
+    expect(validation).toMatchObject({ valid: 2, error_count: 10, opt_outs: 6 });
+    expect(
+      await importContactFile(sql, tenant, { ...input, list_name: 'Mixed', skip_invalid: true }),
+    ).toMatchObject({ imported: 2, skipped_invalid: 10, opt_outs_kept: 6 });
+    const saved = await sql`select email,first_name,unsubscribed from contacts order by email`;
+    expect(saved.map((row) => [row.email, row.first_name, row.unsubscribed])).toEqual([
+      ['before@example.com', 'Before', true],
+      ['known@example.com', 'Known', true],
+      ['shifted@example.com', '', true],
+      ['short@example.com', '', true],
+      ['twice@example.com', 'Twice', true],
+      ['words@example.com', '', true],
+    ]);
+    expect(await sql`select * from contact_list_members`).toHaveLength(2);
+  });
+  it('keeps the opt-outs of a file in which no other row can be used', async () => {
+    const input = {
+      source: { format: 'csv' as const, data: 'Email,Optout\ngone@example.com,opted out' },
+      mapping: { Email: 'email', Optout: 'unsubscribed' },
+    };
+    await expect(importContactFile(sql, tenant, input)).rejects.toThrow('yes or no');
+    expect(await importContactFile(sql, tenant, { ...input, skip_invalid: true })).toMatchObject({
+      imported: 0,
+      opt_outs_kept: 1,
+    });
+    expect(await sql`select email,unsubscribed from contacts`).toEqual([
+      { email: 'gone@example.com', unsubscribed: true },
+    ]);
   });
   it('imports case-deduplicated contacts, creates/reuses one list and preserves opt-outs', async () => {
     const first = await importContactFile(sql, tenant, data);

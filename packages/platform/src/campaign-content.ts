@@ -21,21 +21,33 @@ export function campaignRecipientValues(
   defaults: Record<string, unknown>,
   fallbacks: Record<string, unknown>,
   contact: {
-    email: unknown;
-    first_name: unknown;
-    last_name: unknown;
+    id: string;
+    email: string;
+    first_name: string | null;
+    last_name: string | null;
     properties: Record<string, unknown>;
   },
   preferenceUrl: string,
 ) {
+  const { id, email, properties } = contact;
+  const first_name = contact.first_name ?? '';
+  const last_name = contact.last_name ?? '';
+  const known = [...Object.entries(fallbacks), ...Object.entries(properties)].filter(
+    ([, value]) => value != null,
+  );
+  const own = { ...Object.fromEntries(known), email, first_name, last_name };
+  const values = { ...defaults };
+  for (const [name, value] of Object.entries(own))
+    if (value !== '' || values[name] == null) values[name] = value;
   return {
-    ...defaults,
-    ...fallbacks,
-    ...Object.fromEntries(Object.entries(contact.properties).filter(([, value]) => value !== null)),
-    email: contact.email,
-    first_name: contact.first_name,
-    last_name: contact.last_name,
+    ...values,
+    EMAIL: email,
+    FIRST_NAME: first_name,
+    LAST_NAME: last_name,
     FLARE_UNSUBSCRIBE_URL: preferenceUrl,
+    RESEND_UNSUBSCRIBE_URL: preferenceUrl,
+    UNSUBSCRIBE_URL: preferenceUrl,
+    contact: { ...own, id },
   };
 }
 
@@ -79,16 +91,17 @@ export async function previewTemplateContent(
   if (input.contact_id) {
     values = await withTenant(sql, tenant, async (tx) => {
       const [contact] =
-        await tx`select email,first_name,last_name,properties from contacts where id=${input.contact_id!} and deleted_at is null`;
+        await tx`select id,email,first_name,last_name,properties from contacts where id=${input.contact_id!} and deleted_at is null`;
       if (!contact) throw new MailError(404, 'Preview contact not found in this environment');
       const definitions = await tx`select name,fallback from contact_properties`;
       return campaignRecipientValues(
         input.content.variables,
         Object.fromEntries(definitions.map((row) => [String(row.name), row.fallback])),
         {
-          email: contact.email,
-          first_name: contact.first_name,
-          last_name: contact.last_name,
+          id: String(contact.id),
+          email: String(contact.email),
+          first_name: String(contact.first_name),
+          last_name: String(contact.last_name),
           properties: contact.properties as Record<string, unknown>,
         },
         // A preview must never mint a contact's live unsubscribe capability.

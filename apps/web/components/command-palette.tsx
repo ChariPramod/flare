@@ -2,13 +2,15 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CornerDownLeft, Search, SearchX, X } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
 import { Modal } from './ui';
+import type { NavigationGroup } from './navigation';
 import styles from './command-palette.module.css';
 
-export type NavigationGroup = { name: string; items: [string, string, LucideIcon][] };
-
 const details: Record<string, { description: string; keywords: string }> = {
+  home: {
+    description: 'Your campaigns, contacts and next steps',
+    keywords: 'start checklist getting started campaign dashboard',
+  },
   overview: {
     description: 'Your workspace at a glance',
     keywords: 'home dashboard quota readiness',
@@ -47,12 +49,12 @@ const details: Record<string, { description: string; keywords: string }> = {
     keywords: 'spf dkim dmarc ownership',
   },
   audience: {
-    description: 'Contacts, properties and segments',
-    keywords: 'import csv mailing lists',
+    description: 'People, lists, segments and topics',
+    keywords: 'audience import export csv mailing lists custom fields properties',
   },
   broadcasts: {
-    description: 'Plan email campaigns for your audience',
-    keywords: 'marketing bulk recipients',
+    description: 'Write, schedule and send email campaigns',
+    keywords: 'broadcasts marketing bulk recipients newsletter',
   },
   automations: {
     description: 'Build event-driven email sequences',
@@ -92,7 +94,7 @@ const details: Record<string, { description: string; keywords: string }> = {
   },
   metrics: {
     description: 'Understand delivery and engagement',
-    keywords: 'analytics opens clicks performance',
+    keywords: 'results analytics opens clicks performance',
   },
   'dead-letters': {
     description: 'Inspect failed work and eligible retries',

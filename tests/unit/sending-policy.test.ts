@@ -287,6 +287,30 @@ it('makes stale concurrent policy edits conflict and audits the exact successful
   ).rejects.toThrow();
   expect(await sql`select id from audit_logs where org_id=${org}`).toHaveLength(1);
 });
+it('keeps the reason a client reads when a suspended policy is edited for something else', async () => {
+  const stated = 'Too many complaints about the March newsletter';
+  const read = async () =>
+    (await sql`select state,suspension_reason from sending_policies where org_id=${org}`)[0];
+  await updateSendingPolicy(sql, actor, org, {
+    expected_revision: 0,
+    reason: stated,
+    state: 'suspended',
+  });
+  await updateSendingPolicy(sql, actor, org, {
+    expected_revision: 1,
+    reason: 'Internal note: lower the limit while we talk to them',
+    daily_limit: 10,
+  });
+  expect(await read()).toMatchObject({ state: 'suspended', suspension_reason: stated });
+  await updateSendingPolicy(sql, actor, org, {
+    expected_revision: 2,
+    reason: 'Second warning after another complaint wave',
+    state: 'suspended',
+  });
+  expect(await read()).toMatchObject({
+    suspension_reason: 'Second warning after another complaint wave',
+  });
+});
 it('requires explicit marketing and Pareto authorization before granting bound credentials', async () => {
   for (const value of [
     { traffic_class: 'marketing', critical_sending: false },

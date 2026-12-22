@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
+import { openDeveloperView } from './developer-view';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
@@ -16,7 +17,7 @@ test('live native progress exposes delayed work and confirms cancellation', asyn
     throw new Error('Could not fill the acceptance password');
   }
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await openDeveloperView(page);
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'Development' });
   const headers = { Origin: new URL(page.url()).origin };
   try {

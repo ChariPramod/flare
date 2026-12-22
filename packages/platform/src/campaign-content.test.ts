@@ -35,6 +35,29 @@ describe('campaign content previews', () => {
       FLARE_UNSUBSCRIBE_URL: 'https://example.test/preferences/preview',
     });
   });
+  it('falls back to the content default when a contact has no name', () => {
+    const contact = { email: 'a@example.test', first_name: '', last_name: null, properties: {} };
+    expect(
+      campaignRecipientValues(
+        { first_name: 'there', last_name: 'friend' },
+        {},
+        contact,
+        'https://x',
+      ),
+    ).toMatchObject({ first_name: 'there', last_name: 'friend' });
+    expect(campaignRecipientValues({}, {}, contact, 'https://x')).toMatchObject({
+      first_name: '',
+      last_name: '',
+    });
+    expect(
+      campaignRecipientValues(
+        { first_name: 'there' },
+        {},
+        { ...contact, first_name: 'Ana' },
+        'https://x',
+      ),
+    ).toMatchObject({ first_name: 'Ana' });
+  });
   it('reports empty or unresolved fields without treating false and zero as missing', () => {
     const preview = renderContentPreview(
       {

@@ -54,14 +54,17 @@ async fn insert(
     principal: &Principal,
     draft: &Draft,
     creation: Option<(&str, &str)>,
+    source: Option<Uuid>,
 ) -> Result<Uuid> {
     let id = Uuid::new_v4();
-    let (template, version) = save_content(tx, principal, id, &draft.name, &draft.content).await?;
+    let (template, version) =
+        save_content(tx, principal, id, &draft.name, &draft.content, source).await?;
     sqlx::query(
         "insert into broadcasts(id, org_id, environment_id, name, sender, template_id, template_version, list_id,
             segment_id, topic_id, rate_per_second, reply_to, preview_text, variants, test_percent, winner_metric,
-            decide_after_seconds, creation_key, creation_hash)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
+            decide_after_seconds, creation_key, creation_hash, design)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+            (select design from broadcasts where id = $20))",
     )
     .bind(id)
     .bind(principal.tenant.org_id)
@@ -82,6 +85,7 @@ async fn insert(
     .bind(draft.decide_after_seconds)
     .bind(creation.map(|(key, _)| key))
     .bind(creation.map(|(_, hash)| hash))
+    .bind(source)
     .execute(&mut **tx)
     .await?;
     audit::record(
@@ -159,7 +163,7 @@ async fn create(
     let sending = input.send;
     let draft = Draft::create(&mut tx, input).await?;
     let creation = key.map(|key| (key, hash.as_str()));
-    let id = insert(&mut tx, &principal, &draft, creation).await?;
+    let id = insert(&mut tx, &principal, &draft, creation, None).await?;
     if sending {
         launch(&app, &mut tx, &principal, id, scheduled_at.as_deref()).await?;
     }
@@ -228,12 +232,13 @@ async fn update(
     let (template, version) = if draft.content == before.content {
         (broadcast.template_id, broadcast.template_version)
     } else {
-        save_content(&mut tx, &principal, id, &draft.name, &draft.content).await?
+        save_content(&mut tx, &principal, id, &draft.name, &draft.content, None).await?
     };
     sqlx::query(
         "update broadcasts set name = $2, sender = $3, template_id = $4, template_version = $5, list_id = $6,
             segment_id = $7, topic_id = $8, rate_per_second = $9, reply_to = $10, preview_text = $11,
-            variants = $12, test_percent = $13, winner_metric = $14, decide_after_seconds = $15, updated_at = now()
+            variants = $12, test_percent = $13, winner_metric = $14, decide_after_seconds = $15, updated_at = now(),
+            design = case when $16 then design end
          where id = $1",
     )
     .bind(id)
@@ -251,6 +256,7 @@ async fn update(
     .bind(draft.test_percent)
     .bind(draft.winner_metric)
     .bind(draft.decide_after_seconds)
+    .bind(draft.content == before.content)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -292,7 +298,7 @@ async fn duplicate(
     let mut draft = Draft::from(&Broadcast::find(&mut tx, id).await?);
     let name: String = draft.name.chars().take(190).collect();
     draft.name = format!("{name} (copy)");
-    let id = insert(&mut tx, &principal, &draft, None).await?;
+    let id = insert(&mut tx, &principal, &draft, None, Some(id)).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,

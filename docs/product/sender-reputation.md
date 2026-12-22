@@ -35,6 +35,20 @@ Session and proof expiry are evaluated after user/session locks are acquired usi
 
 Use the dashboard or the session-authenticated operator HTTP API. The SDK, CLI and MCP use tenant API keys and cannot become operators by supplying a session token as an API key. Do not copy browser sessions or recovery codes into command history, screenshots, traces or issue reports.
 
+## Platform console
+
+`/operator` is the console for the team that hosts Flare. Access is unchanged: the allowlist, two-factor, a fresh step-up, and an audit entry for every change.
+
+- **Organizations** lists every client with its sending state, the kinds of mail it is approved for, limits, recipients in the last 24 hours and 30 days, bounce and complaint rates, verified domains and members. The list is searched and paged on the server. A count that takes longer than 3 seconds shows "Not available"; the page still loads, so suspend and resume stay reachable.
+- **New organization** creates a client with Development and Production environments and invites its first owner by email. A new organization cannot send until it is approved. An owner can be invited again only while the organization has no members; after that, members manage their own team.
+- **One organization** shows members, environments and delivery modes, domains, recent campaigns, recent failures, the sending policy with its approval controls and evidence, and the staff actions taken on it.
+- **Suspend** and **Resume** both need a reason. Nothing is deleted. The client reads the reason given at suspension on its Home and Settings pages, and its API calls answer 403 `sending_not_approved` with "Sending is paused for this organization." A later policy edit that does not itself suspend keeps that reason.
+- **Platform health** is read-only and refreshes every 10 seconds: which engine holds email work and when it last renewed, mail waiting and the age of the oldest, failures in the last hour, webhook deliveries and received mail waiting, and the state of each transport.
+
+Clients never see operator audit entries: `GET /v1/audit-logs` leaves out every `operator.*` action, whose details can hold internal notes, the full policy and the operator's session.
+
+Invitation emails need `FLARE_ACCOUNT_EMAIL_FROM` and a transport other than `direct`. They are sent outside the tenant mail pipeline, which stores content that members of the sending organization could read. A team invitation from a client's Team page uses the same email. It is limited to 50 per organization, then one more per hour, and no email goes out for a repeat invitation to the same address or while the organization is suspended; the link is still returned.
+
 ## Configure named transport instances
 
 Real routes reference stable instance IDs in `MAIL_TRANSPORTS`, a JSON array. Each instance names a provider, actual server/account, physical pool and `credential_version`. IDs `postal`, `ses` and `smtp` are reserved for legacy attempts and cannot be named instance IDs. Credentials are referenced by environment-variable **names**, never embedded JSON values. Load the referenced values from the deployment's private secret store into every API, worker and SMTP service that uses the mail pipeline.
