@@ -4,26 +4,30 @@ This document moved to [docs/development/testing.md](development/testing.md). Ex
 
 Browse the [documentation index](README.md).
 
-# Where to write tests, lint rules and evals
+# Tests
 
-[Open this section](development/testing.md#where-to-write-tests-lint-rules-and-evals).
+[Open this section](development/testing.md#tests).
 
-### Editorial UI regressions
+## Backend
 
-[Open this section](development/testing.md#editorial-ui-regressions).
+[Open this section](development/testing.md#backend).
 
-## A useful test-writing loop
+## Dashboard and repository
 
-[Open this section](development/testing.md#a-useful-test-writing-loop).
+[Open this section](development/testing.md#dashboard-and-repository).
 
-## Local commands
+## Staging files and the backup tool
 
-[Open this section](development/testing.md#local-commands).
+[Open this section](development/testing.md#staging-files-and-the-backup-tool).
 
-## Sustained load and populated upgrade rehearsals
+## Everything before a commit
 
-[Open this section](development/testing.md#sustained-load-and-populated-upgrade-rehearsals).
+[Open this section](development/testing.md#everything-before-a-commit).
 
-## CI and staging gates
+## On GitHub
 
-[Open this section](development/testing.md#ci-and-staging-gates).
+[Open this section](development/testing.md#on-github).
+
+## Good habits
+
+[Open this section](development/testing.md#good-habits).

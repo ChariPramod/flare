@@ -4,14 +4,18 @@ This document moved to [docs/product/publication.md](product/publication.md). Ex
 
 Browse the [documentation index](README.md).
 
-# Durable publication
+# Publishing to Production
 
-[Open this section](product/publication.md#durable-publication).
+[Open this section](product/publication.md#publishing-to-production).
 
-## Dependencies and recovery
+## From the API
 
-[Open this section](product/publication.md#dependencies-and-recovery).
+[Open this section](product/publication.md#from-the-api).
 
-## Verification
+## What is copied with an item
 
-[Open this section](product/publication.md#verification).
+[Open this section](product/publication.md#what-is-copied-with-an-item).
+
+## When something fails
+
+[Open this section](product/publication.md#when-something-fails).

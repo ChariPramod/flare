@@ -1,25 +1,32 @@
-# Durable publication
+# Publishing to Production
 
-Development owners/admins publish selected workflows, layouts and workflow translation dictionaries. Production content editing remains disabled. Ordinary API keys cannot publish. An owner/admin user can explicitly delegate publication to a new unscoped full-access key using `allow_publish: true` (also available in the API key dashboard). This grant is immutable and audited. Subscribers, integrations, topics, contacts and credentials are never copied.
+Workflows, layouts, translations and automations are edited in Development. Publishing copies the ones you choose to Production. Subscribers, contacts, topics, integrations and credentials are never copied.
 
-`GET /v1/publish/diff` returns resource comparisons, workflow dependency snapshots and a `diff_token`. `POST /v1/publish` accepts `{workflows:[],layouts:[],translations:[],diff_token?}`; translation selections are workflow identifiers. Existing workflow-only request bodies remain valid. Send the reviewed token to reject changes since the diff was read. Without it, the request snapshots the current selection.
+Owners and admins can publish in the dashboard. An API key can publish only if an owner or admin created it with `allow_publish: true`; it then needs full access and no limit to one domain.
 
-Publication now returns `{id,status:"pending",items}`. Poll `GET /v1/publications/:id` for per-item status, attempts and errors; list recent operations with `GET /v1/publications`. A pending response is not completion. The dashboard shows this timeline and retains failed operations for inspection. Only one active publication per target environment is allowed, preventing an old replay from overwriting a newer publication. A failed operation can be superseded with a fresh reviewed snapshot only when the replacement includes every unfinished resource. Completed items remain published; superseded operations cannot be retried. This provides a recovery path for immutable-version conflicts after correcting Development content.
+## From the API
 
-## Dependencies and recovery
+1. `GET /v1/publish/diff` returns what differs and a `diff_token`.
+2. `POST /v1/publish` takes `{workflows: [], layouts: [], translations: [], automations: [], diff_token}`. Translations are named by their workflow. With the token, the request is refused if something changed after you looked.
+3. The answer has an `id` and the status `pending`. `GET /v1/publications/{id}` shows each item, its attempts and its error. The work is finished when the status is `completed`.
 
-Every workflow item embeds its editable source, compiled definition, pinned layout/template content and current locale dictionaries. Template UUIDs are resolved to stable identifiers in the snapshot, then remapped to Production UUIDs. Selecting translations for a workflow absent from Production includes that workflow and its dependencies. Immutable version conflicts fail explicitly rather than overwriting an existing version.
+On the command line, `flare publication` does the same.
 
-A database-backed worker advances items in order. It copies local content transactionally, reads Novu before applying changes, and reads it again afterward to verify the requested workflow fields. If Novu already matches, no redundant write occurs. Remote success followed by local rollback is recoverable from the saved snapshot. Transient failures retry five times; permanent errors and exhausted retries mark the operation failed. POST `/v1/publications/:id/retry` restarts failed work with the original snapshot and retains completed items and attempt counts.
+## What is copied with an item
 
-The operation/item locks remain held while failed local content changes roll back to a savepoint and failure/backoff is recorded. Another worker cannot retry before that failure commits. Backoff starts from the database wall clock after the failed attempt. Both preparation and execution compare the first unfinished item’s deadline inside PostgreSQL, preserving timestamp precision and publication order. A lost connection or failed commit is recovered from durable state; no delayed failure recorder opens a fresh transaction that could overwrite a newer attempt. An engine update already accepted by Novu cannot be rolled back with PostgreSQL; retry still verifies and reconciles the saved snapshot.
+- A workflow brings its layouts, the templates it uses and its translations, in exactly the versions it was saved with.
+- Translations of a workflow that is not in Production yet bring the workflow.
+- An automation brings its template versions and whether it is turned on. Its sending domain must already exist in Production.
 
-When updating an existing workflow, a committed `publication_blocked` guard rejects new Flare triggers with 503 until the worker reconciles its local and engine state. Other workflows remain usable. A new workflow becomes visible only when its content and verified engine update commit. A failed publication may require correcting Production credentials/provider configuration before retry. Do not delete failed records or clear the guard manually. Already accepted Novu executions follow Novu's runtime update semantics; this mechanism cannot roll back executions already accepted by the engine.
+Runs that have started keep the version they started with.
 
-The operation is resumable, not an atomic transaction across multiple workflows or across Novu and PostgreSQL. Previously completed items remain published if a later item fails. Completion is reported only when every selected item has committed and each workflow's engine fields have been verified.
+## When something fails
 
-## Verification
+Items are published one after another, each in one transaction. If the database fails, an item is tried five times with growing pauses. Something that cannot work, such as a missing translation, fails at once.
 
-Tests cover pinned dependency copying, template ID remapping, cross-tenant reads, role/key restrictions, stale diffs, overlapping operations, immutable-version conflicts and remote-success/local-failure recovery. Browser coverage exercises selection and the durable completion timeline. CI has passed the real PostgreSQL/Redis recovery case and publication/reconciliation against pinned Novu, including the live layout editor flow. Mismatched engine responses leave the operation pending/failed rather than falsely successful. See [acceptance evidence](../development/acceptance.md) for tested revisions and outstanding deployment checks.
+Items that were finished before the failure stay published. You can then:
 
-Automations are also selectable by stable identifier. Their accepted definition, activation state, revision and pinned template versions are copied atomically; existing runs retain their own snapshots. Sender domains must already exist in Production. These Flare-native automations do not issue Novu workflow mutations.
+- correct the cause and call `POST /v1/publications/{id}/retry`, which continues with the same content, or
+- publish again with new content. The new publication must include every item that the failed one left unfinished.
+
+Only one publication for Production runs at a time.

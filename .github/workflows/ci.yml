@@ -7,7 +7,6 @@ permissions:
   contents: read
 jobs:
   check:
-    # Keep visual references on the Noble base used by Dockerfile.browser-tests.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +25,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm openapi:check
       - run: pnpm test
-      - run: pnpm test:evals
       - run: pnpm build
       - run: pnpm test:packages
       - run: pnpm exec playwright install --with-deps chromium
@@ -58,6 +56,7 @@ jobs:
             ~/.cargo/registry
             target
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
       - name: Start a disposable PostgreSQL
         run: |
           docker run -d --name flare-rust-db -p 127.0.0.1:55440:5432 \
@@ -93,21 +92,6 @@ jobs:
         run: bash scripts/staging/check-config.sh
       - name: Validate private alert routing and firing/recovery rules
         run: bash scripts/staging/check-alerts.sh
-  integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.32.1
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: PostgreSQL, Redis, MinIO and Mailpit integration
-        run: bash scripts/integration.sh
   acceptance:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -117,8 +101,24 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup /opt/ghc
           df -h /
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the server image
+        uses: docker/build-push-action@v6
         with:
-          fetch-depth: 0
+          context: .
+          tags: flare-server
+          load: true
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,scope=server,mode=max
+      - name: Build the dashboard image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.web
+          tags: flare-web
+          load: true
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
       - uses: pnpm/action-setup@v4
         with:
           version: 10.32.1
@@ -128,19 +128,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Pinned full-stack Compose acceptance and load recovery
+      - name: Full-stack acceptance
         run: bash scripts/acceptance.sh
+        env:
+          ACCEPTANCE_PREBUILT: 'true'
       - name: Live browser diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: live-browser-diagnostics
-          # Native session tokens must never be uploaded in network traces. MFA and
-          # credential-bearing scenarios disable screenshots in their test suites.
-          # Inbox JSON contains only bounded operation names, HTTP methods/statuses
-          # and aggregate error counts, never URLs, bodies or credentials.
-          path: |
-            test-results/**/*.png
-            test-results/**/inbox-operation-metadata.json
+          path: test-results/**/*.png
           retention-days: 7
           if-no-files-found: ignore

@@ -1,13 +1,13 @@
-# Rust email platform
+# Email platform for developers
 
-Flare has a Rust server, `flare-server`, for sending, receiving and watching email. It answers the same HTTP API as Resend, so Resend's SDKs work with it: change the base URL and the API key. It uses Flare's own database, organizations, API keys, sending approval and suppressions, and it passes every other path to the existing Flare API.
+`flare-server` sends, receives and watches email. It answers the same HTTP API as Resend, so Resend's SDKs work with it: change the base URL and the API key. What Resend does not have, such as workflows, publishing and the operator pages, is under `/v1`.
 
 ## Start in two minutes
 
-You need Rust and a PostgreSQL database. `scripts/rust-db.sh start` runs a private one when PostgreSQL 17 is installed; otherwise set `DATABASE_URL`.
+You need Rust and a PostgreSQL database. `bash scripts/rust-db.sh start` runs a private one when PostgreSQL 17 is installed; otherwise set `DATABASE_URL`.
 
 ```sh
-scripts/rust-db.sh start
+bash scripts/rust-db.sh start
 cargo run -p flare-server -- dev
 ```
 
@@ -44,17 +44,6 @@ The same email over SMTP: host `localhost`, port `2587`, user `resend`, and the 
 | Automations | `/automations`, `/events`                         | `/automations/{id}/simulate` runs the steps without sending. Failed runs can be retried.                                                                 |
 
 A running server describes every endpoint at `/openapi.json` and shows them at `/reference`.
-
-## In the dashboard
-
-With the Rust server behind it, the dashboard gains these pages. Without it, they say that the engine is not running and the other pages stay as they were.
-
-- **Monitoring**: totals and charts, deliverability per domain with next steps, live activity, bounce reasons, delivery speed by mailbox provider, top links and usage.
-- **Test inbox**: captured mail with a safe preview, its headers, and the codes and links to copy.
-- **Alerts**: open alerts, and the rules that raise them.
-- **Emails**: a timeline with each attempt and the conversation with the receiving server.
-- **Domains**: what is wrong with each DNS record, a health score with fixes, and DKIM key rotation.
-- **Settings**: the delivery mode of the environment, changed only after a confirmation.
 
 ## Addresses for testing
 
@@ -115,20 +104,12 @@ flare logs tail
 
 Direct delivery needs port 25 open towards the internet and reverse DNS for each source address. Most cloud providers block port 25 until you ask. New addresses have no reputation, so raise the volume slowly. With SES, SMTP or Postal, the Production environment also needs the evidence for each domain that the sender guide describes.
 
-## Run it with the rest of Flare
+## Settings
 
-`flare-server serve` takes the place of the Flare API's public address and forwards what it does not handle to `FLARE_UPSTREAM_URL`. Set `FLARE_MAIL_ENGINE=rust` for the existing worker: it stops its email, webhook, inbound, broadcast and automation work, and keeps workflows and publication. Both APIs then show the same mail.
-
-```sh
-docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build
-```
-
-Only one engine does email work at a time. Each one holds the work for 30 seconds and renews it every 10 seconds. While the TypeScript worker holds it, `flare-server` serves the API, logs a warning every 10 seconds and waits. When you set `FLARE_MAIL_ENGINE=rust` and restart the worker, the Rust server takes over within 30 seconds. To go back, stop `flare-server`, set the value back, and restart the worker. An engine that finds the other one holding the work after it started stops, so a mistake costs a restart instead of mail sent twice.
+[`.env.example`](../../.env.example) explains every setting. These matter most for email:
 
 | Setting                                         | Meaning                                                                                                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FLARE_UPSTREAM_URL`                            | The existing Flare API. Without it, the server answers alone.                                                                                                                     |
-| `FLARE_NOTIFY_ENGINE`                           | `native` (the default): Flare runs workflows itself, without Novu. `novu`: the server forwards workflows to the existing API.                                                     |
 | `FLARE_STORAGE_DIR`                             | Keeps files in a directory instead of S3.                                                                                                                                         |
 | `MAIL_DEFAULT_DELIVERY_MODE`                    | `live`, `capture` or `redirect` for environments without their own setting.                                                                                                       |
 | `MAIL_DISPATCH_CONCURRENCY`                     | Emails sent at the same time.                                                                                                                                                     |
@@ -142,17 +123,16 @@ Only one engine does email work at a time. Each one holds the work for 30 second
 | `WORKER_PORT`                                   | Health and metrics of a server that runs only the jobs.                                                                                                                           |
 | `SHUTDOWN_TIMEOUT_MS`                           | How long a stopping server waits for answers about mail it has already handed over. A mail server may take five minutes, so keep 330000; give your process manager a little more. |
 
-## Workflows without Novu
+## Workflows
 
-`flare-server` runs workflows itself: triggers, delays, digests, throttles, conditions, topics, preferences, the in-app inbox, and messages by email, SMS (Twilio, Plivo), push (Apple) and chat (Slack, Discord). The `/v1` calls stay the same. Three things are new for developers:
+Flare also runs notification workflows: triggers, delays, digests, throttles, conditions, topics, preferences, the in-app inbox, and messages by email, SMS (Twilio, Plivo), push (Apple) and chat (Slack, Discord). They are under `/v1`, for example `/v1/workflows` and `/v1/events/trigger`. For developers there is also:
 
 - `GET /workflows/{id}/runs` lists what happened to each person, with every step, its output and the reason it was skipped or failed. A run can be cancelled or retried.
 - `POST /workflows/{id}/simulate` shows what a run would do for one person and one payload, and sends nothing.
 - `/inbox/*` serves the in-app inbox of your product. Your server gets a token with `GET /v1/subscribers/{id}/inbox-token`; the browser sends it as `Authorization: Bearer TOKEN` and can listen to `/inbox/stream` for new notifications.
 
-When you move from Novu, note that:
+Good to know:
 
-- Runs that Novu had already started finish there. Let them end before you switch it off.
 - A variable that the payload does not contain fails the step, with the name of the variable. Write `{{ payload.name|default('there') }}` where it can be missing.
 - Phone numbers come from the subscriber's `phone`; device tokens and chat addresses from `data.<provider>`, for example `data.apns.deviceTokens`.
 - SMS, push and chat are sent at most once. When the provider's answer is lost, the run says so and waits for you to retry it.
@@ -171,5 +151,5 @@ When you move from Novu, note that:
 - Captured mail does not count towards sending limits. Its content is erased after 30 days, or after the retention period of the environment when one is set.
 - `DELETE /test-inbox` hides captured mail; it does not erase it. Retention does.
 - Keep the old DKIM record for a few days after a rotation, until mail signed with it has arrived.
-- Settings that only the Rust API has for an automation are lost when someone publishes it from the dashboard.
+- The dashboard's editor may not keep automation settings that only `/automations` knows. Edit such an automation through the API.
 - OAuth apps, domain setup links and hosted DNS changes of Resend are not available.

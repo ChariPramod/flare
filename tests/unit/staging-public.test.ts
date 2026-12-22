@@ -22,7 +22,6 @@ const manifest = {
   hosts: {
     dashboard: 'flare.staging.pareto.dev',
     api: 'api.staging.pareto.dev',
-    ws: 'ws.staging.pareto.dev',
     tracking: 'track.notify.staging.pareto.dev',
     mail: 'mail.staging.pareto.dev',
   },
@@ -104,7 +103,7 @@ describe('public staging manifest and read-only plan', () => {
     expect(report.ok).toBe(true);
     expect(report.scope).toBe('public-ingress-only');
     expect(report.unverified).toEqual(UNVERIFIED);
-    expect(io.https).toHaveBeenCalledTimes(24);
+    expect(io.https).toHaveBeenCalledTimes(20);
     expect(
       io.https.mock.calls.every(
         ([target]) => Object.keys(target).sort().join(',') === 'hostname,ipv4,path',

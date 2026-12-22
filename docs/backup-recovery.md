@@ -24,6 +24,10 @@ Browse the [documentation index](README.md).
 
 [Open this section](operations/recovery/backup-recovery.md#restore-without-delivery).
 
+## Backups of the TypeScript version
+
+[Open this section](operations/recovery/backup-recovery.md#backups-of-the-typescript-version).
+
 ## Executed evidence
 
 [Open this section](operations/recovery/backup-recovery.md#executed-evidence).

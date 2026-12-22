@@ -105,7 +105,7 @@ const SETTINGS: &[Setting] = &[
     setting(
         "MAIL_TRANSPORTS",
         Value::Fixed(""),
-        "How real mail leaves, as a JSON list. See docs/sender-reputation.md.",
+        "How real mail leaves, as a JSON list. See docs/product/sender-reputation.md.",
     ),
     setting(
         "MAIL_HELO_NAME",

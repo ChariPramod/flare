@@ -4,38 +4,38 @@ This document moved to [docs/operations/staging/staging-owner-checklist.md](oper
 
 Browse the [documentation index](README.md).
 
-# Flare staging: what the owner needs to do
+# Staging: what the owner needs to arrange
 
-[Open this section](operations/staging/staging-owner-checklist.md#flare-staging-what-the-owner-needs-to-do).
+[Open this section](operations/staging/staging-owner-checklist.md#staging-what-the-owner-needs-to-arrange).
 
-## 1. Choose the budget, location and pilot scope
+## 1. Budget, location and scope
 
-[Open this section](operations/staging/staging-owner-checklist.md#1-choose-the-budget-location-and-pilot-scope).
+[Open this section](operations/staging/staging-owner-checklist.md#1-budget-location-and-scope).
 
-## 2. Confirm a mail-capable host before buying it
+## 2. A host that may send mail
 
-[Open this section](operations/staging/staging-owner-checklist.md#2-confirm-a-mail-capable-host-before-buying-it).
+[Open this section](operations/staging/staging-owner-checklist.md#2-a-host-that-may-send-mail).
 
-## 3. Own a domain and arrange DNS access
+## 3. A domain and its DNS
 
-[Open this section](operations/staging/staging-owner-checklist.md#3-own-a-domain-and-arrange-dns-access).
+[Open this section](operations/staging/staging-owner-checklist.md#3-a-domain-and-its-dns).
 
-## 4. Prepare safe administrator access
+## 4. Access for the administrator
 
-[Open this section](operations/staging/staging-owner-checklist.md#4-prepare-safe-administrator-access).
+[Open this section](operations/staging/staging-owner-checklist.md#4-access-for-the-administrator).
 
-## 5. Choose secret custody and an off-host backup destination
+## 5. Secrets and backups
 
-[Open this section](operations/staging/staging-owner-checklist.md#5-choose-secret-custody-and-an-off-host-backup-destination).
+[Open this section](operations/staging/staging-owner-checklist.md#5-secrets-and-backups).
 
-## 6. Prepare pilot mailboxes and operator MFA
+## 6. Mailboxes and two-factor sign-in
 
-[Open this section](operations/staging/staging-owner-checklist.md#6-prepare-pilot-mailboxes-and-operator-mfa).
+[Open this section](operations/staging/staging-owner-checklist.md#6-mailboxes-and-two-factor-sign-in).
 
-## 7. Send this handoff form without secrets
+## 7. Handover form
 
-[Open this section](operations/staging/staging-owner-checklist.md#7-send-this-handoff-form-without-secrets).
+[Open this section](operations/staging/staging-owner-checklist.md#7-handover-form).
 
-## 8. Let Codex deploy, then check the evidence together
+## 8. After the installation
 
-[Open this section](operations/staging/staging-owner-checklist.md#8-let-codex-deploy-then-check-the-evidence-together).
+[Open this section](operations/staging/staging-owner-checklist.md#8-after-the-installation).

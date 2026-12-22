@@ -4,17 +4,17 @@ This document moved to [docs/product/sender-reputation.md](product/sender-reputa
 
 Browse the [documentation index](README.md).
 
-# Sender reputation operating guide
+# Sending approval and reputation
 
-[Open this section](product/sender-reputation.md#sender-reputation-operating-guide).
+[Open this section](product/sender-reputation.md#sending-approval-and-reputation).
 
-## Pilot defaults and scope
+## Limits
 
-[Open this section](product/sender-reputation.md#pilot-defaults-and-scope).
+[Open this section](product/sender-reputation.md#limits).
 
-## Bootstrap a platform operator
+## The first approval
 
-[Open this section](product/sender-reputation.md#bootstrap-a-platform-operator).
+[Open this section](product/sender-reputation.md#the-first-approval).
 
 ## Platform console
 
@@ -24,26 +24,22 @@ Browse the [documentation index](README.md).
 
 [Open this section](product/sender-reputation.md#configure-named-transport-instances).
 
-## Register and bind routes
+## Routes
 
-[Open this section](product/sender-reputation.md#register-and-bind-routes).
+[Open this section](product/sender-reputation.md#routes).
 
 ## Ownership and Production readiness
 
 [Open this section](product/sender-reputation.md#ownership-and-production-readiness).
 
-## Approval, feedback and restoration
+## Automatic stop
 
-[Open this section](product/sender-reputation.md#approval-feedback-and-restoration).
+[Open this section](product/sender-reputation.md#automatic-stop).
 
-## Inspection, CLI and recovery
+## When mail does not leave
 
-[Open this section](product/sender-reputation.md#inspection-cli-and-recovery).
+[Open this section](product/sender-reputation.md#when-mail-does-not-leave).
 
-## Upgrade and verification boundary
+## What only a real host can show
 
-[Open this section](product/sender-reputation.md#upgrade-and-verification-boundary).
-
-### Provider feedback capability boundary
-
-[Open this section](product/sender-reputation.md#provider-feedback-capability-boundary).
+[Open this section](product/sender-reputation.md#what-only-a-real-host-can-show).

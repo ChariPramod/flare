@@ -88,19 +88,20 @@ const safeTar = () => Buffer.concat([tarEntry('./fixture'), Buffer.alloc(1024)])
 const digest = (value: string) => `sha256:${createHash('sha256').update(value).digest('hex')}`;
 const definitions = {
   postgres: ['postgres-data', '/var/lib/postgresql/data', 'postgres:17.7-alpine'],
-  redis: ['redis-data', '/data', 'redis:7.4.7-alpine'],
   minio: ['minio-data', '/data', 'flare-minio:RELEASE.2025-10-15T17-29-55Z'],
   'postal-mariadb': ['postal-data', '/var/lib/mysql', 'mariadb:11.4.9'],
-  'novu-mongodb': ['novu-mongo-data', '/data/db', 'mongo:8.0.17'],
-  'novu-redis': ['novu-redis-data', '/data', 'redis:7.4.7-alpine'],
 };
-async function fixture(profile = 'local') {
+const withoutPostal = Object.fromEntries(
+  Object.entries(definitions).filter(([service]) => service !== 'postal-mariadb'),
+);
+async function fixture(profile = 'local', postal = true) {
+  const chosen = postal ? definitions : withoutPostal;
   const dir = await scratch(),
     root = join(dir, 'deployment'),
     project = 'flare-source';
   await mkdir(root);
-  const split = profile === 'staging-split-web' || profile === 'staging-split-web-inbound';
-  const inbound = profile.endsWith('-inbound');
+  const split = profile === 'staging-split-web' || profile === 'staging-split-web-smtp';
+  const smtp = profile.endsWith('-smtp');
   const proxySecret = `fdp_${randomBytes(32).toString('base64')}`;
   const envFile = split
     ? `STAGING_WEB_MODE=vercel\nFLARE_DASHBOARD_PROXY_SECRET=${proxySecret}\n`
@@ -108,11 +109,15 @@ async function fixture(profile = 'local') {
   const privateFiles = [
     '.env',
     'docker-compose.yml',
-    'ops/certs/postal-public.pem',
     'ops/certs/relay.key',
-    'ops/postal/config/postal.yml',
-    'ops/postal/config/signing.key',
-    'packages/db/migrations/0001_fixture.sql',
+    ...(postal
+      ? [
+          'ops/certs/postal-public.pem',
+          'ops/postal/config/postal.yml',
+          'ops/postal/config/signing.key',
+        ]
+      : []),
+    'migrations/0001_fixture.sql',
     ...(profile.startsWith('staging')
       ? [
           'docker-compose.staging.yml',
@@ -120,7 +125,7 @@ async function fixture(profile = 'local') {
           ...(split
             ? ['docker-compose.staging-split-web.yml', 'ops/staging/Caddyfile.split-web']
             : []),
-          ...(inbound ? ['ops/staging/postal-inbound.yml'] : []),
+          ...(smtp ? ['ops/staging/smtp.yml'] : []),
         ]
       : []),
   ];
@@ -144,13 +149,13 @@ async function fixture(profile = 'local') {
       ? [
           join(root, 'docker-compose.staging.yml'),
           ...(split ? [join(root, 'docker-compose.staging-split-web.yml')] : []),
-          ...(inbound ? [join(root, 'ops/staging/postal-inbound.yml')] : []),
+          ...(smtp ? [join(root, 'ops/staging/smtp.yml')] : []),
         ]
       : []),
   ];
   const logical = [
-    ...Object.values(definitions).map(([name]) => name),
-    'postal-config-data',
+    ...Object.values(chosen).map(([name]) => name),
+    ...(postal ? ['postal-config-data'] : []),
     ...(profile.startsWith('staging') ? ['staging-caddy-data', 'staging-caddy-config'] : []),
   ];
   const config: FixtureConfig = {
@@ -162,20 +167,14 @@ async function fixture(profile = 'local') {
   const password = 'literal-$TOKEN-${VAR}-#-"quote"-\\slash';
   const environments: Record<string, Record<string, string>> = {
     postgres: { POSTGRES_PASSWORD: password, POSTGRES_USER: 'flare', POSTGRES_DB: 'flare' },
-    redis: {},
-    'novu-redis': {},
     minio: { MINIO_ROOT_USER: 'flare', MINIO_ROOT_PASSWORD: password },
     'postal-mariadb': { MARIADB_ROOT_PASSWORD: password, MARIADB_DATABASE: 'postal' },
-    'novu-mongodb': { MONGO_INITDB_ROOT_USERNAME: 'root', MONGO_INITDB_ROOT_PASSWORD: password },
   };
-  for (const [service, [name, target, image]] of Object.entries(definitions)) {
+  for (const [service, [name, target, image]] of Object.entries(chosen)) {
     const environment = environments[service];
     config.services[service] = {
       image,
       environment,
-      ...(['redis', 'novu-redis'].includes(service)
-        ? { command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction'] }
-        : {}),
       ...(service === 'minio'
         ? { command: ['server', '/data', '--console-address', ':9001'] }
         : {}),
@@ -198,13 +197,13 @@ async function fixture(profile = 'local') {
       NetworkSettings: { Networks: { [`${project}_default`]: {} } },
     });
   }
-  config.services['postal-config'] = { environment: {} };
+  config.services.helper = { environment: {} };
   source.push({
     ...source[0],
-    Id: digest('postal-config').slice(7),
+    Id: digest('helper').slice(7),
     Config: {
       Env: [],
-      Labels: { ...source[0].Config.Labels, 'com.docker.compose.service': 'postal-config' },
+      Labels: { ...source[0].Config.Labels, 'com.docker.compose.service': 'helper' },
     },
     Mounts: logical
       .filter((name) => name.startsWith('postal-config') || name.startsWith('staging-'))
@@ -212,7 +211,7 @@ async function fixture(profile = 'local') {
     State: { Running: false, ExitCode: 0 },
   });
   if (split) {
-    config.services['flare-api'] = {
+    config.services['flare-server'] = {
       environment: { FLARE_DASHBOARD_PROXY_SECRET: proxySecret },
     };
     config.services.ingress = {
@@ -226,7 +225,7 @@ async function fixture(profile = 'local') {
         },
       ],
     };
-    for (const service of ['flare-api', 'ingress']) {
+    for (const service of ['flare-server', 'ingress']) {
       source.push({
         ...source[0],
         Id: digest(service).slice(7),
@@ -295,7 +294,7 @@ async function fixture(profile = 'local') {
       if (args[0] === 'compose' && args.includes('up')) {
         if (state.failStart) throw new Error('fixture startup failed');
         const target = args[args.indexOf('--project-name') + 1];
-        restored = source.slice(0, 6).map((container) => ({
+        restored = source.slice(0, Object.keys(chosen).length).map((container) => ({
           ...container,
           Id: digest(`restored-${container.Id}`).slice(7),
           Config: {
@@ -526,7 +525,7 @@ describe('deployment backup and isolated restore orchestration', () => {
         ['plan', '--root', f.root, '--project', f.options.project, '--profile', 'local'],
         f.runner,
       ),
-    ).toMatchObject({ status: 'plan', volumeCount: 7 });
+    ).toMatchObject({ status: 'plan', volumeCount: 4 });
     expect(f.calls.some(({ args }) => mutating(args))).toBe(false);
     expect(await readdir(f.dir)).toEqual(before);
   });
@@ -591,15 +590,16 @@ describe('deployment backup and isolated restore orchestration', () => {
     },
   );
   it.each([
-    'local',
-    'staging',
-    'staging-inbound',
-    'staging-split-web',
-    'staging-split-web-inbound',
-  ])('backs up all %s state and restores six exact-image isolated stores only', async (profile) => {
-    const f = await fixture(profile);
+    ['local', false],
+    ['local', true],
+    ['staging', false],
+    ['staging-smtp', false],
+    ['staging-split-web', false],
+    ['staging-split-web-smtp', true],
+  ])('backs up all %s state (Postal: %s) and restores only its stores', async (profile, postal) => {
+    const f = await fixture(profile, postal);
     const result = await backup(f.options, f.runner);
-    expect(result.artifacts).toBe(profile.startsWith('staging') ? 10 : 8);
+    expect(result.artifacts).toBe((profile.startsWith('staging') ? 5 : 3) + (postal ? 2 : 0));
     expect(f.source.every((container) => !container.State.Running)).toBe(true);
     expect((await lstat(f.options.output)).mode & 0o777).toBe(0o700);
     f.calls.splice(0);
@@ -624,7 +624,9 @@ describe('deployment backup and isolated restore orchestration', () => {
       expect(JSON.stringify(result).includes(f.proxySecret)).toBe(false);
     }
     const compose = JSON.parse(await readFile(restored.composeFile, 'utf8'));
-    expect(Object.keys(compose.services)).toHaveLength(6);
+    expect(Object.keys(compose.services)).toEqual(
+      Object.keys(postal ? definitions : withoutPostal),
+    );
     expect(compose.networks.isolated.internal).toBe(true);
     for (const [name, service] of Object.entries(compose.services) as [
       string,
@@ -651,7 +653,7 @@ describe('deployment backup and isolated restore orchestration', () => {
   });
   it.each([
     'overlay-order',
-    'missing-api',
+    'missing-server',
     'missing-ingress',
     'missing-caddy-mount',
     'wrong-caddy',
@@ -664,7 +666,7 @@ describe('deployment backup and isolated restore orchestration', () => {
   ])('refuses split-web %s before maintenance', async (failure) => {
     const f = await fixture('staging-split-web');
     const api = f.source.find(
-      (item) => item.Config.Labels['com.docker.compose.service'] === 'flare-api',
+      (item) => item.Config.Labels['com.docker.compose.service'] === 'flare-server',
     )!;
     const ingress = f.source.find(
       (item) => item.Config.Labels['com.docker.compose.service'] === 'ingress',
@@ -676,7 +678,7 @@ describe('deployment backup and isolated restore orchestration', () => {
         .split(',')
         .reverse()
         .join(',');
-    if (failure === 'missing-api') f.source.splice(f.source.indexOf(api), 1);
+    if (failure === 'missing-server') f.source.splice(f.source.indexOf(api), 1);
     if (failure === 'missing-ingress') f.source.splice(f.source.indexOf(ingress), 1);
     if (failure === 'missing-caddy-mount') ingress.Mounts = [];
     if (failure === 'wrong-caddy') {
@@ -695,7 +697,7 @@ describe('deployment backup and isolated restore orchestration', () => {
         'STAGING_WEB_MODE=vercel\nFLARE_DASHBOARD_PROXY_SECRET=invalid\n',
       );
     if (failure === 'rendered-key-drift')
-      f.config.services['flare-api'].environment.FLARE_DASHBOARD_PROXY_SECRET =
+      f.config.services['flare-server'].environment.FLARE_DASHBOARD_PROXY_SECRET =
         `fdp_${randomBytes(32).toString('base64')}`;
     if (failure === 'runtime-key-drift') api.Config.Env = ['FLARE_DASHBOARD_PROXY_SECRET=drift'];
     if (failure === 'wrong-mode')
@@ -705,7 +707,7 @@ describe('deployment backup and isolated restore orchestration', () => {
     await expect(lstat(f.options.output)).rejects.toMatchObject({ code: 'ENOENT' });
   });
   it('captures only the exact split Caddy asset and rejects its symlink before Docker', async () => {
-    const f = await fixture('staging-split-web-inbound');
+    const f = await fixture('staging-split-web-smtp');
     const path = join(f.root, 'ops/staging/Caddyfile.split-web');
     await rm(path);
     await symlink(join(f.root, 'ops/staging/Caddyfile'), path);
@@ -766,7 +768,7 @@ describe('deployment backup and isolated restore orchestration', () => {
     f.state.failStart = true;
     await expect(restore(f.target, f.runner)).rejects.toThrow('startup');
     expect((await lstat(f.target.targetRoot)).isDirectory()).toBe(true);
-    expect(Object.keys(f.volumeLabels)).toHaveLength(7);
+    expect(Object.keys(f.volumeLabels)).toHaveLength(4);
     expect(f.calls.filter(({ args }) => args.includes('stop'))).toHaveLength(1);
     expect(f.calls.some(({ args }) => args[0] === 'volume' && args[1] === 'rm')).toBe(false);
   });
@@ -809,7 +811,7 @@ describe('deployment backup and isolated restore orchestration', () => {
     await expect(lstat(join(f.dir, 'other-target'))).rejects.toMatchObject({ code: 'ENOENT' });
     release();
     await expect(winner).resolves.toMatchObject({ status: 'restored-isolated' });
-    expect(f.calls.filter(({ options }) => options.input)).toHaveLength(7);
+    expect(f.calls.filter(({ options }) => options.input)).toHaveLength(4);
   });
   it('latches interruption even when no subprocess is running', async () => {
     const runner = createRunner();

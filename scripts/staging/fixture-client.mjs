@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -10,7 +10,6 @@ const hosts = {
   web: 'dashboard.staging.example.com',
   api: 'api.staging.example.com',
   track: 'track.staging.example.com',
-  ws: 'ws.staging.example.com',
 };
 const origin = `https://${hosts.web}`;
 const authorization = 'Bearer fixture-transfer-only';
@@ -18,7 +17,7 @@ const clientIp = Object.values(networkInterfaces())
   .flat()
   .find((address) => address?.family === 'IPv4' && !address.internal)?.address;
 assert.ok(clientIp, 'Fixture must have an isolated network address');
-const call = (host, path, { headers = {}, method = 'GET', body, upgrade = false } = {}) =>
+const call = (host, path, { headers = {}, method = 'GET', body } = {}) =>
   new Promise((resolve, reject) => {
     const req = request(
       {
@@ -30,24 +29,28 @@ const call = (host, path, { headers = {}, method = 'GET', body, upgrade = false 
         timeout: 10000,
       },
       (res) => {
+        const started = Date.now();
         const chunks = [];
+        let firstByte;
         let size = 0;
         res.on('data', (chunk) => {
+          firstByte ??= Date.now() - started;
           size += chunk.length;
           if (size > 8 * 1024 * 1024) res.destroy(new Error('Fixture response exceeded its bound'));
           else chunks.push(chunk);
         });
         res.on('end', () =>
-          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }),
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+            firstByte,
+            duration: Date.now() - started,
+          }),
         );
         res.on('error', reject);
       },
     );
-    req.on('upgrade', (res, socket) => {
-      socket.destroy();
-      if (!upgrade) reject(new Error('Unexpected protocol upgrade'));
-      else resolve({ status: res.statusCode, headers: res.headers, body: Buffer.alloc(0) });
-    });
     req.on('timeout', () => req.destroy(new Error('Fixture request timed out')));
     req.on('error', reject);
     req.end(body);
@@ -55,16 +58,12 @@ const call = (host, path, { headers = {}, method = 'GET', body, upgrade = false 
 const json = (response) => JSON.parse(response.body.toString('utf8'));
 
 let ready = false;
-for (let attempt = 0; attempt < 30; attempt++) {
-  try {
-    if (json(await call(hosts.api, '/v1/domains')).service === 'api') {
-      ready = true;
-      break;
-    }
-  } catch {
-    /* Isolated fixture startup only. */
-  }
-  await delay(500);
+for (let attempt = 0; attempt < 30 && !ready; attempt++) {
+  if (attempt) await delay(500);
+  ready = await call(hosts.api, '/v1/domains').then(
+    (response) => json(response).service === 'api',
+    () => false,
+  );
 }
 assert.ok(ready, 'Caddy and synthetic upstream must become ready');
 
@@ -76,7 +75,8 @@ for (const host of Object.values(hosts).filter(
     '/health',
     '/health-check',
     '/ready',
-    '/metrics',
+    '/readyz',
+    '/livez',
     '/internal',
     '/internal/metrics',
     '/v1/internal',
@@ -84,7 +84,6 @@ for (const host of Object.values(hosts).filter(
     '/api/internal/events',
     '/api/internal',
   ]) {
-    if (host === hosts.web && path === '/metrics') continue;
     for (const method of ['GET', 'POST', 'OPTIONS']) {
       assert.equal(
         (await call(host, path, { method })).status,
@@ -96,14 +95,13 @@ for (const host of Object.values(hosts).filter(
   }
 }
 for (const [host, path] of [
-  [hosts.api, '/docs'],
-  [hosts.api, '/v2/workflows'],
-  [hosts.api, '/socket.io/?EIO=4&transport=polling'],
-  [hosts.ws, '/v1/environments'],
-  [hosts.ws, '/socket.io.evil'],
-  [hosts.ws, '/api/v1/environments'],
+  [hosts.track, '/v1/domains'],
+  [hosts.track, '/emails'],
+  [hosts.track, '/metrics'],
+  [hosts.track, '/inbox/notifications'],
+  [hosts.track, '/tracking'],
 ]) {
-  assert.equal((await call(host, path)).status, 404, 'Native/admin route must remain private');
+  assert.equal((await call(host, path)).status, 404, 'The tracking host serves tracked links only');
   blocked++;
 }
 for (const [host, path, service] of [
@@ -114,8 +112,14 @@ for (const [host, path, service] of [
       ]
     : []),
   [hosts.api, '/v1/domains', 'api'],
-  [hosts.track, '/v1/t/fixture/open', 'api'],
-  [hosts.ws, '/socket.io/?EIO=4&transport=polling', mode === 'compose' ? 'ws' : 'api'],
+  [hosts.api, '/domains', 'api'],
+  [hosts.api, '/metrics', 'api'],
+  [hosts.api, '/health/deliverability', 'api'],
+  [hosts.api, '/inbox/notifications', 'api'],
+  [hosts.api, '/i/fixture', 'api'],
+  [hosts.api, '/t/fixture', 'api'],
+  [hosts.api, '/unsubscribe/fixture', 'api'],
+  [hosts.track, '/t/fixture', 'api'],
 ]) {
   const response = await call(host, path);
   assert.equal(response.status, 200);
@@ -144,7 +148,6 @@ assert.equal(spoofed.status, 200);
 if (mode === 'compose') assert.equal(json(spoofed).client, clientIp);
 assert.equal(json(spoofed).forwarded, clientIp, 'Caddy must discard untrusted forwarding chains');
 
-// Real grant authorization is tested separately; these cases prove preservation through ingress.
 const headers = {
   origin,
   authorization,
@@ -218,55 +221,22 @@ assert.equal(raw.headers['access-control-allow-origin'], origin);
 assert.ok(raw.headers['access-control-expose-headers'].includes('Content-Disposition'));
 assert.equal(raw.headers['cache-control'], 'private, no-store');
 
-const wsKey = randomBytes(16).toString('base64');
-const wsHeaders = {
-  origin,
-  Upgrade: 'websocket',
-  Connection: 'Upgrade',
-  'Sec-WebSocket-Version': '13',
-  'Sec-WebSocket-Key': wsKey,
-};
-const wsPath = '/socket.io/?EIO=4&transport=websocket&token=fixture-native-token';
-const upgraded = await call(hosts.ws, wsPath, { headers: wsHeaders, upgrade: true });
-assert.equal(upgraded.status, 101);
-assert.equal(upgraded.headers['x-fixture-upstream'], mode === 'vercel' ? 'api' : 'ws');
-assert.equal(
-  upgraded.headers['sec-websocket-accept'],
-  createHash('sha1').update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64'),
+const stream = await call(hosts.api, '/inbox/stream', { headers: { origin } });
+assert.equal(stream.headers['content-type'], 'text/event-stream');
+assert.ok(
+  stream.firstByte < 1000 && stream.duration >= 1000,
+  'Inbox events must reach the browser as they happen',
 );
-assert.equal(
-  (
-    await call(hosts.ws, wsPath, {
-      headers: { ...wsHeaders, origin: 'https://untrusted.example.com' },
-      upgrade: true,
-    })
-  ).status,
-  403,
+const failed = await call(
+  hosts.api,
+  '/v1/domains?fixture_failure=1&token=fixture-private-query-marker',
+  {
+    headers: {
+      Authorization: 'Bearer fixture-private-header-marker',
+    },
+  },
 );
-assert.equal(
-  (
-    await call(hosts.ws, '/socket.io/?EIO=4&transport=websocket', {
-      headers: wsHeaders,
-      upgrade: true,
-    })
-  ).status,
-  403,
-);
-assert.equal(
-  (await call(hosts.ws, '/v1/environments', { headers: wsHeaders, upgrade: true })).status,
-  404,
-);
-assert.equal(
-  (
-    await call(hosts.ws, '/socket.io/?fixture_failure=1&token=fixture-private-query-marker', {
-      headers: {
-        Authorization: 'Bearer fixture-private-header-marker',
-        'X-Flare-Inbox-Authorization': 'Bearer fixture-private-inbox-marker',
-      },
-    })
-  ).status,
-  502,
-);
+assert.equal(failed.status, 502);
 console.log(
-  `Caddy ${mode} transport boundaries passed: ${blocked} private-route checks, >6 MiB exact UTF-8 upload/binary download, browser headers and WebSocket upgrade routing. Real API authority is covered separately.`,
+  `Caddy ${mode} transport boundaries passed: ${blocked} private-route checks, >6 MiB exact UTF-8 upload/binary download, browser headers and an unbuffered inbox stream. Real API authority is covered separately.`,
 );

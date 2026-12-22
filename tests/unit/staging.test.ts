@@ -25,16 +25,12 @@ const postalInstance = {
   api_key_env: 'POSTAL_API_KEY',
   webhook_public_key_env: 'STAGING_POSTAL_PUBLIC_KEY',
 };
-function environment() {
-  const env = parseEnv(readFileSync('.env.example', 'utf8'));
+function environment(): Record<string, string> {
+  const env = parseEnv(readFileSync('.env.example', 'utf8')) as Record<string, string>;
   for (const [index, field] of [
     'POSTGRES_PASSWORD',
     'JWT_SECRET',
     'FLARE_ENCRYPTION_KEY',
-    'STORE_ENCRYPTION_KEY',
-    'NOVU_JWT_SECRET',
-    'NOVU_SECRET_KEY',
-    'NOVU_MONGO_PASSWORD',
     'S3_SECRET_KEY',
     'POSTAL_DB_PASSWORD',
     'SEED_OWNER_PASSWORD',
@@ -54,18 +50,16 @@ function environment() {
     DATABASE_URL: `postgres://flare:${env.POSTGRES_PASSWORD}@postgres:5432/flare`,
     STAGING_DASHBOARD_HOST: 'flare.staging.pareto.dev',
     STAGING_API_HOST: 'api.staging.pareto.dev',
-    STAGING_WS_HOST: 'ws.staging.pareto.dev',
     STAGING_TRACKING_HOST: 'track.notify.staging.pareto.dev',
     STAGING_ACME_EMAIL: 'ops@pareto.dev',
     WEB_ORIGIN: 'https://flare.staging.pareto.dev',
     PUBLIC_API_URL: 'https://api.staging.pareto.dev',
     TRACKING_URL: 'https://api.staging.pareto.dev',
-    NOVU_PUBLIC_API_URL: 'https://flare.staging.pareto.dev/novu',
-    NOVU_PUBLIC_WS_URL: 'https://ws.staging.pareto.dev',
     TRUST_PROXY: '172.30.250.10,172.30.250.11',
     FLARE_FORWARD_CLIENT_IP: 'true',
     POSTAL_API_KEY: 'fixture-provider-key',
-    POSTAL_HOSTNAME: 'mail.staging.pareto.dev',
+    MAIL_HELO_NAME: 'mail.staging.pareto.dev',
+    POSTAL_HOSTNAME: 'postal.staging.pareto.dev',
     POSTAL_SPF_HOST: 'spf.staging.pareto.dev',
     POSTAL_RETURN_PATH: 'rp.staging.pareto.dev',
     SEED_DOMAIN: 'notify.staging.pareto.dev',
@@ -94,7 +88,7 @@ describe('staging offline preflight', () => {
       ...environment(),
       JWT_SECRET: 'sensitive-short-value',
       TRUST_PROXY: '0.0.0.0/0',
-      NOVU_PUBLIC_API_URL: 'https://api.novu.co',
+      PUBLIC_API_URL: 'https://api.other.dev',
       POSTAL_API_KEY: '',
     };
     const report = validateStagingEnv(bad);
@@ -108,14 +102,12 @@ describe('staging offline preflight', () => {
     );
     expect(JSON.stringify(report)).not.toContain('sensitive-short-value');
   });
-  it('accepts an explicit Vercel dashboard with independent signing and private WebSocket routing', () => {
+  it('accepts an explicit Vercel dashboard with independent signing', () => {
     const env = {
       ...environment(),
       STAGING_WEB_MODE: 'vercel',
       TRUST_PROXY: '172.30.250.10',
       FLARE_FORWARD_CLIENT_IP: 'false',
-      FLARE_DASHBOARD_INBOX_WS: 'true',
-      NOVU_WS_URL: 'http://novu-ws:3002',
       FLARE_DASHBOARD_PROXY_SECRET: `fdp_${Buffer.alloc(32, 42).toString('base64')}`,
     };
     expect(validateStagingEnv(env)).toEqual([]);
@@ -128,7 +120,7 @@ describe('staging offline preflight', () => {
     for (const change of [
       { JWT_SECRET: env.FLARE_DASHBOARD_PROXY_SECRET },
       { FLARE_ENCRYPTION_KEY: env.FLARE_DASHBOARD_PROXY_SECRET.slice(4) },
-      { STORE_ENCRYPTION_KEY: '*'.repeat(32) },
+      { METRICS_TOKEN: '*'.repeat(32) },
       {
         MAIL_TRANSPORTS: JSON.stringify([{ ...postalInstance, api_key_env: 'CREDENTIAL_VALUE' }]),
         CREDENTIAL_VALUE: env.FLARE_DASHBOARD_PROXY_SECRET.slice(4),
@@ -148,18 +140,7 @@ describe('staging offline preflight', () => {
         'legacy-forwarding-forbidden',
         'FLARE_FORWARD_CLIENT_IP',
       ],
-      [
-        { FLARE_DASHBOARD_INBOX_WS: 'false' },
-        'private-inbox-ws-required',
-        'FLARE_DASHBOARD_INBOX_WS',
-      ],
-      [{ NOVU_WS_URL: 'https://api.novu.co' }, 'compose-endpoint-required', 'NOVU_WS_URL'],
       [{ WEB_ORIGIN: 'https://*.vercel.app' }, 'public-url-mismatch', 'WEB_ORIGIN'],
-      [
-        { NOVU_PUBLIC_API_URL: 'https://api.novu.co' },
-        'public-url-mismatch',
-        'NOVU_PUBLIC_API_URL',
-      ],
     ] as const) {
       expect(validateStagingEnv({ ...env, ...change })).toContainEqual({ code, field });
     }
@@ -167,17 +148,15 @@ describe('staging offline preflight', () => {
       JSON.stringify(validateStagingEnv({ ...env, JWT_SECRET: env.FLARE_DASHBOARD_PROXY_SECRET })),
     ).not.toContain(env.FLARE_DASHBOARD_PROXY_SECRET);
   });
-  it('requires a complete SMTP and OIDC configuration', () => {
+  it('requires a named transport and a complete OIDC configuration', () => {
     const result = validateStagingEnv({
       ...environment(),
-      TRANSPORT: 'smtp',
       MAIL_TRANSPORTS: '',
       OIDC_ISSUER: 'http://issuer.local',
     });
     expect(result.map((issue: { code: string }) => issue.code)).toEqual(
       expect.arrayContaining([
-        'smtp-provider-required',
-        'smtp-tls-guarantee-required',
+        'named-transports-required',
         'oidc-setting-required',
         'https-required',
       ]),
@@ -188,6 +167,9 @@ describe('staging offline preflight', () => {
       code: 'sandbox-config-forbidden',
       field: 'MAIL_SANDBOX',
     });
+    expect(
+      validateStagingEnv({ ...environment(), MAIL_DEFAULT_DELIVERY_MODE: 'capture' }),
+    ).toContainEqual({ code: 'live-delivery-required', field: 'MAIL_DEFAULT_DELIVERY_MODE' });
     for (const value of ['', 'owner', '00000000-0000-4000-8000-000000000010,not-a-uuid'])
       expect(
         validateStagingEnv({ ...environment(), FLARE_OPERATOR_USER_IDS: value }),
@@ -293,6 +275,33 @@ describe('staging offline preflight', () => {
       ]),
     );
   });
+  it('accepts the direct transport and asks nothing about Postal without the bundled server', () => {
+    const direct = {
+      id: 'direct-1',
+      kind: 'direct',
+      server_id: 'host-1',
+      pool_id: 'transactional',
+      credential_version: 'v1',
+      helo_name: 'mail.staging.pareto.dev',
+      source_ips: ['8.8.8.8'],
+    };
+    const env = {
+      ...environment(),
+      POSTAL_DB_PASSWORD: '',
+      POSTAL_HOSTNAME: '',
+      POSTAL_SPF_HOST: '',
+      POSTAL_RETURN_PATH: '',
+      MAIL_TRANSPORTS: JSON.stringify([direct]),
+    };
+    expect(validateStagingEnv(env)).toEqual([]);
+    for (const change of [{ helo_name: 'localhost' }, { source_ips: [] }, { source_ips: ['x'] }])
+      expect(
+        validateNamedStagingTransports({
+          ...env,
+          MAIL_TRANSPORTS: JSON.stringify([{ ...direct, ...change }]),
+        }),
+      ).toContainEqual({ code: 'named-direct-settings-invalid', field: 'MAIL_TRANSPORTS' });
+  });
   it('rejects seed keys that would prevent owner and tenant bootstrap', () => {
     for (const key of ['k'.repeat(64), `fl_${'k'.repeat(36)}`]) {
       expect(validateStagingEnv({ ...environment(), SEED_API_KEY: key })).toContainEqual({
@@ -304,7 +313,7 @@ describe('staging offline preflight', () => {
       [],
     );
   });
-  it('checks real certificate trust, private files and matching PostgreSQL/Postal credentials entirely offline', () => {
+  it('checks the SMTP certificate, private files and matching PostgreSQL/Postal credentials entirely offline', () => {
     const root = mkdtempSync(join(tmpdir(), 'flare-staging-preflight-'));
     try {
       mkdirSync(join(root, 'ops/certs'), { recursive: true });
@@ -330,7 +339,7 @@ describe('staging offline preflight', () => {
         '-keyout',
         'ca.key',
         '-out',
-        'ops/certs/relay-ca.pem',
+        'ca.pem',
         '-days',
         '30',
         '-subj',
@@ -348,11 +357,11 @@ describe('staging offline preflight', () => {
         '-out',
         'relay.csr',
         '-subj',
-        '/CN=flare-smtp-relay',
+        '/CN=mail.staging.pareto.dev',
       ]);
       writeFileSync(
         join(root, 'relay.ext'),
-        'subjectAltName=DNS:flare-smtp-relay\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n',
+        'subjectAltName=DNS:mail.staging.pareto.dev\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n',
       );
       openssl([
         'x509',
@@ -360,7 +369,7 @@ describe('staging offline preflight', () => {
         '-in',
         'relay.csr',
         '-CA',
-        'ops/certs/relay-ca.pem',
+        'ca.pem',
         '-CAkey',
         'ca.key',
         '-CAcreateserial',
@@ -379,15 +388,11 @@ describe('staging offline preflight', () => {
         { mode: 0o600 },
       );
       writeFileSync(
-        join(root, 'ops/certs/postal-public.pem'),
-        publicKey.export({ type: 'spki', format: 'pem' }),
-      );
-      writeFileSync(
         join(root, 'ops/postal/config/postal.yml'),
         JSON.stringify({
           postal: {
             smtp_hostname: env.POSTAL_HOSTNAME,
-            allowed_request_destinations: ['flare-api'],
+            allowed_request_destinations: ['flare-server'],
           },
           main_db: { password: env.POSTAL_DB_PASSWORD },
           message_db: { password: env.POSTAL_DB_PASSWORD },
@@ -399,7 +404,6 @@ describe('staging offline preflight', () => {
         }),
         { mode: 0o600 },
       );
-      // A valid but unrelated named key cannot verify this bundled Postal server's callbacks.
       expect(preflight(root).issues).toContainEqual({
         code: 'named-postal-key-mismatch',
         field: 'MAIL_TRANSPORTS',
@@ -407,7 +411,6 @@ describe('staging offline preflight', () => {
       env.STAGING_POSTAL_PUBLIC_KEY = publicKey.export({ type: 'spki', format: 'pem' }).toString();
       writeEnv();
       expect(preflight(root)).toMatchObject({ ok: true, issues: [] });
-      // Independent external Postal servers do not share the bundled server's signing key.
       env.MAIL_TRANSPORTS = JSON.stringify([
         { ...postalInstance, url: 'https://postal.pareto.dev' },
       ]);
@@ -419,9 +422,15 @@ describe('staging offline preflight', () => {
         code: 'private-permissions-required',
         field: '.env',
       });
-      writeFileSync(join(root, 'ops/certs/relay-ca.pem'), 'invalid certificate');
+      env.MAIL_RECEIVING_HOST = 'mx.staging.pareto.dev';
+      writeEnv();
       expect(preflight(root).issues).toContainEqual({
-        code: 'relay-chain-verification-failed',
+        code: 'smtp-certificate-name-mismatch',
+        field: 'ops/certs/relay.crt',
+      });
+      writeFileSync(join(root, 'ops/certs/relay.crt'), 'invalid certificate');
+      expect(preflight(root).issues).toContainEqual({
+        code: 'certificate-invalid',
         field: 'ops/certs/relay.crt',
       });
     } finally {

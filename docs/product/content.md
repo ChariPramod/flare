@@ -1,21 +1,31 @@
 # Layouts and translations
 
-Layouts are immutable HTML wrapper versions, scoped to an environment. Create with `POST /v1/layouts` and append versions with `PUT /v1/layouts/:identifier`. Both take `{identifier,name,html,translations}`. List layouts with GET `/v1/layouts`; GET `/v1/layouts/:identifier` includes version history. Only Development is editable. The identifier is immutable.
+Both belong to workflow emails. They are edited in Development and [published](publication.md) to Production. Every save makes a new version; old versions stay as they were.
 
-A wrapper must contain exactly one `{{{body}}}` marker. Payload/subscriber variables and Liquid directives are forbidden inside layouts. When `translations` is enabled, plain `{{t.key}}` references are allowed. Workflows select `layoutIdentifier` and optional `layoutVersion` in an email step's control values. Omitting the version pins the current version on save. Existing workflows do not silently adopt new wrappers.
+## Layouts
 
-Workflow rows now return `source_definition` (editable references with pinned versions), `definition` (compiled engine content) and `content_dependencies` (snapshots and translation bindings). Existing workflows are backfilled from their stored definitions. Clients editing a workflow should use `source_definition ?? definition`. Existing request schemas and workflows without content dependencies remain compatible. Email template references retain their pinned version and stable identifier in the dependency snapshot.
+A layout is the HTML around the content of an email. It contains `{{{body}}}` exactly once. Variables of the payload or the subscriber are not allowed in it. With `translations` turned on, it can use `{{t.key}}`.
 
-## Locale dictionaries
+`POST /v1/layouts` creates a layout from `{identifier, name, html, translations}`, `PUT /v1/layouts/{identifier}` adds a version, and `GET /v1/layouts/{identifier}` returns all versions. The identifier never changes.
 
-GET `/v1/translations/:workflow` exports current dictionaries and versions. PUT `/v1/translations/:workflow/:locale` imports a JSON object of plain-text key/value pairs and appends a version. Create the workflow before its dictionaries; then add translation references to its content. Locale format is `xx_YY`, with `en_US` required for every referenced key. Keys use lowercase letters, digits and underscores, starting with a letter. Limits: 1,000 entries, 10,000 characters per value and 256 KiB serialized JSON. Values cannot contain template directives, newlines or NUL characters.
+An email step chooses a layout with `layoutIdentifier` and, if you want, `layoutVersion`. Without a version, saving the workflow takes the current one. A workflow does not change when its layout gets a new version; save the workflow again to use it.
 
-Subject/body/title/content controls use `{{t.key}}`. Missing locale or key falls back independently to `en_US`; a missing default key blocks workflow save and trigger acceptance. Removing a referenced default key is rejected. Layout translations use the workflow dictionary.
+## Translations
 
-Flare groups recipients by locale, resolves dictionaries once per group and stores the resolved payload in each durable workflow run. Subsequent dictionary edits do not change accepted runs or idempotency replays. HTML email replacements are escaped as plain text. The internal `payload.__flare_i18n` object is reserved; caller payloads and authored workflows cannot supply it. Flare validates the original payload schema before adding internal data. For translated workflows, Novu receives an augmented editor schema while Flare remains the authority for full payload validation. Direct Novu triggers bypass these controls and are unsupported.
+Each workflow has one dictionary for each language. A dictionary is a JSON object of keys and plain text. Languages are written like `fr_FR`. `en_US` is the default and must contain every key that the workflow uses.
 
-POST `/v1/content/preview` accepts `{workflow,locale}` and returns compiled content, resolved values and dependencies. The dashboard offers a layout selector/version control, locale preview, wrapper editor and JSON dictionary import/export. Layout and inbound previews rebuild an allowlisted, resource-free HTML fragment before rendering in a sandbox. Scripts, navigation and remote images are removed.
+`PUT /v1/translations/{workflow}/{locale}` saves a dictionary, and `GET /v1/translations/{workflow}` returns all of them. Create the workflow first, then its dictionaries, then use the keys.
 
-## Verification
+Write `{{t.key}}` in a subject, title or text. Flare uses the language of the subscriber. A key that is missing there comes from `en_US`. A key that is missing in `en_US` too stops the workflow from being saved or started.
 
-Database tests cover immutable pins, source preservation, per-key/locale fallback, HTML escaping, reserved fields, strict user payload schemas and tenant isolation. Browser coverage exercises wrapper versions and dictionary import/export. CI has verified translated email and default-key fallback through pinned Novu and the authenticated SMTP relay to Mailpit; this does not certify an external delivery provider. See [acceptance evidence](../development/acceptance.md) for the tested revisions and [durable publication](publication.md) for selected-resource promotion, required dependencies, recovery and Production guards.
+| Limit          | Value                                                   |
+| -------------- | ------------------------------------------------------- |
+| Keys           | 1,000, in lowercase letters, digits and underscores     |
+| One text       | 10,000 characters, without line breaks or template code |
+| One dictionary | 256 KiB                                                 |
+
+A run keeps the texts it started with, so a later change does not reach it. In HTML emails the texts are escaped.
+
+`POST /v1/content/preview` with `{workflow, locale}` returns the finished content. The dashboard shows the same preview, without scripts and remote images.
+
+A workflow has two forms in the API: `source_definition` is what you edit, and `definition` is the form with everything filled in. Edit the first.

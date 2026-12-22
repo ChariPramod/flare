@@ -8,10 +8,10 @@ Browse the [documentation index](README.md).
 
 [Open this section](product/content.md#layouts-and-translations).
 
-## Locale dictionaries
+## Layouts
 
-[Open this section](product/content.md#locale-dictionaries).
+[Open this section](product/content.md#layouts).
 
-## Verification
+## Translations
 
-[Open this section](product/content.md#verification).
+[Open this section](product/content.md#translations).

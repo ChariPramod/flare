@@ -1,35 +1,33 @@
 # Flare documentation
 
-Start with the [website and backend guide](product/website-and-backend-guide.md) for dashboard navigation, implemented features, services and source locations. Use [current progress](../PROGRESS.md) to see what is being worked on and what remains unverified.
+New here? The [website and backend guide](product/website-and-backend-guide.md) shows every page of the dashboard and where its code is.
 
-## Find the right guide
+| I want to…                         | Read                                                                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Use the dashboard                  | [Dashboard tour](product/website-and-backend-guide.md), then the [product guides](product/README.md)                              |
+| Understand how it is built         | [Architecture](architecture/README.md)                                                                                            |
+| Change code or add tests           | [Development](development/README.md), then [where tests belong](development/testing.md)                                           |
+| Call the API                       | [API contract](api/README.md), then [command line, MCP server and SDK](development/developer-tools.md)                            |
+| Send and test email as a developer | [Email platform](product/rust-email-platform.md)                                                                                  |
+| Put Flare on a server              | [Deploy](../DEPLOY.md), then the [staging runbook](operations/staging/staging.md)                                                 |
+| Arrange accounts and a domain      | [Owner checklist](operations/staging/staging-owner-checklist.md) and [shopping list](operations/staging/staging-shopping-list.md) |
+| Send real mail safely              | [Sending approval and reputation](product/sender-reputation.md)                                                                   |
+| Upgrade, back up or restore        | [Deployment and upgrades](operations/deployment.md) and [backup and recovery](operations/recovery/backup-recovery.md)             |
+| Find out why something is stuck    | [Reliability](operations/reliability.md) and [alerts](operations/monitoring/alerting.md)                                          |
 
-| I want to…                                | Reading path                                                                                                                                                     |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use the dashboard                         | [Website tour](product/website-and-backend-guide.md) → [product guides](product/README.md)                                                                       |
-| Understand the architecture               | [Architecture](architecture/README.md) → [Novu compatibility](architecture/novu-gaps.md)                                                                         |
-| Change code or add tests                  | [Development](development/README.md) → [test-writing guide](development/testing.md) → [product evals](development/evals.md)                                      |
-| Integrate with Flare                      | [API contract](api/README.md) → [SDK, CLI and MCP](development/developer-tools.md)                                                                               |
-| Send, test and watch email as a developer | [Rust email platform](product/rust-email-platform.md) → [SDK, CLI and MCP](development/developer-tools.md)                                                       |
-| Arrange staging accounts                  | [Owner checklist](operations/staging/staging-owner-checklist.md) → [dated shopping proposal](operations/staging/staging-shopping-list.md)                        |
-| Deploy the dashboard or backend           | [Operations](operations/README.md) → [staging runbook](operations/staging/staging.md) → [Vercel split hosting](operations/staging/vercel.md)                     |
-| Operate sending safely                    | [Sender approval and reputation controls](product/sender-reputation.md) → [reliability](operations/reliability.md) → [alerts](operations/monitoring/alerting.md) |
-| Recover or upgrade a deployment           | [Deployment and upgrades](operations/deployment.md) → [encrypted backup and isolated restore](operations/recovery/backup-recovery.md)                            |
-| See the next work or previous decisions   | [Plans](planning/README.md) → [current progress](../PROGRESS.md) → [history](archive/README.md)                                                                  |
+## The folders
 
-## Documentation groups
+- [Architecture](architecture/README.md): the parts of the system and the decisions behind them.
+- [Product](product/README.md): what Flare does for its users.
+- [Development](development/README.md): tests, tools and the design system.
+- [Operations](operations/README.md): deployment, staging, monitoring and recovery.
+- [Planning](planning/README.md): work that is not done yet.
+- [Archive](archive/README.md): old plans and records.
+- [API](api/README.md): the generated description of the HTTP API.
+- [Learning memory](memory/README.md): stories about how the project was built.
 
-- [Architecture](architecture/README.md): system boundaries and compatibility decisions.
-- [Product](product/README.md): dashboard behavior, email, content, audiences and user-facing operations.
-- [Development](development/README.md): tests, evals, developer packages and verification evidence.
-- [Operations](operations/README.md): deployment, staging, monitoring and recovery runbooks.
-- [Planning](planning/README.md): ordered work and acceptance gates; a plan is not completion evidence.
-- [Archive](archive/README.md): the original brief and previous progress records.
-- [API](api/README.md): the generated HTTP contract and its update process.
-- [Learning memory](memory/README.md): optional storytelling context, not current execution status.
+## Keeping it true
 
-## Status and maintenance
+[Progress](../PROGRESS.md) says what is finished. [Acceptance](development/acceptance.md) says what the automatic run proves and what it does not. A test on a developer's machine does not prove that mail reaches a real mailbox.
 
-Implementation, local tests, CI and deployed-provider verification are separate claims. Check [current progress](../PROGRESS.md), the [acceptance ledger](development/acceptance.md) and the linked run for the revision you are evaluating. Local Mailpit, Postal fixtures and Docker recovery checks do not prove public DNS, sending reputation or off-host recovery.
-
-Keep behavior with the relevant product guide, commands with the relevant runbook, and checkpoint outcomes in progress and acceptance records. New work should link to these grouped canonical pages. Older document paths remain compatibility pages so existing bookmarks and repository links can still reach their destination. Follow the canonical page when updating content.
+Describe behavior in the product guide and commands in the runbook, and link instead of repeating. The short pages directly in `docs/` only forward old links; `pnpm docs:generate` writes them.

@@ -1,12 +1,15 @@
-# Historical documents
+# Archive
 
-These files preserve the project's earlier intent and checkpoint evidence. They are useful for tracing decisions, but are not current deployment instructions or a claim that every original requirement has been verified.
+These files are kept as they were, so that old decisions and results can be traced. They describe earlier versions of Flare, most of them with the TypeScript services and Novu. Do not follow their instructions.
 
-| Record                                                        | Purpose                                                                                              |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| [Original build brief](build-spec.md)                         | The initial product scope, research context and requested implementation phases                      |
-| [Progress through 2026-10-19](progress-through-2026-10-19.md) | Earlier checkpoint descriptions, verification results and limitations retained from the progress log |
+| Record                                                            | What it is                                                            |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [Original build brief](build-spec.md)                             | The first scope of the product                                        |
+| [Progress through 2026-10-19](progress-through-2026-10-19.md)     | Early checkpoints and their results                                   |
+| [Acceptance through December 2026](acceptance-through-2026-12.md) | Test runs of the TypeScript version                                   |
+| [Novu compatibility notes](novu-gaps.md)                          | What Novu 3.19.0 could not do, and how Flare worked around it         |
+| [Dashboard on Vercel: the plan](dashboard-vercel-plan.md)         | The plan behind [the Vercel guide](../operations/staging/vercel.md)   |
+| [Repository cleanup plan](repository-cleanup-plan.md)             | A plan for folders and scripts that the move to Rust made unnecessary |
+| [Dependency review of 2026-10-23](release-security-2026-10-23.md) | Security review of the packages in v0.1.0-rc.1                        |
 
-Start with [current progress](../../PROGRESS.md) for the active checkpoint, [plans](../planning/README.md) for upcoming work, and [acceptance evidence](../development/acceptance.md) for verification boundaries. A historical statement that a dependency was unavailable or a check was pending describes that checkpoint only; consult newer evidence before drawing a current conclusion.
-
-Preserve historical evidence when shortening active status documents. Add dated context or a link to a superseding record instead of silently changing an old outcome.
+For today, read [progress](../../PROGRESS.md), [plans](../planning/README.md) and [acceptance](../development/acceptance.md). Add a note or a link instead of changing an old result.

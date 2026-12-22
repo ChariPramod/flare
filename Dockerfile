@@ -1,18 +1,17 @@
-FROM node:22.23.3-bookworm-slim AS base
-ENV PNPM_HOME=/pnpm
-ENV PATH=$PNPM_HOME:$PATH
-RUN corepack enable && corepack prepare pnpm@10.32.1 --activate
-WORKDIR /app
+FROM rust:1.99.1-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+COPY migrations migrations
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked -p flare-server && \
+    cp target/release/flare-server /flare-server
 
-FROM base AS build
-COPY . .
-RUN pnpm install --frozen-lockfile
-RUN pnpm build
-
-FROM base AS runtime
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=build /flare-server /usr/local/bin/flare-server
 ENV NODE_ENV=production
-COPY --from=build --chown=node:node /app /app
-USER node
-ARG SERVICE=api
-ENV SERVICE=$SERVICE
-CMD ["sh", "-c", "if [ \"$SERVICE\" = web ]; then exec node apps/web/node_modules/next/dist/bin/next start apps/web -H 0.0.0.0; else exec node \"apps/$SERVICE/dist/main.js\"; fi"]
+EXPOSE 4000 2525 2587
+USER nonroot
+ENTRYPOINT ["/usr/local/bin/flare-server"]
+CMD ["serve"]

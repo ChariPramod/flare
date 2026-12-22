@@ -5,7 +5,7 @@ function required(name: string) {
   if (!value) throw new Error(`${name} is required for live-stack acceptance`);
   return value;
 }
-test('live login → workflow → Novu activity', async ({ page }) => {
+test('live login → workflow → activity', async ({ page }) => {
   const suffix = Date.now();
   await page.goto('/login');
   await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
@@ -39,14 +39,16 @@ test('live login → workflow → Novu activity', async ({ page }) => {
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page.getByText('Revision 2')).toBeVisible();
   await page.getByRole('button', { name: 'Test workflow' }).click();
-  await page
-    .getByLabel('Subscriber ID', { exact: true })
-    .fill(process.env.E2E_SUBSCRIBER ?? 'demo-subscriber');
+  await page.getByRole('radio', { name: /^Send a test/ }).click();
+  const subscriber = process.env.E2E_SUBSCRIBER ?? 'demo-subscriber';
+  await page.getByRole('combobox', { name: 'Subscriber ID', exact: true }).click();
+  await page.keyboard.type(subscriber);
+  await page.getByRole('option').filter({ hasText: subscriber }).first().click();
   await page.getByRole('button', { name: 'Run test' }).click();
   await expect(page.getByRole('heading', { name: 'Trigger accepted' })).toBeVisible();
-  await page.getByRole('link', { name: /accepted · \d+ attempts/ }).click();
-  await expect(page.getByRole('heading', { name: 'Run timeline' })).toBeVisible();
-  await expect(page.getByText('accepted', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'See this trigger in Activity' }).click();
+  await expect(page.getByRole('heading', { name: 'What happened' })).toBeVisible();
+  await expect(page.locator('[data-slot="page-status"]')).toHaveText('Accepted');
 });
 test('live domain DNS screen → email → provider acceptance', async ({ page }) => {
   await page.goto('/login');
@@ -137,7 +139,6 @@ test('live layout editing and selected publication reaches verified completion',
   await page.getByLabel('Layout name', { exact: true }).fill(name);
   await page.getByLabel('Layout identifier', { exact: true }).fill(identifier);
   await page.getByRole('button', { name: 'Create wrapper', exact: true }).click();
-  await page.getByRole('link', { name, exact: true }).click();
   await page
     .getByLabel('Layout HTML')
     .fill('<main>{{{body}}}</main><footer>Acceptance footer</footer>');
@@ -153,21 +154,4 @@ test('live layout editing and selected publication reaches verified completion',
   await expect(
     page.getByText('All selected resources and engine updates are verified.', { exact: true }),
   ).toBeVisible({ timeout: 120000 });
-});
-
-test('live dead-letter redrive preserves identity and reaches Novu', async ({ page }) => {
-  test.skip(!process.env.E2E_ACCEPTANCE, 'Requires disposable definitive failure fixture');
-  await page.goto('/login');
-  await page.getByLabel('Work email').fill(required('E2E_EMAIL'));
-  await page.getByLabel('Password', { exact: true }).fill(required('E2E_PASSWORD'));
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await openDeveloperView(page);
-  await page.goto('/dead-letters');
-  const label = `workflow · ${required('E2E_REDRIVE_ID').slice(0, 8)}`;
-  await page.getByRole('button', { name: label, exact: true }).click();
-  await expect(page.getByRole('dialog').getByText('Acceptance definitive failure')).toBeVisible();
-  await page.getByRole('button', { name: 'Redrive operation', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-  await page.goto(`/activity/${required('E2E_REDRIVE_ID')}`);
-  await expect(page.getByText('accepted', { exact: true })).toBeVisible({ timeout: 60000 });
 });

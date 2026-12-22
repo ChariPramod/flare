@@ -1,142 +1,78 @@
-import { test, expect, type Page } from '@playwright/test';
-import { writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '@playwright/test';
 import { openDeveloperView } from './developer-view';
 
-// Native credentials must never be retained in traces or DOM/image artifacts.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
-const diagnostics = new WeakMap<
-  Page,
-  {
-    operations: { operation: string; method: string; status: number }[];
-    pageErrors: number;
-    failedRequests: number;
-  }
->();
-test.beforeEach(async ({ page }) => {
-  process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
-  const metadata = {
-    operations: [] as { operation: string; method: string; status: number }[],
-    pageErrors: 0,
-    failedRequests: 0,
-  };
-  diagnostics.set(page, metadata);
-  page.on('pageerror', () => metadata.pageErrors++);
-  page.on('requestfailed', (request) => {
-    if (new URL(request.url()).pathname.startsWith('/novu/v1/inbox/')) metadata.failedRequests++;
-  });
-  page.on('response', (response) => {
-    const path = new URL(response.url()).pathname;
-    const operation =
-      path === '/novu/v1/inbox/session'
-        ? 'session'
-        : path === '/novu/v1/inbox/notifications'
-          ? 'list'
-          : path.endsWith('/count')
-            ? 'count'
-            : path.endsWith('/seen')
-              ? 'seen'
-              : path.endsWith('/read')
-                ? 'read'
-                : path.endsWith('/unread')
-                  ? 'unread'
-                  : undefined;
-    if (path.startsWith('/novu/v1/inbox/') && operation && metadata.operations.length < 100)
-      metadata.operations.push({
-        operation,
-        method: response.request().method(),
-        status: response.status(),
-      });
-  });
-});
-test.afterEach(async ({ page }, info) => {
-  if (info.status !== info.expectedStatus) {
-    const path = info.outputPath('inbox-operation-metadata.json');
-    await writeFile(path, JSON.stringify(diagnostics.get(page)), { mode: 0o600 });
-    await info.attach('inbox-operation-metadata', {
-      path,
-      contentType: 'application/json',
-    });
-  }
-});
 
-test('live subscriber Inbox renders native delivery and persists read state', async ({ page }) => {
-  test.skip(!process.env.E2E_ACCEPTANCE, 'Requires the disposable native Inbox fixture');
-  const subscriberId = 'acceptance-inbox-reader';
-  const body = 'Acceptance inbox notification delivered by Novu';
+test('live subscriber inbox shows a delivery as it arrives and keeps what was read', async ({
+  page,
+}) => {
+  test.skip(!process.env.E2E_ACCEPTANCE, 'Requires a disposable Flare stack');
+  const id = randomUUID().slice(0, 8);
+  const subscriberId = `inbox-reader-${id}`;
+  const subject = `Live inbox message ${id}`;
+  const failures: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
   await page.goto('/login');
   await page.getByLabel('Work email').fill(process.env.E2E_EMAIL!);
-  await page.getByLabel('Password', { exact: true }).fill(process.env.E2E_PASSWORD!);
+  try {
+    await page.getByLabel('Password', { exact: true }).fill(process.env.E2E_PASSWORD!);
+  } catch {
+    throw new Error('Could not fill the acceptance password');
+  }
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await openDeveloperView(page);
-  const initialized = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === '/novu/v1/inbox/session' &&
-      response.request().method() === 'POST',
-  );
-  await page.goto(`/subscribers/${subscriberId}`);
-  const response = await initialized;
-  expect(response.status(), 'Authenticated Inbox session').toBe(201);
-  const envelope = await response.json();
-  const session = envelope.data ?? envelope;
-  expect(typeof session.token).toBe('string');
-  const origin = new URL(page.url()).origin;
-  const headers = { Authorization: `Bearer ${session.token}`, Origin: origin };
-  const feed = async () => {
-    const result = await page.request.get('/novu/v1/inbox/notifications?limit=100', { headers });
-    expect(result.status()).toBe(200);
-    const payload = await result.json();
-    return (payload.data?.data ?? payload.data) as Array<{
-      id: string;
-      body: string;
-      isRead: boolean;
-    }>;
+  const headers = { Origin: new URL(page.url()).origin };
+  const send = async (path: string, data: object) => {
+    const response = await page.request.post(`/api/${path}`, { headers, data });
+    expect(response.status(), path).toBe(201);
   };
-  const notification = (await feed()).find((item) => item.body === body)!;
-  expect(notification).toBeDefined();
-  expect(notification.isRead).toBe(false);
-  await page
-    .locator('.inbox-panel')
-    .getByRole('button', { name: 'Open notifications', exact: true })
-    .click();
-  await expect(page.getByText(body, { exact: true })).toBeVisible();
-  // The SDK/recovery acceptance tests can add newer notifications for this
-  // subscriber. Reach the original delivery through the Inbox's scroll list.
-  await page.getByText(body, { exact: true }).scrollIntoViewIfNeeded();
-  await expect(page.getByText(body, { exact: true })).toBeInViewport();
-  const [marked] = await Promise.all([
-    page.waitForResponse(
-      (result) =>
-        new URL(result.url()).pathname === `/novu/v1/inbox/notifications/${notification.id}/read` &&
-        result.request().method() === 'PATCH',
-    ),
-    page.getByText(body, { exact: true }).click(),
-  ]);
-  expect(marked.status()).toBe(200);
-  await expect
-    .poll(async () => (await feed()).find((item) => item.id === notification.id)?.isRead)
-    .toBe(true);
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'In-app Inbox' })).toBeVisible();
-  expect((await feed()).find((item) => item.id === notification.id)?.isRead).toBe(true);
-
-  const accessResult = await page.request.get(`/api/subscribers/${subscriberId}/inbox-token`);
-  expect(accessResult.status()).toBe(200);
-  const access = await accessResult.json();
-  const tampered = await page.request.post('/novu/v1/inbox/session', {
-    headers: { Origin: origin },
-    data: {
-      applicationIdentifier: access.applicationIdentifier,
-      subscriberHash: '0'.repeat(64),
-      subscriber: { subscriberId },
-    },
+  await send('subscribers', { subscriberId });
+  const connected = await (await page.request.get('/api/integrations')).json();
+  if (!connected.data.some((row: { channel: string }) => row.channel === 'in_app'))
+    await send('integrations', {
+      identifier: 'inbox',
+      name: 'Inbox',
+      provider: 'flare',
+      channel: 'in_app',
+      credentials: {},
+    });
+  await send('workflows', {
+    workflowId: `inbox-${id}`,
+    name: `Inbox ${id}`,
+    steps: [
+      {
+        stepId: 'inbox',
+        name: 'Inbox',
+        type: 'in_app',
+        controlValues: { subject, body: '<b>Plain</b> text' },
+      },
+    ],
   });
-  expect(tampered.status()).toBe(403);
-  const wrongOrigin = await page.request.patch(
-    `/novu/v1/inbox/notifications/${notification.id}/unread`,
-    {
-      headers: { ...headers, Origin: 'https://untrusted.invalid' },
-    },
-  );
-  expect(wrongOrigin.status()).toBe(403);
-  expect((await feed()).find((item) => item.id === notification.id)?.isRead).toBe(true);
+  try {
+    await page.goto(`/subscribers/${subscriberId}`);
+    const inbox = page.getByRole('region', { name: 'In-app inbox', exact: true });
+    await expect(inbox.getByText('Live', { exact: true })).toBeVisible();
+    await expect(inbox.getByText('0 unread', { exact: true })).toBeVisible();
+    await send('events/trigger', { name: `inbox-${id}`, to: subscriberId });
+    await expect(inbox.getByText(subject, { exact: true })).toBeVisible({ timeout: 8000 });
+    await expect(inbox.getByText('<b>Plain</b> text', { exact: true })).toBeVisible();
+    await expect(inbox.getByText('1 unread', { exact: true })).toBeVisible();
+    await inbox.getByRole('button', { name: new RegExp(`^${subject}`) }).click();
+    await expect(inbox.getByText('0 unread', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(inbox.getByText(subject, { exact: true })).toBeVisible();
+    await expect(inbox.getByText('0 unread', { exact: true })).toBeVisible();
+
+    const access = await (
+      await page.request.get(`/api/subscribers/${subscriberId}/inbox-token`)
+    ).json();
+    const forged = await page.request.get(`${access.backendUrl}/inbox/notifications`, {
+      headers: { Authorization: `Bearer ${access.token.slice(0, -4)}AAAA` },
+    });
+    expect(forged.status(), 'A changed token').toBe(401);
+    expect(failures).toEqual([]);
+  } finally {
+    await page.request.delete(`/api/workflows/inbox-${id}`, { headers });
+  }
 });

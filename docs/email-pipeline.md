@@ -4,26 +4,42 @@ This document moved to [docs/product/email-pipeline.md](product/email-pipeline.m
 
 Browse the [documentation index](README.md).
 
-# Email pipeline
+<a id="provider-setup"></a>
 
-[Open this section](product/email-pipeline.md#email-pipeline).
+[Open this section](product/email-pipeline.md#provider-setup).
 
-## API
+# How an email is sent
 
-[Open this section](product/email-pipeline.md#api).
+[Open this section](product/email-pipeline.md#how-an-email-is-sent).
 
-## MIME, storage, and transport
+## Accepting
 
-[Open this section](product/email-pipeline.md#mime-storage-and-transport).
+[Open this section](product/email-pipeline.md#accepting).
+
+## Signing
+
+[Open this section](product/email-pipeline.md#signing).
+
+## Attempts
+
+[Open this section](product/email-pipeline.md#attempts).
+
+### Encryption
+
+[Open this section](product/email-pipeline.md#encryption).
+
+## Bounces, complaints and suppressions
+
+[Open this section](product/email-pipeline.md#bounces-complaints-and-suppressions).
+
+## Domains and tracking
+
+[Open this section](product/email-pipeline.md#domains-and-tracking).
 
 ## Provider setup
 
 [Open this section](product/email-pipeline.md#provider-setup).
 
-## Domains, tracking, and SMTP
+## Sending over SMTP
 
-[Open this section](product/email-pipeline.md#domains-tracking-and-smtp).
-
-## Verification
-
-[Open this section](product/email-pipeline.md#verification).
+[Open this section](product/email-pipeline.md#sending-over-smtp).

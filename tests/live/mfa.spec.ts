@@ -147,7 +147,8 @@ test('live browser MFA enrollment, recovery replay, session revocation and viewe
       .getByRole('navigation', { name: 'Workspace pages' })
       .getByRole('link', { name: 'Workflows', exact: true })
       .click();
-    await expect(page.getByRole('button', { name: 'Create workflow', exact: true })).toBeDisabled();
+    await expect(page.getByRole('heading', { name: 'Workflows', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create workflow', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Publish changes', exact: true })).toBeHidden();
     const write = await page.request.post('/api/workflows', {
       headers: { Origin: new URL(page.url()).origin },

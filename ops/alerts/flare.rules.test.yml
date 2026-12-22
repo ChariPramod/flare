@@ -5,17 +5,13 @@ tests:
   - name: FlareDurableBacklogOld fires and resolves
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
-      - series: flare_oldest_due_operation_seconds{job="flare",instance="flare-worker:4001",service="flare-worker",kind="email"}
+      - series: flare_oldest_due_operation_seconds{job="flare",instance="flare-server:4000",service="flare",kind="email"}
         values: 600x40 0x10
     alert_rule_test:
       - eval_time: 0m
@@ -26,13 +22,13 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               kind: email
               severity: warning
             exp_annotations:
               summary: Eligible durable work has been waiting more than five minutes
-              action: Inspect the affected queue and worker logs. Check policy holds and
+              action: Inspect the affected queue and the server logs. Check policy holds and
                 provider state before retrying.
       - eval_time: 21m
         alertname: FlareDurableBacklogOld
@@ -40,17 +36,13 @@ tests:
   - name: FlareDeadLettersPresent fires and resolves
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
-      - series: flare_dead_letters{job="flare",instance="flare-worker:4001",service="flare-worker",kind="workflow"}
+      - series: flare_dead_letters{job="flare",instance="flare-server:4000",service="flare",kind="workflow"}
         values: 1x40 0x10
     alert_rule_test:
       - eval_time: 0m
@@ -61,8 +53,8 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               kind: workflow
               severity: warning
             exp_annotations:
@@ -76,17 +68,13 @@ tests:
   - name: FlareAmbiguousAcceptance fires and resolves
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
-      - series: flare_sending_safety_issues{job="flare",instance="flare-worker:4001",service="flare-worker",kind="ambiguous_email"}
+      - series: flare_sending_safety_issues{job="flare",instance="flare-server:4000",service="flare",kind="ambiguous_email"}
         values: 1x40 0x10
     alert_rule_test:
       - eval_time: 0m
@@ -97,8 +85,8 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               kind: ambiguous_email
               severity: critical
             exp_annotations:
@@ -111,17 +99,13 @@ tests:
   - name: FlareSendingHeld fires and resolves
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
-      - series: flare_sending_safety_issues{job="flare",instance="flare-worker:4001",service="flare-worker",kind="held_email"}
+      - series: flare_sending_safety_issues{job="flare",instance="flare-server:4000",service="flare",kind="held_email"}
         values: 1x40 0x10
     alert_rule_test:
       - eval_time: 0m
@@ -132,8 +116,8 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               kind: held_email
               severity: warning
             exp_annotations:
@@ -146,17 +130,13 @@ tests:
   - name: FlareSenderSuspended fires and resolves
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
-      - series: flare_sending_safety_issues{job="flare",instance="flare-worker:4001",service="flare-worker",kind="suspended_organizations"}
+      - series: flare_sending_safety_issues{job="flare",instance="flare-server:4000",service="flare",kind="suspended_organizations"}
         values: 1x40 0x10
     alert_rule_test:
       - eval_time: 0m
@@ -167,8 +147,8 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               kind: suspended_organizations
               severity: critical
             exp_annotations:
@@ -181,17 +161,13 @@ tests:
   - name: FlareSenderEvidenceStale fires and resolves
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
-      - series: flare_sending_safety_issues{job="flare",instance="flare-worker:4001",service="flare-worker",kind="stale_transport"}
+      - series: flare_sending_safety_issues{job="flare",instance="flare-server:4000",service="flare",kind="stale_transport"}
         values: 1x40 0x10
     alert_rule_test:
       - eval_time: 0m
@@ -202,8 +178,8 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               kind: stale_transport
               severity: warning
             exp_annotations:
@@ -216,17 +192,13 @@ tests:
   - name: FlareDependencyUnavailable fires and resolves
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
-      - series: flare_dependency_ready{job="flare",instance="flare-worker:4001",service="flare-worker",dependency="objects"}
+      - series: flare_dependency_ready{job="flare",instance="flare-server:4000",service="flare",dependency="objects"}
         values: 0x40 1x10
     alert_rule_test:
       - eval_time: 0m
@@ -237,13 +209,13 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               dependency: objects
               severity: critical
             exp_annotations:
-              summary: A worker dependency probe failed
-              action: Inspect database, Redis or object storage readiness and restore access
+              summary: A dependency probe failed
+              action: Inspect database or object storage readiness and restore access
                 before resuming the pilot.
       - eval_time: 21m
         alertname: FlareDependencyUnavailable
@@ -251,7 +223,7 @@ tests:
   - name: Target outage and recovery
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 0x40 1x10
     alert_rule_test:
       - eval_time: 1m
@@ -262,7 +234,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
+              instance: flare-server:4000
               severity: critical
             exp_annotations:
               summary: Flare metrics target is unreachable
@@ -274,11 +246,7 @@ tests:
   - name: Missing scrape target is not healthy
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
-        values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: _x40 1x10
     alert_rule_test:
       - eval_time: 3m
@@ -286,7 +254,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
+              instance: flare-server:4000
               severity: critical
             exp_annotations:
               summary: An expected Flare target is missing
@@ -298,15 +266,11 @@ tests:
   - name: Collector failed
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
-        values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 0x40 1x10
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0+30x50
     alert_rule_test:
       - eval_time: 4m
@@ -314,12 +278,12 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               severity: critical
             exp_annotations:
               summary: Durable operational metrics are missing or stale
-              action: Inspect worker database access and collector timeout errors. Old counts
+              action: Inspect database access and collector timeout errors. Old counts
                 are not current evidence.
       - eval_time: 21m
         alertname: FlareOperationalMetricsStale
@@ -327,15 +291,11 @@ tests:
   - name: Collector stopped refreshing
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: 0x40 1230+30x10
     alert_rule_test:
       - eval_time: 4m
@@ -343,12 +303,12 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
-              service: flare-worker
+              instance: flare-server:4000
+              service: flare
               severity: critical
             exp_annotations:
               summary: Durable operational metrics are missing or stale
-              action: Inspect worker database access and collector timeout errors. Old counts
+              action: Inspect database access and collector timeout errors. Old counts
                 are not current evidence.
       - eval_time: 21m
         alertname: FlareOperationalMetricsStale
@@ -356,9 +316,9 @@ tests:
   - name: Collector metric missing
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: _x40 1230+30x10
     alert_rule_test:
       - eval_time: 4m
@@ -366,11 +326,11 @@ tests:
         exp_alerts:
           - exp_labels:
               job: flare
-              instance: flare-worker:4001
+              instance: flare-server:4000
               severity: critical
             exp_annotations:
               summary: Durable operational metrics are missing or stale
-              action: Inspect worker database access and collector timeout errors. Old counts
+              action: Inspect database access and collector timeout errors. Old counts
                 are not current evidence.
       - eval_time: 21m
         alertname: FlareOperationalMetricsStale
@@ -378,34 +338,15 @@ tests:
   - name: Do not alert from stale terminal counts
     interval: 30s
     input_series:
-      - series: up{job="flare",instance="flare-api:4000"}
+      - series: up{job="flare",instance="flare-server:4000"}
         values: 1x50
-      - series: up{job="flare",instance="flare-worker:4001"}
+      - series: flare_operational_collection_success{job="flare",instance="flare-server:4000",service="flare"}
         values: 1x50
-      - series: up{job="flare",instance="flare-smtp-relay:4002"}
-        values: 1x50
-      - series: flare_operational_collection_success{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
+      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-server:4000",service="flare"}
         values: '0x50'
-      - series: flare_dead_letters{job="flare",instance="flare-worker:4001",service="flare-worker",kind="email"}
+      - series: flare_dead_letters{job="flare",instance="flare-server:4000",service="flare",kind="email"}
         values: 1x50
     alert_rule_test:
       - eval_time: 10m
         alertname: FlareDeadLettersPresent
-        exp_alerts: []
-  - name: API and relay do not own the worker collector
-    interval: 30s
-    input_series:
-      - series: up{job="flare",instance="flare-worker:4001"}
-        values: 1x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-worker:4001",service="flare-worker"}
-        values: 0+30x50
-      - series: flare_operational_collection_timestamp_seconds{job="flare",instance="flare-api:4000",service="flare-api"}
-        values: '0x50'
-      - series: flare_operational_collection_success{job="flare",instance="flare-api:4000",service="flare-api"}
-        values: '0x50'
-    alert_rule_test:
-      - eval_time: 10m
-        alertname: FlareOperationalMetricsStale
         exp_alerts: []

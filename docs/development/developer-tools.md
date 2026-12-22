@@ -308,16 +308,16 @@ $ flare completions zsh > _flare
 
 It only reads. Start it as `flare mcp --allow-changes` to also offer the three tools that send and change things.
 
-| For | Tools |
-|---|---|
-| Emails | `list_emails`, `get_email`, `explain_delivery`, `check_email` |
-| Test inbox | `list_test_emails`, `read_test_email`, `wait_for_test_email` |
-| Domains | `list_domains`, `check_domain` |
-| Templates, contacts, campaigns | `list_templates`, `get_template`, `find_contacts`, `get_contact`, `list_campaigns`, `get_campaign` |
-| Webhooks, requests, metrics | `list_webhooks`, `list_webhook_events`, `request_logs`, `get_metrics` |
-| Workflows | `list_workflow_runs`, `get_workflow_run` |
-| Any other read | `find_operations`, `call_operation` |
-| Changes, only with `--allow-changes` | `send_email`, `trigger_workflow`, `replay_webhook_event` |
+| For                                  | Tools                                                                                              |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Emails                               | `list_emails`, `get_email`, `explain_delivery`, `check_email`                                      |
+| Test inbox                           | `list_test_emails`, `read_test_email`, `wait_for_test_email`                                       |
+| Domains                              | `list_domains`, `check_domain`                                                                     |
+| Templates, contacts, campaigns       | `list_templates`, `get_template`, `find_contacts`, `get_contact`, `list_campaigns`, `get_campaign` |
+| Webhooks, requests, metrics          | `list_webhooks`, `list_webhook_events`, `request_logs`, `get_metrics`                              |
+| Workflows                            | `list_workflow_runs`, `get_workflow_run`                                                           |
+| Any other read                       | `find_operations`, `call_operation`                                                                |
+| Changes, only with `--allow-changes` | `send_email`, `trigger_workflow`, `replay_webhook_event`                                           |
 
 `explain_delivery` answers the most common question. For an email sent in test mode it gives the timeline and this reason:
 

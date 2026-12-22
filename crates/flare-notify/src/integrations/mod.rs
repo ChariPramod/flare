@@ -195,7 +195,7 @@ pub fn catalog() -> Value {
             .collect()
     };
     json!({
-        "email": [{"id": "smtp", "name": "Flare SMTP relay",
+        "email": [{"id": "smtp", "name": "Flare email",
             "description": "All workflow email enters the Flare email pipeline."}],
         "sms": offered(Channel::Sms),
         "push": offered(Channel::Push),
@@ -245,7 +245,7 @@ impl NewIntegration {
         }
         match self.channel {
             Channel::Email if self.provider != "smtp" => Err(ApiError::validation(
-                "Workflow email must use the Flare SMTP relay",
+                "Flare sends workflow email itself: `provider` must be `smtp`.",
             )),
             Channel::Email => Ok(()),
             Channel::InApp if self.provider == "flare" => Ok(()),

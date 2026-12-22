@@ -1,55 +1,40 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
+
+type Service = { image?: string; platform?: string; profiles?: string[]; ports?: string[] };
 const compose = parse(readFileSync('docker-compose.yml', 'utf8'), { merge: true }) as {
-  services: Record<
-    string,
-    {
-      image?: string;
-      platform?: string;
-      ports?: string[];
-      command?: string[];
-      environment?: Record<string, unknown>;
-    }
-  >;
+  services: Record<string, Service>;
 };
+const services = Object.entries(compose.services);
+
 describe('deployment boundaries', () => {
-  it('selects the only published Postal architecture without forcing Novu off native ARM64', () => {
-    for (const name of ['postal-config', 'postal-init', 'postal', 'postal-worker', 'postal-smtp']) {
-      expect(compose.services[name]?.image).toBe('ghcr.io/postalserver/postal:3.3.7');
-      expect(compose.services[name]?.platform).toBe('linux/amd64');
-    }
-    for (const component of ['api', 'worker', 'ws', 'dashboard'])
-      expect(compose.services[`novu-${component}`]?.platform).toBeUndefined();
-  });
-  it('pins every Novu component to the approved version', () => {
-    for (const component of ['api', 'worker', 'ws', 'dashboard'])
-      expect(compose.services[`novu-${component}`]?.image).toBe(
-        `ghcr.io/novuhq/novu/${component}:3.19.0`,
-      );
-  });
-  it('keeps admin and data services internal and binds published ports to loopback', () => {
-    for (const name of [
-      'novu-dashboard',
+  it('starts one server, one dashboard and what they need', () => {
+    const names = services.filter(([, service]) => !service.profiles).map(([name]) => name);
+    expect(names.sort()).toEqual([
+      'flare-migrate',
+      'flare-server',
+      'flare-web',
+      'mailpit',
+      'minio',
+      'minio-init',
       'postgres',
-      'redis',
-      'novu-mongodb',
-      'novu-redis',
-      'novu-api',
-    ])
-      expect(compose.services[name]?.ports).toBeUndefined();
-    for (const service of Object.values(compose.services))
+    ]);
+    expect(compose.services['flare-migrate']?.image).toBe(compose.services['flare-server']?.image);
+  });
+  it('keeps the bundled Postal server off and on its only published architecture', () => {
+    const postal = services.filter(([name]) => name.startsWith('postal'));
+    expect(postal).toHaveLength(6);
+    for (const [name, service] of postal) {
+      expect(service.profiles).toEqual(['postal']);
+      if (name === 'postal-mariadb') continue;
+      expect(service.image).toBe('ghcr.io/postalserver/postal:3.3.7');
+      expect(service.platform).toBe('linux/amd64');
+    }
+  });
+  it('keeps the database internal and binds published ports to loopback', () => {
+    expect(compose.services.postgres?.ports).toBeUndefined();
+    for (const [, service] of services)
       for (const port of service.ports ?? []) expect(port.startsWith('127.0.0.1:')).toBe(true);
-  });
-  it('separates Redis instances and persists queues', () => {
-    expect(compose.services.redis?.command).toContain('--appendonly');
-    expect(compose.services['novu-redis']?.command).toContain('--appendonly');
-    expect(compose.services['novu-api']?.environment?.REDIS_HOST).toBe('novu-redis');
-  });
-  it('allows only the internal relay through the native outbound guard', () => {
-    for (const component of ['novu-api', 'novu-worker'])
-      expect(compose.services[component]?.environment?.NOVU_SAFE_OUTBOUND_ALLOW).toBe(
-        'flare-smtp-relay',
-      );
   });
 });

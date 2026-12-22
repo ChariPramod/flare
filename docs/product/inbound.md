@@ -1,31 +1,50 @@
-# Inbound email
+# Received email
 
-Enable receiving on a domain, configure its returned MX record and complete verification. In Postal 3.3.7, create an HTTP endpoint with **RawMessage** format and **BodyAsJSON** encoding. Route the receiving domain to `http://flare-api:4000/v1/inbound/postal/DOMAIN_ID` inside Compose; use HTTPS when crossing a network boundary. Configure a generous endpoint timeout for bounded object-storage writes.
+Flare can receive the mail of your domains. Read it under **Received email**, get a webhook for each message, forward it, or answer it in a shared inbox.
 
-Postal must explicitly allow `flare-api` in `postal.allowed_request_destinations`; `scripts/setup.mjs` already writes this setting. Configure `POSTAL_WEBHOOK_PUBLIC_KEY_FILE` (or `POSTAL_WEBHOOK_PUBLIC_KEY`) with Postal's public signing key and optionally pin `POSTAL_WEBHOOK_KEY_ID`. Flare checks `X-Postal-Signature-256` against the exact body bytes. This is Postal's native signature, not an HMAC or Svix signature.
+## Two ways in
 
-The contract follows Postal's pinned [HTTP sender](https://github.com/postalserver/postal/blob/3.3.7/app/senders/http_sender.rb) and [signature implementation](https://github.com/postalserver/postal/blob/3.3.7/lib/postal/http.rb). Postal 3.3.7 retries 5xx and connection failures; other 4xx responses are permanent failures. Configure the correct envelope domain and key before enabling the route.
+**Directly.** Set `INBOUND_SMTP_PORT`, and Flare is the mail server. The MX record of the domain points to `MAIL_RECEIVING_HOST`, and port 25 of that name must reach the port. On the staging host, `ops/staging/smtp.yml` publishes it. Mail for a domain that does not receive is refused.
 
-## Durability and limits
+**Through Postal.** Postal receives the mail and hands it over with a signed request:
 
-Flare validates the signature, envelope and verified receiving domain, stores raw MIME in MinIO, and commits an inbound receipt before returning success. A repeated Postal ID within the same domain returns the original ID; changed content or envelope returns 409. A signed identical retry of an already accepted receipt is acknowledged even after receiving is disabled or DNS evidence drifts/expires; it creates no new work. New receipts require current receiving readiness, held under a database row lock through persistence, so disabling receipt cannot race across that acceptance boundary. Database rows recover unfinished jobs after Redis loss.
+1. Create an HTTP endpoint in Postal with the format **RawMessage** and the encoding **BodyAsJSON**.
+2. Route the domain to `http://flare-server:4000/v1/inbound/postal/DOMAIN_ID`. Use HTTPS if Postal runs on another machine.
+3. Give Flare Postal's public key in `POSTAL_WEBHOOK_PUBLIC_KEY_FILE` or `POSTAL_WEBHOOK_PUBLIC_KEY`. Flare refuses requests without a valid signature.
+4. Postal must be allowed to call `flare-server`. `ops/postal/setup.sh` writes this into its configuration.
 
-The parser records attempts, stores parsed bodies and decoded attachments separately, and commits one metadata-only `email.received` event. Permanent input errors stop immediately. Storage errors retry with backoff for about five days (128 attempts, at most an hour apart); after the last one the receipt is marked failed and an `email.receiving_failed` event is sent. A crashed transaction remains pending. Failed records and original MIME remain available for inspection.
+In both cases, turn on receiving for the domain, publish the MX record that the domain page shows, and wait until it is verified.
 
-Defaults are `INBOUND_MIME_LIMIT=26214400`, `INBOUND_ATTACHMENT_LIMIT=10485760`, `INBOUND_ATTACHMENT_COUNT=100`, and `INBOUND_HEADER_LIMIT=131072` (byte counts except attachment count). Each organization may receive `INBOUND_DAILY_MESSAGES=100000` messages and `INBOUND_DAILY_BYTES=21474836480` bytes per UTC day, counted together with mail received by the Rust server. Above either limit, new receipts get 503 so Postal tries again later; repeated receipts of accepted mail are still acknowledged. Keep `API_BODY_LIMIT` large enough for base64 and JSON overhead when raising the MIME limit. Parser-derived HTML/text and inline-image expansion are disabled. Attachment bytes are never fetched from remote URLs.
+## What happens to a message
 
-## Retrieval and forwarding
+Flare stores the original in the object store and the receipt in the database, and only then confirms it to the sender. The jobs then read it, store the text and the files, and send the event `email.received`. The event contains the facts about the message, not its content.
 
-Authenticated `GET /v1/inbound` supports `page` and `limit` (maximum 100). Detail at `/v1/inbound/:id` includes headers, envelope, attempts, attachment metadata and forwarding history. `/body` returns HTML/plain text; `/raw` and `/attachments/:attachmentId` return `{filename, content_type, content}` with base64 content. This JSON download contract also works through the dashboard session proxy. Tenant and optional key-domain scope apply to every retrieval. Inbound request/response content is omitted from request logs.
+A message that arrives twice is stored once. A message that cannot be read fails at once. If the storage does not answer, Flare tries for about five days, then marks the message as failed and sends `email.receiving_failed`. The original stays available.
 
-Create forwarding rules with `POST /v1/forwarding-rules`; list them with GET and edit/disable with PUT `/:id`. Supply `domain_id`, nullable `recipient` (null means all domain recipients), a verified `sender`, up to ten `destinations`, and `enabled`. Each matching rule receives one durable forwarding operation with a snapshot of its destinations. Disabling a rule stops pending submissions. Existing submissions follow normal outgoing mail semantics.
+| Setting                    | Default | Meaning                                     |
+| -------------------------- | ------- | ------------------------------------------- |
+| `INBOUND_MIME_LIMIT`       | 25 MiB  | One message                                 |
+| `INBOUND_ATTACHMENT_LIMIT` | 10 MiB  | One attachment                              |
+| `INBOUND_ATTACHMENT_COUNT` | 100     | Attachments of one message                  |
+| `INBOUND_HEADER_LIMIT`     | 128 KiB | Headers of one message                      |
+| `INBOUND_DAILY_MESSAGES`   | 100,000 | Messages for one organization and day (UTC) |
+| `INBOUND_DAILY_BYTES`      | 20 GiB  | Size for one organization and day (UTC)     |
 
-Forwarding rewrites From, retains the original parsed From as Reply-To, preserves attachments, omits Bcc headers, and uses shared sender/TLS/suppression checks. It marks mail `Auto-Submitted: auto-generated` and `X-Flare-Forwarded`. Empty envelope senders, automatic messages and previously forwarded messages are skipped. Same receiving-domain destinations are rejected. The shared outbound limits still apply (including 50 attachments); an inbound message exceeding them remains readable and its forwarding operation fails explicitly. Forwarding submission is transactional with its outbound message ID, preventing duplicate submission on replay.
+Above a daily limit, Flare asks the sender to try again later. If you raise the size of a message, raise `API_BODY_LIMIT` too when Postal delivers it.
 
-Operator approval/suspension, exhausted recipient capacity and recoverable sender-readiness blocks keep the original forwarding operation `pending`. The worker records a bounded retry deadline and reason without consuming its failure budget or reserving another message. After eligibility returns, it submits the original rule/body once; disabling the rule still skips pending work. Unknown senders and malformed content remain permanent errors. Historical terminal failures are preserved rather than automatically reopened.
+## Reading it
 
-The dashboard rebuilds received HTML as an allowlisted fragment, removes resource references and scripts, renders it in an empty sandbox with a restrictive CSP, and downloads attachments without opening them. Raw MIME is an authenticated original-source download and can include headers omitted from the parsed display.
+`GET /emails/receiving` lists the mail, like Resend. `GET /v1/inbound/{id}` adds the attempts and the forwarding history, and `/body`, `/raw` and `/attachments/{attachmentId}` below it return the content. The downloads are JSON with base64; `?format=binary` returns the file itself.
 
-## Verification status
+The dashboard shows HTML without scripts and without loading remote images. Request logs never contain the content.
 
-Database tests exercise receipt conflicts, tenant isolation/composite keys, parsing, storage retry, forwarding deduplication, suppression, loops, size limits and signature tampering. Browser tests exercise envelope display, sandbox/network restrictions and attachment downloads. Real PostgreSQL/Redis/MinIO recovery and local Postal callback scenarios have passed in Docker; see [the acceptance ledger](../development/acceptance.md) and [current progress](../../PROGRESS.md) for revision-specific evidence. Actual public Postal delivery and DNS verification remain external acceptance checks.
+`POST /emails/receiving/simulate` creates a received message without any mail server, for tests.
+
+## Forwarding
+
+A forwarding rule belongs to a domain. It matches one address or all of them, and sends a copy to up to ten destinations from a verified sender. Manage the rules on the **Received email** page or at `/v1/forwarding-rules`.
+
+- The copy comes from your sender, answers go to the original one, and files are kept.
+- Automatic messages, messages without a sender, and mail that Flare already forwarded are not forwarded. Neither is mail to the domain that received it.
+- The copy is an ordinary outgoing email with the same limits and suppressions. While sending is not approved or the limit is reached, forwarding waits and continues later.
+- Each message is forwarded once for each rule. Turning a rule off stops what is still waiting.

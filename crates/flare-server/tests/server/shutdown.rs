@@ -39,9 +39,9 @@ async fn jobs_stop_at_once_and_unfinished_requests_get_the_configured_time() {
 
 #[test]
 fn the_container_is_given_longer_than_the_server_takes_to_stop() {
-    let overlay = include_str!("../../../../docker-compose.rust.yml");
+    let compose = include_str!("../../../../docker-compose.yml");
     let setting = |name: &str| -> u64 {
-        let line = overlay
+        let line = compose
             .lines()
             .find_map(|line| line.trim().strip_prefix(name));
         line.unwrap().trim_end_matches('s').trim().parse().unwrap()

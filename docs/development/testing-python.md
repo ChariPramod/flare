@@ -1,6 +1,6 @@
-# Optional Python tests
+# Python tests
 
-Write Python tests in `tests/python/`. Flare remains a TypeScript application: pytest adds a small HTTP smoke suite and does not replace Vitest, Playwright, or the Compose acceptance tests.
+`tests/python/` holds a few read-only checks for a server that is already deployed. They do not replace the [other tests](testing.md).
 
 Use Python 3.9 or newer. From the repository root:
 
@@ -38,7 +38,7 @@ FLARE_TEST_BASE_URL=http://127.0.0.1:14000 \
 
 Internal mode accepts only `localhost`, native IPv4 addresses in `127.0.0.0/8`, or native IPv6 `::1` (including its expanded spelling). It rejects IPv4-mapped IPv6 and scoped IPv6 addresses consistently across Python versions, along with remote, private-network, and other hostname origins even over HTTPS. The client does not establish an SSH tunnel or expose the API itself. For a local development API, the same flags can target `http://127.0.0.1:4000`.
 
-Here `/health` must return the API identity and `/ready` must confirm dependency readiness with **200**. Domain authentication checks remain the same: three passes and one optional skip without a key, or four passes with a key. A readiness **503** fails this run. `--staging-internal` without `--staging` is rejected.
+Here `/health` must name the service and `/ready` must answer **200**. Domain authentication checks remain the same: three passes and one optional skip without a key, or four passes with a key. A readiness **503** fails this run. `--staging-internal` without `--staging` is rejected.
 
 All requests use GET. They do not send emails or change business resources; normal server request logs, key last-used timestamps, and rate-limit counters still update. The client refuses redirects, uses the standard TLS certificate checks, applies a 10-second socket timeout and a 1 MiB response limit, and excludes response bodies, URLs, headers, and secrets from its errors. Avoid pytest `--showlocals`, HTTP debug logging, or assertions that print private response data.
 
@@ -65,4 +65,4 @@ FLARE_TEST_BASE_URL=https://api.staging.example.com \
 
 For an authenticated GET, call `staging_client.get("/v1/domains", authenticated=True)`. The client reads the key from `FLARE_TEST_API_KEY` only for that request. For a local unit test, omit the `staging` marker and use pytest's `monkeypatch` fixture as shown in `test_client.py`.
 
-CI can run the three default commands above after installing the pinned requirements. Public staging runs need the deployed Caddy API origin and optionally an environment-scoped API key. Internal readiness runs additionally require the loopback SSH tunnel and healthy PostgreSQL/Redis/object storage. Keep both as explicit deployment gates; neither command implicitly targets production.
+CI can run the three default commands above after installing the pinned requirements. Public staging runs need the deployed Caddy API origin and optionally an environment-scoped API key. The internal checks also need the SSH tunnel, and a server whose database and object store answer.

@@ -1,83 +1,48 @@
-# Audience, templates and broadcasts
+# Audience, templates and campaigns
 
-Contacts, typed properties, segments, audience topics, templates and broadcasts belong to one organization/environment. Composite foreign keys and forced tenant policies prevent cross-environment references. Suppression remains organization-wide. Audience contacts are separate from Novu subscribers; audience topics are distinct from notification fan-out topics.
+Contacts, lists, segments, topics, templates and campaigns belong to one environment. Suppressions belong to the whole organization. Contacts are the people you send campaigns to. They are not the subscribers of your notification workflows, and the topics here are not the topics of workflows.
 
-## Contacts and preferences
+How the pages work is in the [campaign console](campaign-console.md). The API has these resources twice: `/contacts`, `/segments`, `/topics`, `/templates` and `/broadcasts` work like Resend, and the ones under `/v1` are used by the dashboard.
 
-`/v1/contacts` supports upsert, paged search and segment/list filtering. Contact detail supports updates, soft deletion, topic preferences and signed preference-link creation. `/v1/contact-properties` defines string, number, boolean or date properties with validated fallbacks. Define properties before importing values. Segment rules support all/any matching, equality, inequality, containment, numeric comparison and existence; values are bound SQL parameters.
+## Contacts
 
-In **Contacts → Import contacts**, choose CSV, tab-separated TSV, JSON or Excel `.xlsx`. Select an Excel worksheet, map columns, review validation errors and choose a named list before importing. Email is required; other columns can map to `first_name`, `last_name`, `unsubscribed` or `properties.NAME`, or be ignored. JSON accepts an array of objects and flattens nested `properties` into mappable columns. The file and unfinished mapping stay in memory while the session is active, never in browser storage. Nothing is imported until you confirm.
+A contact has an email address, a name, a subscription state and custom fields. Define a field with its type and a fallback value before you import values for it. A segment is a rule, such as "city is Abidjan and not unsubscribed", and always contains the contacts that match now. A list contains the contacts that you put there.
 
-Preview/import accepts at most **2 MiB per file, 5,000 rows, 100 columns and 4,000 characters per cell**. Excel additionally allows at most 20 worksheets, 100,000 populated cells and 16 MiB expanded archive content. Formulas, external references, macros and unsafe workbook structures are rejected; export values only when necessary. Older binary `.xls` files must be saved as `.xlsx` or CSV first.
+### Import
 
-Imports validate and commit atomically: an invalid row prevents all writes. Case-insensitive duplicate addresses use the last row's mapped fields while preserving any opt-out. Existing opt-outs cannot be reset by import, previously deleted contacts are skipped, and names whose columns were not mapped remain unchanged. Imported/created/updated/duplicate/deleted counts explain the result. Importing a file does not prove permission to email its contacts.
+**Contacts → Import contacts** reads CSV, TSV, JSON and Excel `.xlsx` files of up to 2 MiB, 5,000 rows, 100 columns and 4,000 characters in a cell. Choose which column is which, look at the errors, and choose a list. Nothing is stored before you confirm.
 
-Named lists preserve imported cohorts and appear in `/v1/contact-lists`; filter contacts with `?list_id=...`. A contact can belong to several lists without being duplicated. Reusing a list name adds to the existing list in the current environment; it does not replace its membership. For a distinct campaign cohort, use a distinct name. Imports may also add to a selected existing list or omit a list. Lists and their references use composite tenant keys and forced row policies.
+- An import never subscribes a person again who has left.
+- Contacts that were deleted earlier are skipped.
+- When an address appears twice, the last row counts, but an opt-out in either row is kept.
 
-The API accepts `POST /v1/contacts/import/preview` with `{source, mapping?}` and `POST /v1/contacts/import` with `{source, mapping, list_name?}` or `list_id`. `source` is `{format, data, sheet?}`: UTF-8 text for CSV/TSV/JSON and base64 bytes for XLSX. Preview with mapping returns row errors and existing-contact/duplicate counts; import validates again within its transaction. Legacy `{csv, mapping}` import and `{csv}` preview requests remain supported. Import bodies, previews and results are omitted from request logs.
+`POST /contacts/imports` takes larger CSV files of up to 100 MiB and works in the background. A row with an error is skipped and counted.
 
-Preference links are signed bearer capabilities, scoped to one contact and environment, and expire after one year. Anyone with a link can change that contact's broadcast preferences; do not distribute them outside the recipient's email. Request logs redact the token. The public page requires no dashboard session. Global opt-out overrides topic defaults and explicit topic choices. Opt-out does not remove organizational bounce/complaint suppressions, or change transactional notification preferences.
+An import does not prove that you may write to these people.
 
-Broadcast MIME includes List-Unsubscribe and List-Unsubscribe-Post, with both fields covered by DKIM. The one-click endpoint accepts URL-encoded or multipart `List-Unsubscribe=One-Click` POST bodies without cookies; GET does not unsubscribe. Production requires HTTPS PUBLIC_API_URL and WEB_ORIGIN, following [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058.html). The local demo may use loopback HTTP only with `MAIL_SANDBOX=true`, a validated Mailpit-only configuration and sandbox dispatch adapters. Public HTTP and real transports remain blocked. Mailbox-provider interoperability still needs live validation.
+### Preferences and unsubscribing
 
-## Versioned templates
+`{{{FLARE_UNSUBSCRIBE_URL}}}` in an email becomes the personal preference link of the contact. It needs no sign-in, works for a year, and lets anybody who has it change the preferences, so it belongs only in that person's email.
 
-`/v1/templates` creates a named identifier; `/v1/templates/:id/versions` appends immutable subject/HTML/plain-text/variable-fallback content. Editing is limited to Development. Select a version for preview or direct email submission with `template: { id, version, variables }`. Omitting version pins the current version during submission. Idempotency hashes the original validated request before resolving templates, so a replay retains its original message even after the template changes.
+Campaigns and automation emails also have the `List-Unsubscribe` headers, so mail programs can show a button of their own. This follows [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058.html) and needs HTTPS addresses in `PUBLIC_API_URL` and `WEB_ORIGIN`. Leaving everything overrides each topic.
 
-The renderer supports scalar `{{variable}}` and nested `{{payload.name}}` lookups with HTML escaping. It does not execute JavaScript, helpers, partials or arbitrary React components. Broadcast HTML must contain `{{{FLARE_UNSUBSCRIBE_URL}}}`; the generated URL is still escaped. The dashboard preview blocks scripts and remote assets.
+## Templates
 
-Workflow email control values may reference `templateId` and optional `templateVersion`. Flare copies that version's subject and HTML into the saved workflow; Novu performs subscriber/payload interpolation at execution. Template fallback variables are for Flare email rendering, not injected into Novu. Re-save a workflow to select changed content. Publication copies pinned template dependencies with workflows and automations; see [publication](publication.md). Templates are not a separate selection category in the dashboard publication dialog.
+Every save makes a version that never changes. An email or a campaign uses the version it was created with. Write `{{name}}` for a variable; its value is escaped in HTML. Templates cannot run code.
 
-## Campaign workbench
+A workflow email can take its subject and content from a template, with `templateId` and `templateVersion`. Save the workflow again to use a newer version. Publishing a workflow or an automation brings its templates.
 
-In the Development campaign composer, choose an **Email starter** (product update, event invitation or personal announcement) and confirm **Use starter** to replace the subject, HTML and plain text. Customize the example wording; sender and audience selections stay unchanged. These are editable starting examples, not a drag-and-drop editor.
+## Campaigns
 
-Click into the subject, HTML or plain-text field, choose a **Personalization field**, then **Insert field**. Flare inserts the merge tag at your last cursor position. Configured custom properties appear alongside `first_name`, `last_name` and `email`. Custom properties are referenced by their name, such as `{{company}}`, rather than `{{properties.company}}`.
+A campaign, called broadcast in the API, goes to all contacts, a list or a segment, and optionally only to people who did not leave a topic. It is marketing mail, so the organization needs [approval for marketing](sender-reputation.md).
 
-**Preview email** defaults to sample recipient Alex Morgan. Use **Search preview contacts → Find contacts** to preview a real contact from the selected list/segment, or return to the sample. Searching does not change the campaign audience, and a preview contact may still be ineligible to receive mail. Actual dispatch continues to enforce preferences and suppression. The server uses the same contact-property fallback precedence as dispatch and reports empty/missing fields for this preview only. Zero and false are valid values. A preview never sends mail, writes a campaign, or creates a live preference link.
+1. Write the content or choose a template. It must contain the unsubscribe link.
+2. Look at the checks: how many people receive it, who is left out and why, and whether sender, limits and content are fine.
+3. Send a test to up to three addresses.
+4. Send now or choose a time.
 
-Switch between **Desktop**, **Mobile** and **Plain text** views. Previews disable scripts, navigation and automatic remote assets, and may shorten very large content. They are browser approximations, not proof of Gmail/Outlook compatibility or deliverability. Review more than one contact when checking personalization.
+The recipients are fixed when you schedule. A later import does not add people. Whether a person left or is suppressed is checked again just before each email.
 
-From a campaign detail page, **Duplicate as draft** opens a new editor with the pinned email version, sender, audience selector, topic and rate. Opening it creates nothing. Explicitly saving creates one new draft, with a fresh idempotency key retained across failed-response retries. Schedule, recipient snapshot, counters and delivery history are not copied. The current audience is recalculated when the copy is scheduled, so review its membership again. Production copies use published content and retain all sending-policy controls.
+Emails leave at the rate you chose, between 1 and 50 a second, and never faster than the organization may send. Canceling stops everything that has not started. The status `sent` means that all emails were handed over, not that all arrived; the report shows the results.
 
-`POST /v1/template-preview` retains `{content, variables}` requests and adds an optional `contact_id` instead of sample variables. Contact lookup is isolated to the current organization/environment and excludes deleted contacts. The response includes rendered `subject`, `html`, nullable `text`, `missing_variables` (up to 50 names) and `missing_variable_count`. It does not validate every recipient or certify sending readiness. Preview content remains redacted from request logs.
-
-## Broadcast delivery
-
-In **Broadcasts → Create campaign**, name the campaign, choose all contacts, a named list or a segment, and optionally select an audience topic. After an import, **Create campaign** preselects the imported cohort. Enter a verified sender and either compose subject/HTML/plain text in Development or choose an immutable saved-template version. Include `{{{FLARE_UNSUBSCRIBE_URL}}}` in HTML; the composer starts with an unsubscribe link. Production uses published templates. Saving a draft does not send anything.
-
-On the campaign page, review total and eligible recipients, a small eligible-recipient sample, and exclusions for global opt-out, suppression, topic preferences or deletion. Edit a draft, preview its email, then **Send now** or **Schedule for later** and confirm. Local schedule input uses your browser's timezone, displayed before confirmation, and is converted to an ISO instant. Cancel a scheduled/running campaign to stop remaining work. Counts are a current preview; eligibility is checked again before delivery.
-
-Create/edit drafts at `/v1/broadcasts`, pinning a template version or campaign-owned inline content, sender, optional `list_id` or `segment_id`, optional topic and rate of 1–50 messages per second. Inline edits append campaign-owned template versions without changing shared templates. `GET /v1/broadcasts/:id/audience-preview` reports eligibility; non-draft campaigns use their frozen membership. Optional `Idempotency-Key` on draft creation returns the same campaign after a retry and rejects a different payload with HTTP 409. Keys are scoped to the organization/environment and retained with the campaign. The dashboard retains a creation key across a failed response.
-
-Scheduling accepts the shared ISO/timezone or natural-language schedule format, rejects zero-eligible audiences, requires a verified sending domain and honors immutable API-key domain scope. Audience membership is frozen atomically at scheduling; rescheduling a not-yet-started campaign rebuilds the snapshot. Later imports do not silently enlarge a scheduled campaign. Lists and segments cannot both be selected, and a missing or foreign selector is rejected rather than interpreted as all contacts. Sender approval, marketing route approval and quota limits still apply to delivery.
-
-Workers claim a broadcast in PostgreSQL and process at most one rate-sized chunk per second. Each recipient's message and campaign progress commit together. PostgreSQL is authoritative; queue entries can be reconstructed after Redis loss. Preferences, deleted contacts, topic opt-outs and organization-wide suppressions are checked at submission and again before delivery. Property fallbacks fill absent/null values.
-
-Canceling prevents future audience submissions and cancels queued messages that have not started delivery. An active transport request may finish. Broadcast status `sent` means audience submission finished, not that every email was delivered. The detail screen separately reports skipped/failed audience entries, message states and unique human engagement. Provider acceptance and confirmed delivery retain their separate meanings.
-
-Broadcast/contact lifecycle events use the transactional outbox and existing webhook delivery system. A processing error rolls back the chunk and backs off one minute. Per-recipient validation errors are recorded without stopping valid recipients. Journaled attachments/MIME objects left by rolled-back transactions are eligible for guarded orphan cleanup. Active or committed references and legacy untracked objects are retained; see [retention and cleanup](../operations/reliability.md).
-
-## Verification
-
-Local database tests cover atomic CSV import, opt-out preservation, numeric/fallback segments, template immutability, original-request idempotency, frozen audiences, DKIM unsubscribe headers, preference rechecks, throttling/cancellation and tenant/domain scope. Browser coverage uses the real dashboard with an explicit test API fixture. Real PostgreSQL/Redis/MinIO recovery and local SMTP scenarios have passed in Docker; current revision-specific evidence is in [the acceptance ledger](../development/acceptance.md) and [progress](../../PROGRESS.md). External mailbox-provider interoperability remains a staging gate.
-
-## Broadcast recovery boundary
-
-The dispatcher holds the original organization-policy and broadcast locks through batch rollback and durable failure/backoff recording. An unexpected batch failure rolls back its message, recipient and outbox changes before recording a retry deadline. Another worker cannot advance between that rollback and backoff. Recipient-level policy pauses preserve earlier accepted recipients and leave the blocked recipient pending. Pacing and retry deadlines use current database time after processing, so lock waits and slow work do not shorten them.
-
-A lost connection or failed commit is recovered from committed state; the worker never opens a separate delayed failure transaction that can overwrite a newer batch or cancellation. Cancellation retains the same policy-before-broadcast lock order. Existing provider acceptance and ambiguous-message safeguards remain in the shared mail pipeline; a broadcast marked submitted is not evidence of final recipient delivery.
-
-## Pre-send checklist and controlled tests
-
-Open **Broadcasts → a saved campaign → Before you send**. Refresh the checklist after changing a domain, policy or contact preference. It explains sender ownership, the approved marketing route, transport requirements, organization approval, available quota, pinned content, preference-link configuration and audience exclusions. Notes and blockers are explicit text, with links to the relevant screens. The checklist reads current state; it reserves no capacity. Scheduled work can remain held until delivery policy permits it.
-
-Use **Review test email** to send the saved version to **one to three explicit addresses**. This never schedules the campaign or contacts the whole audience. The dialog identifies isolated Mailpit versus real delivery. Real tests use the approved marketing route, normal organization quotas and dispatch pacing. Suppressed addresses remain suppressed; known deleted, unsubscribed or topic-opted-out contacts cannot be newly accepted. Known-contact preferences are checked again before dispatch.
-
-Tests start with `[TEST]`, use “Test Recipient” and configured property fallbacks, and replace the preference variable with an inactive example URL. They do not reuse another contact's private personalization or mint an unsubscribe capability. Tests appear in **Emails**, tagged `campaign_test`, outside campaign progress. “Accepted” means durably saved, not delivered.
-
-A failed or lost response keeps the exact submission identity in this tab, including when the dialog is closed and reopened. **Retry same test** retrieves the original acceptance within 24 hours without sending twice. Recipients and the saved revision remain locked until **Start a separate test** is explicitly confirmed. If the retry window expires, inspect Emails before creating a new intent. Refreshing the browser or signing out clears in-memory drafts; API clients must retain their own key. A sandbox/real-mode change or edited campaign rejects a new stale test with 409.
-
-API and SDK clients use `GET /v1/broadcasts/{id}/preflight`, then `POST /v1/broadcasts/{id}/test` with `Idempotency-Key` and `{ "revision": "<checklist revision>", "sandbox": true, "recipients": ["you@example.com"] }`. Set `sandbox` to the actual checklist value; do not assume it. Campaign write permission and sender-domain scope are required. Missing/invalid input returns 400 through the HTTP validator; policy denial returns 403, stale/conflicting intent 409, ineligible recipient 422 and exhausted allowance 429 with Retry-After. Test bodies and preflight samples are fully redacted from request logs. The detail page includes a credential-placeholder example; generated OpenAPI, typed SDK requests and operation catalogs expose both endpoints.
-
-For the local demo, save a campaign using a verified demo sender, open its checklist, then send a test to a synthetic address while the dialog says **Mailpit sandbox**. Inspect the resulting Email and local Mailpit. This proves the application path only; it does not prove public DNS, inbox placement or real-provider delivery.
+If a server stops in the middle, another one continues with the next recipients, and nobody receives the campaign twice. When sending is not possible for a while, for example because the domain lost its DNS records, the campaign waits and continues later.

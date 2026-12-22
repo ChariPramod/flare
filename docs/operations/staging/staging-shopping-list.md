@@ -1,49 +1,43 @@
-# Staging shopping list and cost estimate
+# Staging: shopping list and cost
 
-Price check: 2026-10-16. These are USD prices before tax, not a purchased or reserved configuration. The owner will create and control the accounts. Nothing in this document authorizes spending.
+Prices were checked on 2026-10-16, in US dollars before tax. Check them again before you buy. Nothing has been bought, and this page approves no spending.
 
-## Recommendation
+## Proposal
 
-Allow **$40/month plus about $11/year for a domain**. Start with one VPS running the existing Flare/Novu/Postal staging stack and encrypted backups stored with a separate provider. This is for the small Pareto Email + Inbox pilot with password/MFA, initially restricted to controlled recipient mailboxes. It provides neither high availability nor separate sending-IP pools.
+Allow **$40 a month and about $11 a year for a domain**. That pays for one server with Flare, PostgreSQL, the object store and optionally Postal, and for encrypted backups at a second provider. It is meant for a small pilot with mailboxes you control. One server is not highly available, and one address cannot separate marketing from other mail.
 
-Choose **Erith, United Kingdom**, if there is no conflicting data-residency requirement. This was the available standard region in the checked configurator; the selected size was unavailable in North America. Availability and billing-country prices must be checked again at purchase. The US storefront warns that services ordered outside US regions cannot be modified or upgraded after delivery; expansion may require migration.
+| Item                                                                   | Selection                                                                                                                       | Cost before tax         |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| [OVHcloud VPS](https://us.ovhcloud.com/vps/)                           | VPS-4 2027: 8 CPUs, 24 GB memory, 200 GB disk, x86-64, Ubuntu 24.04, one IPv4 address, standard daily backup, **no commitment** | **$27.50 a month**      |
+| [Cloudflare Registrar](https://www.cloudflare.com/products/registrar/) | One `.com` that is not a premium name                                                                                           | **$10.46 a year**       |
+| Cloudflare DNS                                                         | Free plan                                                                                                                       | $0                      |
+| [Backblaze B2](https://www.backblaze.com/cloud-storage/pricing)        | One private bucket for encrypted backups, about 100 GB                                                                          | About **$0.70 a month** |
 
-## Buy these items
+That is $28.20 a month, and about $38.66 in the first month with the domain. More backups, traffic, a temporary server for a restore test, taxes and exchange rates can add to it. The $40 are a plan, not a limit that a provider enforces.
 
-| Item                                                                   | Exact selection                                                                                                                                                           | Cost before tax                                              |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| [OVHcloud VPS](https://us.ovhcloud.com/vps/)                           | VPS-4 2027; 8 vCPU, 24 GB RAM, 200 GB NVMe; standard Erith data center; Ubuntu **24.04**, x86-64; **No commitment**, monthly; one included IPv4 and standard daily backup | **$27.50/month** in the checked configurator                 |
-| [Cloudflare Registrar](https://www.cloudflare.com/products/registrar/) | One available, non-premium `.com`, one year; free DNS plan                                                                                                                | **$10.46/year** registration and renewal at the checked rate |
-| [Backblaze B2](https://www.backblaze.com/sign-up/cloud-storage)        | Pay-as-you-go B2 cloud storage, one private bucket for encrypted off-host backups; initially estimate 100 GB retained                                                     | Approximately **$0.70/month** at $6.95/TB/month              |
-| Cloudflare DNS                                                         | Free plan                                                                                                                                                                 | **$0**                                                       |
+This server was chosen for the earlier version of Flare, which needed more memory. Without Postal on the same host a smaller one is likely enough: the [runbook](staging.md#provisioning-checklist) estimates 4 CPUs, 8 GB of memory and 80 GB of disk. Nobody has measured it on a real host.
 
-Expected recurring server and 100 GB backup storage: **$28.20/month**. First month including a full year of domain registration: approximately **$38.66**, before taxes. Including the domain amortized over a year, approximately **$29.07/month**. The $40 budget leaves some headroom but is not an enforced billing cap. Backup growth, restore traffic beyond included allowances, temporary restore servers, taxes and exchange rates can increase charges.
+## Notes on the choices
 
-Sources: [VPS configurator](https://us.ovhcloud.com/vps/configurator/?planCode=vps-2027-model4), [Cloudflare current domain prices](https://pricing.registrar.cloudflare.com/), [Backblaze B2 pricing](https://www.backblaze.com/cloud-storage/pricing).
+- The location was Erith in the United Kingdom, where this size was available. Use another region if your data has to be elsewhere. The US shop says that servers outside the US cannot be changed after delivery.
+- The advertised $23.37 a month needs a payment for 12 months. Do not commit before the pilot works.
+- Select Ubuntu 24.04 yourself; the page suggested a newer one. Leave out control panels and extra disks.
+- The daily backup of the provider does not replace [your own encrypted backup](../recovery/backup-recovery.md) at another provider.
+- [Postal recommends its own server](https://docs.postalserver.io/getting-started/prerequisites/). Running it next to Flare saves money in a pilot and is not a plan for production.
 
-The OVH advertised $23.37/month offer selected a **12-month upfront commitment** ($280.44). Use **No commitment** during validation. Select Ubuntu 24.04 explicitly: the configurator default was 26.04. Keep optional control panels, premium backup and extra disks unselected initially. Included server snapshots do not replace application-consistent, encrypted off-host backups.
+## Ask about port 25 first
 
-## Confirm Postal support before paying for the server
+The two help pages of OVHcloud disagreed: its [VPS questions](https://support.us.ovhcloud.com/hc/en-us/articles/48817968371091-OVHcloud-VPS-FAQ) said that port 25 is closed until support opens it, its [mail guide](https://support.us.ovhcloud.com/hc/en-us/articles/4407065448339-How-to-prevent-your-emails-from-being-marked-as-spam) that it is normally open. Both exclude "Local Zones". So ask before you pay:
 
-OVH's [VPS FAQ](https://support.us.ovhcloud.com/hc/en-us/articles/48817968371091-OVHcloud-VPS-FAQ) says port 25 is blocked by default and can be requested through support. Its [mail guide](https://support.us.ovhcloud.com/hc/en-us/articles/4407065448339-How-to-prevent-your-emails-from-being-marked-as-spam) says regular VPS port 25 is normally open. Both exclude **Local Zones** from SMTP access. Treat account-specific support confirmation as required; do not infer permission from either conflicting general statement.
+> I want a VPS-4 in Erith for a small staging mail server, at first with at most 100 recipients a day at mailboxes we control. Before I buy, please confirm that my account can use incoming and outgoing TCP port 25, keep its fixed IPv4 address, and [set the reverse DNS](https://support.us.ovhcloud.com/hc/en-us/articles/360002181530-How-to-Configure-Reverse-DNS). Please also confirm any approval I need, limits for email hosting, and the total monthly price.
 
-Copy this message to OVH sales/support:
+Keep the answer. If they refuse, or promise nothing before the purchase, ask another provider.
 
-> I want a VPS-4 in Erith for a small Postal staging server, initially limited to 100 recipients/day at mailboxes we control. Before purchase, please confirm that my account can use inbound and outbound TCP port 25, retain its static IPv4, and configure PTR/reverse DNS. Please confirm any approval requirements, email-hosting restrictions and total monthly price.
+## Order of steps
 
-Keep the reply/ticket reference privately. If approval is refused or requires purchasing first without assurance, stop and obtain another hosting proposal. Port 587 through a relay does not validate Postal's direct delivery to recipient MX servers. [OVH reverse DNS instructions](https://support.us.ovhcloud.com/hc/en-us/articles/360002181530-How-to-Configure-Reverse-DNS)
-
-Postal [recommends its own server](https://docs.postalserver.io/getting-started/prerequisites/). Combining services is the existing staging cost tradeoff, not a production sizing guarantee. The single IP cannot prove separate physical sending pools; broader customer/marketing traffic remains outside this pilot.
-
-## Owner purchase and handoff order
-
-1. Create the hosting account using the correct billing country, enable MFA, and obtain written mail/PTR confirmation for the exact product and region.
-2. Check the final monthly price, renewal/cancellation terms and current availability; order the specified VPS only after confirmation.
-3. Register your chosen available `.com` with Cloudflare, enable account MFA and renewal reminders, and use free DNS. No particular domain name or its availability has been selected. An existing owned staging domain can eliminate this purchase.
-4. Create the Backblaze B2 account with MFA. Arrange private backup credentials and independently recoverable encryption keys in your secret manager. We will configure bucket access, retention and restoration together.
-5. Provide the server IP/hostname, SSH username, existing local SSH-key path, domain and support confirmation reference. Do not send passwords, private-key contents, API tokens or MFA recovery codes in chat or commit them to the public repository.
-6. Prepare two recipient mailboxes you control, ideally at different providers, and an authenticator for the staging owner/operator.
-
-Codex can then configure the approved host, HTTPS, services, secrets, backups and exact DNS records; execute real Postal sending/receiving, MFA/Inbox checks and isolated restore acceptance. Real deliverability and staging acceptance remain unverified until those tests run.
-
-Use the full [owner checklist](staging-owner-checklist.md) for access and secret custody, and the [staging runbook](staging.md) for deployment. No accounts, infrastructure or DNS records have been created by this recommendation.
+1. Open the hosting account with two-factor sign-in and get the written answer about port 25 and reverse DNS.
+2. Check price, availability and cancellation, then order the server.
+3. Register the domain, or use a subdomain of one you own.
+4. Open the backup storage, and keep its access and the backup key in your password manager.
+5. Prepare two mailboxes at different providers and an authenticator app.
+6. Hand over with the form in the [owner checklist](staging-owner-checklist.md#7-handover-form).

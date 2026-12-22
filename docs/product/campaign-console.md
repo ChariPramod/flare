@@ -50,7 +50,7 @@ Saving a draft that a colleague changed in the meantime is refused with a messag
 
 ### A/B tests
 
-**Test different subjects and send the best one** sends each version to part of the audience, waits, then sends the winner to everyone else. Choose the share of the audience that takes part, whether opens or clicks decide, and how long to wait. A/B tests run on the Rust engine only: with `FLARE_MAIL_ENGINE=typescript` the option is hidden and scheduling one answers 409. A test is refused when tracking for its deciding metric is off on the sending domain.
+**Test different subjects and send the best one** sends each version to part of the audience, waits, then sends the winner to everyone else. Choose the share of the audience that takes part, whether opens or clicks decide, and how long to wait. A test is refused when tracking for its deciding metric is off on the sending domain.
 
 A `PATCH` that leaves out `variants` keeps the test; `variants: []` removes it.
 

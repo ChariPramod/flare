@@ -4,34 +4,26 @@ This document moved to [docs/product/audience.md](product/audience.md). Existing
 
 Browse the [documentation index](README.md).
 
-# Audience, templates and broadcasts
+# Audience, templates and campaigns
 
-[Open this section](product/audience.md#audience-templates-and-broadcasts).
+[Open this section](product/audience.md#audience-templates-and-campaigns).
 
-## Contacts and preferences
+## Contacts
 
-[Open this section](product/audience.md#contacts-and-preferences).
+[Open this section](product/audience.md#contacts).
 
-## Versioned templates
+### Import
 
-[Open this section](product/audience.md#versioned-templates).
+[Open this section](product/audience.md#import).
 
-## Campaign workbench
+### Preferences and unsubscribing
 
-[Open this section](product/audience.md#campaign-workbench).
+[Open this section](product/audience.md#preferences-and-unsubscribing).
 
-## Broadcast delivery
+## Templates
 
-[Open this section](product/audience.md#broadcast-delivery).
+[Open this section](product/audience.md#templates).
 
-## Verification
+## Campaigns
 
-[Open this section](product/audience.md#verification).
-
-## Broadcast recovery boundary
-
-[Open this section](product/audience.md#broadcast-recovery-boundary).
-
-## Pre-send checklist and controlled tests
-
-[Open this section](product/audience.md#pre-send-checklist-and-controlled-tests).
+[Open this section](product/audience.md#campaigns).

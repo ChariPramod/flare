@@ -4,6 +4,18 @@ This document moved to [docs/operations/staging/staging.md](operations/staging/s
 
 Browse the [documentation index](README.md).
 
+<a id="secrets-and-internal-relay-trust"></a>
+
+[Open this section](operations/staging/staging.md#secrets-and-internal-relay-trust).
+
+<a id="public-dns-and-https-verification"></a>
+
+[Open this section](operations/staging/staging.md#public-dns-and-https-verification).
+
+<a id="real-pilot-and-recovery-gates"></a>
+
+[Open this section](operations/staging/staging.md#real-pilot-and-recovery-gates).
+
 # Staging pilot: email, Inbox and password/MFA
 
 [Open this section](operations/staging/staging.md#staging-pilot-email-inbox-and-passwordmfa).
@@ -20,9 +32,9 @@ Browse the [documentation index](README.md).
 
 [Open this section](operations/staging/staging.md#choose-the-canonical-compose-profile).
 
-## Secrets and internal relay trust
+## Secrets and first start
 
-[Open this section](operations/staging/staging.md#secrets-and-internal-relay-trust).
+[Open this section](operations/staging/staging.md#secrets-and-first-start).
 
 ## Offline preflight and deployment
 

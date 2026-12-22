@@ -4,22 +4,22 @@ This document moved to [docs/operations/staging/staging-shopping-list.md](operat
 
 Browse the [documentation index](README.md).
 
-# Staging shopping list and cost estimate
+# Staging: shopping list and cost
 
-[Open this section](operations/staging/staging-shopping-list.md#staging-shopping-list-and-cost-estimate).
+[Open this section](operations/staging/staging-shopping-list.md#staging-shopping-list-and-cost).
 
-## Recommendation
+## Proposal
 
-[Open this section](operations/staging/staging-shopping-list.md#recommendation).
+[Open this section](operations/staging/staging-shopping-list.md#proposal).
 
-## Buy these items
+## Notes on the choices
 
-[Open this section](operations/staging/staging-shopping-list.md#buy-these-items).
+[Open this section](operations/staging/staging-shopping-list.md#notes-on-the-choices).
 
-## Confirm Postal support before paying for the server
+## Ask about port 25 first
 
-[Open this section](operations/staging/staging-shopping-list.md#confirm-postal-support-before-paying-for-the-server).
+[Open this section](operations/staging/staging-shopping-list.md#ask-about-port-25-first).
 
-## Owner purchase and handoff order
+## Order of steps
 
-[Open this section](operations/staging/staging-shopping-list.md#owner-purchase-and-handoff-order).
+[Open this section](operations/staging/staging-shopping-list.md#order-of-steps).

@@ -4,90 +4,66 @@ This document moved to [docs/product/website-and-backend-guide.md](product/websi
 
 Browse the [documentation index](README.md).
 
-# Flare: website navigation and backend guide
+<a id="sidebar-map"></a>
 
-[Open this section](product/website-and-backend-guide.md#flare-website-navigation-and-backend-guide).
+[Open this section](product/website-and-backend-guide.md#sidebar-map).
 
-## Reading paths
+<a id="guided-journeys"></a>
 
-[Open this section](product/website-and-backend-guide.md#reading-paths).
+[Open this section](product/website-and-backend-guide.md#guided-journeys).
+
+<a id="where-to-write-tests-pytest-lint-and-evals"></a>
+
+[Open this section](product/website-and-backend-guide.md#where-to-write-tests-pytest-lint-and-evals).
+
+<a id="what-is-built-and-what-is-verified"></a>
+
+[Open this section](product/website-and-backend-guide.md#what-is-built-and-what-is-verified).
+
+<a id="what-remains-before-the-first-pilot"></a>
+
+[Open this section](product/website-and-backend-guide.md#what-remains-before-the-first-pilot).
+
+# Website and backend guide
+
+[Open this section](product/website-and-backend-guide.md#website-and-backend-guide).
 
 ## Opening Flare
 
 [Open this section](product/website-and-backend-guide.md#opening-flare).
 
-### Getting oriented
+## Page map
 
-[Open this section](product/website-and-backend-guide.md#getting-oriented).
+[Open this section](product/website-and-backend-guide.md#page-map).
 
-## Sidebar map
+## Common tasks
 
-[Open this section](product/website-and-backend-guide.md#sidebar-map).
+[Open this section](product/website-and-backend-guide.md#common-tasks).
 
-### Workspace
+### Notify people from your product
 
-[Open this section](product/website-and-backend-guide.md#workspace).
+[Open this section](product/website-and-backend-guide.md#notify-people-from-your-product).
 
-### Email
+### Send an email
 
-[Open this section](product/website-and-backend-guide.md#email).
+[Open this section](product/website-and-backend-guide.md#send-an-email).
 
-### Developer
+### Send a campaign
 
-[Open this section](product/website-and-backend-guide.md#developer).
+[Open this section](product/website-and-backend-guide.md#send-a-campaign).
 
-## Guided journeys
+### Find out what went wrong
 
-[Open this section](product/website-and-backend-guide.md#guided-journeys).
-
-### 1. Build a notification and inspect its Inbox
-
-[Open this section](product/website-and-backend-guide.md#1-build-a-notification-and-inspect-its-inbox).
-
-### 2. Send email and understand its result
-
-[Open this section](product/website-and-backend-guide.md#2-send-email-and-understand-its-result).
-
-### 3. Read incoming mail or configure forwarding
-
-[Open this section](product/website-and-backend-guide.md#3-read-incoming-mail-or-configure-forwarding).
-
-### 4. Reuse content and publish it
-
-[Open this section](product/website-and-backend-guide.md#4-reuse-content-and-publish-it).
-
-### 5. Use audiences, broadcasts and automations
-
-[Open this section](product/website-and-backend-guide.md#5-use-audiences-broadcasts-and-automations).
-
-### 6. Investigate a problem
-
-[Open this section](product/website-and-backend-guide.md#6-investigate-a-problem).
-
-## What is built and what is verified
-
-[Open this section](product/website-and-backend-guide.md#what-is-built-and-what-is-verified).
+[Open this section](product/website-and-backend-guide.md#find-out-what-went-wrong).
 
 ## What runs on the backend
 
 [Open this section](product/website-and-backend-guide.md#what-runs-on-the-backend).
 
-### Following the data
-
-[Open this section](product/website-and-backend-guide.md#following-the-data).
-
-### Vercel and Supabase
-
-[Open this section](product/website-and-backend-guide.md#vercel-and-supabase).
-
 ## Where to change things
 
 [Open this section](product/website-and-backend-guide.md#where-to-change-things).
 
-## Where to write tests, pytest, lint and evals
+## What is not proven yet
 
-[Open this section](product/website-and-backend-guide.md#where-to-write-tests-pytest-lint-and-evals).
-
-## What remains before the first pilot
-
-[Open this section](product/website-and-backend-guide.md#what-remains-before-the-first-pilot).
+[Open this section](product/website-and-backend-guide.md#what-is-not-proven-yet).

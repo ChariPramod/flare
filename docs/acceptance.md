@@ -4,14 +4,18 @@ This document moved to [docs/development/acceptance.md](development/acceptance.m
 
 Browse the [documentation index](README.md).
 
-# Acceptance and evidence
+# Acceptance
 
-[Open this section](development/acceptance.md#acceptance-and-evidence).
+[Open this section](development/acceptance.md#acceptance).
 
-## Completion ledger
+## What it checks
 
-[Open this section](development/acceptance.md#completion-ledger).
+[Open this section](development/acceptance.md#what-it-checks).
 
-### P0 sender-safety evidence map
+## What has been run
 
-[Open this section](development/acceptance.md#p0-sender-safety-evidence-map).
+[Open this section](development/acceptance.md#what-has-been-run).
+
+## What it does not prove
+
+[Open this section](development/acceptance.md#what-it-does-not-prove).

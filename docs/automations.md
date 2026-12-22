@@ -4,18 +4,18 @@ This document moved to [docs/product/automations.md](product/automations.md). Ex
 
 Browse the [documentation index](README.md).
 
-# Durable contact automations
+# Automations
 
-[Open this section](product/automations.md#durable-contact-automations).
+[Open this section](product/automations.md#automations).
 
-## Definition
+## Two formats
 
-[Open this section](product/automations.md#definition).
+[Open this section](product/automations.md#two-formats).
 
-## Events and recovery
+## Events
 
-[Open this section](product/automations.md#events-and-recovery).
+[Open this section](product/automations.md#events).
 
-## Verification limits
+## Stops and failures
 
-[Open this section](product/automations.md#verification-limits).
+[Open this section](product/automations.md#stops-and-failures).
