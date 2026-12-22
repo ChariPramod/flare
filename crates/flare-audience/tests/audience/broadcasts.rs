@@ -240,7 +240,7 @@ async fn two_workers_and_a_crash_send_each_email_once() {
             if let Ok(result) = tokio::time::timeout(limit, job.run_once(&app.app)).await {
                 result.unwrap();
             }
-            patience = patience * 5 / 4;
+            patience = (patience * 5 / 4).min(Duration::from_secs(30));
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
