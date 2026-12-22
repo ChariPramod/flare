@@ -1,0 +1,76 @@
+.root {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--duration-2) var(--ease-panel),
+    opacity var(--duration-exit) var(--ease-soft),
+    visibility var(--duration-2);
+}
+.root[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition-duration: var(--duration-3), var(--duration-3), 0s;
+}
+.clip {
+  min-height: 0;
+  overflow: hidden;
+}
+.root[data-open] .clip:has(:focus-visible) {
+  overflow: visible;
+}
+.box {
+  display: flex;
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-4);
+  padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-ml);
+  background: var(--color-red-soft);
+  box-shadow: inset 0 0 0 1px var(--color-red-line);
+  color: var(--color-red-ink);
+  line-height: var(--leading-body);
+}
+.box:focus {
+  outline: 0;
+}
+.box:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--color-red-line),
+    var(--shadow-focus);
+}
+.box > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.title {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-medium);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: var(--spacing-0-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.link {
+  display: inline-block;
+  padding-block: 1px;
+  border-radius: var(--radius-xs);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentcolor 40%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--duration-2) var(--ease-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .link:hover {
+    text-decoration-color: currentcolor;
+  }
+}
+@media (pointer: coarse) {
+  .link {
+    padding-block: var(--spacing-3);
+  }
+}

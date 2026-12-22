@@ -1,0 +1,103 @@
+.root {
+  position: relative;
+  display: inline-flex;
+  gap: var(--spacing-2);
+  max-width: 100%;
+  cursor: text;
+}
+.root[data-disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.root .input.input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  color: transparent;
+  caret-color: transparent;
+  font-size: var(--text-touch-field);
+  opacity: 1;
+  cursor: inherit;
+}
+.root .input::selection {
+  background: transparent;
+}
+.cell {
+  --edge: transparent;
+  --halo: transparent;
+  position: relative;
+  display: grid;
+  flex: 0 1 40px;
+  place-items: center;
+  width: 40px;
+  min-width: 0;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow:
+    var(--shadow-ring),
+    0 0 0 1px var(--edge),
+    0 0 0 4px var(--halo);
+  color: var(--color-ink);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition: box-shadow var(--duration-2) var(--ease-soft);
+}
+.cell:nth-of-type(4) {
+  margin-inline-start: var(--spacing-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .root:hover:not([data-disabled]) .cell {
+    --edge: var(--color-line-strong);
+  }
+}
+.root .input:focus ~ .cell[data-active],
+.root[data-all] .cell:not([data-empty]) {
+  --edge: var(--color-ink);
+  --halo: color-mix(in srgb, var(--color-ink) 12%, transparent);
+  z-index: 1;
+}
+.root[data-all] .cell:not([data-empty]) {
+  background: var(--color-selected);
+  --halo: transparent;
+}
+.root[data-invalid] .cell {
+  --edge: var(--color-red);
+}
+.root[data-invalid] .input:focus ~ .cell[data-active] {
+  --edge: var(--color-red);
+  --halo: color-mix(in srgb, var(--color-red) 20%, transparent);
+}
+.root:not([data-pointer]) .input:focus-visible ~ .cell[data-active] {
+  box-shadow: var(--shadow-focus);
+  transition: none;
+}
+.input:focus ~ .cell[data-active][data-empty]::after {
+  content: '';
+  width: 1.5px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-ink);
+  animation: caret calc(1100ms * var(--motion-scale)) linear infinite;
+}
+@keyframes caret {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  60%,
+  90% {
+    opacity: 0;
+  }
+}

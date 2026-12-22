@@ -1,0 +1,28 @@
+.box.box {
+  --pad: 10px;
+}
+.icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-muted);
+}
+.button {
+  color: var(--color-muted);
+}
+.button.button {
+  cursor: pointer;
+}
+.button > svg {
+  flex: none;
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.button .shortcut {
+  flex: none;
+  margin-inline-end: calc(var(--spacing-0-5) * -1);
+}

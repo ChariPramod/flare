@@ -1,0 +1,29 @@
+.box.box {
+  padding: 0;
+}
+.box .control.control {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 88px;
+  padding: 10px var(--spacing-3);
+  border: 0;
+  border-radius: inherit;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  line-height: var(--leading-body);
+  resize: none;
+  field-sizing: content;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  transition: none;
+}
+.box .control:disabled {
+  opacity: 1;
+}
+.box .control::placeholder {
+  color: var(--color-muted);
+}
