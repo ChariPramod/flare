@@ -1,23 +1,37 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useState } from 'react';
-import { AlignLeft, Monitor, Moon, Search, Smartphone } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { AlignLeft, Braces, ChevronDown, Monitor, Moon, Search, Smartphone } from 'lucide-react';
 import { api } from '../lib/api';
 import { emailPreview } from '../lib/email-preview';
+import styles from './campaign-studio.module.css';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { useDelayed } from './ds/delayed';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from './ds/dialog';
+import { FilterChip } from './ds/filter-chip';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from './ds/menu';
+import { Segment, Segmented } from './ds/segmented';
+import { Skeleton } from './ds/skeleton';
+import { Field, Input } from './ds/text-field';
+import { Textarea } from './ds/textarea';
 import type { SavedDesign } from './email-builder/design';
 import { insertAtCursor, noRoom, useContactFields } from './email-builder/field-menu';
+import { fieldLabel } from './email-builder/field-label';
 import { isDesigned, SafeEmailPreview } from './email-builder/safe-email-preview';
-import { Button, Field, ErrorBox, Loading, Modal } from './ui';
-import styles from './campaign-import.module.css';
 
+function EditorSkeleton() {
+  const shown = useDelayed(true);
+  return <div className={styles.waiting}>{shown && <Skeleton height={280} />}</div>;
+}
 const CampaignDesign = dynamic(() => import('./email-builder/campaign-design'), {
   ssr: false,
-  loading: () => <Loading />,
+  loading: EditorSkeleton,
 });
 const StarterPicker = dynamic(() => import('./email-builder/starter-picker'), {
   ssr: false,
-  loading: () => <Loading />,
+  loading: EditorSkeleton,
 });
 const htmlStarter =
   '<p>Hi {{first_name}},</p>\n<p>Write your message here.</p>\n<p><a href="{{{FLARE_UNSUBSCRIBE_URL}}}">Manage your preferences or unsubscribe</a></p>';
@@ -68,17 +82,20 @@ export function CampaignEmailEditor({
         }}
       />
     );
+  const problem = Boolean(error) && (
+    <Banner tone="red">{error instanceof Error ? error.message : String(error)}</Banner>
+  );
   if (!writing && !value.html.trim() && !value.subject)
     return (
       <>
         <StarterPicker value={choice} onChange={setChoice} />
-        <ErrorBox error={error} />
-        <div className="actions">
-          <Button type="button" className="primary" onClick={() => void begin()}>
+        {problem}
+        <div className={styles.actions}>
+          <Button variant="primary" onClick={() => void begin()}>
             Start designing
           </Button>
           <Button
-            type="button"
+            variant="outline"
             onClick={() => {
               setWriting(true);
               onChange({ html: htmlStarter });
@@ -93,33 +110,42 @@ export function CampaignEmailEditor({
     <>
       <HtmlFields value={value} onChange={onChange} />
       <div>
-        <Button type="button" onClick={() => setChoosing(true)}>
+        <Button variant="outline" onClick={() => setChoosing(true)}>
           Use the visual editor
         </Button>
       </div>
-      <Modal
-        wide
-        open={choosing}
-        onOpenChange={setChoosing}
-        title="Start a visual design?"
-        description="The new design replaces the HTML and plain text of this campaign. Your subject, sender and audience stay the same."
-      >
-        <StarterPicker value={choice} onChange={setChoice} />
-        <ErrorBox error={error} />
-        <div className="dialog-actions">
-          <Button type="button" onClick={() => setChoosing(false)}>
-            Keep the HTML
-          </Button>
-          <Button type="button" className="primary" onClick={() => void begin()}>
-            Start designing
-          </Button>
-        </div>
-      </Modal>
+      <Dialog open={choosing} onOpenChange={setChoosing}>
+        <DialogContent size="wide">
+          <DialogHeader
+            title="Start a visual design?"
+            description="The new design replaces the HTML and plain text of this campaign. Your subject, sender and audience stay the same."
+          />
+          <DialogBody>
+            <div className={styles.stack}>
+              <StarterPicker value={choice} onChange={setChoice} />
+              {problem}
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setChoosing(false)}>
+              Keep the HTML
+            </Button>
+            <Button variant="primary" onClick={() => void begin()}>
+              Start designing
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
 
 type TextFieldName = 'subject' | 'html' | 'text';
+const fieldNames: Record<TextFieldName, string> = {
+  subject: 'the subject',
+  html: 'the HTML',
+  text: 'the plain text',
+};
 function HtmlFields({
   value,
   onChange,
@@ -128,47 +154,26 @@ function HtmlFields({
   onChange: (change: Partial<CampaignEmail>) => void;
 }) {
   const { names } = useContactFields();
+  const id = useId();
   const [target, setTarget] = useState<TextFieldName>('html');
-  const [mergeField, setMergeField] = useState('first_name');
   const [full, setFull] = useState(false);
-  const elements = useRef<Record<TextFieldName, HTMLInputElement | HTMLTextAreaElement | null>>({
-    subject: null,
-    html: null,
-    text: null,
-  });
+  const insert = (name: string) => {
+    const element = document.getElementById(`${id}-${target}`);
+    const next = insertAtCursor(element as HTMLInputElement | HTMLTextAreaElement, name);
+    setFull(next === null);
+    if (next !== null) onChange({ [target]: next });
+  };
   return (
     <>
-      <div className={styles.studioTools}>
-        <Field
-          label="Personalization field"
-          hint={`Insert at your last cursor position in ${target === 'subject' ? 'the subject' : target === 'html' ? 'the HTML' : 'plain text'}. Custom fields use their configured defaults when available.`}
-        >
-          <select value={mergeField} onChange={(event) => setMergeField(event.target.value)}>
-            {names.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Button
-          type="button"
-          onClick={() => {
-            const next = insertAtCursor(elements.current[target]!, mergeField);
-            setFull(next === null);
-            if (next !== null) onChange({ [target]: next });
-          }}
-        >
-          Insert field
-        </Button>
-      </div>
-      <Field label="Email subject" error={full ? noRoom(998) : undefined}>
-        <input
-          required
+      <Field
+        id={`${id}-subject`}
+        label="Email subject"
+        help="The first thing people read in their inbox."
+        error={full ? noRoom(998) : undefined}
+      >
+        <Input
           maxLength={998}
-          ref={(element) => {
-            elements.current.subject = element;
-          }}
+          autoComplete="off"
           onSelect={() => setTarget('subject')}
           value={value.subject}
           onChange={(event) => {
@@ -177,15 +182,37 @@ function HtmlFields({
           }}
         />
       </Field>
+      <div className={styles.insert}>
+        <Menu modal={false}>
+          <MenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              leading={<Braces size={16} aria-hidden="true" />}
+              trailing={<ChevronDown size={14} aria-hidden="true" />}
+            >
+              Insert contact detail
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+            {names.map((name) => (
+              <MenuItem key={name} onSelect={() => requestAnimationFrame(() => insert(name))}>
+                {fieldLabel(name)}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+        <p className={styles.quiet}>Goes where your cursor was in {fieldNames[target]}.</p>
+      </div>
       <Field
+        id={`${id}-html`}
         label="Email HTML"
-        hint="Personalize with {{first_name}}. Keep the FLARE_UNSUBSCRIBE_URL link so recipients can opt out."
+        help="Personalize with {{first_name}}. Keep the FLARE_UNSUBSCRIBE_URL link so people can opt out."
       >
-        <textarea
-          required
-          ref={(element) => {
-            elements.current.html = element;
-          }}
+        <Textarea
+          rows={10}
+          maxHeight={480}
+          className={styles.code}
           onSelect={() => setTarget('html')}
           value={value.html}
           onChange={(event) => onChange({ html: event.target.value })}
@@ -193,14 +220,13 @@ function HtmlFields({
         />
       </Field>
       <Field
+        id={`${id}-text`}
         label="Plain-text alternative"
-        hint="Optional text version for mail clients that do not display HTML."
+        optional
+        help="For mail apps that do not show HTML."
       >
-        <textarea
-          className={styles.plainText}
-          ref={(element) => {
-            elements.current.text = element;
-          }}
+        <Textarea
+          rows={4}
           onSelect={() => setTarget('text')}
           value={value.text}
           onChange={(event) => onChange({ text: event.target.value })}
@@ -225,6 +251,7 @@ export function PreviewRecipient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const generation = useRef(0);
+  const searchId = useId();
   useEffect(
     () => () => {
       generation.current++;
@@ -249,66 +276,80 @@ export function PreviewRecipient({
     }
   }
   return (
-    <div className={styles.previewRecipient}>
-      <p className="small muted">
-        Preview recipient: <strong>{selected?.email ?? 'Sample — Alex Morgan'}</strong>. This does
-        not select who receives the campaign.
-      </p>
-      <div className={styles.studioTools}>
-        <Field
-          label="Search preview contacts"
-          hint="Search your current audience by name or email. A preview does not send mail or change preferences."
-        >
-          <input
-            type="search"
-            maxLength={120}
-            value={query}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void search();
-              }
-            }}
-            onChange={(event) => {
-              generation.current++;
-              setBusy(false);
-              setQuery(event.target.value);
-              setResults(undefined);
-              setError(undefined);
-            }}
-          />
-        </Field>
-        <Button type="button" disabled={busy} onClick={() => void search()}>
-          <Search size={15} />
-          {busy ? 'Searching…' : 'Find contacts'}
+    <div className={styles.recipient}>
+      <label htmlFor={searchId} className={styles.finderLabel}>
+        Search preview contacts
+      </label>
+      <div className={styles.finder}>
+        <Input
+          id={searchId}
+          aria-describedby={`${searchId}-help`}
+          className={styles.finderInput}
+          type="search"
+          maxLength={120}
+          placeholder="Name or email in this audience"
+          leading={<Search size={16} aria-hidden="true" />}
+          loading={busy}
+          value={query}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void search();
+            }
+          }}
+          onChange={(event) => {
+            generation.current++;
+            setBusy(false);
+            setQuery(event.target.value);
+            setResults(undefined);
+            setError(undefined);
+          }}
+        />
+        <Button variant="outline" disabled={busy} onClick={() => void search()}>
+          Find contacts
         </Button>
-        {selected && (
-          <Button type="button" onClick={() => onSelect()}>
-            Use sample recipient
-          </Button>
-        )}
       </div>
-      <ErrorBox error={error} />
+      <p id={`${searchId}-help`} className={styles.quiet}>
+        Showing it as <strong>{selected?.email ?? 'Alex Morgan, a sample person'}</strong>. This
+        does not change who gets the campaign.
+      </p>
+      {selected && (
+        <div>
+          <Button variant="ghost" size="sm" className={styles.sample} onClick={() => onSelect()}>
+            Use the sample person
+          </Button>
+        </div>
+      )}
+      {Boolean(error) && (
+        <Banner tone="red">{error instanceof Error ? error.message : String(error)}</Banner>
+      )}
       {results && (
-        <div className={styles.contactChoices} aria-label="Preview contact results">
-          {!results.length ? (
-            <p role="status">No matching contacts. Try a different name or email.</p>
-          ) : (
-            <>
-              <p className="small muted" role="status">
-                Showing up to 10 matches. Refine your search to find another contact.
-              </p>
+        <div role="group" aria-label="Preview contact results">
+          <p className={styles.quiet} role="status">
+            {results.length
+              ? results.length < 10
+                ? `${results.length} found.`
+                : 'The first 10 matches. Type more to find someone else.'
+              : 'No matching contacts. Try a different name or email.'}
+          </p>
+          {results.length > 0 && (
+            <ul className={styles.contacts}>
               {results.map((contact) => (
-                <Button
-                  type="button"
-                  key={contact.id}
-                  aria-pressed={selected?.id === contact.id}
-                  onClick={() => onSelect(contact)}
-                >
-                  {contact.first_name} {contact.last_name} · {contact.email}
-                </Button>
+                <li key={contact.id}>
+                  <button
+                    type="button"
+                    className={`pressable ${styles.contact}`}
+                    aria-pressed={selected?.id === contact.id}
+                    onClick={() => onSelect(contact)}
+                  >
+                    <span>
+                      {`${contact.first_name} ${contact.last_name}`.trim() || contact.email}
+                    </span>
+                    <span className={styles.address}>{contact.email}</span>
+                  </button>
+                </li>
               ))}
-            </>
+            </ul>
           )}
         </div>
       )}
@@ -332,67 +373,57 @@ export function CampaignPreviewPanel({
 }) {
   const [view, setView] = useState<'desktop' | 'mobile' | 'text'>('desktop');
   const [scheme, setScheme] = useState<'light' | 'dark'>('light');
+  const designed = isDesigned(preview.html);
   return (
-    <section className={styles.review} aria-label="Email preview">
-      <div className={styles.previewHeader}>
-        <div>
-          <span className="small muted">Subject</span>
-          <p>
-            <strong>{preview.subject}</strong>
-          </p>
+    <section className={styles.preview} aria-label="Email preview">
+      <div className={styles.previewHead}>
+        <div className={styles.subject}>
+          <span className={styles.quiet}>Subject</span>
+          <p>{preview.subject}</p>
         </div>
-        <div className="section-tabs" role="group" aria-label="Email preview format">
-          <Button
-            type="button"
-            aria-pressed={view === 'desktop'}
-            onClick={() => setView('desktop')}
-          >
-            <Monitor size={15} />
-            Desktop
-          </Button>
-          <Button type="button" aria-pressed={view === 'mobile'} onClick={() => setView('mobile')}>
-            <Smartphone size={15} />
-            Mobile
-          </Button>
-          <Button type="button" aria-pressed={view === 'text'} onClick={() => setView('text')}>
-            <AlignLeft size={15} />
-            Plain text
-          </Button>
-          {isDesigned(preview.html) && (
-            <Button
-              type="button"
-              aria-pressed={scheme === 'dark'}
-              disabled={view === 'text'}
-              onClick={() => setScheme(scheme === 'dark' ? 'light' : 'dark')}
+        <div className={styles.views}>
+          {designed && view !== 'text' && (
+            <FilterChip
+              icon={<Moon aria-hidden="true" />}
+              selected={scheme === 'dark'}
+              onSelectedChange={(dark) => setScheme(dark ? 'dark' : 'light')}
             >
-              <Moon size={15} />
               Dark
-            </Button>
+            </FilterChip>
           )}
+          <Segmented
+            label="Email preview format"
+            value={view}
+            onValueChange={(next) => setView(next as typeof view)}
+          >
+            <Segment value="desktop" icon={<Monitor size={16} aria-hidden="true" />}>
+              Desktop
+            </Segment>
+            <Segment value="mobile" icon={<Smartphone size={16} aria-hidden="true" />}>
+              Mobile
+            </Segment>
+            <Segment value="text" icon={<AlignLeft size={16} aria-hidden="true" />}>
+              Plain text
+            </Segment>
+          </Segmented>
         </div>
       </div>
-      <p className="small muted">
-        {recipient
-          ? `Preview uses ${recipient.email}.`
-          : 'Preview uses sample recipient Alex Morgan.'}{' '}
-        No email is sent.
-      </p>
       {!!preview.missing_variable_count && (
-        <div className={styles.note} role="status">
+        <Banner tone="amber">
           {preview.missing_variable_count}{' '}
-          {preview.missing_variable_count === 1 ? 'field has' : 'fields have'} no value in this
-          preview: {preview.missing_variables?.join(', ')}
-          {preview.missing_variable_count > 50 ? ' (first 50 shown)' : ''}. These render as blank;
-          check your contact data or template defaults.
-        </div>
+          {preview.missing_variable_count === 1 ? 'field has' : 'fields have'} no value here:{' '}
+          {preview.missing_variables?.join(', ')}
+          {preview.missing_variable_count > 50 ? ' (first 50 shown)' : ''}. They stay blank. Check
+          the contact or set a fallback.
+        </Banner>
       )}
       {view === 'text' ? (
-        <pre className={styles.textPreview}>
-          {preview.text || 'No plain-text alternative provided.'}
+        <pre className={styles.plain}>
+          {preview.text || 'This email has no plain-text alternative.'}
         </pre>
       ) : (
-        <div className={styles.previewCanvas}>
-          {isDesigned(preview.html) ? (
+        <div className={styles.canvas}>
+          {designed ? (
             <SafeEmailPreview
               title="Campaign email preview"
               html={preview.html}
@@ -404,8 +435,8 @@ export function CampaignPreviewPanel({
           ) : (
             <iframe
               title="Campaign email preview"
-              className={styles.preview}
-              style={{ maxWidth: view === 'mobile' ? 360 : 640 }}
+              className={styles.frame}
+              data-view={view}
               sandbox=""
               referrerPolicy="no-referrer"
               srcDoc={emailPreview(preview.html)}
@@ -413,10 +444,10 @@ export function CampaignPreviewPanel({
           )}
         </div>
       )}
-      <p className="small muted">
-        Browser preview only; email apps may render differently.{' '}
-        {isDesigned(preview.html) ? 'Links are' : 'Remote images and links are'} disabled. One
-        contact preview does not validate the whole audience.
+      <p className={styles.quiet}>
+        Shown for {recipient ? recipient.email : 'Alex Morgan, a sample person'}. No email is sent.{' '}
+        {designed ? 'Links are' : 'Images and links are'} switched off here, and mail apps may show
+        it a little differently.
       </p>
     </section>
   );
