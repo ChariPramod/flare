@@ -2,7 +2,15 @@
 
 Updated: 2026-12-22, America/Chicago.
 
-## Current work — a true location and samples that run
+## Current work — connected pages, a tour, and settings for developers
+
+- Branch **`claude/connected-dashboard`**, stacked on `claude/true-region`. Every page got more depth: links to everything an object is tied to, filters that can be shared, a guided tour, and nine parts of Settings with an API console and settings as JSON. The [change log](CHANGELOG.md) lists it.
+- Migrations `0086` to `0089` are new and unreleased: indexes for the connections, the new environment settings, and which topics and integrations a workflow run used. Runs from before the upgrade do not have the last two.
+- **Local verification:** 1,081 Rust tests with clippy and fmt pass on all 14 crates; 1,038 unit tests, lint, types and docs checks pass; all 317 browser tests pass, one of them after its own steps were corrected, and two screenshot comparisons only run on Linux. Both tours were walked on a running copy: 128 stops in the Developer view and 62 in the Campaigns view, also on a phone width. More than 350 links between pages were followed.
+- **Not verified:** Safari, Firefox, a real phone and a real screen reader; real providers and mailboxes. Restarting a group of dead letters is only covered by tests.
+- **Next:** review, then merge into `claude/true-region`.
+
+## Previous work — a true location and samples that run
 
 - Branch **`claude/true-region`**, stacked on `claude/rust-only`. Corrections only, no new feature. An installation can say where it is with `FLARE_REGION`, and the first samples a developer sees run as they are pasted.
 - Two first-time walks through the dashboard on a local installation found the broken samples: the Node one needed a package that is not published, and both used the same idempotency key.
@@ -17,7 +25,7 @@ Updated: 2026-12-22, America/Chicago.
 - **Local verification:** 1,043 Rust tests, clippy and fmt pass on all 14 crates; 869 other unit tests and 284 browser tests pass, with 2 screenshot comparisons skipped outside Linux. A copy of a local installation was upgraded and 160 addresses were read on the old and the new server: no data was lost. Migrate, seed and a full demo work on an empty database.
 - **CI on the Docker images:** 11 acceptance steps, 10 live browser tests, and an encrypted backup with an isolated restore pass.
 - **Not verified:** an upgrade of a real production installation, real mailboxes, SES, SNS and Postal accounts, real DNS checks, a real single sign-on provider, and real SMS, push and chat providers.
-- **Next:** review and merge pull requests 7, 8, 9 and 10 in order, then `claude/true-region` into the branch of 12, then 12 into the branch of 11, then 11. The pages in 11 need the Rust server that 12 makes the default.
+- **Next:** review and merge pull requests 7, 8, 9 and 10 in order, then `claude/connected-dashboard` into `claude/true-region`, that into the branch of 12, then 12 into the branch of 11, then 11. The pages in 11 need the Rust server that 12 makes the default.
 
 ## Previous work — dashboard pages for the new backend
 

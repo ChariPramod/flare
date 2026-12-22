@@ -13,6 +13,8 @@ At the side you choose the **organization** and the **environment**. Development
 
 The switch between **Campaigns** and **Developer** changes the menu, not what you may do. `Ctrl K` or `⌘K` finds any page.
 
+At the first sign-in Flare offers a tour: it opens each page, says what it is for and what to do there, and blurs the rest. The **?** at the top of every page explains that page, continues the tour or starts it again.
+
 | Role   | May                                                       |
 | ------ | --------------------------------------------------------- |
 | Owner  | Everything, including who else is an owner                |
@@ -26,38 +28,38 @@ The switch between **Campaigns** and **Developer** changes the menu, not what yo
 
 The address is the part after the host. **View** says in which menu the page is.
 
-| Page           | Address         | View      | What you do there                                                                                    |
-| -------------- | --------------- | --------- | ---------------------------------------------------------------------------------------------------- |
-| Home           | `/home`         | Campaigns | First steps, recent campaigns, whether sending works                                                 |
-| Overview       | `/overview`     | Developer | Sending approval, limits, domains and what needs attention                                           |
-| Campaigns      | `/broadcasts`   | Both      | Write, test, schedule and send campaigns; see their reports                                          |
-| Contacts       | `/audience`     | Both      | Contacts, imports, lists, segments, topics and custom fields                                         |
-| Templates      | `/templates`    | Both      | Reusable emails with versions                                                                        |
-| Images         | `/images`       | Both      | Pictures for your emails                                                                             |
-| Automations    | `/automations`  | Both      | Sequences of emails and waits, and their runs                                                        |
-| Results        | `/metrics`      | Both      | Figures for a period. Called **Metrics** in the Developer view                                       |
-| Sent emails    | `/emails`       | Both      | Send an email; see each attempt, its content and its events. Called **Emails** in the Developer view |
-| Domains        | `/domains`      | Both      | DNS records, what is wrong with them, tracking, receiving                                            |
-| Inboxes        | `/inboxes`      | Both      | Shared inboxes: conversations, labels, drafts                                                        |
-| Suppressions   | `/suppressions` | Both      | Addresses that get no mail, and why                                                                  |
-| Test inbox     | `/test-inbox`   | Both      | Emails that were kept instead of sent                                                                |
-| Workflows      | `/workflows`    | Developer | Notifications with several steps and channels                                                        |
-| Subscribers    | `/subscribers`  | Developer | The people your product notifies, their preferences and their in-app inbox                           |
-| Topics         | `/topics`       | Developer | Groups of subscribers                                                                                |
-| Activity feed  | `/activity`     | Developer | Every workflow run with its steps                                                                    |
-| Integrations   | `/integrations` | Developer | Providers for email, SMS, push and chat in workflows                                                 |
-| Layouts        | `/layouts`      | Developer | The frame around workflow emails                                                                     |
-| Translations   | `/translations` | Developer | Texts of workflows in several languages                                                              |
-| Received email | `/inbound`      | Developer | Mail to your domains, its files, and forwarding rules                                                |
-| Monitoring     | `/monitoring`   | Developer | Figures over time, bounce reasons, live events                                                       |
-| Alerts         | `/alerts`       | Developer | Rules that warn you, and open warnings                                                               |
-| Logs           | `/logs`         | Developer | API requests without secrets                                                                         |
-| Dead letters   | `/dead-letters` | Developer | Work that failed for good; try it again                                                              |
-| Webhooks       | `/webhooks`     | Developer | Addresses that Flare calls, every call, and sending again                                            |
-| API keys       | `/api-keys`     | Developer | Keys with their rights and limits                                                                    |
-| Environments   | `/environments` | Developer | The ID of each environment, how it delivers, its verified domains and its active API keys            |
-| Team           | `/team`         | Both      | Invite people and choose their roles                                                                 |
-| Settings       | `/settings`     | Both      | Your account, two-factor sign-in, devices, the audit log                                             |
+| Page           | Address         | View      | What you do there                                                                                           |
+| -------------- | --------------- | --------- | ----------------------------------------------------------------------------------------------------------- |
+| Home           | `/home`         | Campaigns | First steps, recent campaigns, whether sending works                                                        |
+| Overview       | `/overview`     | Developer | Sending approval, limits, domains and what needs attention                                                  |
+| Campaigns      | `/broadcasts`   | Both      | Write, test, schedule and send campaigns; see their reports                                                 |
+| Contacts       | `/audience`     | Both      | Contacts, imports, lists, segments, topics and custom fields                                                |
+| Templates      | `/templates`    | Both      | Reusable emails with versions                                                                               |
+| Images         | `/images`       | Both      | Pictures for your emails                                                                                    |
+| Automations    | `/automations`  | Both      | Sequences of emails and waits, and their runs                                                               |
+| Results        | `/metrics`      | Both      | Figures for a period. Called **Metrics** in the Developer view                                              |
+| Sent emails    | `/emails`       | Both      | Send an email; see each attempt, its content and its events. Called **Emails** in the Developer view        |
+| Domains        | `/domains`      | Both      | DNS records, what is wrong with them, tracking, receiving                                                   |
+| Inboxes        | `/inboxes`      | Both      | Shared inboxes: conversations, labels, drafts                                                               |
+| Suppressions   | `/suppressions` | Both      | Addresses that get no mail, and why                                                                         |
+| Test inbox     | `/test-inbox`   | Both      | Emails that were kept instead of sent                                                                       |
+| Workflows      | `/workflows`    | Developer | Notifications with several steps and channels                                                               |
+| Subscribers    | `/subscribers`  | Developer | The people your product notifies, their preferences and their in-app inbox                                  |
+| Topics         | `/topics`       | Developer | Groups of subscribers                                                                                       |
+| Activity feed  | `/activity`     | Developer | Every workflow run with its steps                                                                           |
+| Integrations   | `/integrations` | Developer | Providers for email, SMS, push and chat in workflows                                                        |
+| Layouts        | `/layouts`      | Developer | The frame around workflow emails                                                                            |
+| Translations   | `/translations` | Developer | Texts of workflows in several languages                                                                     |
+| Received email | `/inbound`      | Developer | Mail to your domains, its files, and forwarding rules                                                       |
+| Monitoring     | `/monitoring`   | Developer | Figures over time, bounce reasons, live events                                                              |
+| Alerts         | `/alerts`       | Developer | Rules that warn you, and open warnings                                                                      |
+| Logs           | `/logs`         | Developer | API requests without secrets                                                                                |
+| Dead letters   | `/dead-letters` | Developer | Work that failed for good; try it again                                                                     |
+| Webhooks       | `/webhooks`     | Developer | Addresses that Flare calls, every call, and sending again                                                   |
+| API keys       | `/api-keys`     | Developer | Keys with their rights and limits                                                                           |
+| Environments   | `/environments` | Developer | The ID of each environment, how it delivers, its verified domains and its active API keys                   |
+| Team           | `/team`         | Both      | Invite people and choose their roles                                                                        |
+| Settings       | `/settings`     | Both      | Your account, how the environment sends and what it keeps, the API console, settings as JSON, the audit log |
 
 Outside the menu: `/operator` is for the [people who run the server](sender-reputation.md#platform-console). `/preferences/<token>` is the page where a contact chooses what to receive. `/invite` and `/reset` are the links in account emails.
 
@@ -85,6 +87,22 @@ The in-app inbox shows messages inside your product. **Received email** is mail 
 ### Send a campaign
 
 Import contacts, create a campaign, look at the checks, send yourself a test, then send or schedule. The [campaign console](campaign-console.md) and [audience](audience.md) describe it.
+
+### Follow what belongs together
+
+The page of a domain, email, contact, campaign, template, key, webhook, workflow and of most other objects has a card **Connected to**. It names what belongs to the object, counts the rest, and each entry opens the page or the filtered list. **Not yet** names what is missing. Filters are part of the address, so you can share them. The same answer is at [`GET /v1/connections/{kind}/{id}`](../api/README.md).
+
+### Set up an environment for your code
+
+| Part of Settings | What you do there                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| Sending          | Choose live, redirect or capture; set the sender used when a request names none; see your limits              |
+| Data and privacy | Say if content and request bodies are kept, and for how many days                                             |
+| API and SMTP     | Copy addresses, ports and limits, download a `.env` file, and take a first request in seven languages         |
+| API console      | Send any request of the API as yourself, see the answer, and open its log. It asks before it sends or deletes |
+| As code          | Edit the settings as JSON, see the differences, apply them, or copy them from another environment             |
+
+**API request** on a page shows the request behind what you see, as cURL, Node or Python.
 
 ### Find out what went wrong
 
