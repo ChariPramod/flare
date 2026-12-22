@@ -1,0 +1,62 @@
+.bar {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  height: 40px;
+  padding: 0 var(--spacing-1);
+  border-radius: var(--radius-ml);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink);
+  font-family: var(--font-sans), Arial, sans-serif;
+  font-size: var(--text-base);
+  text-align: start;
+}
+.handle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 32px;
+  border-radius: var(--radius-xs);
+  color: var(--color-muted);
+  cursor: grab;
+  touch-action: none;
+}
+.handle:active {
+  cursor: grabbing;
+}
+.anchor {
+  display: inline-flex;
+  flex: none;
+}
+.line {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--spacing-1);
+  background: var(--color-line-strong);
+}
+.popover {
+  width: min(400px, calc(100vw - var(--spacing-6)));
+}
+.link {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.address {
+  flex: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .handle:hover {
+    background: var(--color-subtle);
+    color: var(--color-ink);
+  }
+}
+@media (pointer: coarse) {
+  .handle {
+    width: 36px;
+    height: 40px;
+  }
+}

@@ -1,8 +1,20 @@
 'use client';
-import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, useApi, pretty, date } from '../lib/api';
-import { Modal, Button, ErrorBox, Badge } from './ui';
+import { CircleCheck } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { api, date, pretty, useApi } from '../lib/api';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ds/accordion';
+import { Badge, StatusPill, type Tone } from './ds/badge';
+import { Banner } from './ds/banner';
+import { Button } from './ds/button';
+import { Checkbox } from './ds/checkbox';
+import { CodeBlock } from './ds/code-block';
+import { DataList, DataListItem } from './ds/data-list';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from './ds/dialog';
+import { EmptyState } from './ds/empty-state';
+import { SkeletonRow, SkeletonSwap } from './ds/skeleton';
+import styles from './publication-panel.module.css';
+
 type DiffItem = {
   changed?: boolean;
   identifier: string;
@@ -14,259 +26,384 @@ type DiffItem = {
     translations: { key: string }[];
   };
 };
-type Diff = {
-  diff_token: string;
-  workflows: DiffItem[];
-  automations: DiffItem[];
-  layouts: DiffItem[];
-  translations: DiffItem[];
-};
-export function PublicationPanel({
-  open,
-  close,
-  onCloseAutoFocus,
-}: {
-  open: boolean;
-  close: () => void;
-  onCloseAutoFocus?: (event: Event) => void;
-}) {
-  const diff = useApi<Diff>('publish/diff'),
-    recent = useApi<{ id: string; status: string; created_at: string }[]>('publications', 5000);
-  const [selected, setSelected] = useState<Record<string, string[]>>({
-      workflows: [],
-      automations: [],
-      layouts: [],
-      translations: [],
-    }),
-    [operation, setOperation] = useState<string | null>(null),
-    [error, setError] = useState<unknown>(),
-    [busy, setBusy] = useState(false);
-  const accepting = useRef(false);
-  const count = Object.values(selected).reduce((n, v) => n + v.length, 0);
+const kinds = ['workflows', 'layouts', 'translations', 'automations'] as const;
+type Kind = (typeof kinds)[number];
+type Diff = { diff_token: string } & Record<Kind, DiffItem[]>;
+
+const tones: Record<string, Tone> = { completed: 'sage', failed: 'red' };
+const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function Status({ children }: { children: string }) {
   return (
-    <Modal
-      open={open}
-      pending={busy}
-      onOpenChange={(v) => !v && close()}
-      onCloseAutoFocus={onCloseAutoFocus}
-      title="Publish to Production"
-      description="Review selected resources and their required content. Subscribers, integrations and topics stay in their environment."
-      wide
-    >
-      <ErrorBox error={!operation && (error ?? diff.error)} />
-      {operation ? (
-        <PublicationStatus
-          key={operation}
-          id={operation}
-          onPendingChange={setBusy}
-          review={() => {
-            setOperation(null);
-            void diff.refetch();
-          }}
-        />
-      ) : (
-        <>
-          <div className="stack">
-            {(['workflows', 'layouts', 'translations', 'automations'] as const).map((kind) => (
-              <section key={kind}>
-                <h3>{kind[0]!.toUpperCase() + kind.slice(1)}</h3>
-                {(diff.data?.[kind] ?? [])
-                  .filter(
-                    (v) =>
-                      v.changed ?? JSON.stringify(v.development) !== JSON.stringify(v.production),
-                  )
-                  .map((item) => (
-                    <label className="selection-row" key={item.identifier}>
-                      <input
-                        type="checkbox"
-                        disabled={busy}
-                        checked={selected[kind]!.includes(item.identifier)}
-                        onChange={(e) =>
-                          setSelected({
-                            ...selected,
-                            [kind]: e.target.checked
-                              ? [...selected[kind]!, item.identifier]
-                              : selected[kind]!.filter((v) => v !== item.identifier),
-                          })
-                        }
-                      />
-                      <span>
-                        <strong>{item.identifier}</strong>
-                        {item.dependencies && (
-                          <small>
-                            Includes{' '}
-                            {item.dependencies.layouts
-                              .map((v) => `${v.identifier} v${v.version}`)
-                              .concat(
-                                item.dependencies.templates.map(
-                                  (v) => `${v.identifier} v${v.version}`,
-                                ),
-                              )
-                              .join(', ') || 'compiled workflow content'}
-                            {item.dependencies.translations.length
-                              ? ' and locale dictionaries'
-                              : ''}
-                          </small>
-                        )}
-                        <details>
-                          <summary>View diff</summary>
-                          <pre className="code-preview">
-                            {pretty({ development: item.development, production: item.production })}
-                          </pre>
-                        </details>
-                      </span>
-                      <Badge>{item.production ? 'updated' : 'new'}</Badge>
-                    </label>
-                  ))}
-              </section>
-            ))}
-          </div>
-          <div className="dialog-actions">
-            <Button disabled={busy} onClick={close}>
-              Close
-            </Button>
-            <Button
-              className="primary"
-              disabled={!count || busy}
-              onClick={async () => {
-                if (accepting.current) return;
-                accepting.current = true;
-                setBusy(true);
-                setError(undefined);
-                try {
-                  const result = await api<{ id: string }>('publish', 'POST', {
-                    ...selected,
-                    diff_token: diff.data?.diff_token,
-                  });
-                  setOperation(result.id);
-                  // Acceptance is complete once the durable ID is known. A history
-                  // refresh must not trap this dialog or turn acceptance into an error.
-                  void recent.refetch();
-                } catch (e) {
-                  setError(e);
-                } finally {
-                  accepting.current = false;
-                  setBusy(false);
-                }
-              }}
-            >
-              {busy ? 'Accepting publication…' : `Publish ${count} selected`}
-            </Button>
-          </div>
-        </>
-      )}
-      <h3>Recent publications</h3>
-      <ErrorBox error={recent.error} />
-      {recent.error && (
-        <Button
-          className="compact"
-          disabled={busy || recent.isFetching}
-          onClick={() => void recent.refetch()}
-        >
-          Retry publication history
-        </Button>
-      )}
-      {recent.data?.slice(0, 5).map((item) => (
-        <p key={item.id}>
-          <Button className="compact" disabled={busy} onClick={() => setOperation(item.id)}>
-            {item.status} · {date(item.created_at)}
-          </Button>
-        </p>
-      ))}
-    </Modal>
+    <StatusPill tone={tones[children] ?? 'amber'} className={styles.status}>
+      {children}
+    </StatusPill>
   );
 }
+
+export function PublicationPanel({ open, close }: { open: boolean; close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  if (!open && busy) setBusy(false);
+  const hold = (event: Event) => {
+    if (busy) event.preventDefault();
+  };
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && !busy && close()}>
+      <DialogContent
+        size="wide"
+        aria-busy={busy || undefined}
+        onEscapeKeyDown={hold}
+        onInteractOutside={hold}
+      >
+        <DialogHeader
+          title="Publish to Production"
+          description="Review the selected resources and the content they need. Subscribers, integrations and topics stay in their environment."
+          closeDisabled={busy}
+        />
+        <Publication busy={busy} onBusyChange={setBusy} close={close} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type Step = { busy: boolean; onBusyChange: (busy: boolean) => void };
+
+function Publication({ busy, onBusyChange, close }: Step & { close: () => void }) {
+  const diff = useApi<Diff>('publish/diff');
+  const recent = useApi<{ id: string; status: string; created_at: string }[]>('publications', 5000);
+  const [selected, setSelected] = useState<Record<Kind, string[]>>({
+    workflows: [],
+    automations: [],
+    layouts: [],
+    translations: [],
+  });
+  const [operation, setOperation] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>();
+  const accepting = useRef(false);
+  const count = Object.values(selected).reduce((sum, value) => sum + value.length, 0);
+  const publish = async () => {
+    if (accepting.current) return;
+    accepting.current = true;
+    onBusyChange(true);
+    setError(undefined);
+    try {
+      const result = await api<{ id: string }>('publish', 'POST', {
+        ...selected,
+        diff_token: diff.data?.diff_token,
+      });
+      setOperation(result.id);
+      void recent.refetch();
+    } catch (problem) {
+      setError(problem);
+    } finally {
+      accepting.current = false;
+      onBusyChange(false);
+    }
+  };
+  return (
+    <>
+      <DialogBody>
+        <div className={styles.body}>
+          {operation ? (
+            <PublicationStatus
+              key={operation}
+              id={operation}
+              busy={busy}
+              onBusyChange={onBusyChange}
+              review={() => {
+                setOperation(null);
+                void diff.refetch();
+              }}
+            />
+          ) : (
+            <>
+              {Boolean(error) && <Banner tone="red">{words(error)}</Banner>}
+              {diff.error ? (
+                <Banner
+                  tone="red"
+                  action={
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      loading={diff.isFetching}
+                      onClick={() => void diff.refetch()}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  {words(diff.error)}
+                </Banner>
+              ) : (
+                <SkeletonSwap
+                  loading={diff.isPending}
+                  label="Loading changes"
+                  skeleton={
+                    <>
+                      <SkeletonRow columns={2} />
+                      <SkeletonRow columns={2} />
+                      <SkeletonRow columns={2} />
+                    </>
+                  }
+                >
+                  {diff.data && (
+                    <Changes
+                      diff={diff.data}
+                      busy={busy}
+                      selected={selected}
+                      onSelect={(kind, identifier, chosen) =>
+                        setSelected({
+                          ...selected,
+                          [kind]: chosen
+                            ? [...selected[kind], identifier]
+                            : selected[kind].filter((value) => value !== identifier),
+                        })
+                      }
+                    />
+                  )}
+                </SkeletonSwap>
+              )}
+            </>
+          )}
+          {recent.error && (
+            <Banner
+              tone="red"
+              action={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  loading={recent.isFetching}
+                  onClick={() => void recent.refetch()}
+                >
+                  Retry publication history
+                </Button>
+              }
+            >
+              {words(recent.error)}
+            </Banner>
+          )}
+          {Boolean(recent.data?.length) && (
+            <DataList title="Recent publications">
+              {recent.data!.slice(0, 5).map((item) => (
+                <DataListItem
+                  key={item.id}
+                  title={date(item.created_at)}
+                  status={<Status>{item.status}</Status>}
+                  action={
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-label={`Open ${item.status} · ${date(item.created_at)}`}
+                      onClick={() => setOperation(item.id)}
+                    >
+                      Open
+                    </Button>
+                  }
+                />
+              ))}
+            </DataList>
+          )}
+        </div>
+      </DialogBody>
+      {!operation && (
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={close}>
+            Close
+          </Button>
+          <Button variant="primary" disabled={!count} loading={busy} onClick={() => void publish()}>
+            {`Publish ${count} selected`}
+          </Button>
+        </DialogFooter>
+      )}
+    </>
+  );
+}
+
+function includes({ layouts, templates, translations }: NonNullable<DiffItem['dependencies']>) {
+  const content = [...layouts, ...templates].map(
+    ({ identifier, version }) => `${identifier} v${version}`,
+  );
+  return `Includes ${content.join(', ') || 'compiled workflow content'}${
+    translations.length ? ' and locale dictionaries' : ''
+  }`;
+}
+
+function Changes({
+  diff,
+  busy,
+  selected,
+  onSelect,
+}: {
+  diff: Diff;
+  busy: boolean;
+  selected: Record<Kind, string[]>;
+  onSelect: (kind: Kind, identifier: string, chosen: boolean) => void;
+}) {
+  const changed = kinds
+    .map((kind) => ({
+      kind,
+      items: (diff[kind] ?? []).filter(
+        (item) =>
+          item.changed ?? JSON.stringify(item.development) !== JSON.stringify(item.production),
+      ),
+    }))
+    .filter(({ items }) => items.length);
+  if (!changed.length)
+    return (
+      <EmptyState size="compact" icon={<CircleCheck />} title="Production is up to date">
+        Every workflow, layout, translation and automation is already published.
+      </EmptyState>
+    );
+  return (
+    <div className={styles.kinds}>
+      {changed.map(({ kind, items }) => (
+        <section key={kind} aria-label={sentence(kind)}>
+          <h3 className={styles.kind}>{sentence(kind)}</h3>
+          <Accordion type="multiple" className={styles.items}>
+            {items.map((item) => (
+              <AccordionItem key={item.identifier} value={item.identifier} className={styles.item}>
+                <Checkbox
+                  aria-label={item.identifier}
+                  disabled={busy}
+                  checked={selected[kind].includes(item.identifier)}
+                  onCheckedChange={(chosen) => onSelect(kind, item.identifier, chosen === true)}
+                  className={styles.check}
+                />
+                <AccordionTrigger
+                  description={item.dependencies && includes(item.dependencies)}
+                  trailing={
+                    <Badge tone={item.production ? 'blue' : 'sage'}>
+                      {item.production ? 'Updated' : 'New'}
+                    </Badge>
+                  }
+                >
+                  {item.identifier}
+                </AccordionTrigger>
+                <AccordionContent className={styles.versions}>
+                  <CodeBlock language="Development" code={pretty(item.development) ?? 'null'} />
+                  {Boolean(item.production) && (
+                    <CodeBlock language="Production" code={pretty(item.production)} />
+                  )}
+                </AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function PublicationStatus({
   id,
   review,
-  onPendingChange,
-}: {
-  id: string;
-  review: () => void;
-  onPendingChange: (pending: boolean) => void;
-}) {
+  busy,
+  onBusyChange,
+}: Step & { id: string; review: () => void }) {
   const query = useApi<{
+    status: string;
+    error: string | null;
+    items: {
+      id: string;
+      identifier: string;
+      kind: string;
       status: string;
+      attempts: number;
       error: string | null;
-      items: {
-        id: string;
-        identifier: string;
-        kind: string;
-        status: string;
-        attempts: number;
-        error: string | null;
-      }[];
-    }>(`publications/${id}`, 2000),
-    client = useQueryClient(),
-    [error, setError] = useState<unknown>(),
-    [retrying, setRetrying] = useState(false),
-    [retryAccepted, setRetryAccepted] = useState(false);
+    }[];
+  }>(`publications/${id}`, 2000);
+  const client = useQueryClient();
+  const [error, setError] = useState<unknown>();
+  const [accepted, setAccepted] = useState(false);
   const accepting = useRef(false);
+  const failed = query.data?.status === 'failed';
+  const retry = async () => {
+    if (accepting.current) return;
+    accepting.current = true;
+    onBusyChange(true);
+    setError(undefined);
+    setAccepted(false);
+    try {
+      await api(`publications/${id}/retry`, 'POST', {});
+      setAccepted(true);
+      void client.invalidateQueries();
+    } catch (problem) {
+      setError(problem);
+    } finally {
+      accepting.current = false;
+      onBusyChange(false);
+    }
+  };
   return (
-    <div className="stack">
-      <p>
-        Publication <code>{id}</code>
-      </p>
-      <Badge>{query.data?.status ?? 'Loading'}</Badge>
-      <ErrorBox error={error} />
-      <ErrorBox error={query.error} />
-      <ErrorBox error={query.data?.error} />
+    <>
+      <div className={styles.operation}>
+        <span>
+          Publication <code>{id}</code>
+        </span>
+        {query.data && <Status>{query.data.status}</Status>}
+      </div>
+      {Boolean(error) && <Banner tone="red">{words(error)}</Banner>}
       {query.error && (
-        <Button
-          className="compact"
-          disabled={retrying || query.isFetching}
-          onClick={() => void query.refetch()}
+        <Banner
+          tone="red"
+          action={
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              loading={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              Refresh publication status
+            </Button>
+          }
         >
-          Refresh publication status
-        </Button>
+          {words(query.error)}
+        </Banner>
       )}
-      {retryAccepted && (
-        <p role="status">Retry accepted. Closing this dialog does not cancel the operation.</p>
+      {query.data?.error && <Banner tone="red">{query.data.error}</Banner>}
+      {accepted && (
+        <Banner tone="sage">
+          Retry accepted. Closing this dialog does not cancel the operation.
+        </Banner>
       )}
-      {query.data?.items.map((item) => (
-        <div className="selection-row" key={item.id}>
-          <strong>
-            {item.kind} · {item.identifier}
-          </strong>
-          <Badge>{item.status}</Badge>
-          <small>{item.attempts} attempts</small>
-          {item.error && <p>{item.error}</p>}
-        </div>
-      ))}
       {query.data?.status === 'completed' && (
-        <p>All selected resources and engine updates are verified.</p>
+        <Banner tone="sage">All selected resources and engine updates are verified.</Banner>
       )}
-      {query.data?.status === 'failed' && (
-        <Button disabled={retrying} onClick={review}>
-          Review corrected resources for replacement
-        </Button>
+      {Boolean(query.data?.items.length) && (
+        <DataList title="Resources">
+          {query.data!.items.map((item) => (
+            <DataListItem
+              key={item.id}
+              title={item.identifier}
+              detail={
+                item.error ??
+                `${sentence(item.kind)} · ${item.attempts} ${item.attempts === 1 ? 'attempt' : 'attempts'}`
+              }
+              status={<Status>{item.status}</Status>}
+            />
+          ))}
+        </DataList>
       )}
-      {query.data?.status === 'failed' && (
-        <Button
-          disabled={retrying || query.isFetching || Boolean(query.error)}
-          onClick={async () => {
-            if (accepting.current) return;
-            accepting.current = true;
-            setRetrying(true);
-            onPendingChange(true);
-            setError(undefined);
-            setRetryAccepted(false);
-            try {
-              await api(`publications/${id}/retry`, 'POST', {});
-              setRetryAccepted(true);
-              void client.invalidateQueries();
-            } catch (e) {
-              setError(e);
-            } finally {
-              accepting.current = false;
-              setRetrying(false);
-              onPendingChange(false);
-            }
-          }}
-        >
-          {retrying ? 'Accepting retry…' : 'Retry publication'}
-        </Button>
+      {failed && (
+        <div className={styles.recovery}>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={Boolean(query.error)}
+            loading={busy}
+            onClick={() => void retry()}
+          >
+            Retry publication
+          </Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={review}>
+            Review corrected resources for replacement
+          </Button>
+        </div>
       )}
-    </div>
+    </>
   );
 }

@@ -1,0 +1,17 @@
+.dock {
+  position: sticky;
+  z-index: 4;
+  bottom: var(--spacing-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-2);
+  pointer-events: none;
+}
+.error {
+  width: min(100%, 480px);
+  border-radius: var(--radius-ml);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-floating);
+  pointer-events: auto;
+}

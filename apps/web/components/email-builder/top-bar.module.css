@@ -1,0 +1,51 @@
+.top {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--color-surface);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-height: 52px;
+  padding: var(--spacing-2);
+}
+.steps,
+.end {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+.end {
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.checks svg {
+  color: var(--color-amber);
+}
+.popover {
+  width: min(360px, calc(100vw - var(--spacing-6)));
+}
+.issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.issues li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-small);
+}
+.issues li > span {
+  padding-block: 5px;
+  text-wrap: pretty;
+}

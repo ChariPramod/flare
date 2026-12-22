@@ -10,7 +10,6 @@ import {
   type SetStateAction,
 } from 'react';
 import { useApi, type Session } from '../lib/api';
-import { Button } from './ui';
 
 type Entry = { baseline: unknown; value: unknown };
 type CommittedEntry = { previous: string | undefined; value: unknown };
@@ -227,34 +226,4 @@ export function useEditorDraft<T>(resource: string, initial: T | undefined, read
       store.saved(key, submitted, initial, acknowledged, generation),
     startSaving: () => store.startSaving(key),
   };
-}
-
-export function DraftNotice({
-  dirty,
-  onDiscard,
-  pending = false,
-}: {
-  dirty: boolean;
-  onDiscard: () => void;
-  pending?: boolean;
-}) {
-  if (!dirty) return null;
-  return (
-    <div className="info-banner" role="status">
-      <div>
-        <strong>Unsaved changes</strong>
-        <p>This draft stays only in this tab. Save explicitly before reloading or signing out.</p>
-      </div>
-      <Button
-        type="button"
-        className="compact"
-        disabled={pending}
-        onClick={() => {
-          if (window.confirm('Discard this draft and restore the saved version?')) onDiscard();
-        }}
-      >
-        Discard changes
-      </Button>
-    </div>
-  );
 }
